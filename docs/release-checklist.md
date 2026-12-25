@@ -2,7 +2,7 @@
 
 How a release of Nova is made, and the checks by hand that go with it: what no test can show, because it needs a microphone, a speaker, a phone, a real Windows or Mac session, or someone listening.
 
-**Before you start.** You need a brain with at least one satellite set up from the [install pages](install/brain.md), and for the checks marked "if set up", that part of Nova set up as its guide says. A full run of the standing set takes about an hour. Checks marked **Sound** talk, ring or play in the room: tell anyone in it first. Checks marked **Restarts** restart Nova on the machine they name. No check here asks you to say "restart", "shut down", "sleep" or "log out" to a computer: one misheard takes the machine down with whatever is open, so those paths are proved by tests instead. Jot down roughly when anything odd happens, so it can be found in the log.
+**Before you start.** You need a brain with at least one satellite set up from the [install pages](install/brain.md), and for the checks marked "if set up", that part of Nova set up as its guide says. A full run of the standing set takes about an hour, without the phone's section. Checks marked **Sound** talk, ring or play in the room: tell anyone in it first. Checks marked **Restarts** restart Nova on the machine they name. No check here asks you to say "restart", "shut down", "sleep" or "log out" to a computer: one misheard takes the machine down with whatever is open, so those paths are proved by tests instead. Jot down roughly when anything odd happens, so it can be found in the log.
 
 Each check has a letter for its section and a number, so a new one goes on the end and nothing is renumbered. The checks each feature was first built against are kept, with whether and when they passed, under "Hand checks" at the foot of its [decision record](decisions/).
 
@@ -42,6 +42,7 @@ None of this section has been run yet. Each check is one machine set up from its
 - **I12. Home Assistant, music and plans, each from its page alone**: [Home Assistant](home-assistant.md) with "Nova as devices", [Navidrome](music.md), [football](football.md) and [plans](what-it-can-do.md#plans). Each page's "How to tell it worked" is what you see. *What proves it:* by hand only. Not yet run.
 - **I13. Moving the brain** to another machine, as [updating and removing](updating-and-removing.md#moving-the-brain-to-another-machine) says, with a satellite and a passkey: both work afterwards with nothing changed on them. *What proves it:* by hand only. Not yet run.
 - **I14. What leaves the network**: record which outside hosts a brain talks to through set-up, one everyday command, one request to Claude and one press of Update Nova: [the privacy page](privacy.md#what-leaves-your-network) names every one. *What proves it:* by hand only. Not yet run.
+- **I15. An Android phone**, from [the phone's page](install/phone.md), on a phone Nova has never been on. It ends at "Tap to talk", and **Sound** a tap with "what time is it?" is answered. *What proves it:* GitHub's Phone app workflow, job `build`, runs the app's tests and builds it. Installing it, Android's questions and sound are by hand only. Not yet run.
 
 ## At a satellite with a wake word
 
@@ -97,6 +98,31 @@ At the PC and at the Mac, each in turn. The shortcut is Ctrl+Alt+N on a PC and C
 - **C8.** Untick Start with Windows (Start at login on a Mac), then sign out and back in (log out, on a Mac): Nova isn't running. Tick it, and sign out and in again: Nova starts by itself within a minute.
 
 "Lock the PC" and "turn off the screen" may be said, and chime before they act. Shutting down and restarting a computer are never said as a check: tests stand in for them, in `tests/test_intents.py`, `tests/test_pc.py`, `tests/test_computers.py`, `tests/test_conversation.py` and `tests/test_mac_power.py`.
+
+## At an Android phone
+
+With Nova's app on the phone, music on it, and Bluetooth headphones. "Away" means with the phone's Wi-Fi off and Tailscale on. None of these has been run yet.
+
+- **F1.** Clear the app's data (Android's Settings, Apps, Nova, Storage), switch Tailscale off and open Nova: "Hello. Where's Nova?" with no flash of white, and the keyboard never covers the box. Connect: "Is Tailscale on?" and a second box. Tailscale on, Connect: the settings page opens inside the app. Press the button it offers, and say yes if it asks first: "This phone is added. Go back and tap the orb to talk." Back: "Tap to talk".
+- **F2.** The first tap: Android asks three questions. Refuse the microphone: "Nova isn't allowed to use the microphone.", and a tap opens Android's page for the app. Allow it there, and go back: a tap listens.
+- **F3.** **Sound** Tap and say "what time is it?" straight away: at home and away, on the phone's speaker and with the headphones on. The first word is heard each time, and the end of the answer isn't cut off.
+- **F4.** **Sound** With music playing on the phone, in the headphones: tap and ask. The music pauses, and comes back sounding as good as before. Start a voice message or a map's directions during an answer: Nova waits, and carries on afterwards.
+- **F5.** **Sound** Ask for something long, and tap over the answer: it stops, and Nova listens at once. Tap again as you finish speaking: what you said is answered.
+- **F6.** **Sound** With the headphones on, "let's talk": two turns, lock the phone, two more with no touch, and talk over one reply. Then Stop on the lock screen's notification: Nova stops at once and the microphone's green mark goes.
+- **F7.** **Sound** In a conversation, switch Wi-Fi off and carry on, then on again. It goes on, with 15 seconds of quiet at worst.
+- **F8.** **Sound** Flight mode on in the middle of a sentence: "Sorry, I can't reach Nova right now.", and the orb is grey and still over "Can't reach Nova". Flight mode off: the next tap is answered.
+- **F9.** **Sound** At home, with a Pi connected: a one-minute timer set at the phone rings on the Pi and not on the phone.
+- **F10.** **Sound** Away, a two-minute timer. Swipe the app away, start music in the headphones, and lock the phone. It rings from the phone's own speaker, Stop on the lock screen ends it, and the music comes back. Again with flight mode on: a few seconds late at most. Again, opening Nova as it rings: "Tap to stop", and a tap stops it.
+- **F11.** **Sound** Away, an alarm for the morning, with the app closed and the phone left alone overnight: it rings on time. Then one with Do Not Disturb on: note what is heard.
+- **F12.** **Sound** During a phone call: a tap says "You're on a call" and the call isn't touched. A timer due in it is silent, with a notification, and sounds once the call ends. The same in a call through another app.
+- **F13.** The gear: change a setting, and it is saved. Turn the phone with something typed: it is still there. Back goes through the page's sections, then to the orb. "Add a passkey", and a sign-in to Google or Spotify, open the phone's browser.
+- **F14.** **Restarts** the brain. Stop the brain and press the gear: "Can't reach Nova" within ten seconds. Start it, and "Try again" opens the page.
+- **F15.** On another machine, press New password beside the phone, under Satellites. The phone says "Nova doesn't know this phone. Add it again in settings." Press the gear, "Use phone again", and yes: a tap is answered.
+- **F16.** Leave the app, and lock the phone on another try: half a minute later its row under Satellites says "Not connected", and stays so. Restart the phone and open Nova: "Tap to talk", with nothing to add again.
+- **F17.** **Sound** If the daily article is on: at the phone, the first question after its time is answered, then the short article is said, and "tell me more" is heard with no tap.
+- **F18.** With two phones: open Nova on the first, then "Add this phone" on the second. It becomes `phone-2`, and both work.
+- **F19.** With a newer app released: the app shows "New version", which opens the browser. Installed over the old one, it says "Tap to talk" with nothing to add again.
+- **F20.** With Android's largest text and bold text, in a split screen, on its side, and with animations removed: no word is cut off. TalkBack reads the orb's words and the gear.
 
 ## Conversations
 

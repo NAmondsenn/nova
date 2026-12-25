@@ -28,6 +28,17 @@ Python packages come from PyPI, each under its own licence, which pip keeps besi
 - **Two fonts**, both under the SIL Open Font License 1.1, each with its licence beside it in `voice_assistant/web/`: Outfit (`Outfit-OFL.txt`) and Bricolage Grotesque (`BricolageGrotesque-OFL.txt`). The phone's app has Outfit in it too, with the same licence, in `android/app/src/main/`.
 - **One recording of the voice above**, `sounds/cant_reach_server.wav`, which a satellite plays until its brain has sent one. Treat it as non-commercial, as the voice is.
 
+## What is in the phone's app
+
+Nova's app for Android, `nova-phone.apk`, has these in it besides Nova's own code:
+
+| What | Used for | Its licence |
+|---|---|---|
+| AndroidX WebKit 1.18.0, and the small libraries it needs | Showing the settings page inside the app | Apache-2.0 |
+| Kotlin's standard library | What the app's code is written with | Apache-2.0 |
+| Outfit | Its letters | SIL Open Font License 1.1, as above |
+| Everything in `sounds/` | The alarm, the timer and the other sounds | Nova's own, but for the one recording above: treat that as non-commercial |
+
 ## Sounds
 
 Everything in `sounds/` but the recording above was made for Nova. `scripts/make_sounds.py` makes the alarm, the timer, the announcement, the chime and the volume beep, in three kinds each, from sums alone: no recording goes into them.
