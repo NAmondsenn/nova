@@ -108,14 +108,14 @@ and what the brain sends a satellite:
             and where on its screen to show Nova's orb, and how big),
             "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...,
             "feishin"?: ..., "newest"?: ..., "get"?: ...}  (a
-            push-to-talk satellite only. A phone is given just "page" and "home_network", with
-            "newest", the number of the newest app there is for it, and "get", the https address it is
-            fetched from - both or neither, and only ever a phone. The rest
-            is for a computer: the keys its app listens on as "ctrl+alt+n", "" for none; the
+            push-to-talk satellite only: the keys its app listens on as "ctrl+alt+n", "" for none; the
             settings page's address, "" for none; how long its microphone stays muted; the home
-            network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known; and
+            network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known;
             feishin, true when this satellite is set to play its music in Feishin - see
-            docs/decisions/0046 - false or left out when it plays Nova's own)}
+            docs/decisions/0046 - false or left out when it plays Nova's own; newest, the number of
+            the newest app there is for a phone; and get, the https address that is fetched from. A
+            computer is given all but the last two. A phone is given the page and the home network,
+            with the last two or neither)}
     alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ...}]}
     phrase  {"rate": ...}  (payload)
     away_settled  (once the brain has saved what an away said, one for each)

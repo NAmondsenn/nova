@@ -929,9 +929,9 @@ class RemoteSatellite:
                 {"on": bool, "place": str, "size": str} - or None to leave it as it is. Only
                 a satellite with a screen to show it on is given it, and one which doesn't
                 know it ignores it.
-            app: What its app needs - {"shortcut": str, "page": str, "mic_mute_minutes": int} - or
+            app: What its app needs, as protocol.py has it for a computer and for a phone, or
                 None to leave it as it is. Only a push-to-talk satellite is given it, and one
-                which doesn't know it ignores it. A phone's has just "page" and "home_network".
+                which doesn't know it ignores it.
             usual_wake_confidence: How sure it must usually be that it heard its wake word,
                 beside wake_confidence, which is higher while something plays in its room -
                 for it to log a wake which only the higher one dropped. None to send none,
