@@ -439,6 +439,49 @@ def test_a_read_me_my_article_meanwhile_isnt_undone_by_giving_the_offer_back(tmp
     assert made.talk(at(8, 40)) is False
 
 
+def test_the_offer_given_back_during_his_own_write_is_made_after_his_next_reply(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    made.clock.now = at(8, 30)
+    # No follow-up left to hear it: only the write starts.
+    assert made.article.first_talk("pi", ask=False) is False
+    assert made.article.first_talk("pi", ask=True) is True
+    # Woken over it before it was heard: given back, and asked again with the write still going.
+    made.article.give_back_spoken()
+    assert made.article.first_talk("pi") is True
+    # Another satellite, once asked, isn't asked a second time.
+    assert made.article.first_talk("pc") is False
+    gate.set()
+    settle(made.article)
+    assert made.announce.calls == [] and len(made.writer.calls) == 1
+
+
+def test_a_yes_before_it_is_written_then_a_failed_announce_gives_the_day_back(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate), announce=False)
+    made.clock.now = at(8, 30)
+    assert made.article.first_talk("pi") is True
+    assert made.article.ask("pi", "say") == ON_ITS_WAY
+    # Not marked meanwhile, so a restart before it's written asks again.
+    assert made.article.store.spoken_on is None
+    gate.set()
+    settle(made.article)
+    assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+    assert made.send.calls == [notified()] and made.article.store.spoken_on is None
+    assert made.talk(at(8, 40)) is True
+
+
+def test_a_yes_before_it_is_written_is_heard_and_marked_when_said(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    made.clock.now = at(8, 30)
+    made.article.first_talk("pi")
+    made.article.ask("pi", "say")
+    gate.set()
+    settle(made.article)
+    assert made.article.store.spoken_on == "2026-07-15" and made.talk(at(8, 40)) is False
+
+
 def test_asked_for_before_his_first_talk_there_is_no_offer_that_day(tmp_path):
     made = Made(tmp_path)
     made.clock.now = at(8, 30)
@@ -456,7 +499,7 @@ def test_two_first_talks_at_once_append_one_write(tmp_path):
     made.clock.now = at(8, 30)
     made.article.first_talk("pi")
     made.article.first_talk("pc")
-    assert made.article._then == [("first", "pi")]
+    assert made.article._then == [("first", None)]
     gate.set()
     settle(made.article)
 

@@ -20,7 +20,7 @@ from voice_assistant.article import GIVE_ME_A_MINUTE, ON_ITS_WAY as ARTICLE_ON_I
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
 from voice_assistant.conversation import (CONVERSATION_TOOLS, LIGHTS_TIMEOUT, NOTHING_RINGING, PLAN_ASKED_NOTE,
-                                          TALKED_OVER_NOTE, Conversation, Reply)
+                                          TALKED_OVER_NOTE, ARTICLE_OFFER_NOTE, Conversation, Reply)
 from voice_assistant.downloads import NOT_SET_UP, ON_ITS_WAY, Downloads
 from voice_assistant.google_calendar import Removal
 from voice_assistant.ha_registry import Entry, Snapshot
@@ -3290,7 +3290,7 @@ def test_the_article_listened_after_is_kept_through_a_routine_run_aside_and_drop
 def _offered_the_article(said=SPOKEN, **settings):
     """The conversation just after Nova asked "Do you want to hear your daily article?"."""
     conversation, intents = _asking_for_the_article(said, **settings)
-    conversation.asked_first = Action("read_article")
+    conversation.offer_article()
     return conversation, intents
 
 
@@ -3312,6 +3312,36 @@ def test_a_no_to_the_offered_article_reads_nothing():
     reply = conversation.handle("No.", follow_up=True)
     assert reply.say == "Okay, I'll leave it." and not reply.listen_again
     assert conversation.actions.run == [] and conversation.asked_first is None and intents.articles == 0
+
+
+def test_claude_is_told_of_the_offer_until_the_turn_after_it_is_over():
+    conversation, _ = _offered_the_article()
+    llm = conversation.llm
+    conversation.offer_article()
+    assert llm.notes == [ARTICLE_OFFER_NOTE] and "read_article" in ARTICLE_OFFER_NOTE
+    conversation.handle("Yes please.", follow_up=True)
+    # Answered here, so it never heads a later message.
+    assert llm.notes == []
+    # Left unanswered by a conversation's end, or a new wake word, it goes too.
+    conversation.offer_article()
+    conversation.drop_question()
+    assert llm.notes == [] and conversation.asked_first is None
+    conversation.offer_article()
+    conversation.start()
+    assert llm.notes == [] and conversation.asked_first is None
+
+
+def test_the_offer_note_goes_to_claude_with_an_answer_in_other_words():
+    llm = FakeLLM(_answer("Okay.", Action("read_article", {}, from_model=True)))
+    actions = FakeActions({"read_article": ActionResult(True, SPOKEN)})
+    conversation = _conversation(actions=actions, llm=llm)
+    conversation.offer_article()
+    seen = []
+    real = llm.process_query
+    llm.process_query = lambda *a, **k: seen.append(list(llm.notes)) or real(*a, **k)
+    reply = conversation.handle("Yeah go on then.", follow_up=True)
+    assert seen == [[ARTICLE_OFFER_NOTE]] and reply.say == SPOKEN
+    assert llm.notes == []
 
 
 INSISTENT = {**NOTHING_RINGING, "insistent": True, "insistent_entries": [{"kind": "alarm"}]}

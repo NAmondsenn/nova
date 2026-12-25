@@ -36,6 +36,8 @@ from voice_assistant.clock import Clock
 from voice_assistant.config import Config
 from voice_assistant.computers import ComputerControl, Computers
 from voice_assistant.conversation import NOT_CAUGHT, Reply
+from voice_assistant.conversation import ARTICLE_OFFER_NOTE
+from voice_assistant.session import ARTICLE_OFFER
 from voice_assistant.devices import RangLately
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.lists import Lists
@@ -263,6 +265,12 @@ class ScriptedConversation:
 
     def wants_quiet(self, text):
         return False
+
+    def offer_article(self):
+        self.asked_first = Action("read_article")
+
+    def drop_question(self):
+        self.asked_first = None
 
     def start(self, ringing=None, talked_over=False, pressed=False, ignore_lone_word=False):
         self.started.append(talked_over)
@@ -8194,7 +8202,7 @@ class FakeArticle:
     """Stands in for the brain's Article: the offer made once unless given back, and the article itself."""
 
     SPOKEN = "Rain at four, and the backup failed. Say tell me more for the rest."
-    OFFER = "Do you want to hear your daily article?"
+    OFFER = ARTICLE_OFFER
 
     def __init__(self, on_take=None):
         self.offer = True
@@ -8250,7 +8258,7 @@ def test_offered_after_first_reply_and_listened_for(brain, connect, make_session
     pi.wake(said())
     assert wait_for(lambda: len(brain.tts.said) == 3 and len(pi.messages("listen")) == 1 and session._idle.is_set())
     # The question, not the article, with a yes to it set to read the article - and counted as a question is.
-    assert brain.tts.said[:2] == ["It's ten.", "Do you want to hear your daily article?"]
+    assert brain.tts.said[:2] == ["It's ten.", ARTICLE_OFFER]
     assert session.conversation.asked_first == Action("read_article")
     assert session.conversation.follow_ups == 1
     assert brain.article.read == 0 and brain.article.satellites == [satellite.name]
@@ -8269,6 +8277,23 @@ def test_a_yes_reads_the_article_and_tell_me_more_follows(brain, connect, make_s
     assert brain.tts.said[0].startswith("It's ") and brain.tts.said[1:] == [
         FakeArticle.OFFER, FakeArticle.SPOKEN, "The lab is fine."]
     assert brain.article.read == 1 and brain.article.rested == 1
+
+
+def test_claude_is_told_of_the_offer_while_it_stands(brain, connect, make_session):
+    brain.article = FakeArticle()
+    satellite, pi = connect()
+    session = make_session(satellite)
+    brain.stt.texts = ["What time is it?", "Yes please."]
+    pi.answers = [said(), said()]
+    seen = []
+    real = session.conversation.handle
+    session.conversation.handle = lambda *a, **k: seen.append(list(session.llm._notes)) or real(*a, **k)
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
+    # Held for Claude while the offer stood, and gone once the yes was answered.
+    assert seen[1] == [ARTICLE_OFFER_NOTE] and session.llm._notes == []
 
 
 def test_a_no_reads_nothing_and_it_is_not_offered_again(brain, connect, make_session):

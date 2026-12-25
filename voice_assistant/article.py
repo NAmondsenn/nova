@@ -256,7 +256,7 @@ class Article:
         # Guards the write under way, who waits on it, and the spoken and sent days' check-and-set.
         self._lock = threading.Lock()
         self._writing = False
-        # What to do when the write under way is done: ("say", satellite), ("send", None) or ("first", satellite).
+        # What to do when the write under way is done: ("say", satellite), ("send", None) or ("first", None), which only sends the notification.
         self._then: List[Tuple[str, Optional[str]]] = []
         self._writer: Optional[threading.Thread] = None
         # The lab look under way (one helper job at a time), and the day a write at his first talk failed,
@@ -502,8 +502,11 @@ class Article:
                 logger.warning(f"Saying the daily article failed: {type(error).__name__}")
                 said = False
             if not said:
-                # Not a second notification when his first talk's has just gone.
-                to_phone = to_phone or not has_first
+                if has_first or self.store.sent_on == self._now().date().isoformat():
+                    # His notification has gone, so none again: he's offered it after his next reply instead.
+                    self._give_back_day(article["day"])
+                else:
+                    to_phone = True
         if to_phone:
             self._phone_now(article)
 
@@ -609,6 +612,10 @@ class Article:
                 # Marked spoken, so it isn't added after his next reply too.
                 self._mark_spoken(article["day"])
                 return self._spoken(article)
+        with self._lock:
+            # Said when written, which marks it then: a restart before that leaves him asked again.
+            if self.store.spoken_on == self._now().date().isoformat():
+                self.store.spoken_on = None
         if not self._start_write(("say", satellite)):
             return ON_ITS_WAY
         return AGAIN if then == "again" else GIVE_ME_A_MINUTE
@@ -661,15 +668,23 @@ class Article:
             return ask and self.take_offer()
         if now < self._due(now) or self._gave_up_on == now.date().isoformat():
             return False
-        if not self._start_write(("first", satellite), only_if_idle=True):
-            # One already being written was asked for: it's said where it was asked for.
-            return False
+        if not self._start_write(("first", None), only_if_idle=True):
+            with self._lock:
+                # One being written for his asking by voice is said where he asked: no question that day.
+                if any(kind == "say" for kind, _ in self._then):
+                    return False
         return ask and self.take_offer()
+
+    def _give_back_day(self, day: str) -> None:
+        """Lets the day's article be offered again, as what was said of it never reached him."""
+        with self._lock:
+            if self.store.spoken_on == day:
+                self.store.spoken_on = None
 
     def give_back_spoken(self) -> None:
         """
-        Gives back the offer take_offer last made, which wasn't heard - he woke Nova again before any of
-        it was said - so it's made after his next reply instead. Kept, so a restart has it back too.
+        Gives back the offer take_offer last made (or an article said, which wasn't heard) - he woke Nova again before
+        any of it was heard - so it's made after his next reply instead. Kept, so a restart has it back too.
         """
         with self._lock:
             if self._before_take is None:

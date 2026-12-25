@@ -29,7 +29,7 @@ import numpy as np
 
 from voice_assistant import paths, sounds, storage
 from voice_assistant.code_version import release, short
-from voice_assistant.actions import UNAVAILABLE, Action, ActionExecutor
+from voice_assistant.actions import UNAVAILABLE, ActionExecutor
 from voice_assistant.app_menu import REASONS
 from voice_assistant.clock_ringing import heard_in
 from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
@@ -101,8 +101,9 @@ UNASKED_ENDS = ("idle", "not for nova", "failed")
 # Said in front of the reply to a request whose recording ran to its limit - thresholds.recording_timeout, or a
 # conversation's longest_turn - with the user still talking, so its start isn't answered as if it were the
 # whole. And what a note saved in such a request ends with, as its file is read long after that was said.
-ARTICLE_OFFER = "Do you want to hear your daily article?"
 CUT_SHORT = "That was as long as I can listen for, so I only caught the start."
+# Asked after the first reply of the day, and a yes to it reads the article.
+ARTICLE_OFFER = "Do you want to hear your daily article?"
 NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
 # What a satellite can ask Nova to say for it, by the kind it sends (protocol's say, or a wake's
 # unheard) - a satellite has no voice of its own, and the words are never the satellite's to
@@ -1638,7 +1639,7 @@ class Session:
         # A question asked in its last turn ("Shut down the PC?") goes with it, so nothing said
         # once it's over can answer it.
         with self._conversation_lock:
-            self.conversation.asked_first = None
+            self.conversation.drop_question()
         logger.info(f"The conversation on the {self.satellite.name} satellite is over")
         self.satellite.set_conversation(False)
         if ended_by in UNASKED_ENDS:
@@ -2763,7 +2764,7 @@ class Session:
         with self._conversation_lock:
             if heard_over is None:
                 # Only the very next thing said answers it, and a yes reads the article.
-                self.conversation.asked_first = Action("read_article")
+                self.conversation.offer_article()
             # Counted as any question is, so the microphone isn't kept open for ever.
             self.conversation.follow_ups += 1
         return heard_over, heard_over is None
