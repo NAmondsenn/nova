@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.app.ForegroundServiceStartNotAllowedException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -12,6 +15,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.UserManager
 import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.makeChannel
 import nova.phone.alarms.showMissed
@@ -27,7 +31,13 @@ import nova.phone.talk.TalkService
 import nova.phone.talk.makeTalkChannel
 import java.io.File
 
-/** The app itself, which Android starts before any part of it, and also when only an alarm has gone off. */
+/**
+ * The app itself, which Android starts before any part of it, and also when only an alarm has gone off.
+ *
+ * That may be before the phone's first unlock since it was turned on. Until then nothing in [getFilesDir]
+ * can be read or written, what is there looks as if it weren't, and only what rings runs. The unlock
+ * doesn't start the app anew, so what the user opens after it is this same one.
+ */
 class NovaApp : Application() {
     lateinit var switchboard: Switchboard
         private set
@@ -50,7 +60,8 @@ class NovaApp : Application() {
         super.onCreate()
         makeChannel(this)
         makeTalkChannel(this)
-        accounts = Accounts(File(filesDir, "account.json"), { true }, ::phoneKey)
+        val user = getSystemService(UserManager::class.java)
+        accounts = Accounts(File(filesDir, "account.json"), { user.isUserUnlocked }, ::phoneKey)
         // The Switchboard says what runs on each of these.
         val sender = worker("sender")
         val app = packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt()
@@ -64,6 +75,11 @@ class NovaApp : Application() {
             mayListen = { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
             startService = ::startTalkService, stopService = { onTalkOver() },
         )
+        // Before the account is first read, so that no unlock is missed between the two. Android only tells
+        // this to an app which runs.
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = switchboard.unlocked()
+        }, IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED)
         switchboard.join(PhoneEar(this), PhoneMouth(this), PhoneRoom(this),
             AlarmCopy(File(filesDir, "alarms.json"), System::currentTimeMillis),
             PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,

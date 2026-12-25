@@ -183,8 +183,8 @@ class Switchboard(
         have(new)
     }
 
-    /** The phone has been unlocked for the first time since it was turned on. */
-    fun unlocked() {}
+    /** The phone has been unlocked for the first time since it was turned on, from when the account can be read. */
+    fun unlocked() = event { if (added == Added.UNREADABLE) read() }
 
     /** Whether any of the app is in front, each time that changes. */
     fun front(yes: Boolean) = event {

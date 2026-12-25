@@ -32,7 +32,10 @@ enum class Added {
     NO,
     YES,
 
-    /** It has been, but the account can't be read. That is tried again whenever the brain is wanted. */
+    /**
+     * The account can't be read for now, and before the phone's first unlock it can't be told whether there is
+     * one. That is tried again whenever the brain is wanted, and at that unlock.
+     */
     UNREADABLE,
 }
 
@@ -43,15 +46,18 @@ private const val NONCE = 12
 private const val PROOF = 128
 
 /**
- * Keeps the phone's [Account] in [file], the password sealed with [key]. Not for Android's main
- * thread, as its keystore can take a while.
+ * Keeps the phone's [Account] in [file], the password sealed with [key]. [unlocked] is whether the phone
+ * has been unlocked since it was turned on, before which the file isn't to be seen. Not for Android's
+ * main thread, as its keystore can take a while.
  */
 class Accounts(private val file: File, private val unlocked: () -> Boolean, private val key: () -> SecretKey) {
     /**
      * The account, or null if there is none. Throws if it can't be read, which may be for now only, as
-     * Android's keystore has passing faults.
+     * Android's keystore has passing faults and the phone may have yet to be unlocked.
      */
     fun load(): Account? {
+        // Before the file is looked for, or an unlock between the two would have the phone as never added.
+        check(unlocked()) { "The phone hasn't been unlocked since it was turned on" }
         // The phone has yet to be added. A file which is there and can't be opened is another matter, though
         // reading it says that it wasn't found, too.
         if (!file.exists()) return null
