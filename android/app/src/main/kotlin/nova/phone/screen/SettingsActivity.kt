@@ -9,6 +9,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
 import android.os.Message
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -207,7 +208,9 @@ class SettingsActivity : Activity() {
                 app.add(Account(host, name, password))
                 true
             } catch (e: Exception) {
-                // Whatever it is, all that is told of it is that it didn't work.
+                // The page is only told that it didn't work, and the log no more than what kind of fault it was, as
+                // the rest of what it says may be of the account.
+                Log.w("Nova", "The phone's account couldn't be saved: ${e.javaClass.name}")
                 false
             }
             runOnUiThread { if (!isDestroyed) done(kept) }
