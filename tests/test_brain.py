@@ -4829,6 +4829,18 @@ def test_unclean_start_noted_with_time(brain):
     assert len(brain.unclean_since(0)) == brain_module.UNCLEAN_KEPT
 
 
+def test_an_install_with_nothing_set_up_has_no_part_which_couldnt_be_had(brain, monkeypatch):
+    # No ntfy, Google, Home Assistant or helper: those parts are left out, not said to have failed. The news is
+    # always made, and would read the feeds.
+    monkeypatch.delenv("HELPER_KEY", raising=False)
+    parts = brain.article._parts.gather(["lab", "nova", "coming_up", "leaving", "weather", "football"],
+                                        time.time() - 86400, "")
+    assert [(part.key, part.facts, part.failed) for part in parts] == [
+        ("lab", [], ""), ("nova", [], ""), ("coming_up", [], ""), ("leaving", [], ""), ("weather", [], ""),
+        ("football", [], "")]
+    assert plain(parts, date.today())["sections"] == []
+
+
 def test_an_article_said_late_lets_tell_me_more_read_the_rest(brain, monkeypatch):
     put_in_session(brain, "kitchen")
     kitchen = brain.sessions["kitchen"]

@@ -28,8 +28,9 @@ def alert(title, message="", at=None):
 
 
 class Helper:
-    def __init__(self, answer=None):
+    def __init__(self, answer=None, set_up=True):
         self.answer = answer
+        self.set_up = set_up
         self.calls = []
 
     def ask_quietly(self, job, about, quoted, wait):
@@ -139,6 +140,25 @@ def test_lab_falls_back_to_alerts(answer):
     assert part.facts == ["No alerts came in."] and part.failed == sentence
 
 
+def test_the_lab_without_ntfy_still_asks_the_helper():
+    helper = Helper(done({"items": [{"what": "Backup sync failed", "state": "still_wrong", "sure": "high"}],
+                          "ideas": []}))
+    part = make(helper=helper, ntfy=None).lab(SINCE)
+    assert helper.calls[0][2] == ""
+    assert part.facts == ["Backup sync failed: still wrong (high)."] and part.needs_look and not part.failed
+
+
+@pytest.mark.parametrize("helper", [None, Helper(done({"items": [], "ideas": []}), set_up=False)])
+def test_the_lab_with_neither_helper_nor_ntfy_is_left_out_silently(helper):
+    assert make(helper=helper, ntfy=None).gather(["lab"], SINCE, "") == [Part("lab", [])]
+    assert helper is None or helper.calls == []
+
+
+@pytest.mark.parametrize("answer", [None, {"id": "j", "status": "failed", "say": "", "full": "", "items": None}])
+def test_the_lab_with_the_helper_unreachable_and_no_ntfy_says_so_alone(answer):
+    assert make(helper=Helper(answer), ntfy=None).lab(SINCE) == Part("lab", [], failed="My helper couldn't be asked.")
+
+
 def test_lab_reused_when_under_an_hour():
     helper = Helper(done({"items": [], "ideas": []}))
     kept = Part("lab", ["Kept."], jobs=["old"])
@@ -158,6 +178,26 @@ def test_nova_part_only_when_something_happened():
                             spent_on=lambda day: 1.2 if day == TODAY - timedelta(days=1) else 0.0)
     assert make(usage=usage).nova(SINCE, "0.9.22", False).facts == [
         "Yesterday Claude cost £1.20, over your £1.00 limit."]
+
+
+def test_nova_part_without_usage_leaves_the_spending_out():
+    assert make(usage=None).nova(SINCE, "0.9.22", False) == Part("nova", [])
+    assert make(usage=None).nova(SINCE, "0.9.21", False).facts == ["Nova updated to 0.9.22."]
+
+
+def test_coming_up_without_a_calendar_or_a_clock_has_what_there_is():
+    clock = SimpleNamespace(due_by=lambda until: ["7:00 AM alarm"])
+    assert make(calendar=None, clock=clock).coming_up() == (Part("coming_up", ["Due today: 7:00 AM alarm."]), False)
+    assert make(calendar=None, clock=None).coming_up() == (Part("coming_up", []), False)
+
+
+@pytest.mark.parametrize("missing, key", [("calendar", "leaving"), ("journeys", "leaving"), ("weather", "weather"),
+                                          ("football", "football"), ("news", "news")])
+def test_a_part_whose_source_isnt_set_up_is_left_out_silently(missing, key):
+    # A Work shift today, so the leaving time would be asked if it could be.
+    parts = leaving_parts([timed(11)])
+    setattr(parts, f"_{missing}", None)
+    assert parts.gather([key], SINCE, "") == [Part(key, [])]
 
 
 def test_coming_up_today_and_tomorrow():

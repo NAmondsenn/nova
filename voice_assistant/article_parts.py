@@ -6,6 +6,10 @@ coming up, the time to leave, the weather, the football and the news. Each part 
 daemon thread against a deadline, and never raises: one that fails or is slow is left empty with a
 line saying so, so one broken source never stops the article or makes it late.
 
+A part whose source isn't set up on this install (a module given as None, or a helper with no address)
+is left out silently: no facts and no failed line, so it has no section. The failed line is for a source
+which is there and failed.
+
 Text from alerts, feeds, calendars and the helper is data written by something else: it is marked
 quoted for the writer. None of it, and none of a part's facts, is ever logged.
 """
@@ -42,6 +46,8 @@ FAILED = {
     "news": "The news couldn't be had.",
 }
 LAB_NOT_ASKED = "My helper couldn't be asked, so these are the alerts alone."
+# The same with no ntfy here, so there are no alerts to fall back on.
+LAB_NOT_REACHED = "My helper couldn't be asked."
 NO_ALERTS = "No alerts came in."
 SIGN_IN = "Google needs you to sign in again on the settings page."
 STATES = {"still_wrong": "still wrong", "put_right": "put right"}
@@ -163,12 +169,21 @@ class Parts:
 
     @_safe("lab")
     def lab(self, since: float) -> Part:
-        """The alerts since, checked by the helper where it can be asked, else the alerts alone."""
-        alerts = self._ntfy.since(since)
+        """
+        The alerts since, checked by the helper where it can be asked, else the alerts alone. With no ntfy the
+        helper is still asked, with no alerts; with neither set up there's no lab part.
+        """
+        helper_set_up = self._helper is not None and self._helper.set_up
+        if self._ntfy is None and not helper_set_up:
+            return Part("lab", [])
+        alerts = self._ntfy.since(since) if self._ntfy is not None else []
         quoted = "\n".join(alert.details for alert in alerts)
         said = datetime.fromtimestamp(since).strftime("%A %H:%M")
-        answer = self._helper.ask_quietly(LAB_JOB.format(since=said), LAB_ABOUT, quoted, LAB_WAIT)
+        answer = (self._helper.ask_quietly(LAB_JOB.format(since=said), LAB_ABOUT, quoted, LAB_WAIT)
+                  if helper_set_up else None)
         if not isinstance(answer, dict) or answer.get("status") != "done":
+            if self._ntfy is None:
+                return Part("lab", [], failed=LAB_NOT_REACHED)
             headlines = [alert.headline for alert in alerts]
             return Part("lab", headlines or [NO_ALERTS], failed=LAB_NOT_ASKED, quoted=bool(alerts),
                         needs_look=bool(alerts))
@@ -202,18 +217,21 @@ class Parts:
         facts += [f"The Pi called {name} isn't connected." for name in self._pis_away()]
         if signin_needed:
             facts.append(SIGN_IN)
-        yesterday = self._now().date() - timedelta(days=1)
-        limit = self._usage.summary().get("daily_limit_pounds") or 0
-        spent = self._usage.spent_on(yesterday)
-        if limit > 0 and spent > limit:
-            facts.append(f"Yesterday Claude cost £{spent:.2f}, over your £{limit:.2f} limit.")
+        if self._usage is not None:
+            yesterday = self._now().date() - timedelta(days=1)
+            limit = self._usage.summary().get("daily_limit_pounds") or 0
+            spent = self._usage.spent_on(yesterday)
+            if limit > 0 and spent > limit:
+                facts.append(f"Yesterday Claude cost £{spent:.2f}, over your £{limit:.2f} limit.")
         return Part("nova", facts)
 
     def coming_up(self) -> Tuple[Part, bool]:
         """Today's and tomorrow's events, and what is due on the clock today. True if Google needs a sign-in."""
         try:
             today = self._now().date()
-            events = self._calendar.events(today, 2, leave_out=self._calendar.left_out())
+            # With no Google calendar here, only what's due on the clock; with neither, no part.
+            events = (self._calendar.events(today, 2, leave_out=self._calendar.left_out())
+                      if self._calendar is not None else [])
             facts = []
             for event in events:
                 start = event["start"]
@@ -232,8 +250,9 @@ class Parts:
                 word = "Today" if day == today else "Tomorrow"
                 when = f" at {_clock_time(start)}" if timed else ""
                 facts.append(f"{word}{when}: {event['summary']}.")
-            midnight = datetime.combine(today + timedelta(days=1), day_time()).timestamp()
-            facts += [f"Due today: {line}." for line in self._clock.due_by(midnight)]
+            if self._clock is not None:
+                midnight = datetime.combine(today + timedelta(days=1), day_time()).timestamp()
+                facts += [f"Due today: {line}." for line in self._clock.due_by(midnight)]
             return Part("coming_up", facts, quoted=bool(events)), False
         except SignInNeeded:
             return _failed("coming_up"), True
@@ -244,6 +263,8 @@ class Parts:
     @_safe("leaving")
     def leaving(self) -> Part:
         """When to leave for Work or Uni, only if the calendar has one today."""
+        if self._calendar is None or self._journeys is None:
+            return Part("leaving", [])
         today = self._now().date()
         activities = self._calendar.activity_calendars()
         now = self._now().astimezone()
@@ -266,6 +287,8 @@ class Parts:
 
     @_safe("weather")
     def weather(self) -> Part:
+        if self._weather is None:
+            return Part("weather", [])
         answer = self._weather.forecast("today")
         if not answer.get("success"):
             return _failed("weather")
@@ -274,6 +297,8 @@ class Parts:
     @_safe("football")
     def football(self, since: float) -> Part:
         """Matches today and results since the last article, for the teams whose copy is fresh."""
+        if self._football is None:
+            return Part("football", [])
         teams = list(self._football.read().teams)
         today = self._now().date()
         today_lines, result_lines, seen = [], [], set()
@@ -304,6 +329,8 @@ class Parts:
     @_safe("news")
     def news(self) -> Part:
         """A few headlines, taken in turn from each outlet so one doesn't fill them."""
+        if self._news is None:
+            return Part("news", [])
         by_outlet: Dict[str, list] = {}
         for story in self._news.headlines():
             by_outlet.setdefault(story.outlet, []).append(story)
