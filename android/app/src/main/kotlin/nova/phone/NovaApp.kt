@@ -79,7 +79,7 @@ class NovaApp : Application() {
      * Has the phone be the satellite this says, from now on. Throws if it can't be saved, and then nothing
      * has changed. Not for Android's main thread.
      */
-    fun add(account: Account) {
+    @Synchronized fun add(account: Account) {
         accounts.save(account)
         switchboard.use(account)
     }

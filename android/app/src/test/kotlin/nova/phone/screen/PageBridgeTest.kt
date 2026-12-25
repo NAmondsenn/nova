@@ -62,8 +62,9 @@ class PageBridgeTest {
     }
 
     @Test fun `nothing is heard from another page, wherever it got itself shown`() {
-        for (from in listOf("https://evil.example", "https://nova.example.ts.net.evil.example", "https://evil.ts.net", "https://example.ts.net",
-            "http://nova.example.ts.net", "https://nova.example.ts.net:8443", "https://NOVA.example.ts.net/", "file://", "null", "")) {
+        for (from in listOf("https://evil.example", "https://nova.example.ts.net.evil.example", "https://evil.ts.net",
+            "https://example.ts.net", "http://nova.example.ts.net", "https://nova.example.ts.net:8443",
+            "https://NOVA.example.ts.net/", "file://", "null", "")) {
             for (type in listOf("ready", "paired", "browser")) {
                 say("""{"type": "$type", "name": "phone", "password": "$PASSWORD", "path": "/"}""", from)
             }
@@ -79,15 +80,16 @@ class PageBridgeTest {
     }
 
     @Test fun `what makes no sense is passed by`() {
-        for (text in listOf(null, "", "ready", "null", "7", "[]", "{", "{}", """{"type": null}""", """{"type": 7}""", """{"type": "Ready"}""",
-            """{"type": "forget"}""", """[{"type": "ready"}]""")) {
+        for (text in listOf(null, "", "ready", "null", "7", "[]", "{", "{}", """{"type": null}""", """{"type": 7}""",
+            """{"type": "Ready"}""", """{"type": "forget"}""", """[{"type": "ready"}]""")) {
             say(text)
             assertUnheard("$text")
         }
     }
 
     @Test fun `a name which is no satellite's, or a password which is too short, is refused`() {
-        for (bad in listOf("", " ", "Phone", "my phone", "phone\n", "../phone", "phöne", "phone\u0000", "a".repeat(64), 7, true, null, JSONObject())) {
+        for (bad in listOf("", " ", "Phone", "my phone", "phone\n", "../phone", "phöne", "phone\u0000", "a".repeat(64), 7,
+            true, null, JSONObject())) {
             paired(bad, PASSWORD)
             assertEquals("$bad", 0, added.size)
         }
@@ -107,8 +109,8 @@ class PageBridgeTest {
         say("""{"type": "browser", "path": "/#approvals"}""")
         say("""{"type": "browser", "path": "/"}""")
         assertEquals(listOf("$ORIGIN/#approvals", "$ORIGIN/"), browsed)
-        for (path in listOf("", "//evil.example", "/\\evil.example", "https://evil.example", ".evil.example", "@evil.example", ":8443/",
-            "/approve/0123", "/#a b", "/#approvals\n", "/?a=b", "#approvals")) {
+        for (path in listOf("", "//evil.example", "/\\evil.example", "https://evil.example", ".evil.example",
+            "@evil.example", ":8443/", "/approve/0123", "/#a b", "/#approvals\n", "/?a=b", "#approvals")) {
             say(JSONObject().put("type", "browser").put("path", path).toString())
             assertEquals(path, 2, browsed.size)
         }
@@ -117,14 +119,16 @@ class PageBridgeTest {
     }
 
     @Test fun `only the page's own address is shown inside`() {
-        for (url in listOf(ORIGIN, "$ORIGIN/", "$ORIGIN/#approvals", "$ORIGIN/wrapped", "$ORIGIN/jobs?job=1#top", "$ORIGIN?a=b", "$ORIGIN#a")) {
+        for (url in listOf(ORIGIN, "$ORIGIN/", "$ORIGIN/#approvals", "$ORIGIN/wrapped", "$ORIGIN/jobs?job=1#top",
+            "$ORIGIN?a=b", "$ORIGIN#a")) {
             assertTrue(url, bridge.belongsInside(url))
         }
-        for (url in listOf("https://nova.example.ts.net.evil.example/", "https://nova.example.ts.net@evil.example/", "https://nova.example.ts.net:8443/",
-            "https://nova.example.ts.net\\@evil.example/", "http://nova.example.ts.net/", "https://other.example.ts.net/", "https://evil.example/",
-            "https://evil.example/?$ORIGIN/", "//evil.example/", "/", "", "about:blank", "javascript:alert(1)", "data:text/html,hello",
-            "file:///data/data/nova.phone/files/account.json", "content://nova.phone/", "blob:$ORIGIN/0123",
-            "intent://nova.example.ts.net/#Intent;scheme=https;end")) {
+        for (url in listOf("https://nova.example.ts.net.evil.example/", "https://nova.example.ts.net@evil.example/",
+            "https://nova.example.ts.net:8443/", "https://nova.example.ts.net\\@evil.example/",
+            "http://nova.example.ts.net/", "https://other.example.ts.net/", "https://evil.example/",
+            "https://evil.example/?$ORIGIN/", "//evil.example/", "/", "", "about:blank", "javascript:alert(1)",
+            "data:text/html,hello", "file:///data/data/nova.phone/files/account.json", "content://nova.phone/",
+            "blob:$ORIGIN/0123", "intent://nova.example.ts.net/#Intent;scheme=https;end")) {
             assertFalse(url, bridge.belongsInside(url))
         }
     }
@@ -137,27 +141,31 @@ class PageBridgeTest {
 
     @Test fun `only an address on the web goes to the browser`() {
         assertTrue(forBrowser("https://github.com/example/nova"))
-        for (url in listOf("", "about:blank", "http://evil.example/", "intent://evil.example/#Intent;end", "tel:123", "sms:123", "market://details?id=evil",
-            "file:///sdcard/a.html", "content://media/1", "javascript:alert(1)", " https://github.com/")) assertFalse(url, forBrowser(url))
+        for (url in listOf("", "about:blank", "http://evil.example/", "intent://evil.example/#Intent;end", "tel:123",
+            "sms:123", "market://details?id=evil", "file:///sdcard/a.html", "content://media/1", "javascript:alert(1)",
+            " https://github.com/")) assertFalse(url, forBrowser(url))
     }
 
     @Test fun `the page is at the brain's name on the tailnet, and nowhere else`() {
         assertEquals("https://nova.example.ts.net", pageAddress("nova.example.ts.net"))
         assertEquals("https://nova.tail1234.ts.net", pageAddress("Nova.Tail1234.ts.net"))
         // As when nothing knows a fuller name, or the network at hand has its own idea of who "nova" is.
-        for (name in listOf("", "nova", "localhost", "100.64.0.5", "192.168.1.5", "nova.local", "nova.example.com", "example.ts.net", ".ts.net", "ts.net",
-            "nova.example.ts.net.evil.example", "nova.example.ts.net.", "nova.example.ts.net:8443", "nova.example.ts.net/", "a@nova.example.ts.net",
-            "evil.example/nova.example.ts.net", "-nova.example.ts.net", "nova-.example.ts.net", "nova..ts.net", "no va.example.ts.net",
-            "nova.example.ts.net\n", "${"a".repeat(64)}.example.ts.net")) assertNull(name, pageAddress(name))
+        for (name in listOf("", "nova", "localhost", "100.64.0.5", "192.168.1.5", "nova.local", "nova.example.com",
+            "example.ts.net", ".ts.net", "ts.net", "nova.example.ts.net.evil.example", "nova.example.ts.net.",
+            "nova.example.ts.net:8443", "nova.example.ts.net/", "a@nova.example.ts.net", "evil.example/nova.example.ts.net",
+            "-nova.example.ts.net", "nova-.example.ts.net", "nova..ts.net", "no va.example.ts.net", "nova.example.ts.net\n",
+            "${"a".repeat(64)}.example.ts.net")) assertNull(name, pageAddress(name))
     }
 
     @Test fun `the page's address can be typed as a browser has it, or without all that is round the name`() {
-        for (typed in listOf("https://nova.example.ts.net", "https://nova.example.ts.net/", "https://nova.example.ts.net/#approvals",
-            "nova.example.ts.net", " Nova.example.ts.net ", "HTTPS://nova.example.ts.net", "http://nova.example.ts.net/")) {
+        for (typed in listOf("https://nova.example.ts.net", "https://nova.example.ts.net/",
+            "https://nova.example.ts.net/#approvals", "nova.example.ts.net", " Nova.example.ts.net ",
+            "HTTPS://nova.example.ts.net", "http://nova.example.ts.net/")) {
             assertEquals(typed, "https://nova.example.ts.net", typedAddress(typed))
         }
-        for (typed in listOf("", "nova", "https://", "https://evil.example/nova.example.ts.net", "https://nova.example.ts.net@evil.example",
-            "https://evil.example/https://nova.example.ts.net", "javascript://nova.example.ts.net", "https://nova.example.ts.net:8443/")) {
+        for (typed in listOf("", "nova", "https://", "https://evil.example/nova.example.ts.net",
+            "https://nova.example.ts.net@evil.example", "https://evil.example/https://nova.example.ts.net",
+            "javascript://nova.example.ts.net", "https://nova.example.ts.net:8443/")) {
             assertNull(typed, typedAddress(typed))
         }
     }
@@ -168,7 +176,8 @@ class PageBridgeTest {
             .let { found -> List(found.length) { found.item(it) as Element } }
 
     @Test fun `no other app can open the page, which would be at an address of its own`() {
-        val screens = tags("AndroidManifest.xml", "activity").associate { it.getAttribute("android:name") to it.getAttribute("android:exported") }
+        val screens = tags("AndroidManifest.xml", "activity")
+            .associate { it.getAttribute("android:name") to it.getAttribute("android:exported") }
         assertEquals(mapOf(".screen.MainActivity" to "true", ".screen.SettingsActivity" to "false"), screens)
     }
 

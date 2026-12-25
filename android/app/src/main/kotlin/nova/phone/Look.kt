@@ -40,16 +40,19 @@ fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused:
     }, newer)
 }
 
-fun onGitHub(address: String) = true
+/**
+ * Whether an address is a page of GitHub's, which is where Nova is published. Where a newer app is fetched
+ * from comes from the brain and is opened outside the app, so it is never anything else.
+ */
+fun onGitHub(address: String) = address.startsWith("https://github.com/")
 
 /**
  * Where a newer app than this one, whose number is [app], is fetched from, by a [state] of the brain's, or
- * null if it says of none. What it says is opened outside the app, so it is only ever a page of GitHub's,
- * which is where Nova is published.
+ * null if it says of none, or of one which isn't [onGitHub].
  */
 fun newerApp(state: JSONObject, app: Int): String? {
     val said = state.opt("app") as? JSONObject ?: return null
     val newest = said.opt("newest") as? Int ?: return null
     val get = said.opt("get") as? String ?: return null
-    return get.takeIf { newest > app && it.startsWith("https://github.com/") }
+    return get.takeIf { newest > app && onGitHub(it) }
 }

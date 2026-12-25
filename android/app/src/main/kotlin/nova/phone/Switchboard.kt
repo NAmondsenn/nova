@@ -89,6 +89,9 @@ class Switchboard(
     // What the link last said, or null while there is none.
     @Volatile private var state: LinkState? = null
 
+    // The account in use. Only set on the switchboard's own thread.
+    @Volatile private var account: Account? = null
+
     // Where a newer app is fetched from, as the brain last said, or null for none. It outlasts the link, as
     // it is as true without one.
     @Volatile private var newer: String? = null
@@ -98,7 +101,6 @@ class Switchboard(
 
     // From here to the next blank line, for the switchboard's own thread alone.
     private var line: Line? = null
-    private var account: Account? = null
     private var way: Way? = null
     private var front = false
     private var talking = false
@@ -120,8 +122,9 @@ class Switchboard(
     @Volatile var added = Added.UNREAD
         private set
 
-    val address: String? get() = null
-    val name: String? get() = null
+    /** The brain's full name, and the one this phone was added by, from any thread, or null while there is no account. */
+    val address get() = account?.address
+    val name get() = account?.name
 
     /** Whether the service is to run, which it looks at as it starts. Only changed on Talk's thread. */
     @Volatile var serving = false
