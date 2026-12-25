@@ -15,7 +15,7 @@ Only the Tailscale logins you named get in. Set-up asked for yours. If the page 
 
 It is one page for the whole house, served by the brain. A satellite has no page of its own.
 
-**In the phone's app.** The gear in [Nova's app for Android](install/phone.md) opens this same page inside the app, and it works as it does in a browser. Two things open in the phone's browser from there: passkeys, and signing in to Google or Spotify.
+**In the phone's app.** The gear in [Nova's app for Android](install/phone.md) opens this same page inside the app, and it works as it does in a browser. Three things open in the phone's browser from there: passkeys, your Wrapped, and signing in to Google or Spotify.
 
 ## What is on it
 
