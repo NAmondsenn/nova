@@ -247,6 +247,44 @@ def test_name_fixed_at_first_write(rig):
     assert "Step 2." in text
 
 
+def test_a_plan_is_saved_under_what_it_turned_out_to_be(rig):
+    # First written from only "I want to make a plan", a plan for a toothbrush was saved as "new-plan" on 25 Dec.
+    rig.write_up.titles = ["New plan", "Electric toothbrush"]
+    taken = "2026-11-28-electric-toothbrush.md"
+    plans = started(rig)
+    with open(os.path.join(rig.vault.plans_folder, taken), "w") as f:
+        f.write("Another of the same day")
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    assert plans.wait_idle(WAIT)
+    plans.answered(turns(2), 1)
+    assert plans.wait_idle(WAIT)
+    # Not while it's being written, as it may be open on the page.
+    assert sorted(os.listdir(rig.vault.plans_folder)) == [taken, "2026-11-28-new-plan.md"]
+    plans.ended(turns(2), 1)
+    assert plans.wait_idle(WAIT)
+    name = "2026-11-28-electric-toothbrush-2.md"
+    assert sorted(os.listdir(rig.vault.plans_folder)) == [name, taken]
+    assert rig.vault.saves() == [("save", name, "Add plan: Electric toothbrush")]
+
+
+def test_a_plan_which_cant_be_renamed_is_saved_as_it_is(rig, monkeypatch):
+    rig.write_up.titles = ["New plan", "Electric toothbrush"]
+    plans = started(rig)
+    plans.mark("kitchen", 1)
+    for count in (1, 2):
+        plans.answered(turns(count), 1)
+        assert plans.wait_idle(WAIT)
+
+    def refuse(*paths):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(plans_module.os, "replace", refuse)
+    plans.ended(turns(2), 1)
+    assert plans.wait_idle(WAIT)
+    assert rig.vault.saves() == [("save", "2026-11-28-new-plan.md", "Add plan: Electric toothbrush")]
+
+
 def test_failed_rewrite_keeps_last_note(rig):
     rig.write_up.fail_on = {2}
     rig.write_up.raise_on = {3}

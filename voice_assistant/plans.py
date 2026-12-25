@@ -52,7 +52,7 @@ class _Plan:
     name: Optional[str] = None
     folder: Optional[str] = None
     title: str = ""
-    # The first title, which the file name was made from.
+    # The title which the file name was made from: the first, until the plan has ended.
     named_from: str = ""
     note: Optional[str] = None
     first: Optional[datetime] = None
@@ -394,12 +394,28 @@ class Plans:
             if plan.exchanges:
                 self._say(NOT_WRITTEN)
             return
+        self._rename(plan)
         saving = _Saving(plan.name, plan.title, plan.folder == self._waiting,
                          plan.first.date() if plan.first else None, plan.named_from)
         if not self._save(saving):
             self._failed(saving)
         # A plan ending is a good time to try the others too.
         self._try_again(but=saving)
+
+    def _rename(self, plan: _Plan) -> None:
+        """
+        Names an ended plan's file after its last title, before it is ever committed. The first may come from only
+        "I want to make a plan", with nothing yet of what it is about.
+        """
+        if plan_notes.slug(plan.title) == plan_notes.slug(plan.named_from):
+            return
+        name = plan_notes.free_name(self.folders(), plan.first.date(), plan.title)
+        try:
+            os.replace(os.path.join(plan.folder, plan.name), os.path.join(plan.folder, name))
+        except OSError as e:
+            logger.warning(f"Plan kept its first name: {plan.name} ({type(e).__name__})")
+            return
+        plan.name, plan.named_from = name, plan.title
 
     def _save(self, saving: _Saving) -> bool:
         """Moves a waiting plan into the clone if it can, then commits and pushes it."""
@@ -446,7 +462,7 @@ class Plans:
         return True
 
     def _free_name(self, saving: _Saving) -> str:
-        """A free name in the clone, from the plan's day and first title."""
+        """A free name in the clone, from the plan's day and the title it was named from."""
         day, title = saving.day, saving.named_from
         stem = saving.name[:-len(".md")]
         if day is None:

@@ -16,7 +16,7 @@
 
 **What I decided for him** (the spec's calls, and the rulings made during the build, for him to overturn).
 
-1. The note: `plans/<date>-<slug>.md`, front matter `updated`, `status`, `from`, then Goal, Decided, Steps and Open, with empty sections left out. The name is fixed at the first write; later titles change only the heading.
+1. The note: `plans/<date>-<slug>.md`, front matter `updated`, `status`, `from`, then Goal, Decided, Steps and Open, with empty sections left out. The name is fixed at the first write; later titles change only the heading. (Since 25 December 2026 the file is named afresh from the last title as the plan ends: written up from the asking on, a plan's first title may only be "New plan".)
 2. The brain holds its own clone of the vault with its own deploy key (`plans.key_file`), and a holding folder for a plan written before the clone can be made. The clone is pulled every 10 minutes.
 3. Every `.md` in `plans/` is listed on the page and read out, his hand-made ones included.
 4. A small Markdown drawer of our own on the page, with no library; nothing from a note is ever put in as HTML.
