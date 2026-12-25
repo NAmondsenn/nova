@@ -510,6 +510,18 @@ class SwitchboardTest {
         assertFalse(switchboard.linked)
     }
 
+    @Test fun `which satellite the phone is, and of which brain, is there for the settings page`() {
+        front()
+        assertNull(switchboard.address)
+        assertNull(switchboard.name)
+        use(ACCOUNT)
+        assertEquals("brain.example", switchboard.address)
+        assertEquals("phone", switchboard.name)
+        use(Account("other.example", "phone-2", "another password"))
+        assertEquals("other.example", switchboard.address)
+        assertEquals("phone-2", switchboard.name)
+    }
+
     @Test fun `an account which can't be read is read again as the app comes to the front`() {
         load = { throw KeyStoreException("Busy") }
         front()

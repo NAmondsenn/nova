@@ -120,6 +120,9 @@ class Switchboard(
     @Volatile var added = Added.UNREAD
         private set
 
+    val address: String? get() = null
+    val name: String? get() = null
+
     /** Whether the service is to run, which it looks at as it starts. Only changed on Talk's thread. */
     @Volatile var serving = false
         private set

@@ -59,7 +59,7 @@ class Places(val middle: Float, val scale: Float, val words: Float)
  * In a window only about 300 dp high, four lines in the largest letters begin as high as the gear, which may
  * then be over the end of one. That is left so: narrower they would be more lines, and go out at the top.
  */
-fun placesFor(width: Float, height: Float, bar: Float, words: Float): Places {
+fun placesFor(width: Float, height: Float, bar: Float, words: Float, first: Boolean = false): Places {
     val top = min(height * WORDS / PICTURE, height - bar - EDGE - words)
     val middle = top * MIDDLE / WORDS
     val room = min(top - GAP - middle, width / 2)

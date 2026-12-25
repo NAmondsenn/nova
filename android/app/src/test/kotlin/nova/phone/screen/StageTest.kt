@@ -35,6 +35,18 @@ class StageTest {
         }
     }
 
+    @Test fun `the first opening is where its picture has it, and rises above the keyboard whole`() {
+        // The orb is higher than when it is to be talked to, and still at its full size.
+        val places = placesFor(412f, 860f, bar = 24f, words = 215f, first = true)
+        assertEquals(232f, places.middle, 0.1f)
+        assertEquals(440f, places.words, 0.1f)
+        assertEquals(1f, places.scale)
+        val above = placesFor(412f, 860f, bar = 320f, words = 215f, first = true)
+        assertTrue("${above.words}", above.words + 215 <= 860 - 320)
+        assertTrue("${above.scale}", above.scale > 0.6f && above.middle - 150 * above.scale > 0)
+        assertTrue("${above.middle}", above.middle + 150 * above.scale < above.words)
+    }
+
     @Test fun `on its side the orb is smaller, and still something to see and to press`() {
         val places = placesFor(915f, 412f, bar = 24f, words = 30f)
         assertTrue("${places.scale}", places.scale > 0.6f)

@@ -40,6 +40,8 @@ fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused:
     }, newer)
 }
 
+fun onGitHub(address: String) = true
+
 /**
  * Where a newer app than this one, whose number is [app], is fetched from, by a [state] of the brain's, or
  * null if it says of none. What it says is opened outside the app, so it is only ever a page of GitHub's,

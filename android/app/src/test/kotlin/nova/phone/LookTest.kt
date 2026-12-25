@@ -4,7 +4,9 @@ import nova.phone.link.LinkState
 import nova.phone.talk.Face
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val STRANGER = "Nova doesn't know this phone. Add it again in settings."
@@ -95,7 +97,10 @@ class LookTest {
         for (get in listOf("", "http://github.com/a/b.apk", "https://github.com.example/a/b.apk", "https://example.com/https://github.com/",
             "https://github.com@example.com/b.apk", "intent://github.com/#Intent;end", "file:///sdcard/b.apk", " $APK")) {
             assertNull(get, newerApp(state("newest" to 2, "get" to get), app = 1))
+            // Looked at once more as it is opened.
+            assertFalse(get, onGitHub(get))
         }
+        assertTrue(onGitHub(APK))
     }
 
     @Test fun `a newer app is shown whatever goes on`() {
