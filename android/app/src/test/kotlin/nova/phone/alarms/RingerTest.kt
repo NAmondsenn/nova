@@ -208,6 +208,8 @@ class RingerTest {
         assertEquals("The service runs just as long as there is something to do", ringer.state != RingState.NOTHING, service)
         if (ringer.state > RingState.TELLING) assertTrue("Android may end the app at any moment", foreground)
         assertEquals("Other apps are quiet just as long as it is heard", ringer.ringing && !room.inCall, room.quiet)
+        assertEquals("What rings is on the screen with its Stop just as long as a tap would stop it",
+            ringer.ringsHere, ringer.state.rings != null)
     }
 
     private fun heard() = mouth.heard.values.map { it.first }
@@ -298,6 +300,7 @@ class RingerTest {
         // Its own sound, at the volume the brain last said.
         assertEquals(listOf("alarm_sound.b.wav" to 0.8f), mouth.heard.values.toList())
         assertEquals(RingState.ALARM, ringer.state)
+        assertEquals("Alarm", ringer.state.rings)
         assertTrue(ringer.ringing)
         assertTrue(ringer.ringsHere)
         // Round and round.
@@ -329,6 +332,7 @@ class RingerTest {
         pass(MINUTE + 4000)
         assertEquals(listOf("timer_beep.wav" to 1f), mouth.heard.values.toList())
         assertEquals(RingState.TIMER, ringer.state)
+        assertEquals("Timer", ringer.state.rings)
         // A change is heard at once, as he may be looking for the volume that very moment.
         connect()
         take("state", "volumes" to mapOf("alarm" to 0.3))
@@ -1316,18 +1320,6 @@ class RingerTest {
         pass(4000)
         assertEquals(listOf("alarm_sound.b.wav"), heard())
         assertEquals(1, woken)
-    }
-
-    @Test fun `there is something to show with a Stop exactly while a tap would stop it, whoever rings`() {
-        assertNull(ringer.state.rings)
-        left(entry(), timer())
-        for (wait in listOf(MINUTE - 5000, 6000L, 5000L)) {
-            pass(wait)
-            assertEquals("${ringer.state}", ringer.ringsHere, ringer.state.rings != null)
-        }
-        assertEquals("Alarm", ringer.state.rings)
-        dismiss()
-        assertNull(ringer.state.rings)
     }
 
     @Test fun `no message the brain can send ends the app, or loses the copy`() {

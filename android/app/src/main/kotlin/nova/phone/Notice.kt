@@ -20,6 +20,6 @@ enum class Notice {
     /** A talk goes on. */
     TALKING;
 
-    /** Android has no notification 0. */
+    /** From 1, as no service can be kept going by a notification 0. */
     val number get() = ordinal + 1
 }
