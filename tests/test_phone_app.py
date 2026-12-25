@@ -2,8 +2,8 @@
 Phone App Test
 Checks what the brain says of the phone's own app: the number its code holds, and where the app of
 that number is fetched from. And what the app's own tests, run on a computer, don't see of it: the
-id Android knows it by, what its web view is kept from, and what of it runs before the phone's
-first unlock.
+id Android knows it by, what its web view is kept from, what of it runs before the phone's first
+unlock, and what its start does for that.
 """
 
 import re
@@ -85,3 +85,22 @@ def test_the_app_hears_of_whatever_loses_the_phones_alarm():
     receiver, = (one for one in _application() if one.get(f"{ANDROID}name") == ".alarms.RingReceiver")
     assert {one.get(f"{ANDROID}name").rsplit(".", 1)[1] for one in receiver.iter("action")} == {
         "LOCKED_BOOT_COMPLETED", "BOOT_COMPLETED", "MY_PACKAGE_REPLACED", "TIME_SET"}
+
+
+def _start():
+    """What the app does as Android starts it, which only a phone can run, as it is written."""
+    code = (APP / "src/main/kotlin/nova/phone/NovaApp.kt").read_text(encoding="utf-8")
+    return code.split("    override fun onCreate() {\n")[1].split("\n    }\n")[0]
+
+
+def test_the_phones_alarms_are_kept_where_they_can_be_read_before_its_first_unlock():
+    # With everything else the app keeps, they wouldn't ring until then.
+    assert re.findall(r'File\((.*), "alarms\.json"\)', _start()) == ["createDeviceProtectedStorageContext().filesDir"]
+
+
+def test_the_app_hears_of_the_phones_first_unlock():
+    # From before the account is first read, or an unlock between the two would be missed.
+    before, joined, _ = _start().partition("switchboard.join(")
+    assert joined
+    for part in ("registerReceiver(", "switchboard.unlocked()", "Intent.ACTION_USER_UNLOCKED"):
+        assert part in before
