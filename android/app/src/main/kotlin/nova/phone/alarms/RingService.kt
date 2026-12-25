@@ -59,7 +59,16 @@ class RingService : Service() {
         nova.awake.acquire(AWAKE_LIMIT)
         shown = whatRings()
         // First, and at every start, or Android ends the app.
-        startForeground(RINGING, notification(shown), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+        try {
+            startForeground(RINGING, notification(shown), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+        } catch (e: RuntimeException) {
+            // Android can refuse it when it has started this again itself, with the app in the background, and
+            // that would end the app. The Ringer isn't told, so the alarm it has set still goes off and starts
+            // this anew, which is allowed: within seconds for a ring which was cut short with the app, and
+            // within a minute for one which goes on.
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         nova.ringer.goneOff()
         show()
         return START_STICKY
