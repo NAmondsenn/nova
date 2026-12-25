@@ -11,7 +11,9 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "nova.phone"
+        // What Android knows the app by, which is the Mac's id too: the namespace is only the code's own. Once
+        // there is a release it can't change, as Android would take it for another app, beside the old one.
+        applicationId = "io.github.namondsenn.nova"
         minSdk = 35
         targetSdk = 36
         versionCode = number.toInt()

@@ -1,12 +1,18 @@
 """
 Phone App Test
 Checks what the brain says of the phone's own app: the number its code holds, and where the app of
-that number is fetched from.
+that number is fetched from. And what the app's own tests, run on a computer, don't see of it: the
+id Android knows it by.
 """
+
+import re
+from pathlib import Path
 
 import pytest
 
-from voice_assistant import paths, phone_app
+from voice_assistant import mac_identity, paths, phone_app
+
+APP = Path(paths.PROJECT_DIRECTORY) / "android" / "app"
 
 
 def _written(tmp_path, text):
@@ -46,3 +52,9 @@ def test_the_app_is_fetched_from_the_release_of_its_number():
                                         "https://github.com/example/nova?a=b", "javascript:alert(1)"])
 def test_an_address_which_isnt_a_plain_https_one_gives_no_link(repository):
     assert phone_app.link(repository, 2) is None
+
+
+def test_the_app_goes_by_the_macs_id():
+    # Never another once there is a release: Android would take that for a different app, beside the old one.
+    ids = re.findall(r'applicationId = "([^"]*)"', (APP / "build.gradle.kts").read_text(encoding="utf-8"))
+    assert ids == [mac_identity.NOVA_ID]

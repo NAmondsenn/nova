@@ -147,8 +147,9 @@ class PageBridgeTest {
             "https://nova.example.ts.net:8443/", "https://nova.example.ts.net\\@evil.example/",
             "http://nova.example.ts.net/", "https://other.example.ts.net/", "https://evil.example/",
             "https://evil.example/?$ORIGIN/", "//evil.example/", "/", "", "about:blank", "javascript:alert(1)",
-            "data:text/html,hello", "file:///data/data/nova.phone/files/account.json", "content://nova.phone/",
-            "blob:$ORIGIN/0123", "intent://nova.example.ts.net/#Intent;scheme=https;end")) {
+            "data:text/html,hello", "file:///data/data/io.github.namondsenn.nova/files/account.json",
+            "content://io.github.namondsenn.nova/", "blob:$ORIGIN/0123",
+            "intent://nova.example.ts.net/#Intent;scheme=https;end")) {
             assertFalse(url, bridge.belongsInside(url))
         }
     }
