@@ -65,6 +65,12 @@ class TalkService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * The user has swiped the app away, and takes it for closed: Nova mustn't go on listening then. It is the
+     * same as Stop, so what rings goes on, by RingService, which Android leaves running and keeps the app for.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) = nova.switchboard.quit()
+
     override fun onDestroy() {
         nova.onTalkOver = {}
         awake.release()

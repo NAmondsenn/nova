@@ -56,7 +56,7 @@ Next: [What it can do](../what-it-can-do.md).
 - After the news or the daily article, Nova listens for a few seconds. You can say "tell me more".
 - "Let's talk" starts a conversation. You talk in turns, with no taps. It carries on with the phone locked. It ends when you say "that's all".
 
-**The notification.** "Talking to Nova" shows from your tap until half a minute after you finish. Press Stop on it to end everything at once.
+**The notification.** "Talking to Nova" shows from your tap until half a minute after you finish. Press Stop on it to end everything at once. Swiping the app away ends it too. A timer or an alarm which is ringing carries on.
 
 **The settings.** The small gear in the corner opens Nova's settings inside the app. Passkeys, and signing in to Google or Spotify, open in the phone's browser instead.
 
