@@ -37,8 +37,8 @@ from voice_assistant.article_writing import plain
 logger = logging.getLogger(__name__)
 
 ARTICLE_FILE = os.path.join(paths.DATA_DIR, "articles.json")
-# Days kept; seconds before the set time the lab is prepared; seconds a lab part is good for; the hour after
-# which a late article is no longer written, bar WRITES_FOR.
+# Days kept; seconds before the set time the lab is prepared; seconds a lab part is good for; the hour
+# after which the lab is no longer looked at ahead, bar WRITES_FOR.
 KEEP_DAYS, EARLY, LAB_REUSE, LATEST_HOUR = 14, 600, 3600, 18
 TITLE = "Your day"
 GIVE_ME_A_MINUTE = "I'll put it together, give me a minute."
@@ -261,6 +261,7 @@ class Article:
         self._writer: Optional[threading.Thread] = None
         # The lab look under way (one helper job at a time), and the day a write at his first talk failed,
         # so each reply doesn't start another.
+        self._sender: Optional[threading.Thread] = None
         self._preparing = False
         self._preparer: Optional[threading.Thread] = None
         self._gave_up_on: Optional[str] = None
@@ -273,7 +274,7 @@ class Article:
     # When
 
     def set_time(self, day: date) -> dt_time:
-        """The time the day's article lands: the weekday time, or the weekend time on Saturday and Sunday."""
+        """The time before which the article isn't written: the weekday time, or the weekend time on Saturday and Sunday."""
         settings = self._settings() or {}
         weekend = day.weekday() >= 5
         text = _time(settings.get("weekend_time" if weekend else "weekday_time"),
@@ -340,7 +341,7 @@ class Article:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stops the thread, waiting briefly for a look under way. A write under way is not kept, so the next start writes today's afresh."""
+        """Stops the thread, waiting briefly for a look under way. A write under way is not kept, so it's written again at his next first talk or when he asks."""
         self._stopping.set()
         if self._thread is not None:
             self._thread.join(timeout=5)
@@ -483,10 +484,17 @@ class Article:
         At his first talk it's said at his satellite when that's set so, and one not said there isn't sent to the
         phone (its notification goes anyway): it's added after his next reply instead.
         """
-        for satellite in dict.fromkeys(satellite for kind, satellite in then if kind == "first"):
-            # The notification first, so a wait for a gap to say it, or a restart, can't hold or lose it.
+        first = next((satellite for kind, satellite in then if kind == "first"), None)
+        has_first = any(kind == "first" for kind, _ in then)
+        asked_to_send = any(kind == "send" for kind, _ in then)
+        # Marked said before anything slow, so a reply he finishes meanwhile doesn't say it a second time.
+        marked = has_first and self._mark_first(article)
+        if has_first and not asked_to_send:
+            # The notification before the saying, so a wait for a gap to say it, or a restart, can't hold or lose it;
+            # not when he asked for it sent, which sends it.
             self._send_due()
-            self._say_first(article, satellite)
+        if marked:
+            self._say_first(article, first)
         satellites = list(dict.fromkeys(satellite for kind, satellite in then if kind == "say"))
         to_phone = any(kind == "send" for kind, _ in then)
         if satellites:
@@ -498,20 +506,25 @@ class Article:
                 logger.warning(f"Saying the daily article failed: {type(error).__name__}")
                 said = False
             if not said:
-                to_phone = True
+                # Not a second notification when his first talk's has just gone.
+                to_phone = to_phone or not has_first
         if to_phone:
             self._phone_now(article)
 
-    def _say_first(self, article: Dict, satellite: Optional[str]) -> None:
-        """Says the article at the satellite he first talked to, if the spoken version is on; not said, it's given back."""
+    def _mark_first(self, article: Dict) -> bool:
+        """Marks the article said, for his first talk, if the spoken version is on; kept to give back if it isn't said."""
         if (self._settings() or {}).get("spoken", True) is False:
-            return
+            return False
         with self._lock:
             before = self.store.spoken_on
-        self._mark_spoken(article["day"])
-        with self._lock:
+            if before != article["day"]:
+                self.store.spoken_on = article["day"]
             # Given back if not said, unless he asked for it elsewhere meanwhile (that clears this).
             self._before_take = (before,)
+        return True
+
+    def _say_first(self, article: Dict, satellite: Optional[str]) -> None:
+        """Says the article at the satellite he first talked to, which _mark_first marked; not said, it's given back."""
         try:
             said = self._announce(satellite, self._spoken(article))
         except Exception as error:
@@ -664,7 +677,9 @@ class Article:
         now = self._now()
         if self.store.for_day(now.date()) is not None:
             # Written before he talked (he asked for it): the notification goes at his first talk too.
-            self._send_due()
+            # On its own thread, so the ntfy post can't hold his reply.
+            self._sender = threading.Thread(target=self._send_due, daemon=True, name="article-send")
+            self._sender.start()
             return self.take_spoken()
         if now < self._due(now) or self._gave_up_on == now.date().isoformat():
             return None

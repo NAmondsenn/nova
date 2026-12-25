@@ -132,7 +132,7 @@ class Made:
 
 def settle(made_article):
     """Waits for a write under way, and what it says or sends when done."""
-    for thread in (made_article._preparer, made_article._writer):
+    for thread in (made_article._preparer, made_article._writer, made_article._sender):
         if thread is not None:
             thread.join(5)
             assert not thread.is_alive()
@@ -396,6 +396,41 @@ def test_a_written_article_he_asked_for_early_is_notified_at_his_first_talk(tmp_
     assert made.send.calls == [notified()]
     made.talk(at(8, 7))
     assert len(made.send.calls) == 1
+
+
+def test_it_is_marked_spoken_before_the_notification_is_sent(tmp_path):
+    made = Made(tmp_path)
+    seen = []
+    real = made.send
+
+    def send(*args):
+        seen.append((made.article.store.spoken_on, made.article._before_take))
+        return real(*args)
+    made.article._send = send
+    made.talk(at(8, 30))
+    assert seen[0][0] == "2026-07-15"
+
+
+def test_a_send_asked_for_while_writing_is_the_only_notification(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    made.clock.now = at(8, 30)
+    made.article.first_talk("pi")
+    assert made.article.ask("pi", "send") == ON_ITS_WAY
+    gate.set()
+    settle(made.article)
+    assert len(made.send.calls) == 1 and made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+
+
+def test_a_fallback_for_an_ask_isnt_a_second_notification_after_the_first_talks(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate), announce=False)
+    made.clock.now = at(8, 30)
+    made.article.first_talk("pi")
+    assert made.article.ask("pc", "say") == ON_ITS_WAY
+    gate.set()
+    settle(made.article)
+    assert len(made.announce.calls) == 2 and len(made.send.calls) == 1
 
 
 def test_a_read_me_my_article_meanwhile_isnt_undone_by_a_failed_first_say(tmp_path):
