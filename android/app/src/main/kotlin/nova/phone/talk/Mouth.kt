@@ -80,11 +80,13 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
 }
 
 /**
- * What Android is told a [kind] of sound is, which settles whose volume it has. An assistant's voice
- * has that of music and videos, which may be turned right down for the night. An announcement goes off
- * by itself, a timer or an alarm most of all, so it has the alarms' own.
+ * What Android is told a [kind] of sound is, which settles whose volume it has. Nova's voice has that of
+ * music and videos, which the volume keys change, and which may be turned right down for the night. It
+ * isn't called an assistant's, as a phone's maker may give those a volume of their own, which the keys
+ * leave alone and only the phone itself can change. An announcement goes off by itself, a timer or an
+ * alarm most of all, so it has the alarms' own.
  */
-internal fun usageOf(kind: String) = if (kind == "announcement") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_ASSISTANT
+internal fun usageOf(kind: String) = if (kind == "announcement") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
 
 /** The phone's speaker, or whatever is connected to it. Everything but [onEnded] is for one thread. */
 class PhoneMouth(context: Context) : Mouth {
@@ -156,8 +158,8 @@ class PhoneMouth(context: Context) : Mouth {
     }
 
     companion object {
-        /** An assistant speaking. */
-        val VOICE: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+        /** Nova speaking, which is also what [PhoneRoom] asks the other apps to be quiet for. */
+        val VOICE: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
         /** What goes off by itself, which the phone's silent mode leaves alone too. */
