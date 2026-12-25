@@ -34,7 +34,7 @@ from voice_assistant.app_menu import REASONS
 from voice_assistant.clock_ringing import heard_in
 from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
 from voice_assistant.config import CHOICES
-from voice_assistant.conversation import NOT_CAUGHT, Conversation
+from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOT_CAUGHT, Conversation
 from voice_assistant.cut_in import CutIn, after_own_words
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.ha_device import DeviceControls, NovaDevice
@@ -102,9 +102,9 @@ UNASKED_ENDS = ("idle", "not for nova", "failed")
 # conversation's longest_turn - with the user still talking, so its start isn't answered as if it were the
 # whole. And what a note saved in such a request ends with, as its file is read long after that was said.
 CUT_SHORT = "That was as long as I can listen for, so I only caught the start."
+NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
 # Asked after the first reply of the day, and a yes to it reads the article.
 ARTICLE_OFFER = "Do you want to hear your daily article?"
-NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
 # What a satellite can ask Nova to say for it, by the kind it sends (protocol's say, or a wake's
 # unheard) - a satellite has no voice of its own, and the words are never the satellite's to
 # choose. mic_refused: a press of a Mac which macOS isn't letting use the microphone, said as the
@@ -3560,6 +3560,10 @@ class Session:
                     # would do - so what's typed next is a fresh request, not its answer.
                     self._drop_typed_question()
                     # What's held for Claude with the user's next message waits for it, rather than heading a step.
+                    with self._conversation_lock:
+                        if not in_gap:
+                            # Its start() ends a question asked, so the note about it must not be held and restored.
+                            self.llm.unnote(ARTICLE_OFFER_NOTE)
                     with self._conversation_lock, self.llm.notes_held():
                         if in_gap:
                             with self.conversation.aside():

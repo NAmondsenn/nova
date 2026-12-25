@@ -359,12 +359,16 @@ class Article:
 
     # Writing
 
-    def _start_write(self, then: Optional[Tuple[str, Optional[str]]] = None, only_if_idle: bool = False) -> bool:
+    def _start_write(self, then: Optional[Tuple[str, Optional[str]]] = None, only_if_idle: bool = False,
+                     unmark: bool = False) -> bool:
         """
         Starts a write on its own thread, unless one is under way; then is done when it's written either way
-        (with only_if_idle, only if this starts it).
+        (with only_if_idle, only if this starts it). With unmark, today's spoken mark is cleared in the same step.
         """
         with self._lock:
+            if unmark and self.store.spoken_on == self._now().date().isoformat():
+                # Said when written, which marks it then: a restart before that leaves him asked again.
+                self.store.spoken_on = None
             if only_if_idle and self._writing:
                 return False
             if then is not None:
@@ -387,6 +391,10 @@ class Article:
         with self._lock:
             then, self._then = self._then, []
             self._writing = False
+            if article is not None and any(kind == "say" for kind, _ in then):
+                # Said where he asked for it, so no question meanwhile (the notification's post is slow).
+                self._before_take = None
+                self.store.spoken_on = article["day"]
         if article is None:
             if any(kind == "first" for kind, _ in then) and not self._stopping.is_set():
                 # Not started again by every reply: asking for it, or tomorrow, tries again.
@@ -502,11 +510,14 @@ class Article:
                 logger.warning(f"Saying the daily article failed: {type(error).__name__}")
                 said = False
             if not said:
-                if has_first or self.store.sent_on == self._now().date().isoformat():
+                notified = has_first or self.store.sent_on == self._now().date().isoformat()
+                settings = self._settings() or {}
+                if notified and settings.get("enabled") is True and settings.get("spoken", True) is not False:
                     # His notification has gone, so none again: he's offered it after his next reply instead.
                     self._give_back_day(article["day"])
                 else:
-                    to_phone = True
+                    # Not the first talk's: the article goes to the phone as before.
+                    to_phone = to_phone or not has_first
         if to_phone:
             self._phone_now(article)
 
@@ -612,11 +623,7 @@ class Article:
                 # Marked spoken, so it isn't added after his next reply too.
                 self._mark_spoken(article["day"])
                 return self._spoken(article)
-        with self._lock:
-            # Said when written, which marks it then: a restart before that leaves him asked again.
-            if self.store.spoken_on == self._now().date().isoformat():
-                self.store.spoken_on = None
-        if not self._start_write(("say", satellite)):
+        if not self._start_write(("say", satellite), unmark=True):
             return ON_ITS_WAY
         return AGAIN if then == "again" else GIVE_ME_A_MINUTE
 
@@ -634,7 +641,8 @@ class Article:
             return False
         day = now.date().isoformat()
         with self._lock:
-            if self.store.spoken_on == day:
+            # Not while one he asked for by voice is being written: it's said where he asked.
+            if self.store.spoken_on == day or any(kind == "say" for kind, _ in self._then):
                 return False
             self._before_take = (self.store.spoken_on,)
             self.store.spoken_on = day
@@ -648,7 +656,7 @@ class Article:
         the write failed.
 
         Args:
-            satellite: Where he talked.
+            satellite: Where he talked; kept for the callers, and unused.
             ask: False when nothing is listening for an answer, so only the write is started and he's asked after
                 his next reply.
 
@@ -668,11 +676,7 @@ class Article:
             return ask and self.take_offer()
         if now < self._due(now) or self._gave_up_on == now.date().isoformat():
             return False
-        if not self._start_write(("first", None), only_if_idle=True):
-            with self._lock:
-                # One being written for his asking by voice is said where he asked: no question that day.
-                if any(kind == "say" for kind, _ in self._then):
-                    return False
+        self._start_write(("first", None), only_if_idle=True)
         return ask and self.take_offer()
 
     def _give_back_day(self, day: str) -> None:

@@ -2756,6 +2756,17 @@ def test_a_routine_run_by_itself_leaves_whats_noted_for_the_users_next_turn(brai
     assert session.llm.history[-1]["notes"] == ["The user began speaking before your last reply had finished."]
 
 
+def test_a_routine_run_by_itself_drops_the_note_about_an_offered_article(brain, make_session):
+    session = make_session()
+    session.music = SimpleNamespace(hold=lambda: None, release=lambda after=0: None)
+    session.conversation.run_routine = lambda routine: session.llm.remember("what's the weather", "Sunny.") or Reply()
+    session.conversation.offer_article()
+    session.run_routine({"name": "Good morning", "steps": ["what's the weather"]})
+    # Its start() ended the question, so the note must not head the user's next message.
+    session.llm.remember("thanks", "Okay.")
+    assert "notes" not in session.llm.history[-1] and session.conversation.asked_first is None
+
+
 def test_a_line_said_first_isnt_said_over_a_request_already_begun(brain, connect, make_session):
     # "Let me think about that." while the wake word's recording is under way at the Pi, which doesn't stop a reply
     # over it as a computer stops one over a press's - it would be said over the user's words.

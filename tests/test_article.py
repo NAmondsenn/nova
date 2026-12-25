@@ -471,6 +471,49 @@ def test_a_yes_before_it_is_written_then_a_failed_announce_gives_the_day_back(tm
     assert made.talk(at(8, 40)) is True
 
 
+def test_ask_again_after_todays_question_brings_no_second_question(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path)
+    assert made.talk(at(8, 30)) is True
+    # "Update my article" after the question: written again, with no question while it is.
+    made.writer.gate = gate
+    assert made.article.ask("pi", "again") == AGAIN
+    assert made.article.first_talk("pi") is False
+    gate.set()
+    settle(made.article)
+    assert made.article.first_talk("pi") is False
+
+
+def test_a_reply_during_the_notification_post_isnt_asked_again(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    made.clock.now = at(8, 30)
+    seen = []
+    real = made.send
+
+    def send(*args):
+        seen.append(made.article.first_talk("pc"))
+        return real(*args)
+    made.article._send = send
+    assert made.article.first_talk("pi") is True
+    # Asked for by voice at another satellite while his own write runs: said where he asked.
+    assert made.article.ask("pc", "say") == ON_ITS_WAY
+    gate.set()
+    settle(made.article)
+    assert seen and set(seen) == {False}
+    assert made.article.store.spoken_on == "2026-07-15"
+
+
+def test_a_failed_say_goes_to_the_phone_when_it_cannot_be_offered_again(tmp_path):
+    made = Made(tmp_path, chosen=settings(spoken=False), announce=False)
+    made.clock.now = at(8, 30)
+    made.article.store.sent_on = "2026-07-15"
+    made.article.ask("pi", "say")
+    settle(made.article)
+    # The notification had gone, yet it goes again to the phone: nothing could offer it later.
+    assert len(made.send.calls) == 1
+
+
 def test_a_yes_before_it_is_written_is_heard_and_marked_when_said(tmp_path):
     gate = threading.Event()
     made = Made(tmp_path, writer=FakeWriter(gate=gate))

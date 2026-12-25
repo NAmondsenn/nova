@@ -84,11 +84,12 @@ TALKED_OVER_NOTE = ("The user began speaking before your last reply had finished
                     "the end of it.")
 
 # And with a message which asks for a plan in an open conversation - see Conversation._ask_claude.
+PLAN_ASKED_NOTE = ("The user is asking for a plan, and from now on this conversation is being written up as one. "
+                   "Tell them in a few words that you'll write it up as you go, and answer what they said.")
+
 # What Claude is told while Nova's own question about the daily article stands, as it never hears the question.
 ARTICLE_OFFER_NOTE = ('Nova has just asked the user: "Do you want to hear your daily article?" Nova reads it when it '
                       "is asked for: the read_article tool.")
-PLAN_ASKED_NOTE = ("The user is asking for a plan, and from now on this conversation is being written up as one. "
-                   "Tell them in a few words that you'll write it up as you go, and answer what they said.")
 
 # The tools of an open conversation's own phrases, whose local rules are matched even in the
 # answer to a question while one is on - as at any other turn of it, where "that's all" ends it,
@@ -232,8 +233,7 @@ class Conversation:
         # the next one.
         self.reminder_offered = False
         self.reminder_answer_pending = False
-        held = getattr(self, "asked_first", None)
-        if isinstance(held, Action) and held.tool == "read_article":
+        if _is_article_offer(getattr(self, "asked_first", None)):
             self.llm.unnote(ARTICLE_OFFER_NOTE)
         # What a yes to the question just asked would do - setting the reminder to leave, after
         # "Want a reminder?" - or, for a question with set answers, what each would do
@@ -293,7 +293,7 @@ class Conversation:
 
     def drop_question(self) -> None:
         """Lets go of the question Nova asked first, and with it what Claude was told about it."""
-        offered = isinstance(self.asked_first, Action) and self.asked_first.tool == "read_article"
+        offered = _is_article_offer(self.asked_first)
         self.asked_first = None
         if offered:
             self.llm.unnote(ARTICLE_OFFER_NOTE)
@@ -304,11 +304,11 @@ class Conversation:
         Works out the answer to one thing the user said (see _handle). The note about an offered article goes with
         the turn, so it never heads a later message, unless the question stands again after a noise.
         """
-        offered = isinstance(self.asked_first, Action) and self.asked_first.tool == "read_article"
+        offered = _is_article_offer(self.asked_first)
         try:
             return self._handle(text, follow_up=follow_up, timeline=timeline, in_routine=in_routine, typed=typed)
         finally:
-            if offered and not (isinstance(self.asked_first, Action) and self.asked_first.tool == "read_article"):
+            if offered and not _is_article_offer(self.asked_first):
                 self.llm.unnote(ARTICLE_OFFER_NOTE)
 
     def _handle(self, text: str, follow_up: bool = False, timeline: Optional[Timeline] = None,
@@ -920,6 +920,11 @@ def agreed(text: str) -> Optional[bool]:
     if said in DECLINED:
         return False
     return None
+
+
+def _is_article_offer(asked) -> bool:
+    """Whether the question asked first is "Do you want to hear your daily article?"."""
+    return isinstance(asked, Action) and asked.tool == "read_article"
 
 
 def _answer_to(asked: Union[Action, Choice], text: str) -> Tuple[Optional[Action], Optional[bool]]:
