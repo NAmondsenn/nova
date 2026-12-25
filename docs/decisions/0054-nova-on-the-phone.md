@@ -32,6 +32,7 @@
 - To ring before the first unlock after a restart, the phone's copy is kept outside what the lock protects: when each is due, whether it is a timer or an alarm, its sound, how loud they ring, and which have rung or been stopped. The address, the name and the password stay behind the lock. So until that unlock the phone can't ask the brain, and one cancelled elsewhere rings if the phone hadn't heard of it.
 - The copy covers seven days, and is renewed only while the app is linked to the brain.
 - A network elsewhere on the very range of the home's counts as home, so a timer or an alarm set there rings at home and not at the phone.
+- A ring's screen opens only for a phone which is locked or dark as it begins to ring, as Android decides that once. Locked during a ring, the phone has the notification alone.
 - An ordinary call ringing silently isn't noticed until it is answered: seeing it needs one more permission.
 - A change of network in the middle of a talk leaves the link as it is, for Tailscale to carry over. If it doesn't, that is up to 15 seconds of silence.
 - If the brain opens the microphone with no tap before it, locking the phone loses that answer. After a tap it doesn't.

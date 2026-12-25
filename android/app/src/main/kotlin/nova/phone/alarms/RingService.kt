@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.text.format.DateFormat
+import nova.phone.Notice
 import nova.phone.NovaApp
 import nova.phone.R
 import nova.phone.screen.showApp
@@ -23,12 +24,7 @@ private const val GONE_OFF = "nova.phone.GONE_OFF"
 private const val STOP = "nova.phone.STOP"
 
 private const val CHANNEL = "alarms"
-
-// The notifications' numbers. What rings has one of its own, as Android opens its screen for a notification
-// which is new, and not for one which only changes.
-private const val LOOKING = 1
-private const val MISSED = 2
-private const val RINGING = 3
+private const val LOOKING_CHANNEL = "looking"
 
 /**
  * Longer than one can last, so that the phone goes to sleep again whatever goes wrong: the brain gives
@@ -50,9 +46,9 @@ class RingService : Service() {
     // What rings, as the notification has it, or null while it says that the brain is being looked for.
     private var shown: String? = null
 
-    // The number of the notification which keeps this in the foreground, or null while none does. A start is on
-    // its way then, if anything has come due.
-    private var held: Int? = null
+    // The notification which keeps this in the foreground, or null while none does. A start is on its way
+    // then, if anything has come due.
+    private var held: Notice? = null
 
     private val changed = { mainExecutor.execute { show() } }
 
@@ -88,10 +84,10 @@ class RingService : Service() {
     }
 
     private fun hold(rings: String?) {
-        val number = if (rings == null) LOOKING else RINGING
-        // The one before goes, if it had another number.
-        startForeground(number, notification(rings), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
-        held = number
+        val notice = if (rings == null) Notice.LOOKING else Notice.RINGING
+        // Android takes the one before away, if it was the other.
+        startForeground(notice.number, notification(rings), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+        held = notice
         shown = rings
     }
 
@@ -104,7 +100,7 @@ class RingService : Service() {
             }
             // Only as it changes, as Android brings it up over the screen each time.
             else -> {
-                val number = held ?: return
+                val notice = held ?: return
                 val rings = nova.ringer.state.rings
                 if (rings == shown) return
                 try {
@@ -113,7 +109,7 @@ class RingService : Service() {
                     // Android may ask again whether an app in the background can have this. The notification
                     // which is there can always be changed, which is all but as good: its Stop comes up over
                     // the screen, only without the ring's own.
-                    post(this, number, notification(rings))
+                    post(this, notice, notification(rings))
                     shown = rings
                 }
             }
@@ -122,8 +118,8 @@ class RingService : Service() {
 
     private fun notification(rings: String?): Notification {
         if (rings == null) {
-            return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
-                .setContentTitle("Looking for Nova").setOnlyAlertOnce(true)
+            return Notification.Builder(this, LOOKING_CHANNEL).setSmallIcon(R.drawable.star)
+                .setContentTitle("Looking for Nova")
                 // Android holds it back for about ten seconds, by when the brain rings or the phone does.
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED).build()
         }
@@ -179,26 +175,28 @@ fun wakeAt(context: Context, at: Long?) {
     (context.applicationContext as NovaApp).awake.acquire(AWAKE_LIMIT)
 }
 
-/** One notification kind for all of this. It makes no sound, as the ring is Nova's own. */
-fun makeChannel(context: Context) {
+/** The notification kinds of all this. They make no sound, as the ring is Nova's own. */
+fun makeChannels(context: Context) {
     // High enough to come up over whatever is on the screen, a phone call included.
-    val channel = NotificationChannel(CHANNEL, "Timers and alarms", NotificationManager.IMPORTANCE_HIGH)
-    channel.setSound(null, null)
-    context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    val rings = NotificationChannel(CHANNEL, "Timers and alarms", NotificationManager.IMPORTANCE_HIGH)
+    rings.setSound(null, null)
+    // It can come between two rings, or in the middle of one whose link to the brain is lost, and only has to be there.
+    val looking = NotificationChannel(LOOKING_CHANNEL, "Looking for Nova", NotificationManager.IMPORTANCE_LOW)
+    context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(rings, looking))
 }
 
 /** Says that one ran out in a phone call, where it makes no sound. It stays until it is tapped or swiped away. */
 fun showMissed(context: Context, alarm: Alarm) {
     val time = DateFormat.getTimeFormat(context).format(Date(alarm.due))
     val what = if (alarm.kind == "alarm") "An alarm" else "A timer"
-    post(context, MISSED, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.star)
+    post(context, Notice.MISSED, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.star)
         .setContentTitle("$what went off at $time").setContentText("Nova is silent during calls.")
         .setContentIntent(showApp(context)).setAutoCancel(true)
         .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).build(), alarm.id)
 }
 
-private fun post(context: Context, number: Int, notification: Notification, tag: String? = null) =
-    context.getSystemService(NotificationManager::class.java).notify(tag, number, notification)
+private fun post(context: Context, notice: Notice, notification: Notification, tag: String? = null) =
+    context.getSystemService(NotificationManager::class.java).notify(tag, notice.number, notification)
 
 private fun broadcast(context: Context, action: String): PendingIntent {
     val intent = Intent(action, null, context, RingReceiver::class.java)

@@ -17,13 +17,14 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
 import nova.phone.alarms.AlarmCopy
-import nova.phone.alarms.makeChannel
+import nova.phone.alarms.makeChannels
 import nova.phone.alarms.showMissed
 import nova.phone.alarms.wakeAt
 import nova.phone.link.Hello
 import nova.phone.link.Link
 import nova.phone.link.dial
 import nova.phone.link.watchNetwork
+import nova.phone.screen.RingActivity
 import nova.phone.talk.PhoneEar
 import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
@@ -59,7 +60,7 @@ class NovaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        makeChannel(this)
+        makeChannels(this)
         makeTalkChannel(this)
         val user = getSystemService(UserManager::class.java)
         accounts = Accounts(File(filesDir, "account.json"), { user.isUserUnlocked }, ::phoneKey)
@@ -116,17 +117,20 @@ class NovaApp : Application() {
         return { wait, what -> thread.postDelayed(what, wait) }
     }
 
-    /** Tells the Switchboard as the first of the app's screens can be seen, and once none can. */
+    /**
+     * Tells the Switchboard as the first of the app's screens can be seen, and once none can. The ring's isn't
+     * one of them: it comes by itself, with the phone locked, and what rings has the link for as long as it needs.
+     */
     private inner class Fronts : ActivityLifecycleCallbacks {
         private var seen = 0
 
         // The next is started before the last is stopped, so that going from one to another isn't leaving.
         override fun onActivityStarted(activity: Activity) {
-            if (seen++ == 0) switchboard.front(true)
+            if (activity !is RingActivity && seen++ == 0) switchboard.front(true)
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (--seen == 0) switchboard.front(false)
+            if (activity !is RingActivity && --seen == 0) switchboard.front(false)
         }
 
         override fun onActivityCreated(activity: Activity, saved: Bundle?) {}

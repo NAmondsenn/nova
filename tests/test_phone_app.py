@@ -59,9 +59,13 @@ def test_an_address_which_isnt_a_plain_https_one_gives_no_link(repository):
     assert phone_app.link(repository, 2) is None
 
 
+def _manifest():
+    return ElementTree.parse(APP / "src/main/AndroidManifest.xml").getroot()
+
+
 def _application():
     """The app as its manifest has it, with all its parts."""
-    return ElementTree.parse(APP / "src/main/AndroidManifest.xml").getroot().find("application")
+    return _manifest().find("application")
 
 
 def test_the_app_goes_by_the_macs_id():
@@ -88,6 +92,9 @@ def test_only_what_rings_shows_over_the_lock_and_only_the_app_opens_it():
     assert screen.get(f"{ANDROID}exported") == "false"
     # Of a task of its own, or the app's own screen would be under it, and there once it closes.
     assert screen.get(f"{ANDROID}taskAffinity") == ""
+    # Without this Android leaves the screen shut, and says nothing.
+    asked = {one.get(f"{ANDROID}name") for one in _manifest().findall("uses-permission")}
+    assert "android.permission.USE_FULL_SCREEN_INTENT" in asked
 
 
 def test_the_app_hears_of_whatever_loses_the_phones_alarm():

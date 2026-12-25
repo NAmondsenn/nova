@@ -11,14 +11,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.PowerManager
+import nova.phone.Notice
 import nova.phone.NovaApp
 import nova.phone.R
+import nova.phone.screen.RingActivity
 import nova.phone.screen.showApp
 
 private const val CHANNEL = "talking"
-
-/** The notification's number, after the rings' two. */
-private const val TALKING = 3
 
 /** Longer than a talk is likely to last, so that the phone goes to sleep again whatever goes wrong. */
 private const val AWAKE_LIMIT = 2 * 60 * 60_000L
@@ -52,7 +51,7 @@ class TalkService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         started = startId
         try {
-            startForeground(TALKING, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            startForeground(Notice.TALKING.number, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             awake.acquire(AWAKE_LIMIT)
         } catch (e: RuntimeException) {
             // Locked in the instant after the tap, perhaps: which of two it throws depends on why. The
@@ -68,8 +67,13 @@ class TalkService : Service() {
     /**
      * The user has swiped the app away, and takes it for closed: Nova mustn't go on listening then. It is the
      * same as Stop, so what rings goes on, by RingService, which Android leaves running and keeps the app for.
+     *
+     * Not so the ring's own screen, which Android takes away by itself once the user has gone from it to the
+     * home screen. The talk it came up over goes on.
      */
-    override fun onTaskRemoved(rootIntent: Intent?) = nova.switchboard.quit()
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (rootIntent?.component?.className != RingActivity::class.java.name) nova.switchboard.quit()
+    }
 
     override fun onDestroy() {
         nova.onTalkOver = {}
