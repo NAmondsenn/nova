@@ -216,7 +216,9 @@ class PageBridgeTest {
     @Test fun `no other app can open the page, which would be at an address of its own`() {
         val screens = tags("AndroidManifest.xml", "activity")
             .associate { it.getAttribute("android:name") to it.getAttribute("android:exported") }
-        assertEquals(mapOf(".screen.MainActivity" to "true", ".screen.SettingsActivity" to "false"), screens)
+        // Nor light the phone up as if something rang.
+        assertEquals(mapOf(".screen.MainActivity" to "true", ".screen.SettingsActivity" to "false",
+            ".screen.RingActivity" to "false"), screens)
     }
 
     @Test fun `what is typed or kept in the page, and all else the app keeps, goes to no backup and no other phone`() {
