@@ -124,6 +124,8 @@ class TalkTest {
             if (quiet) log += "others play"
             quiet = false
         }
+
+        override fun buzz() = error("Only what rings buzzes")
     }
 
     private val ear = PretendEar()

@@ -11,6 +11,12 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.VibratorManager
+
+/** Twice, as once is what a message does, in milliseconds: none of it, on, off, and on. */
+private val BUZZ = longArrayOf(0, 400, 200, 400)
 
 /** The rest of the phone's sound: its calls, what it plays through, and the other apps. */
 interface Room {
@@ -28,6 +34,9 @@ interface Room {
 
     /** Lets them carry on. */
     fun letOthersPlay()
+
+    /** Has the phone buzz, for what goes off in a call: the user feels it, and nobody else in the call hears it. */
+    fun buzz()
 
     /** Called when [inCall] or [headphones] may have changed. */
     var onChanged: () -> Unit
@@ -62,6 +71,7 @@ fun isHeadphones(type: Int, bluetoothClass: Int?): Boolean = when (type) {
 class PhoneRoom(context: Context, private val attributes: AudioAttributes = PhoneMouth.VOICE) : Room {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val buzzer = context.getSystemService(VibratorManager::class.java).defaultVibrator
     private val main = Handler(Looper.getMainLooper())
 
     // What other apps are being asked to be quiet with.
@@ -113,6 +123,10 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
         held = null
         audio.abandonAudioFocusRequest(request)
     }
+
+    // As an alarm's, or Android keeps it from an app which isn't in front, and from a phone on silent.
+    override fun buzz() = buzzer.vibrate(VibrationEffect.createWaveform(BUZZ, -1),
+        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
 
     private fun changed(request: AudioFocusRequest, change: Int) {
         // Word of one which has been let go of since says nothing about the map.

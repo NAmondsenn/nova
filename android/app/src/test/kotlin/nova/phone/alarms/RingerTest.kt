@@ -84,6 +84,7 @@ class RingerTest {
         override var onTaken: () -> Unit = {}
         var quiet = false
         var asked = 0
+        var buzzes = 0
 
         override fun quietOthers() {
             quiet = true
@@ -92,6 +93,10 @@ class RingerTest {
 
         override fun letOthersPlay() {
             quiet = false
+        }
+
+        override fun buzz() {
+            buzzes++
         }
     }
 
@@ -1168,6 +1173,34 @@ class RingerTest {
         assertFalse(ringer.ringing)
         assertEquals(emptyList<String>(), missed)
         assertEquals(report(rang = listOf("alarm-1@1")), connect())
+        // As it came due, and not again as the second call began.
+        assertEquals(1, room.buzzes)
+    }
+
+    @Test fun `in a call the phone buzzes once for each time something goes off`() {
+        room.inCall = true
+        left(entry(), timer(), timer("timer-3@1", NOW + 2 * MINUTE))
+        pass(MINUTE + 3999)
+        assertEquals(0, room.buzzes)
+        pass(1)
+        // The two at once are one buzz.
+        assertEquals(1, room.buzzes)
+        pass(MINUTE)
+        assertEquals(1, room.buzzes)
+        pass(MINUTE)
+        assertEquals(2, room.buzzes)
+        dismiss()
+        pass(MINUTE)
+        assertEquals(2, room.buzzes)
+    }
+
+    @Test fun `what was heard before a call doesn't buzz as that begins, and nothing does out of one`() {
+        left(entry())
+        pass(MINUTE + 5000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        call(true)
+        pass(MINUTE)
+        assertEquals(0, room.buzzes)
     }
 
     @Test fun `one which runs out in a call is said to have been missed`() {
@@ -1221,6 +1254,8 @@ class RingerTest {
         brainPlays()
         pass(MINUTE)
         assertTrue(ringer.ringing)
+        // It was heard before the call.
+        assertEquals(0, room.buzzes)
         // In the brain's silent minutes, say, so it is heard from here until the brain is.
         call(false)
         assertEquals(listOf("alarm_sound.b.wav"), heard())

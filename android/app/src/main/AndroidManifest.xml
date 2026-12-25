@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- To light the screen up with a Stop when one rings. Android keeps this for calls and alarms. -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- To buzz when one goes off in a phone call, where it makes no sound. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Nothing of it is backed up: the password's key never leaves the phone, and its alarms are its own. -->
     <application android:name=".NovaApp" android:label="Nova" android:icon="@mipmap/icon" android:theme="@style/Nova"

@@ -185,12 +185,12 @@ fun makeChannels(context: Context) {
     context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(rings, looking))
 }
 
-/** Says that one ran out in a phone call, where it makes no sound. It stays until it is tapped or swiped away. */
+/** Says that one ran out in a phone call, where there is only a buzz as it goes off. It stays until it is tapped or swiped away. */
 fun showMissed(context: Context, alarm: Alarm) {
     val time = DateFormat.getTimeFormat(context).format(Date(alarm.due))
     val what = if (alarm.kind == "alarm") "An alarm" else "A timer"
     post(context, Notice.MISSED, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.star)
-        .setContentTitle("$what went off at $time").setContentText("Nova is silent during calls.")
+        .setContentTitle("$what went off at $time").setContentText("Nova only buzzes during calls.")
         .setContentIntent(showApp(context)).setAutoCancel(true)
         .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).build(), alarm.id)
 }

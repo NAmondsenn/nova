@@ -107,6 +107,9 @@ class Ringer(
         // The number of its sound, while that plays here, and how loud it is.
         var playing: String? = null
         var volume = 0f
+
+        // Whether the user has heard it, or felt it in a call.
+        var noticed = false
     }
 
     /** One connection to the brain, up since [since] by the phone's clock. Whatever is only true of it ends with it. */
@@ -377,6 +380,7 @@ class Ringer(
             copy.takenOver(alarm.id)
         }
         each.by = By.BRAIN
+        each.noticed = true
     }
 
     /**
@@ -444,11 +448,13 @@ class Ringer(
      * started again here too, so that one which can't be played isn't tried without a pause.
      */
     private fun sound() {
-        // How loud a ring is, or null for silence, which is what a phone call gets.
+        // How loud a ring is, or null for silence, which is what a phone call gets, after one buzz.
         val volume = if (room.inCall) null else copy.volume
         val rings = here.values.filter { it.by == By.PHONE }
         quietOthers(volume != null && rings.isNotEmpty())
+        if (volume == null && rings.any { !it.noticed }) room.buzz()
         for (ring in rings) {
+            ring.noticed = true
             val playing = ring.playing
             if (volume == null) {
                 hush(ring)

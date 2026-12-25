@@ -92,9 +92,13 @@ def test_only_what_rings_shows_over_the_lock_and_only_the_app_opens_it():
     assert screen.get(f"{ANDROID}exported") == "false"
     # Of a task of its own, or the app's own screen would be under it, and there once it closes.
     assert screen.get(f"{ANDROID}taskAffinity") == ""
-    # Without this Android leaves the screen shut, and says nothing.
-    asked = {one.get(f"{ANDROID}name") for one in _manifest().findall("uses-permission")}
-    assert "android.permission.USE_FULL_SCREEN_INTENT" in asked
+
+
+def test_the_app_asks_for_all_a_ring_needs():
+    # Without the first Android leaves the ring's screen shut and says nothing, and without the second it
+    # ends the app as something goes off in a call.
+    asked = {one.get(f"{ANDROID}name").rsplit(".", 1)[1] for one in _manifest().findall("uses-permission")}
+    assert {"USE_FULL_SCREEN_INTENT", "VIBRATE", "USE_EXACT_ALARM"} <= asked
 
 
 def test_the_app_hears_of_whatever_loses_the_phones_alarm():
