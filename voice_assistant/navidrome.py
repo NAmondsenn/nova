@@ -101,6 +101,10 @@ AUDIO_TIMEOUT = 120
 GENERIC_PLAYLIST_WORDS = {"songs", "song", "music", "playlist", "playlists", "mix", "tracks", "track",
                           "list", "my", "some", "tunes"}
 
+# Asking for a playlist shuffled, which it always is - not a word of its name: "Shuffle high playlist" came to
+# play_playlist as "Shuffle high", and played "Discovery Shuffle". See without_shuffle.
+SHUFFLED = re.compile(r"\b(?:on\s+)?shuffl(?:e|ed|ing)\b", re.IGNORECASE)
+
 # The versions of a song or album which aren't the one asked for unless they're named,
 # and the ones which are only the same thing with the swearing taken out. Navidrome
 # has no field for them, so they're read from the names - see version_of.
@@ -201,6 +205,16 @@ def distinctive(name: str) -> str:
     -> "car" - so sharing only "songs" doesn't make two names a match.
     """
     return " ".join(word for word in normalise(name).split() if word not in GENERIC_PLAYLIST_WORDS)
+
+
+def without_shuffle(name: str) -> str:
+    """
+    A playlist as it was said, without asking for it shuffled: "Shuffle my liked songs" is the
+    liked songs, and "high on shuffle" the playlist "high". A name with nothing else keeps the
+    word, so "shuffle" still finds "Discovery Shuffle".
+    """
+    rest = " ".join(SHUFFLED.sub(" ", name).split())
+    return rest if distinctive(rest) else name
 
 
 def best(items: List[Dict], name_key: str, name: str, artist: Optional[str]) -> Optional[Dict]:
@@ -1187,7 +1201,7 @@ class NavidromeChooser(NavidromeLibrary):
             playlist_id: The id of the playlist Nova made, which is then the only one played,
                 whatever it's called now (see new_music.py); none if it's gone.
         """
-        if playlist_id is None and not exact and means_liked_songs(name):
+        if playlist_id is None and not exact and means_liked_songs(without_shuffle(name)):
             return self._liked_songs()
         playlists = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
         if playlist_id is not None:
@@ -1197,7 +1211,10 @@ class NavidromeChooser(NavidromeLibrary):
             named = [found for found in playlists if wanted and normalise(found.get("name", "")) == wanted]
             playlist = next((found for found in named if self._owns(found)), named[0] if named else None)
         else:
-            playlist = closest_playlist(playlists, name)
+            # A playlist of the whole name comes first, so "Discovery Shuffle" isn't a "Discovery" of his.
+            wanted = normalise(name)
+            whole = [found for found in playlists if wanted and normalise(found.get("name", "")) == wanted]
+            playlist = whole[0] if whole else closest_playlist(playlists, without_shuffle(name))
         if not playlist:
             return [], ""
         songs = self._call("getPlaylist", id=playlist["id"]).get("playlist", {}).get("entry") or []
@@ -1256,7 +1273,7 @@ class NavidromeChooser(NavidromeLibrary):
         What's said when playlist_songs found none: the playlist isn't there - or, for the liked songs,
         there are none. Navidrome hasn't got it, which isn't the same as not being able to ask.
         """
-        if playlist_id is None and not exact and means_liked_songs(name):
+        if playlist_id is None and not exact and means_liked_songs(without_shuffle(name)):
             return {"success": False, "message": NO_LIKED_SONGS, "missing": True}
         return {"success": False, "message": f"You don't have a playlist called {name}.", "missing": True}
 

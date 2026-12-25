@@ -276,6 +276,48 @@ def test_liked_songs_are_the_starred_ones(make_player):
     assert player.play()["message"] in ("Resumed playback", "Playing your liked songs")
 
 
+# His playlists, by their names in Navidrome's order: "Discovery Shuffle" before "high".
+SHUFFLED_NAMES = [{"id": "p1", "name": "Discovery Shuffle"}, {"id": "p2", "name": "high"},
+                  {"id": "p3", "name": "Liked Songs"}]
+
+
+@pytest.mark.parametrize("said, playing", [
+    # "Shuffle high playlist" came to Claude's play_playlist as "Shuffle high", and played Discovery Shuffle.
+    ("Shuffle high", "Playing high"),
+    ("shuffle the high playlist", "Playing high"),
+    ("high on shuffle", "Playing high"),
+    ("shuffled high", "Playing high"),
+    # Playlists are played shuffled already, so the word is only how it was asked.
+    ("Shuffle my liked songs", "Playing your liked songs"),
+    ("liked songs on shuffle", "Playing your liked songs"),
+    # A name with nothing but the word still finds the playlist that has it, and the whole name its own.
+    ("shuffle", "Playing Discovery Shuffle"),
+    ("Discovery Shuffle", "Playing Discovery Shuffle"),
+])
+def test_asking_for_a_playlist_shuffled_finds_it_by_the_rest_of_the_name(make_player, said, playing):
+    player = make_player({"getPlaylists": {"playlists": {"playlist": SHUFFLED_NAMES}},
+                          "getPlaylist": {"playlist": {"entry": SONGS}},
+                          "getStarred2": {"starred2": {"song": SONGS[:2]}}})
+    assert player.play_playlist(said)["message"] == playing
+
+
+def test_a_playlist_of_the_whole_name_said_comes_before_one_of_the_name_without_shuffle(make_player):
+    player = make_player({"getPlaylists": {"playlists": {"playlist": [{"id": "p1", "name": "Discovery"},
+                                                                      {"id": "p2", "name": "Discovery Shuffle"}]}},
+                          "getPlaylist": {"playlist": {"entry": SONGS}}})
+    assert player.play_playlist("discovery shuffle")["message"] == "Playing Discovery Shuffle"
+    assert player.play_playlist("shuffle discovery")["message"] == "Playing Discovery"
+
+
+def test_a_playlist_asked_for_shuffled_which_isnt_there_is_named_as_it_was_said(make_player):
+    player = make_player({"getPlaylists": {"playlists": {"playlist": SHUFFLED_NAMES}},
+                          "getStarred2": {"starred2": {}}})
+    assert player.play_playlist("shuffle gym")["message"] == "You don't have a playlist called shuffle gym."
+    # And the liked songs, asked for shuffled with none liked, say there are none, not that there's no such playlist.
+    assert player.play_playlist("shuffle my liked songs")["message"].startswith(
+        "The Navidrome user I sign in as hasn't liked any songs.")
+
+
 def test_liked_songs_with_none_liked_say_its_the_navidrome_user_nova_signs_in_as_who_has_none(make_player):
     # Stars are each Navidrome user's own, so a user made for Nova has none of yours.
     player = make_player({"getStarred2": {"starred2": {}}})
