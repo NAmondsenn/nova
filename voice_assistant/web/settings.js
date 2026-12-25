@@ -1930,7 +1930,7 @@ function closePassword() {
 // one's password straight from Nova's answer: the page never shows it, and keeps it nowhere. What is
 // offered, and the words, are phone_app.js's.
 
-// The name the app says this phone was added by, or null if it hasn't been - and undefined until it has said.
+// What the app said of this phone, as NovaPhone.heard gives it - and undefined until it has said.
 let thisPhone;
 // Whether the button has been pressed and it isn't yet done: it's off, and the app is asked nothing.
 let phoneBusy = false;
@@ -1951,11 +1951,11 @@ function askThisPhone() {
 }
 
 function heardFromApp(event) {
-  const name = NovaPhone.heard(event.data);
-  if (name === undefined) return;
-  thisPhone = name;
+  const said = NovaPhone.heard(event.data);
+  if (said === undefined) return;
+  thisPhone = said;
   if (phoneComing !== null && !phoneBusy) {
-    if (name === phoneComing) phoneAdded = name;
+    if (said.name === phoneComing) phoneAdded = said.name;
     else toast("This phone couldn't save its password, so press it again.", false);
     phoneComing = null;
   }
@@ -1967,8 +1967,9 @@ function showThisPhone() {
   const known = thisPhone !== undefined && stateKept && !stateKept.satellites_unreadable;
   let words = null;
   if (phoneComing !== null) words = NovaPhone.ADDING;
-  else if (known && phoneAdded !== null && satellites.some((one) => one.name === phoneAdded)) words = NovaPhone.ADDED;
-  else if (known) words = NovaPhone.words(NovaPhone.offer(satellites, thisPhone));
+  else if (known && phoneAdded !== null && !thisPhone.refused && satellites.some((one) => one.name === phoneAdded)) {
+    words = NovaPhone.ADDED;
+  } else if (known) words = NovaPhone.words(NovaPhone.offer(satellites, thisPhone));
   document.getElementById("this-phone").hidden = !words;
   if (!words) return;
   document.getElementById("this-phone-said").textContent = words.said;

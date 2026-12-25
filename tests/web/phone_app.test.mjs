@@ -18,9 +18,9 @@ const Phone = context.NovaPhone;
 const satellite = (name, fields = {}) => ({ name, spoken: name, connected: false, machine: "phone", ...fields });
 const PC = satellite("pc", { machine: "pc", connected: true });
 
-// What is offered, as "add phone-2" or "none".
-const offered = (satellites, name) => {
-  const found = Phone.offer(satellites, name);
+// What is offered, as "add phone-2" or "none", to an app added by a name, or by none, which Nova may have refused.
+const offered = (satellites, name, refused = false) => {
+  const found = Phone.offer(satellites, { name, refused });
   return [found.do, found.name].filter((one) => one !== undefined).join(" ");
 };
 
@@ -41,44 +41,73 @@ test("a phone which hasn't been added is, by the first name which isn't taken", 
   assert.equal(offered([satellite("phone-2", { connected: true })], null), "add phone");
 });
 
+test("one which Nova hasn't refused has nothing to add, though it isn't connected this moment", () => {
+  // Its link is dropped a while after the app is left, and is only just being made again as the page looks.
+  assert.equal(offered([PC, satellite("phone")], "phone"), "none");
+  assert.equal(offered([satellite("phone", { machine: null })], "phone"), "none");
+  assert.equal(offered([satellite("phone"), satellite("phone-2")], "phone-2"), "none");
+});
+
+test("one whose name another phone has taken is added by the next, and never cuts that one off", () => {
+  // Nova refuses it and yet its satellite is connected: that is the other phone.
+  assert.equal(offered([PC, satellite("phone", { connected: true })], "phone", true), "add phone-2");
+  assert.equal(offered([satellite("phone", { connected: true }), satellite("phone-2")], "phone", true), "add phone-3");
+});
+
+test("another kind of machine by its name isn't this phone, and is left alone", () => {
+  // The phone was removed on the page, and a Pi has been added by the name it had.
+  for (const machine of ["pi", "linux", "pc", "mac"]) {
+    assert.equal(offered([satellite("phone", { machine })], "phone", true), "add phone-2", machine);
+    assert.equal(offered([satellite("phone", { machine })], "phone"), "add phone-2", machine);
+    assert.equal(offered([satellite("phone", { machine, connected: true })], "phone", true), "add phone-2", machine);
+  }
+});
+
 test("one which was added before and isn't connected is used again", () => {
   // Its password was changed on the page, or the app was removed and installed again, and knows nothing.
-  assert.equal(offered([PC, satellite("phone")], "phone"), "again phone");
+  assert.equal(offered([PC, satellite("phone")], "phone", true), "again phone");
+  assert.equal(offered([satellite("phone", { machine: null })], "phone", true), "again phone");
   assert.equal(offered([PC, satellite("phone")], null), "again phone");
   assert.equal(offered([satellite("phone", { connected: true }), satellite("phone-2")], null), "again phone-2");
   // Its own name comes before another's.
-  assert.equal(offered([satellite("phone"), satellite("phone-2")], "phone-2"), "again phone-2");
+  assert.equal(offered([satellite("phone"), satellite("phone-2")], "phone-2", true), "again phone-2");
   // Added, with the app gone before it had its password: the brain has never heard from it, and doesn't know what it is.
   assert.equal(offered([satellite("phone", { machine: null })], null), "again phone");
   assert.equal(offered([satellite("garage", { machine: null })], null), "add phone");
 });
 
 test("a phone removed on the page is added anew, and never takes another phone's place", () => {
+  assert.equal(offered([PC], "phone", true), "add phone");
+  assert.equal(offered([satellite("phone")], "phone-2", true), "add phone-2");
+  // It isn't one of Nova's, whether or not the app has heard so yet.
   assert.equal(offered([PC], "phone"), "add phone");
-  assert.equal(offered([satellite("phone")], "phone-2"), "add phone-2");
 });
 
-test("what the app says is believed only as word of which satellite this phone is", () => {
-  assert.equal(Phone.heard('{"type":"phone","name":"phone-2"}'), "phone-2");
-  assert.equal(Phone.heard('{"type":"phone","name":null}'), null);
-  for (const text of ["", "phone", "null", "[]", '{"type":"other","name":"phone"}', '{"type":"phone"}', '{"type":"phone","name":7}', undefined]) {
+test("what the app says is believed only as word of which satellite this phone is, and of whether Nova refused it", () => {
+  const heard = (text) => JSON.stringify(Phone.heard(text));
+  assert.equal(heard('{"type":"phone","name":"phone-2","refused":true}'), '{"name":"phone-2","refused":true}');
+  assert.equal(heard('{"type":"phone","name":null,"refused":false,"more":1}'), '{"name":null,"refused":false}');
+  for (const text of ["", "phone", "null", "[]", '{"type":"other","name":"phone","refused":true}', '{"type":"phone","refused":false}',
+                      '{"type":"phone","name":7,"refused":false}', '{"type":"phone","name":"phone"}',
+                      '{"type":"phone","name":"phone","refused":"no"}', undefined]) {
     assert.equal(Phone.heard(text), undefined, String(text));
   }
 });
 
 // The page in the app's window, drawn once with the satellites given, and the app having said which of them this
-// phone is. `told` is all the page has told the app, each as its JSON text.
-async function inApp({ satellites = [], name = null, answers = {} } = {}) {
+// phone is and whether Nova refused it. `told` is all the page has told the app, each as its JSON text, and `say`
+// has the app answer, by default as one which wasn't refused.
+async function inApp({ satellites = [], name = null, refused = false, answers = {} } = {}) {
   const told = [];
   const app = { postMessage: (text) => told.push(text), onmessage: null };
   const shown = page({ app, wired: true, answers: { "/api/state": { ...STATE, satellites }, ...answers } });
   await shown.wire();
   await shown.context.load();
   const say = async (message) => {
-    app.onmessage({ data: JSON.stringify(message) });
+    app.onmessage({ data: JSON.stringify({ refused: false, ...message }) });
     await settle();
   };
-  await say({ type: "phone", name });
+  await say({ type: "phone", name, refused });
   return { shown, told, say, box: shown.node("this-phone"), said: shown.node("this-phone-said"), go: shown.node("this-phone-go") };
 }
 
@@ -153,9 +182,21 @@ test("a phone which hasn't been added is offered to be, and its password goes st
   assert.equal(said.textContent, "This phone is added. Go back and tap the orb to talk.");
 });
 
-test("a phone which is connected is offered nothing", async () => {
+test("a phone which is connected is offered nothing, nor is one which is on its way back", async () => {
   const { box } = await inApp({ satellites: [satellite("phone", { connected: true })], name: "phone" });
   assert.equal(box.hidden, true);
+  assert.equal((await inApp({ satellites: [satellite("phone")], name: "phone" })).box.hidden, true);
+});
+
+test("a phone whose name another has taken is offered one of its own, and nothing is asked or taken away", async () => {
+  const { shown, told, go, said } = await inApp({ satellites: [satellite("phone", { connected: true })], name: "phone", refused: true });
+  assert.equal(`${said.textContent}|${go.textContent}`, "Nova doesn't know this phone yet.|Add this phone");
+  takes(shown, "/api/satellites/add");
+  told.length = 0;
+  await shown.click(go);
+  assert.equal(shown.sentTo("/api/satellites/add").map((one) => one.name).join("|"), "phone-2");
+  assert.equal(shown.sentTo("/api/satellites/password").length + shown.questions.length, 0);
+  assert.equal(told.join("|"), `{"type":"paired","name":"phone-2","password":"${PASSWORD}"}`);
 });
 
 test("a look which ends while the app saves the password asks it nothing, so its next word is of the save", async () => {
@@ -221,12 +262,14 @@ test("what is done is decided as it is pressed, from what Nova says then", async
   await taken.shown.click(taken.go);
   assert.equal(taken.shown.questions.join("|"), "The phone added before as phone stops working. Go on?");
   assert.equal(taken.shown.sent.length, 0);
-  // And one which was only on its way back has connected: its password is left as it is.
-  const back = await inApp({ satellites: [satellite("phone")], name: "phone" });
-  back.shown.given["/api/state"] = { ...STATE, satellites: [satellite("phone", { connected: true })] };
-  await back.shown.click(back.go);
-  assert.equal(back.shown.questions.length + back.shown.sent.length, 0);
-  assert.equal(back.box.hidden, true);
+  // And another phone has connected by the name this one had: its password is left as it is.
+  const late = await inApp({ satellites: [satellite("phone")], name: "phone", refused: true });
+  assert.equal(late.go.textContent, "Use phone again");
+  takes(late.shown, "/api/satellites/add");
+  late.shown.given["/api/state"] = { ...STATE, satellites: [satellite("phone", { connected: true })] };
+  await late.shown.click(late.go);
+  assert.equal(late.shown.sentTo("/api/satellites/password").length + late.shown.questions.length, 0);
+  assert.equal(late.shown.sentTo("/api/satellites/add").map((one) => one.name).join("|"), "phone-2");
 });
 
 test("when it doesn't work it says why, and can be pressed again", async () => {
@@ -264,6 +307,16 @@ test("a phone removed on the page after it was added is offered to be added agai
   await shown.context.load();
   await say({ type: "phone", name: "phone" });
   assert.equal(`${go.hidden}|${go.textContent}`, "false|Add this phone");
+});
+
+test("a phone given another password on the page since it was added is offered to be used again", async () => {
+  const { shown, say, go, said } = await inApp();
+  takes(shown, "/api/satellites/add");
+  await shown.click(go);
+  await say({ type: "phone", name: "phone" });
+  await shown.context.load();
+  await say({ type: "phone", name: "phone", refused: true });
+  assert.equal(`${said.textContent}|${go.hidden}|${go.textContent}`, "This phone isn't connected to Nova.|false|Use phone again");
 });
 
 test("the page isn't reloaded for an update while a phone is being added", async () => {

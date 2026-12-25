@@ -178,6 +178,8 @@ class Switchboard(
     fun use(new: Account) = event {
         have(new)
         drop()
+        // Last, as the link which has just been stopped may have said something of the account before.
+        stranger = false
     }
 
     /** Whether any of the app is in front, each time that changes. */
@@ -353,7 +355,9 @@ class Switchboard(
 
     private fun stateIs(from: Line, now: LinkState) {
         state = now
+        if (now == LinkState.UNKNOWN_NAME || now == LinkState.WRONG_PASSWORD) stranger = true
         if (now == LinkState.CONNECTED) {
+            stranger = false
             val new = Connection(from)
             up = new
             // The first thing on each connection, as the brain waits two seconds for it.

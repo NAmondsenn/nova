@@ -30,8 +30,8 @@ fun forBrowser(address: String) = address.startsWith("https://")
 
 /**
  * What Nova's settings page, at [origin], and the app may say to each other, in JSON:
- * - The page's `ready` asks which satellite the phone is, which the app answers with `phone` and its name,
- *   or null if it hasn't been added.
+ * - The page's `ready` asks which satellite the phone is. The app answers with `phone`: its name, or null if
+ *   it hasn't been added, and whether the brain refused it by that the last time it tried.
  * - `paired` has the name and the password the brain has just given it, which is answered in the same way
  *   once they are saved. If they couldn't be the name is another or null, never that one.
  * - `browser` has the page open in the phone's browser, for what a window inside an app can't do.
@@ -40,9 +40,9 @@ fun forBrowser(address: String) = address.startsWith("https://")
  * itself shown, nor from a frame. What doesn't make sense is passed by, and nothing of it is ever told, as
  * the password may be in it.
  *
- * [known] is the phone's name now. [add] saves a new one with its password and then calls back with whether
- * it could, and [browse] opens an address in the browser. All of it is for Android's main thread but
- * [belongsInside], which is for any.
+ * [known] is the phone's name now, and [refused] whether the brain refused it. [add] saves a new one with
+ * its password and then calls back with whether it could, and [browse] opens an address in the browser. All
+ * of it is for Android's main thread but [belongsInside], which is for any.
  */
 class PageBridge(
     private val origin: String,
@@ -60,12 +60,14 @@ class PageBridge(
             return
         }
         when (message.opt("type")) {
-            "ready" -> reply(phone(known()))
+            "ready" -> reply(phone(known(), refused()))
             "paired" -> {
                 val name = message.opt("name") as? String ?: ""
                 val password = message.opt("password") as? String ?: ""
                 // As that satellite's password is another now, a phone which was it already is so no longer.
-                val answer = { kept: Boolean -> reply(phone(if (kept) name else known()?.takeIf { it != name })) }
+                val answer = { kept: Boolean ->
+                    reply(if (kept) phone(name, refused = false) else phone(known()?.takeIf { it != name }, refused()))
+                }
                 val fits = NAME.matches(name) && password.length >= SHORTEST && password.isNotBlank()
                 if (fits) add(name, password, answer) else answer(false)
             }
@@ -73,7 +75,8 @@ class PageBridge(
         }
     }
 
-    private fun phone(name: String?) = JSONObject().put("type", "phone").put("name", name ?: JSONObject.NULL).toString()
+    private fun phone(name: String?, refused: Boolean) = JSONObject().put("type", "phone").put("name", name ?: JSONObject.NULL)
+        .put("refused", name != null && refused).toString()
 
     /**
      * Whether an address is one of the page's own, to be shown in the app's window. An approval isn't, as it
