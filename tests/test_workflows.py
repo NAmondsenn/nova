@@ -634,7 +634,9 @@ def test_the_key_and_its_password_reach_only_the_step_which_signs():
         "Sign the app, and check the signature": {"PHONE_KEY": "${{ secrets.PHONE_KEY }}",
                                                   "PHONE_KEY_PASSWORD": "${{ secrets.PHONE_KEY_PASSWORD }}"},
         "Make the release": {"GH_TOKEN": "${{ github.token }}", "TAG": "${{ steps.number.outputs.tag }}"}}
-    assert not re.search(r"secrets|github\.token", yaml.safe_dump({key: value for key, value in release.items() if key != "steps"}))
+    # Nor is either said anywhere else in the job: in a command, in where one runs, in what an action is given.
+    others = [{key: value for key, value in one.items() if key != "env"} for one in steps(release)]
+    assert not re.search(r"secrets|github\.token", yaml.safe_dump({**release, "steps": others}, width=10_000))
     # Neither is ever a part of a command's own words, which a list of what runs would show, but for bash's
     # own printf, which isn't a program; and no command says what it runs.
     assert [line.strip() for line in runs(release).splitlines() if "$PHONE_KEY" in line or "${PHONE_KEY" in line] == [
