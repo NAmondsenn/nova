@@ -4770,6 +4770,18 @@ def test_the_article_goes_through_ntfy_and_is_written_with_the_usual_model(make_
     # Counted as the article's in what Nova spends.
     assert recorded == [("the response", "the-usual-model", usage_module.ARTICLE)]
 
+    # The writing call is bounded to a minute where the client can be told so.
+    class Timed:
+        def with_options(self, **options):
+            self.options = options
+            return "the bounded client"
+
+    brain._plans_client = timed = Timed()
+    asked.clear()
+    brain.article._write_it(parts, day)
+    assert timed.options == {"timeout": 60}
+    assert asked[0][0] == "the bounded client"
+
 
 def test_pis_away_lists_only_pis(brain, passwords):
     passwords.add("hall", HALL)
@@ -4797,7 +4809,7 @@ def test_unclean_start_noted_with_time(brain):
     before = time.time()
     brain._note_start()
     after = time.time()
-    assert brain.unclean_since(since) in [[f"Nova stopped unexpectedly at {clock} and started again."]
+    assert brain.unclean_since(since) in [[f"Nova started again at {clock} after stopping unexpectedly."]
                                           for clock in _clock_at(before, after)]
     # Only those since the time asked about.
     assert brain.unclean_since(after + 1) == []
@@ -4818,7 +4830,7 @@ def test_unclean_start_noted_with_time(brain):
     assert [message for _, _, message in brain.ntfy.sent[1:]] == [
         "Nova on the Pi stopped unexpectedly, and has started again.",
         "Nova on the PC stopped unexpectedly, and has started again."]
-    assert brain.unclean_since(before) in [[f"Nova on the Pi called bedroom stopped unexpectedly at {clock}."]
+    assert brain.unclean_since(before) in [[f"Nova on the Pi called bedroom started again at {clock} after stopping unexpectedly."]
                                            for clock in _clock_at(before, after)]
     # Noted again when it happens again, though the phone isn't told again so soon.
     brain._tell_restarted("bedroom")

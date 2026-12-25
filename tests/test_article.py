@@ -426,6 +426,40 @@ def test_rest_reads_every_said(tmp_path):
     assert made.article.rest() == "Said for lab. Said for weather. Said for news."
 
 
+def test_rest_is_todays_only(tmp_path):
+    made = Made(tmp_path)
+    made.at(at(7, 50, day=WEDNESDAY - timedelta(days=1)))
+    assert made.article.today() is not None
+    made.clock.now = at(7, 0)
+    assert made.article.today() is None and made.article.store.latest() is not None
+    assert made.article.rest() == ""
+
+
+def test_a_stop_while_gathering_keeps_nothing_and_the_next_start_writes_afresh(tmp_path):
+    made = Made(tmp_path, now=at(7, 50))
+    real = made.parts.gather
+
+    def gather_then_stop(*args, **kwargs):
+        parts = real(*args, **kwargs)
+        made.article.stop()
+        return parts
+    made.parts.gather = gather_then_stop
+    made.article.look()
+    settle(made.article)
+    assert made.article.store.for_day(WEDNESDAY) is None
+    # Started again, today's is written afresh.
+    made.parts.gather = real
+    made.article.start()
+    try:
+        for _ in range(100):
+            if made.article.store.for_day(WEDNESDAY) is not None:
+                break
+            time.sleep(0.05)
+    finally:
+        made.article.stop()
+    assert made.article.store.for_day(WEDNESDAY) is not None
+
+
 def test_start_looks_and_stop_ends(tmp_path):
     gate = threading.Event()
     made = Made(tmp_path, now=at(7, 50), writer=FakeWriter(gate=gate))

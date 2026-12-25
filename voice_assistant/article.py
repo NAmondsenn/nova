@@ -6,8 +6,8 @@ asking, and its spoken version added once a day after his first reply (decision 
 
 Each minute a look sees whether it's due. With the morning switch on, it's written from ten minutes
 before the set time (08:00 on weekdays, 10:00 at weekends, bank holidays going by their day of the
-week), so it lands on time, and as late as 18:00 for a brain which was down, or two hours after a set
-time later than that; one not written by then waits for tomorrow. At or after the set time the
+week), so it lands on time, and as late as 18:00 or two hours after the set time, whichever is later,
+for a brain which was down; one not written by then waits for tomorrow. At or after the set time the
 notification goes, once. Asking for it works with the switch off: written then if there's none today,
 and said when ready.
 
@@ -52,7 +52,7 @@ NEEDS_A_LOOK = " Something in the lab needs a look."
 
 # What a time is read as when the setting is missing or isn't one: config.yaml's defaults.
 WEEKDAY_TIME, WEEKEND_TIME = "08:00", "10:00"
-# Seconds after the set time a late article may still be written, so a set time of 18:00 or later gets one.
+# Seconds after the set time a late article may still be written (the later of this and 18:00 is the cut-off).
 WRITES_FOR = 2 * 3600
 # Seconds between looks; each is at the start of a minute, so none is stepped over.
 LOOK_EVERY = 60
@@ -268,7 +268,7 @@ class Article:
         now = self._now()
         if self.store.for_day(now.date()) is None:
             due = self._due(now)
-            # Until 18:00 for a brain which was down, or two hours after a set time later than that.
+            # For a brain which was down: until 18:00 or two hours after the set time, whichever is later.
             until = max(datetime.combine(now.date(), dt_time(LATEST_HOUR), tzinfo=now.tzinfo),
                         due + timedelta(seconds=WRITES_FOR))
             if due - timedelta(seconds=EARLY) <= now < until:
@@ -331,8 +331,11 @@ class Article:
         self._tell(article, then)
         self._send_due()
 
-    def _write(self) -> Dict:
-        """Gathers the parts and writes today's article, kept before anything is said or sent."""
+    def _write(self) -> Optional[Dict]:
+        """
+        Gathers the parts and writes today's article, kept before anything is said or sent. None, with
+        nothing kept, if Nova was stopped meanwhile: the parts may be cut short, so the next start writes it afresh.
+        """
         now = self._now()
         today = now.date()
         settings = self._settings() or {}
@@ -369,6 +372,9 @@ class Article:
         article = {"day": today.isoformat(), "written_at": now.timestamp(), "version": version,
                    "spoken": written["spoken"], "sections": written["sections"], "plain": written.get("plain") is True,
                    "lab": asdict(lab) if lab else None, "lab_at": lab_at if lab else None}
+        if self._stopping.is_set():
+            logger.info("The daily article wasn't kept: Nova is stopping")
+            return None
         self.store.keep(article)
         logger.info(f"The daily article for {today.strftime('%A')} was written"
                     + (" from the facts alone" if article["plain"] else ""))
@@ -529,8 +535,8 @@ class Article:
             self.store.spoken_on = before
 
     def rest(self) -> str:
-        """Every section's said, in order: what "tell me more" reads."""
-        article = self.today() or self.store.latest()
+        """Every section's said, in order: what "tell me more" reads. Today's only, so never yesterday's."""
+        article = self.today()
         if article is None:
             return ""
         return " ".join(section["said"].strip() for section in article["sections"]

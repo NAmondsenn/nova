@@ -19,7 +19,7 @@ from voice_assistant.article_parts import PART_ORDER, TITLES, Part
 
 logger = logging.getLogger(__name__)
 
-INSTRUCTIONS = """You write a short morning article for a man from what his voice assistant, Nova, found overnight. You are given his parts of the day, each with a key and a list of facts.
+INSTRUCTIONS = """You write a short morning article for the person it works for, from what their voice assistant, Nova, found overnight. You are given the parts of their day, each with a key and a list of facts.
 
 Use only the facts given: add nothing, guess nothing, and never invent a time, a name or a number. Where a fact is not from today, say so.
 
@@ -48,6 +48,8 @@ SCHEMA = {
 # Seven short parts fit well inside this; an answer cut short is not used.
 MAX_TOKENS = 3000
 QUIET = "Nothing to report this morning."
+# When nothing could be said because parts failed: not that nothing happened.
+GATHERED_LITTLE = "I couldn't gather much this morning."
 
 
 def _active(parts: List[Part]) -> List[Part]:
@@ -58,14 +60,16 @@ def _active(parts: List[Part]) -> List[Part]:
 
 def _plain_section(part: Part) -> Dict:
     text = " ".join(part.facts + ([part.failed] if part.failed else []))
-    return {"key": part.key, "title": TITLES[part.key], "text": text, "said": " ".join(part.facts[:2]),
+    return {"key": part.key, "title": TITLES[part.key], "text": text, "said": " ".join(part.facts[:2]) or part.failed,
             "jobs": list(part.jobs)}
 
 
 def plain(parts: List[Part], day: date) -> Dict:
     """The article from the facts alone, with no model: the fallback, and the filler for gaps."""
     active = _active(parts)
-    spoken = " ".join(part.facts[0] for part in [p for p in active if p.facts][:2]) or QUIET
+    said = " ".join(part.facts[0] for part in [p for p in active if p.facts][:2])
+    # Never that nothing happened when a part couldn't be had.
+    spoken = said or (GATHERED_LITTLE if active else QUIET)
     return {"spoken": spoken, "sections": [_plain_section(part) for part in active], "plain": True}
 
 

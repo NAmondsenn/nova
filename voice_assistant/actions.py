@@ -3786,7 +3786,7 @@ class ActionExecutor:
         changes=False,
     )
     def read_article_rest(self):
-        return {"success": True, "message": self.article.rest()}
+        return {"success": True, "message": self.article.rest() or "Today's article isn't written yet."}
 
     # Undoing
 

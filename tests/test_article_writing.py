@@ -1,6 +1,7 @@
 """Tests for the article write-up request: its shape, its answer, its failures and the plain fallback."""
 
 import json
+import re
 from datetime import date
 from types import SimpleNamespace
 
@@ -36,7 +37,7 @@ class FakeClient:
 
 def _parts():
     return [
-        Part("lab", ["Disk on pve1: still wrong (high).", "Backup ran: put right (high)."], quoted=True,
+        Part("lab", ["Disk on box1: still wrong (high).", "Backup ran: put right (high)."], quoted=True,
              jobs=["job-1"], needs_look=True),
         Part("nova", []),
         Part("weather", ["Cloudy, 8 degrees."]),
@@ -63,7 +64,7 @@ def test_write_asks_once_with_schema():
     assert list(article_writing.SCHEMA["properties"]["sections"]["items"]["properties"]["key"]["enum"]) \
         == list(PART_ORDER)
     text = "".join(b["text"] for b in kwargs["messages"][0]["content"])
-    for fact in ("Disk on pve1", "Cloudy, 8 degrees.", "Headline two.", "The football couldn't be reached."):
+    for fact in ("Disk on box1", "Cloudy, 8 degrees.", "Headline two.", "The football couldn't be reached."):
         assert fact in text
     assert "2026-12-24" in text or "24 December" in text
     assert recorded == ["model-x"]
@@ -155,16 +156,30 @@ def test_nothing_to_write_makes_no_call():
 def test_plain_from_facts():
     result = article_writing.plain(_parts(), DAY)
     assert result["plain"] is True
-    assert result["spoken"] == "Disk on pve1: still wrong (high). Cloudy, 8 degrees."
+    assert result["spoken"] == "Disk on box1: still wrong (high). Cloudy, 8 degrees."
     keys = [s["key"] for s in result["sections"]]
     assert keys == ["lab", "weather", "football", "news"]
     lab = result["sections"][0]
-    assert lab["text"] == "Disk on pve1: still wrong (high). Backup ran: put right (high)."
+    assert lab["text"] == "Disk on box1: still wrong (high). Backup ran: put right (high)."
     assert lab["said"] == lab["text"] and lab["jobs"] == ["job-1"] and lab["title"] == TITLES["lab"]
     football = result["sections"][2]
-    assert football["text"] == "The football couldn't be reached." and football["said"] == ""
+    assert football["text"] == "The football couldn't be reached." and football["said"] == football["text"]
 
 
 def test_plain_with_nothing():
     result = article_writing.plain([Part("nova", [])], DAY)
     assert result["sections"] == [] and result["spoken"] and result["plain"] is True
+
+
+def test_plain_never_says_nothing_happened_when_parts_failed():
+    failed = [Part("weather", [], failed="The weather couldn't be had."), Part("news", [])]
+    result = article_writing.plain(failed, DAY)
+    assert result["spoken"] == article_writing.GATHERED_LITTLE == "I couldn't gather much this morning."
+    section = result["sections"][0]
+    assert section["said"] == "The weather couldn't be had."
+    # Nothing failed and nothing to report is the quiet one.
+    assert article_writing.plain([Part("news", [])], DAY)["spoken"] == article_writing.QUIET
+
+
+def test_instructions_name_no_one():
+    assert not re.search(r"\b(man|his|he)\b", article_writing.INSTRUCTIONS)

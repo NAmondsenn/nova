@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, time as day_time, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from voice_assistant import helper as helper_module
+from voice_assistant.football_words import called_off_words
 from voice_assistant.google_calendar import SignInNeeded
 
 logger = logging.getLogger(__name__)
@@ -48,6 +50,16 @@ FAILED = {
 LAB_NOT_ASKED = "My helper couldn't be asked, so these are the alerts alone."
 # The same with no ntfy here, so there are no alerts to fall back on.
 LAB_NOT_REACHED = "My helper couldn't be asked."
+# The helper answered that it had used its day's limit, with and without alerts to fall back on.
+LAB_LIMIT = "My helper had reached its day's limit, so these are the alerts alone."
+LAB_LIMIT_ALONE = "My helper had reached its day's limit."
+# The helper took longer than the lab's time, so only the alerts could be used.
+LAB_LATE = "My helper didn't answer in time, so these are the alerts alone."
+# The most of one alert's details handed to the helper, and the room kept for the left-out line.
+ALERT_DETAILS = 500
+LEFT_OUT_ROOM = 60
+# A "since" further back than this is said with its date, so the weekday can't mean two days.
+SINCE_DAYS = 6
 NO_ALERTS = "No alerts came in."
 SIGN_IN = "Google needs you to sign in again on the settings page."
 STATES = {"still_wrong": "still wrong", "put_right": "put right"}
@@ -163,9 +175,42 @@ class Parts:
             part = made.get(key)
             if part is None or threads[key].is_alive():
                 logger.warning("Article part %s left out: too slow or failed", key)
-                part = _failed(key)
+                part = self._lab_alone(since, LAB_LATE) if key == "lab" else _failed(key)
+            elif key == "lab" and part == _failed("lab"):
+                part = self._lab_alone(since, LAB_LATE)
             parts.append(part)
         return parts
+
+    def _lab_alone(self, since: float, failed: str) -> Part:
+        """The lab from the alerts alone, with the line saying why; with no ntfy there are none, so it's failed."""
+        if self._ntfy is None:
+            return _failed("lab")
+        try:
+            alerts = self._ntfy.since(since)
+        except Exception as error:
+            logger.warning("Article part lab failed: %s", type(error).__name__)
+            return _failed("lab")
+        return Part("lab", [alert.headline for alert in alerts] or [NO_ALERTS], failed=failed,
+                    quoted=bool(alerts), needs_look=bool(alerts))
+
+    @staticmethod
+    def _quoted_alerts(alerts) -> str:
+        """
+        The alerts' details for the helper, newest first, each cut short, and only as many as fit in what the
+        helper keeps; the rest are counted in a last line, so the newest are never the ones dropped.
+        """
+        newest = sorted(alerts, key=lambda alert: alert.at, reverse=True)
+        lines, size = [], 0
+        for alert in newest:
+            details = alert.details[:ALERT_DETAILS]
+            if size + len(details) + 1 + LEFT_OUT_ROOM > helper_module.MOST_QUOTED:
+                break
+            lines.append(details)
+            size += len(details) + 1
+        left = len(newest) - len(lines)
+        if left:
+            lines.append("1 earlier alert was left out." if left == 1 else f"{left} earlier alerts were left out.")
+        return "\n".join(lines)
 
     @_safe("lab")
     def lab(self, since: float) -> Part:
@@ -177,16 +222,23 @@ class Parts:
         if self._ntfy is None and not helper_set_up:
             return Part("lab", [])
         alerts = self._ntfy.since(since) if self._ntfy is not None else []
-        quoted = "\n".join(alert.details for alert in alerts)
-        said = datetime.fromtimestamp(since).strftime("%A %H:%M")
-        answer = (self._helper.ask_quietly(LAB_JOB.format(since=said), LAB_ABOUT, quoted, LAB_WAIT)
-                  if helper_set_up else None)
-        if not isinstance(answer, dict) or answer.get("status") != "done":
-            if self._ntfy is None:
-                return Part("lab", [], failed=LAB_NOT_REACHED)
-            headlines = [alert.headline for alert in alerts]
-            return Part("lab", headlines or [NO_ALERTS], failed=LAB_NOT_ASKED, quoted=bool(alerts),
+        if not helper_set_up:
+            # No helper here, so the alerts alone are all there is, and no line says otherwise.
+            return Part("lab", [alert.headline for alert in alerts] or [NO_ALERTS], quoted=bool(alerts),
                         needs_look=bool(alerts))
+        then = datetime.fromtimestamp(since)
+        long_ago = self._now().timestamp() - since > SINCE_DAYS * 86400
+        said = then.strftime("%A %-d %B %H:%M" if long_ago else "%A %H:%M")
+        # Less than the lab's time, so the helper gives up before the article stops waiting for it.
+        answer = self._helper.ask_quietly(LAB_JOB.format(since=said), LAB_ABOUT, self._quoted_alerts(alerts),
+                                          LAB_WAIT - 30)
+        if not isinstance(answer, dict) or answer.get("status") != "done":
+            limit = isinstance(answer, dict) and answer.get("status") == "limit"
+            if self._ntfy is None:
+                return Part("lab", [], failed=LAB_LIMIT_ALONE if limit else LAB_NOT_REACHED)
+            headlines = [alert.headline for alert in alerts]
+            return Part("lab", headlines or [NO_ALERTS], failed=LAB_LIMIT if limit else LAB_NOT_ASKED,
+                        quoted=bool(alerts), needs_look=bool(alerts))
         job = [answer["id"]]
         items = answer.get("items")
         if not isinstance(items, dict):
@@ -243,7 +295,9 @@ class Parts:
                     if timed and until is not None:
                         if until.astimezone() <= self._now().astimezone():
                             continue
-                        facts.append(f"Today: {event['summary']}, until {_clock_time(until)}.")
+                        # On a later day, the weekday too, so it isn't taken as today's end.
+                        ends = (f"{until.astimezone().strftime('%A')} " if until.astimezone().date() > today else "")
+                        facts.append(f"Today: {event['summary']}, until {ends}{_clock_time(until)}.")
                     else:
                         facts.append(f"Still on: {event['summary']}.")
                     continue
@@ -266,6 +320,8 @@ class Parts:
         if self._calendar is None or self._journeys is None:
             return Part("leaving", [])
         today = self._now().date()
+        # Read again as Journeys does, so a failed read at startup doesn't leave the part silent.
+        self._calendar.calendars()
         activities = self._calendar.activity_calendars()
         now = self._now().astimezone()
         facts, failed = [], ""
@@ -292,7 +348,7 @@ class Parts:
         answer = self._weather.forecast("today")
         if not answer.get("success"):
             return _failed("weather")
-        return Part("weather", [answer["message"]])
+        return Part("weather", [answer["message"]], quoted=True)
 
     @_safe("football")
     def football(self, since: float) -> Part:
@@ -312,7 +368,12 @@ class Parts:
                 seen.add(match.id)
                 kickoff = match.kickoff.astimezone()
                 league = f" ({match.league})" if match.league else ""
-                if match.state == "post":
+                if match.phase == "off":
+                    # Postponed, abandoned or cancelled, in any state: never a score, in play or a kick-off.
+                    if kickoff.date() == today or since <= kickoff.timestamp() <= self._now().timestamp():
+                        (today_lines if kickoff.date() == today else result_lines).append(
+                            f"{match.home} v {match.away} {called_off_words(match.clock)}{league}.")
+                elif match.state == "post":
                     if kickoff.timestamp() >= since and match.home_score is not None:
                         result_lines.append(f"{match.home} {match.home_score}, {match.away} "
                                             f"{match.away_score}, full time{league}.")
@@ -320,11 +381,12 @@ class Parts:
                     if match.home_score is not None:
                         today_lines.append(f"{match.home} {match.home_score}, {match.away} "
                                            f"{match.away_score}, in play{league}.")
-                elif kickoff.date() == today and match.phase != "off":
+                elif kickoff.date() == today:
                     today_lines.append(f"{match.home} play {match.away} at {kickoff.strftime('%H:%M')}{league}.")
         if teams and all(team.stale for team in teams):
             return _failed("football")
-        return Part("football", today_lines + result_lines)
+        lines = today_lines + result_lines
+        return Part("football", lines, quoted=bool(lines))
 
     @_safe("news")
     def news(self) -> Part:

@@ -5197,15 +5197,16 @@ ARTICLE_TOOLS = ["read_article", "send_article", "update_article", "read_article
 class FakeArticle:
     """Stands in for the brain's Article: what it was asked for, and from where."""
 
-    def __init__(self):
+    def __init__(self, rest="The lab is fine. Rain at four."):
         self.asked = []
+        self._rest = rest
 
     def ask(self, satellite, then):
         self.asked.append((satellite, then))
         return f"Asked to {then}."
 
     def rest(self):
-        return "The lab is fine. Rain at four."
+        return self._rest
 
 
 def _article_tools(executor):
@@ -5230,6 +5231,11 @@ def test_the_rest_of_the_article_is_read_out():
     result = ActionExecutor(article=article).execute(Action("read_article_rest", {}, from_model=True))
     assert (result.ok, result.say) == (True, "The lab is fine. Rain at four.")
     assert article.asked == []
+
+
+def test_the_rest_with_none_written_today_says_so():
+    result = ActionExecutor(article=FakeArticle(rest="")).execute(Action("read_article_rest", {}, from_model=True))
+    assert (result.ok, result.say) == (True, "Today's article isn't written yet.")
 
 
 @pytest.mark.parametrize("tool", ARTICLE_TOOLS)

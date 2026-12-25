@@ -124,6 +124,8 @@ RESTART_NOTICE_GAP = 3600
 # How many of the latest unclean starts, the brain's and the Pis', are kept for the daily
 # article, so one which keeps happening can't fill it.
 UNCLEAN_KEPT = 5
+# Seconds the article's model call may take before the plain article is used.
+ARTICLE_TIMEOUT = 60
 
 # How often it's checked whether one of the user's routines is due, in seconds - a few
 # times within each minute.
@@ -2413,8 +2415,12 @@ class Brain:
         """
         if self._plans_client is None:
             return article_writing.plain(parts, day)
+        client = self._plans_client
+        if hasattr(client, "with_options"):
+            # A minute at most, so a slow answer falls back to the plain article rather than hold the morning.
+            client = client.with_options(timeout=ARTICLE_TIMEOUT)
         return article_writing.write(
-            self._plans_client, self.config.section("llm")["model"], parts, day,
+            client, self.config.section("llm")["model"], parts, day,
             lambda response, used: self.usage.record_later(response, used, kind=usage_module.ARTICLE))
 
     def _say_article(self, satellite: Optional[str], text: str) -> bool:
@@ -2431,8 +2437,8 @@ class Brain:
             return False
         try:
             session.conversation.intents.article_given()
-        except Exception:
-            logger.exception("The daily article couldn't be noted for tell me more")
+        except Exception as error:
+            logger.warning(f"The daily article couldn't be noted for tell me more ({type(error).__name__})")
         return True
 
     def _tell_plans(self, message: str) -> None:
@@ -3081,8 +3087,8 @@ class Brain:
         at = time.time()
         clock = time.strftime("%H:%M", time.localtime(at))
         # As Nova, whatever the name setting says, as the phone's notice has it.
-        line = (f"Nova on the Pi called {pi} stopped unexpectedly at {clock}." if pi
-                else f"Nova stopped unexpectedly at {clock} and started again.")
+        line = (f"Nova on the Pi called {pi} started again at {clock} after stopping unexpectedly." if pi
+                else f"Nova started again at {clock} after stopping unexpectedly.")
         with self._lock:
             self._unclean = (self._unclean + [(at, line)])[-UNCLEAN_KEPT:]
 
