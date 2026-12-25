@@ -15,6 +15,11 @@ private val TAILNET_NAME = Regex("$LABEL(?:\\.$LABEL)+\\.ts\\.net")
 private val NAME = Regex("[a-z0-9-]{1,63}")
 private const val SHORTEST = 16
 
+/** What may stand round a machine's name in an address: before it, after it, and at the start of all that follows. */
+private val SCHEME = Regex("^https?://", RegexOption.IGNORE_CASE)
+private val PORT = Regex(":\\d+$")
+private const val AFTER = "/?#"
+
 /** The page itself, or a section of it. */
 private val SECTION = Regex("/(?:#[a-z-]+)?")
 
@@ -22,8 +27,8 @@ private val SECTION = Regex("/(?:#[a-z-]+)?")
 fun pageAddress(canonical: String): String? =
     canonical.lowercase().let { if (TAILNET_NAME.matches(it)) "https://$it" else null }
 
-/** The name of the machine in an address as someone types it, or copies it, which may be of nothing but the name. */
-fun machineName(typed: String) = typed.trim()
+/** The name of the machine in an address as someone types it, or copies it, which may be nothing but the name. */
+fun machineName(typed: String) = typed.trim().replace(SCHEME, "").takeWhile { it !in AFTER }.replace(PORT, "")
 
 /** Whether an address which doesn't belong in the app is one to open in the phone's browser, rather than nowhere. */
 fun forBrowser(address: String) = address.startsWith("https://")

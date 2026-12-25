@@ -33,6 +33,9 @@ private const val PRESSED = 0x3321180A
 private const val BOX = 0x0BFFFFFF
 private const val BOX_EDGE = 0x1AFFFFFF
 
+/** What it opens with, and goes back to once Nova has been found. */
+private const val HELLO = "Hello. Where’s Nova?"
+
 /**
  * What stands under the orb before the phone has been added: where Nova is, which nearly everyone has only
  * to press Connect for. Once that couldn't be found there is a second box, for the page's own address.
@@ -43,7 +46,7 @@ class Welcome(context: Context) : ScrollView(context) {
     /** Called with what is in the first box and in the second, as Connect is pressed. */
     var onConnect: (name: String, address: String) -> Unit = { _, _ -> }
 
-    private val title = letters(context, "Hello. Where’s Nova?", 28f, PLAIN).apply {
+    private val title = letters(context, HELLO, 28f, PLAIN).apply {
         gravity = Gravity.CENTER_HORIZONTAL
         isAccessibilityHeading = true
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
@@ -72,22 +75,26 @@ class Welcome(context: Context) : ScrollView(context) {
         button.text = "Connecting"
     }
 
-    /** That is over, and it can be pressed again. */
-    fun ready() {
-        button.isEnabled = true
-        button.text = "Connect"
-    }
+    /** Nova was found, and nothing is wrong any more. */
+    fun found() = ready(HELLO)
 
     /** Nova couldn't be found by its name, which is nearly always for want of Tailscale. */
     fun notFound() {
-        ready()
-        title.text = "Is Tailscale on?"
+        ready("Is Tailscale on?")
         for (one in second) one.visibility = VISIBLE
     }
 
     /** What is in the second box can't be Nova's address. */
-    fun wrongAddress() {
-        title.text = "Nova’s address ends in .ts.net"
+    fun wrongAddress() = ready("Nova’s address ends in .ts.net")
+
+    /** There is nothing in either box to go by. */
+    fun noName() = ready("Type Nova’s name, such as nova")
+
+    /** It can be pressed again, with this to say. */
+    private fun ready(words: String) {
+        title.text = words
+        button.isEnabled = true
+        button.text = "Connect"
     }
 
     private fun connect() {

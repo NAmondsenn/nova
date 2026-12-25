@@ -72,14 +72,16 @@ class MainActivity : Activity() {
      * [typed] address, if there is one.
      */
     private fun connect(name: String, typed: String) {
-        val known = pageAddress(machineName(typed.ifBlank { name }))
+        val called = machineName(typed.ifBlank { name })
+        val known = pageAddress(called)
         when {
-            known != null -> startActivity(settingsAt(this, known))
+            known != null -> looked(known)
             typed.isNotBlank() -> stage.welcome.wrongAddress()
+            called.isEmpty() -> stage.welcome.noName()
             else -> {
                 stage.welcome.looking()
                 thread(name = "look") {
-                    val found = fullName(this, name.trim())?.let(::pageAddress)
+                    val found = fullName(this, called)?.let(::pageAddress)
                     runOnUiThread { if (!isDestroyed) looked(found) }
                 }
             }
@@ -88,7 +90,7 @@ class MainActivity : Activity() {
 
     private fun looked(found: String?) {
         if (found == null) stage.welcome.notFound() else {
-            stage.welcome.ready()
+            stage.welcome.found()
             startActivity(settingsAt(this, found))
         }
     }
