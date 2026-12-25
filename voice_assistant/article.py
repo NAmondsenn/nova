@@ -283,7 +283,7 @@ class Article:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stops the thread, waiting briefly for a look under way. A write under way is left to finish."""
+        """Stops the thread, waiting briefly for a look under way. A write under way is not kept, so the next start writes today's afresh."""
         self._stopping.set()
         if self._thread is not None:
             self._thread.join(timeout=5)

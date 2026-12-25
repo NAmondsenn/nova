@@ -268,8 +268,8 @@ def test_lab_says_since_with_the_date_when_it_is_over_six_days_back():
 
 @pytest.mark.parametrize("ntfy, line, facts", [
     (SimpleNamespace(since=lambda when: [alert("Backup late")]),
-     "My helper had reached its day's limit, so these are the alerts alone.", ["Backup late"]),
-    (None, "My helper had reached its day's limit.", [])])
+     "My helper stopped at one of its limits, so these are the alerts alone.", ["Backup late"]),
+    (None, "My helper stopped at one of its limits.", [])])
 def test_lab_says_when_the_helper_had_reached_its_limit(ntfy, line, facts):
     limit = {"id": "j", "status": "limit", "say": "", "full": "", "items": None}
     part = make(helper=Helper(limit), ntfy=ntfy).lab(SINCE)
@@ -382,6 +382,15 @@ def test_leaving_only_for_activity_today():
     assert leaving_parts([], asked=asked).leaving().facts == [] and asked == []
 
 
+def test_leaving_is_silent_when_google_needs_a_sign_in():
+    def sign_in():
+        raise SignInNeeded("no")
+    calendar = SimpleNamespace(calendars=sign_in, activity_calendars=lambda: {}, events=lambda *a, **k: [])
+    part = make(calendar=calendar, journeys=SimpleNamespace(ask=lambda *a, **k: {}),
+                now=lambda: datetime(2026, 12, 26, 9, 50)).leaving()
+    assert part.facts == [] and not part.failed
+
+
 def test_leaving_ignores_events_all_day_started_or_over():
     asked = []
     started, all_day = timed(9), {"summary": "Away", "start": date(2026, 12, 26), "all_day": True}
@@ -406,7 +415,27 @@ def test_football_today_and_results_since():
         (), False))
     part = make(football=football).football(SINCE)
     assert part.facts == ["Liverpool play Arsenal at 17:30 (Premier League).",
-                          "Liverpool 2, Arsenal 1, full time (Premier League)."]
+                          "Liverpool 2, Arsenal 1, full time yesterday (Premier League)."]
+
+
+@pytest.mark.parametrize("hours_back, when", [
+    (2, "today"), (10, "yesterday"), (24 * 3 - 1, "on Monday"), (24 * 6, "on Friday"),
+    (24 * 9, "on Tuesday 15 December")])
+def test_football_results_say_their_day(hours_back, when):
+    # NOW is Thursday 24 December, 08:00.
+    local = NOW.astimezone()
+    result = match("2", "Liverpool", "Tottenham Hotspur", local - timedelta(hours=hours_back), "post", (2, 1))
+    football = SimpleNamespace(read=lambda: Reading((team(last=[result]),), (), False))
+    part = make(football=football).football(SINCE - 86400 * 10)
+    assert part.facts == [f"Liverpool 2, Tottenham Hotspur 1, full time {when} (Premier League)."]
+
+
+def test_football_off_match_not_today_says_its_day():
+    local = NOW.astimezone()
+    off = match("1", "Liverpool", "Arsenal", local - timedelta(days=3), "post", phase="off", clock="Postponed")
+    football = SimpleNamespace(read=lambda: Reading((team(last=[off]),), (), False))
+    part = make(football=football).football(SINCE - 86400 * 10)
+    assert part.facts == ["Liverpool v Arsenal is postponed, due on Monday (Premier League)."]
 
 
 def test_football_all_stale_says_it_couldnt_be_reached():
@@ -483,4 +512,4 @@ def test_football_off_since_the_last_article_is_said_and_an_older_one_isnt():
     recent = match("1", "Liverpool", "Arsenal", local - timedelta(hours=10), "post", phase="off", clock="Postponed")
     old = match("2", "Liverpool", "Chelsea", local - timedelta(days=5), "post", phase="off", clock="Postponed")
     football = SimpleNamespace(read=lambda: Reading((team(last=[recent, old]),), (), False))
-    assert make(football=football).football(SINCE).facts == ["Liverpool v Arsenal is postponed (Premier League)."]
+    assert make(football=football).football(SINCE).facts == ["Liverpool v Arsenal is postponed, due yesterday (Premier League)."]

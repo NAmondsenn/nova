@@ -18,7 +18,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, time as day_time, timedelta
+from datetime import date, datetime, time as day_time, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from voice_assistant import helper as helper_module
@@ -50,9 +50,9 @@ FAILED = {
 LAB_NOT_ASKED = "My helper couldn't be asked, so these are the alerts alone."
 # The same with no ntfy here, so there are no alerts to fall back on.
 LAB_NOT_REACHED = "My helper couldn't be asked."
-# The helper answered that it had used its day's limit, with and without alerts to fall back on.
-LAB_LIMIT = "My helper had reached its day's limit, so these are the alerts alone."
-LAB_LIMIT_ALONE = "My helper had reached its day's limit."
+# The helper answered that it stopped at one of its limits (spend, day, time or steps), with and without alerts to fall back on.
+LAB_LIMIT = "My helper stopped at one of its limits, so these are the alerts alone."
+LAB_LIMIT_ALONE = "My helper stopped at one of its limits."
 # The helper took longer than the lab's time, so only the alerts could be used.
 LAB_LATE = "My helper didn't answer in time, so these are the alerts alone."
 # The most of one alert's details handed to the helper, and the room kept for the left-out line.
@@ -98,6 +98,18 @@ def _safe(key: str):
 
 def _clock_time(when: datetime) -> str:
     return when.astimezone().strftime("%H:%M") if when.tzinfo else when.strftime("%H:%M")
+
+
+def _day_words(day: date, today: date) -> str:
+    """Says which day: today, yesterday, a weekday within a week, else the weekday and date."""
+    back = (today - day).days
+    if back <= 0:
+        return "today"
+    if back == 1:
+        return "yesterday"
+    if back < 7:
+        return f"on {day:%A}"
+    return f"on {day:%A} {day.day} {day:%B}"
 
 
 class Parts:
@@ -321,7 +333,11 @@ class Parts:
             return Part("leaving", [])
         today = self._now().date()
         # Read again as Journeys does, so a failed read at startup doesn't leave the part silent.
-        self._calendar.calendars()
+        try:
+            self._calendar.calendars()
+        except SignInNeeded:
+            # Coming up already says Google needs a sign-in.
+            return Part("leaving", [])
         activities = self._calendar.activity_calendars()
         now = self._now().astimezone()
         facts, failed = [], ""
@@ -368,15 +384,17 @@ class Parts:
                 seen.add(match.id)
                 kickoff = match.kickoff.astimezone()
                 league = f" ({match.league})" if match.league else ""
+                when = _day_words(kickoff.date(), today)
                 if match.phase == "off":
                     # Postponed, abandoned or cancelled, in any state: never a score, in play or a kick-off.
                     if kickoff.date() == today or since <= kickoff.timestamp() <= self._now().timestamp():
                         (today_lines if kickoff.date() == today else result_lines).append(
-                            f"{match.home} v {match.away} {called_off_words(match.clock)}{league}.")
+                            f"{match.home} v {match.away} {called_off_words(match.clock)}"
+                            f"{'' if when == 'today' else ', due ' + when}{league}.")
                 elif match.state == "post":
                     if kickoff.timestamp() >= since and match.home_score is not None:
                         result_lines.append(f"{match.home} {match.home_score}, {match.away} "
-                                            f"{match.away_score}, full time{league}.")
+                                            f"{match.away_score}, full time {when}{league}.")
                 elif match.state == "in":
                     if match.home_score is not None:
                         today_lines.append(f"{match.home} {match.home_score}, {match.away} "

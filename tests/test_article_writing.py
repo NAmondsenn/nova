@@ -183,3 +183,10 @@ def test_plain_never_says_nothing_happened_when_parts_failed():
 
 def test_instructions_name_no_one():
     assert not re.search(r"\b(man|his|he)\b", article_writing.INSTRUCTIONS)
+
+
+def test_instructions_never_guess_a_time_and_say_scores_as_the_facts_do():
+    text = article_writing.INSTRUCTIONS
+    assert "only if its fact gives the day or time" in text and 'never "overnight"' in text
+    assert "Where a fact is not from today" not in text and "late or not from today" not in text
+    assert 'never "Arsenal beat Chelsea 2, 1"' in text
