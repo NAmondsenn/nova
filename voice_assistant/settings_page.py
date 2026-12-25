@@ -21,10 +21,12 @@ It can be served through Nginx Proxy Manager too, at an address of the user's ow
 second port - settings_page.proxy_port - which answers only NPM's address, in
 settings_page.proxy_from. There, Tailscale's header is never trusted, whatever it says:
 before anything but the page's own files, the page's password has to be given, for a
-login kept in a cookie - see page_password.py. A login can do everything the tailnet
-can, but replacing the password also needs the current one - except anything to do with
-approvals (see approvals.py): his passkeys, the phone's approval page, the "Can approve"
-switches and the approval settings are at the Tailscale address only, whatever the login.
+login kept in a cookie - see page_password.py. Replacing the password there also needs
+the current one, and what a password alone isn't proof enough for - approvals (see
+approvals.py), satellites' passwords, the addresses Nova sends keys to and what updates
+follow - is at the Tailscale address only, whatever the login. An install whose password
+address is as private as its tailnet can let it do all of that too, with
+settings_page.proxy_everything: only how the page is let in then differs.
 
 Keys are only ever written, never shown back - the page just says whether each is
 set, and a new one is used once Nova restarts, which the page can do. Settings are
@@ -300,6 +302,8 @@ EDITABLE = [
     ("display", "port", "Port the clock displays connect on", "restart"),
     # Read as each computer is sent its state, and as each notification is sent - see page_address.py.
     ("settings_page", "address", "This page's address", "now"),
+    # Read at each request through the proxy. Switching it on needs an approval - see _approve_raises.
+    ("settings_page", "proxy_everything", "Let the password address do everything", "now"),
     ("usage", "daily_limit", "Daily spending alert, in pounds", "now"),
     ("usage", "pounds_per_dollar", "Pounds per dollar, for what Claude costs", "now"),
     ("usage", "input_price", "Claude's price per million input tokens, in dollars", "now"),
@@ -339,6 +343,7 @@ HELP = {
     ("sounds", "chime_loudness"): "100 for the same; save a change before you press Hear it",
     ("updates", "follow"): "Every change brings work in progress too",
     ("settings_page", "address"): "For links in notifications and the computer apps' menu",
+    ("settings_page", "proxy_everything"): "Approvals and satellites too; only for one the internet can't reach",
     ("usage", "daily_limit"): "0 for none",
     ("wrapped", "yearly_month"): "12 for December",
     # Followed once a month, so a change after this month's is used at next month's.
@@ -495,8 +500,10 @@ MOST_APP_NAMES = 30
 LONGEST_APP_NAME = 40
 
 # Approvals - see approvals.py. Everything to do with them is at the page's Tailscale
-# address only: through NPM, a password stands between the internet and the page, but
-# approving a big action, or changing how one is approved, needs more than a password.
+# address only: through NPM, a password may be all there is between the internet and the
+# page, but approving a big action, or changing how one is approved, needs more than a
+# password. So does the rest refused there below, unless the install lets its password
+# address do everything - see PROXY_EVERYTHING.
 APPROVAL_PATHS = ("/approve/", "/api/approvals", "/api/passkeys")
 # The phone's page's own script, matched exactly, as "/approve" alone would catch any path beginning so.
 APPROVE_SCRIPT = "/approve.js"
@@ -566,6 +573,11 @@ SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tail
 # page's password could otherwise have Nova bring in unfinished code. Update Nova itself works there.
 UPDATES_FOLLOW = "updates.follow"
 UPDATES_FOLLOW_ONLY_TAILNET = "What updates follow is changed at the page's Tailscale address."
+# Lets the password address do everything the Tailscale address can, for an install whose proxy lets in
+# only the home network and the tailnet, where the password is a second lock and not the only one. Off,
+# it's switched on at the Tailscale address only, or whoever had the password could open the rest to it.
+PROXY_EVERYTHING = ("settings_page", "proxy_everything")
+PROXY_EVERYTHING_ONLY_TAILNET = "What the password address can do is changed at the page's Tailscale address."
 # The phone's page, at the address its notification opens: /approve/ and the request's id. Any other
 # address under it gets the page as well, whose script says there's no such request, so a link which
 # lost a character is told so on Nova's page rather than in a line of JSON.
@@ -797,12 +809,12 @@ def _names_approvals(body: Any) -> bool:
     return any(_guarded_setting(key) for key in changes)
 
 
-def _names_updates_follow(body: Any) -> bool:
-    """Whether a save of settings sent by the page names what updates follow - see UPDATES_FOLLOW."""
+def _names_setting(body: Any, name: str) -> bool:
+    """Whether a save of settings sent by the page names this one, e.g. "updates.follow"."""
     changes = body.get("changes") if isinstance(body, dict) else None
     if not isinstance(changes, (dict, list)):
         return False
-    return any(str(key).strip().lower() == UPDATES_FOLLOW for key in changes)
+    return any(str(key).strip().lower() == name for key in changes)
 
 
 def _names_address_key(body: Any) -> bool:
@@ -1222,7 +1234,12 @@ class SettingsPage:
                           "shortcut_taken": session is not None and session.shortcut_taken})
         return found
 
-    def state(self, satellite: Optional[str] = None, tailnet: bool = False, host: Optional[str] = None,
+    def proxy_everything(self) -> bool:
+        """Whether the password address may do everything the Tailscale address can - see PROXY_EVERYTHING."""
+        section, name = PROXY_EVERYTHING
+        return self.running is not None and self.running.section(section).get(name) is True
+
+    def state(self, satellite: Optional[str] = None, everything: bool = False, host: Optional[str] = None,
               proto: Optional[str] = None) -> Dict:
         """
         Everything on the page - never a key's value, only whether it's set.
@@ -1232,10 +1249,10 @@ class SettingsPage:
                 for the default. Those are empty while it isn't connected. One nobody
                 has is taken for the default, as the page may be looking after one
                 removed on another device - and says which it is showing.
-            tailnet: Whether it's asked for at the Tailscale address, where the page's address
-                Nova worked out is named under its row when none is set, and where alone the
-                set-up section is told anything - see _set_up.
-            host: The request's Host header, at the Tailscale address.
+            everything: Whether it's asked for at the Tailscale address, or a password address
+                which may do everything: only there is the page's address Nova worked out named
+                under its row when none is set, and the set-up section told anything - see _set_up.
+            host: The brain's name on the tailnet: the request's Host header, at the Tailscale address.
             proto: Its X-Forwarded-Proto header.
         """
         names = self._satellite_names()
@@ -1268,7 +1285,7 @@ class SettingsPage:
                 worked_out = self.brain.page_address()
                 if not worked_out:
                     setting["note"] = NO_PAGE_ADDRESS
-                elif tailnet:
+                elif everything:
                     setting["note"] = WORKED_OUT_PAGE_ADDRESS.format(address=worked_out)
                 else:
                     setting["note"] = WORKED_OUT_PAGE_ADDRESS_UNNAMED
@@ -1297,8 +1314,8 @@ class SettingsPage:
                 for name, label in KEYS]
         routines = self.brain.routines
         server = self.brain.display_server
-        # Only at the Tailscale address: through the proxy the answer has no such part at all.
-        set_up = {"set_up": self._set_up(saved, host, proto)} if tailnet else {}
+        # Not through a proxy which may not do everything: the answer there has no such part at all.
+        set_up = {"set_up": self._set_up(saved, host, proto)} if everything else {}
         return {**set_up,
                 "status": self._status(),
                 "satellites": self._satellites(names) if names is not None else [],
@@ -1326,28 +1343,29 @@ class SettingsPage:
                 "settings": settings,
                 "settings_problem": problem,
                 # Each machine's version, how the last update went, and whether one is going on.
-                "updates": self.updates_state(names, tailnet),
+                "updates": self.updates_state(names, everything),
                 "restart_needed": self._restart_needed(saved),
                 "page": self.page_version}
 
     def _set_up(self, saved, host: Optional[str], proto: Optional[str]) -> Dict:
         """
         What the set-up section's lines are made from, and no more. Told only at the Tailscale
-        address, to a login let in: through the proxy state() never calls this.
+        address, or a password address which may do everything, to a login let in: state() never
+        calls this otherwise.
 
         Args:
             saved: The settings as saved now, or None if they can't be read.
-            host: The request's Host header.
-            proto: Its X-Forwarded-Proto header.
+            host: The brain's name on the tailnet - see state().
+            proto: The X-Forwarded-Proto header which came with it.
 
         Returns:
             {"release", "tag", "repository", "brain_address", "app"}, each None where it isn't known:
             the release the brain's code is, e.g. "1.0.1"; its tag, e.g. "v1.0.1", only where the
             brain is on exactly that release; where Nova's code is published, only as a plain
             https address (see code_version.published); where a satellite reaches the brain,
-            which is the name this very request came in at - believed only as
-            page_address.tailnet_address believes one - with the port Nova listens for satellites
-            on, worked out afresh for each request and kept nowhere; and where the newest app for
+            which is the name given - believed only as page_address.tailnet_address believes
+            one - with the port Nova listens for satellites on, worked out afresh for each
+            request and kept nowhere; and where the newest app for
             Android phones is fetched from (see Updates.phone_app).
         """
         def setting(section: str, name: str):
@@ -2489,7 +2507,8 @@ class SettingsPage:
         longer trust window or wait, or more albums before a download is big - as each
         loosens what approval guards, and of each of the helper's two spending limits
         (HELPER_LIMITS), which loosen what the helper is held to, or the rate they're turned into dollars at
-        lowered, which does the same, and of a change to the phone's ntfy topic or
+        lowered, which does the same, of the password address being let do everything, which
+        opens all of this to a password, and of a change to the phone's ntfy topic or
         server, which could send his requests where he'd never see them. Lowering a limit
         tightens it, so is free; and so is any change while no way to approve is set up,
         or approvals could never be set up. With one set up but none reachable now, a
@@ -2504,13 +2523,20 @@ class SettingsPage:
         if approvals is None:
             return None
         helper = getattr(self.brain, "helper", None)
-        raised, rerouted = [], []
+        raised, changed = [], []
+        # Whether any of it loosens what's guarded, so is refused when nothing can be asked.
+        loosens = False
         for key, given in changes.items():
             section, name, label, _ = editable[key]
             if (section, name) in PHONE_ROUTE:
                 running = self.running.section(section).get(name) if self.running is not None else None
                 if str(given if given is not None else "").strip() != str(running if running is not None else "").strip():
-                    rerouted.append(label)
+                    changed.append(label)
+                continue
+            if (section, name) == PROXY_EVERYTHING:
+                if given is True and not self.proxy_everything():
+                    changed.append(label)
+                    loosens = True
                 continue
             rate = (section, name) == HELPER_RATE and helper is not None and helper.set_up
             if section != "approvals" and (section, name) not in HELPER_LIMITS and not rate:
@@ -2527,15 +2553,17 @@ class SettingsPage:
                 continue
             if _number(value) < _number(running) if rate else _number(value) > _number(running):
                 raised.append((label, value))
-        if not (raised or rerouted) or not approvals.guarded():
+                loosens = True
+        if not (raised or changed) or not approvals.guarded():
             return None
+        descriptions = [f"Change '{label}' to {value:g}" for label, value in raised] + [
+            f"Change '{label}'" for label in changed]
         if not approvals.ways():
-            if raised:
-                logger.info(f"Settings page: {who} wasn't let raise {raised[0][0]}, as no way to approve could be asked")
+            if loosens:
+                logger.info(f"Settings page: {who} wasn't let {descriptions[0]}, as no way to approve could be asked")
                 return CANT_ASK
             return None
-        for description in [f"Change '{label}' to {value:g}" for label, value in raised] + [
-                f"Change '{label}'" for label in rerouted]:
+        for description in descriptions:
             refused = self._not_approved(approvals, description, who, fresh=True)
             if refused:
                 return refused
@@ -3117,16 +3145,16 @@ class SettingsPage:
         logger.info(f"Settings page: {who} asked to put a Left out song back")
         return self.brain.clean_check.put_back(song_id)
 
-    def updates_state(self, names: Optional[List[str]], tailnet: bool) -> Optional[Dict]:
+    def updates_state(self, names: Optional[List[str]], everything: bool) -> Optional[Dict]:
         """
         The Updates section: each machine's version and state, how the brain's last update
         went, and whether one is going on now.
 
         Args:
             names: The satellites, as state() read them, or None if their file can't be read.
-            tailnet: Whether it's asked for at the Tailscale address, where alone a phone's row says
-                where its new app is fetched from: that names where Nova's code is published, which
-                nothing through the proxy is told - see _set_up.
+            everything: Whether it's asked for where the page may do everything - see state(). Only
+                there does a phone's row say where its new app is fetched from: that names where
+                Nova's code is published, which nothing else through the proxy is told - see _set_up.
 
         Returns:
             {"versions": ..., "last": ..., "running": ..., "waiting": ...} as
@@ -3138,7 +3166,7 @@ class SettingsPage:
             return None
         # An unreadable satellites file is said elsewhere on the page, and here as none to list.
         versions = updates.versions(names or [])
-        if not tailnet:
+        if not everything:
             for satellite in versions["satellites"]:
                 if "get" in satellite:
                     satellite["get"] = None
@@ -3323,6 +3351,18 @@ class SettingsPage:
             seen.note(host, proto)
         except Exception:
             logger.exception("Couldn't note where the settings page was opened")
+
+    def seen_at(self) -> Tuple[Optional[str], Optional[str]]:
+        """
+        The brain's name on the tailnet, as the page was last opened there, for a request through the
+        proxy: its own Host is the proxy's name, which no satellite reaches the brain at, and anyone's to say.
+
+        Returns:
+            The name and "https", as a request there would have given them, or None for each if it isn't known.
+        """
+        seen = self.brain.page_seen if self.brain is not None else None
+        address = seen.address() if seen is not None else ""
+        return (address.removeprefix("https://"), "https") if address else (None, None)
 
     def remove_satellite(self, name, who: str) -> Dict:
         """
@@ -3913,7 +3953,7 @@ class SettingsPage:
         logger.info(f"Settings page: {who} removed the {name} clock")
         return {"success": True, "message": f"Removed the {name} clock."}
 
-    # Approvals - at the Tailscale address only, which the handler sees to
+    # Approvals - at the Tailscale address only, unless the password address may do everything, which the handler sees to
 
     def _approval_parts(self):
         """The brain's approval service and passkeys - None for either on a brain without them."""
@@ -4505,13 +4545,15 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_file(*FILES[path])
         elif path == "/api/login-state":
             self._send_json({"route": self.server.route, "password_set": page.password.is_set(),
-                             "logged_in": self.logged_in, "page": page.page_version})
+                             "logged_in": self.logged_in, "everything": not self._limited(),
+                             "page": page.page_version})
         elif path == "/api/state":
-            tailnet = self.server.route == "tailnet"
+            limited = self._limited()
             # What the request says of where it came in is read only at the Tailscale address.
-            state = page.state(satellite, tailnet=tailnet, host=self.headers.get("Host") if tailnet else None,
-                               proto=self.headers.get("X-Forwarded-Proto") if tailnet else None)
-            if self.server.route == "npm":
+            host, proto = (page.seen_at() if self.server.route == "npm"
+                           else (self.headers.get("Host"), self.headers.get("X-Forwarded-Proto")))
+            state = page.state(satellite, everything=not limited, host=host, proto=proto)
+            if limited:
                 state["settings"] = [each for each in state["settings"] if not _guarded_setting(each["key"])]
             self._send_json(state)
         elif path == "/api/live":
@@ -4617,16 +4659,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             body = json.loads(self.rfile.read(int(length)) or b"{}")
-            if self.server.route == "npm" and self.path == "/api/settings" and _names_approvals(body):
-                self._send_json({"success": False, "message": ONLY_TAILNET}, 403)
-                return
-            if self.server.route == "npm" and (
-                    (self.path == "/api/settings" and _names_server_address(body))
-                    or (self.path == "/api/keys" and _names_address_key(body))):
-                self._send_json({"success": False, "message": SERVER_ADDRESSES_ONLY_TAILNET}, 403)
-                return
-            if self.server.route == "npm" and self.path == "/api/settings" and _names_updates_follow(body):
-                self._send_json({"success": False, "message": UPDATES_FOLLOW_ONLY_TAILNET}, 403)
+            refused = self._needs_more_than_a_password(body) if self._limited() else None
+            if refused:
+                self._send_json({"success": False, "message": refused}, 403)
                 return
             if self.path in self._OWN_ACTIONS:
                 result = action(self, page, body)
@@ -4641,16 +4676,43 @@ class _Handler(BaseHTTPRequestHandler):
             self.cookie = None
         self._send_json(result, cookie=self.cookie)
 
+    def _limited(self) -> bool:
+        """
+        Whether this request came through NPM to an install which keeps what needs more proof than a
+        password to the Tailscale address, as it does unless it's told otherwise - see PROXY_EVERYTHING.
+        """
+        return self.server.route == "npm" and not self.server.page.proxy_everything()
+
+    def _needs_more_than_a_password(self, body: Any) -> Optional[str]:
+        """
+        Why a change is refused where the page is limited, if it saves what needs more proof than a
+        password: what the body names decides, before any of it is saved.
+
+        Returns:
+            What to say, or None for a change which may be made there.
+        """
+        if self.path == "/api/keys":
+            return SERVER_ADDRESSES_ONLY_TAILNET if _names_address_key(body) else None
+        if self.path != "/api/settings":
+            return None
+        if _names_approvals(body):
+            return ONLY_TAILNET
+        if _names_server_address(body):
+            return SERVER_ADDRESSES_ONLY_TAILNET
+        if _names_setting(body, UPDATES_FOLLOW):
+            return UPDATES_FOLLOW_ONLY_TAILNET
+        return PROXY_EVERYTHING_ONLY_TAILNET if _names_setting(body, ".".join(PROXY_EVERYTHING)) else None
+
     def _approvals_through_npm(self, path: Optional[str]) -> bool:
         """
-        Refuses anything to do with approvals through NPM, or with a satellite's password,
-        before anything is read or changed, whatever its login: they're at the page's
+        Refuses anything to do with approvals where the page is limited, or with a satellite's
+        password, before anything is read or changed, whatever its login: they're at the page's
         Tailscale address only.
 
         Returns:
             Whether it was refused.
         """
-        if self.server.route != "npm" or path is None:
+        if path is None or not self._limited():
             return False
         bare = path.split("?")[0]
         if not bare.startswith(APPROVAL_PATHS) and bare != APPROVE_SCRIPT and bare not in SATELLITE_KEYS:
@@ -4734,6 +4796,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.logged_in = page.logins.check(self.token)
         self.login = "password" if self.logged_in else f"someone at {self.device} not logged in"
         if self.logged_in or path in OPEN_THROUGH_NPM.get(self.command, ()):
+            return True
+        # The phone's approval page is one of the page's own files too, and says to log in: a limited
+        # address has refused it already.
+        if self.command == "GET" and path is not None and path.startswith(APPROVE_PAGE):
             return True
         self._send_json({"success": False, "message": "Log in first."}, 401)
         return False

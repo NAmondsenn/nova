@@ -97,7 +97,7 @@ The page can also be served through a reverse proxy of your own, such as Nginx P
 
 A login lasts 30 days on that device. After five wrong passwords in a row a device's tries are refused for a minute.
 
-**What is not offered there.** A password is weaker proof than your Tailscale login, so these work only at the Tailscale address, whatever the login:
+**What is not offered there.** A password is weaker proof than your Tailscale login, so these work only at the Tailscale address, whatever the login, unless you [let the password address do everything](#letting-the-password-address-do-everything):
 
 - Approvals: passkeys, which computers may approve, the approval settings, and where your phone's approval requests go (the ntfy server and the phone's topic).
 - Adding or removing a satellite, giving one a new password, and the Set-up section.
@@ -105,6 +105,17 @@ A login lasts 30 days on that device. After five wrong passwords in a row a devi
 - "Updates follow", which says whether an update brings releases or every change. Update Nova itself works there.
 
 Everything else can be changed there, keys included, so treat the page password as you would the keys.
+
+### Letting the password address do everything
+
+If your proxy lets in only your home network and your tailnet, the password address is about as private as the Tailscale one, and you can use it for everything. Do not do this for an address the internet can reach: the password would be all there is in the way.
+
+1. At the page's Tailscale address, under Everything else, switch on "Let the password address do everything" and save. If you already have a way to approve, Nova asks for your OK first.
+2. In the proxy, give Nova longer to answer, as a change can wait minutes for your OK and a proxy gives up after one. In Nginx Proxy Manager, put `proxy_read_timeout 300s;` in the host's Advanced tab.
+3. On your phone, open the password address and [add a passkey there](notifications-and-approvals.md#setting-up-the-phone). A passkey works only at the address it was added at. From then on approval notifications open the password address, and the older passkey can be removed.
+4. Under Everything else, set "This page's address" to the password address, so the computers' menus and Nova's other notifications open it too.
+
+The Tailscale address goes on working. Nova's app for Android phones uses it, and it is where a forgotten page password is set again. Anyone with the password can switch this off, and only the Tailscale address can switch it on.
 
 On a shared or lost device, use "Log out" under Keys, or "Log out everywhere", which ends every login made with the page password. Replacing the password at the public address asks for the current one. A forgotten one is set again at the Tailscale address, and a new password logs out every other device.
 

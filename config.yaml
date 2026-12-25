@@ -169,6 +169,12 @@ settings_page:
   proxy_port: 0
   # The addresses answered on that port - NPM's alone. Nothing is until it's set.
   proxy_from: []
+  # Whether that password address can do everything the Tailscale address can: approvals and
+  # passkeys, satellites and Set-up, the addresses Nova sends keys to and what updates follow,
+  # which are otherwise at the Tailscale address only. Only for a proxy which lets in your home
+  # network and tailnet alone: on the internet, the password would be all there is in the way.
+  # Switched on at the Tailscale address, and it needs an approval once there's a way to give one.
+  proxy_everything: false
   # The page's address, e.g. "https://nova.your-tailnet.ts.net" or NPM's: what Settings in a
   # computer's menu opens, and where Wrapped's notification and the clean-songs note link to.
   # Left empty, Nova uses the origin of the newest passkey, or else the address the page was

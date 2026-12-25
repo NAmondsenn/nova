@@ -682,6 +682,9 @@ test("a new app with no link says why: where to open the page, or that Nova has 
   const proxied = page();
   vm.runInContext('loginState = { route: "npm" };', proxied.context);
   assert.equal(details(phoneRow(proxied, { get: null })).at(-1), "The link to it is on this page at its Tailscale address.");
+  // Through a proxy which may do everything, it's this page which would have it.
+  vm.runInContext('loginState = { route: "npm", everything: true };', proxied.context);
+  assert.equal(details(phoneRow(proxied, { get: null })).at(-1).startsWith("There's no link to it"), true);
   for (const get of [null, "http://example.test/nova-phone.apk", "javascript:alert(1)", 7]) {
     const row = phoneRow(page(), { get });
     assert.equal(details(row).at(-1), "There's no link to it, as settings_page.repository in config.yaml isn't an https address.");

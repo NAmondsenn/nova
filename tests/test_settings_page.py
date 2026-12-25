@@ -2906,26 +2906,26 @@ def test_the_set_up_section_is_told_the_release_the_code_and_where_the_brain_is(
 def test_the_set_up_section_is_told_where_the_phones_app_is(files):
     link = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
     page = _page(updates=FakeRelease(app={"newest": 2, "get": link}), update=FakeBrainUpdate())
-    assert page.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] == link
+    assert page.state(everything=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] == link
     # A brain with nothing to say of updates at all says there is none.
-    assert _page().state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] is None
+    assert _page().state(everything=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] is None
 
 
 def test_a_brain_between_releases_or_which_cant_tell_says_so_to_the_set_up_section(files):
     between = _page(updates=FakeRelease(tag=None), update=FakeBrainUpdate())
-    told = between.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    told = between.state(everything=True, host="brain.example.ts.net", proto="https")["set_up"]
     assert (told["release"], told["tag"]) == ("1.0.1", None)
     unknown = _page(updates=FakeRelease(None, None), update=FakeBrainUpdate())
-    told = unknown.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    told = unknown.state(everything=True, host="brain.example.ts.net", proto="https")["set_up"]
     assert (told["release"], told["tag"]) == (None, None)
     # A brain with nothing to say of updates at all still has its lines, for the newest code.
-    told = _page().state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    told = _page().state(everything=True, host="brain.example.ts.net", proto="https")["set_up"]
     assert (told["release"], told["tag"], told["brain_address"]) == (None, None, "brain.example.ts.net:10400")
 
 
 def test_the_satellites_port_in_the_brains_address_is_the_one_nova_listens_on(files):
     page, _ = _running(files, "backend:\n  port: 10500\n")
-    told = page.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    told = page.state(everything=True, host="brain.example.ts.net", proto="https")["set_up"]
     assert told["brain_address"] == "brain.example.ts.net:10500"
 
 
@@ -2942,7 +2942,7 @@ def test_the_satellites_port_in_the_brains_address_is_the_one_nova_listens_on(fi
 ])
 def test_the_repository_in_the_set_up_lines_is_a_plain_https_address_or_none(files, written, sent):
     page, _ = _running(files, f'settings_page:\n  repository: "{written}"\n')
-    told = page.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    told = page.state(everything=True, host="brain.example.ts.net", proto="https")["set_up"]
     assert told["repository"] == sent
 
 
@@ -3132,6 +3132,8 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
         "sounds.chime_loudness": ("Loudness of the chime for done, in percent of Nova's volume",
                                   "100 for the same; save a change before you press Hear it"),
         "settings_page.address": ("This page's address", "For links in notifications and the computer apps' menu"),
+        "settings_page.proxy_everything": ("Let the password address do everything",
+                                           "Approvals and satellites too; only for one the internet can't reach"),
         "news.sites": ("Sites searched for a topic's news, separated by commas",
                        "Blank for any site; some, such as the BBC, don't allow it"),
         "web_search.enabled": ("Search the web when it needs to", "About a penny a search"),
@@ -5816,7 +5818,7 @@ def test_with_no_password_npm_lets_nobody_in(files, monkeypatch):
     try:
         status, _, body = _through_npm(page, "/api/login-state")
         assert (status, json.loads(body)) == (200, {"route": "npm", "password_set": False, "logged_in": False,
-                                                 "page": page.page_version})
+                                                    "everything": False, "page": page.page_version})
         for typed in ("", PASSWORD, "anything at all"):
             said, token = _log_in(page, typed)
             assert said == {"success": False,
@@ -5845,7 +5847,8 @@ def test_the_right_password_logs_in_for_thirty_days(npm, caplog):
 
     assert _through_npm(npm, "/api/state", cookie=token)[0] == 200
     status, _, body = _through_npm(npm, "/api/login-state", cookie=token)
-    assert json.loads(body) == {"route": "npm", "password_set": True, "logged_in": True, "page": npm.page_version}
+    assert json.loads(body) == {"route": "npm", "password_set": True, "logged_in": True, "everything": False,
+                                "page": npm.page_version}
     status, _, body = _through_npm(npm, "/api/volume", {"category": "music", "percent": 20},
                                    cookie=token, X_Nova="page")
     assert status == 200 and json.loads(body)["success"] and _bedroom(npm).volume.levels["music"] == 20
@@ -5972,7 +5975,7 @@ def test_log_out_everywhere_ends_every_login(npm):
 def test_the_tailnet_route_is_unchanged(npm):
     assert _ask(npm, "/api/state")[0] == 200
     status, _, body = _ask(npm, "/api/login-state")
-    assert json.loads(body) == {"route": "tailnet", "password_set": True, "logged_in": True,
+    assert json.loads(body) == {"route": "tailnet", "password_set": True, "logged_in": True, "everything": True,
                                 "page": npm.page_version}
     # Still only for the logins allowed, cookie or not.
     _, token = _log_in(npm)
@@ -5993,7 +5996,7 @@ def test_the_page_is_told_which_version_of_its_files_the_brain_has(npm):
     # Through NPM before a login too - a hash of files served then anyway, and nothing more.
     status, _, body = _through_npm(npm, "/api/login-state")
     assert status == 200 and json.loads(body) == {"route": "npm", "password_set": True, "logged_in": False,
-                                                  "page": version}
+                                                  "everything": False, "page": version}
 
 
 def test_the_version_changes_with_any_of_the_pages_files_and_only_then(files, monkeypatch):
@@ -7583,6 +7586,158 @@ def test_approvals_are_refused_through_npm(files, tmp_path, monkeypatch):
     finally:
         world.approvals.stop()
         page.stop()
+
+
+PROXY_ORIGIN = "https://nova.example.com"
+PROXY_EVERYTHING = "settings_page.proxy_everything"
+PROXY_EVERYTHING_ONLY_TAILNET = "What the password address can do is changed at the page's Tailscale address."
+
+
+@pytest.fixture
+def everything(files, tmp_path, monkeypatch):
+    """A page let do everything at its password address, over a brain with real approvals; it posts there, logged in."""
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    monkeypatch.setattr(approvals_module, "CHECK_EVERY", 0.01)
+    world = Approving(files, tmp_path, passkeys=0)
+    # The phone's passkey is an older one than any the page adds, as the page stamps those with the real time.
+    world.clock.epoch = 1_700_000_000.0
+    world.phones = [world.add_passkey("Phone")]
+    world.running.apply({("settings_page", "proxy_everything"): True})
+    world.npm = page = _npm_page(files, password=PASSWORD)
+    page.brain, page.running = world.page.brain, world.running
+    page.start()
+    world.token = page.logins.make()
+
+    def post(path, body, origin=PROXY_ORIGIN):
+        status, _, said = _through_npm(page, path, body, cookie=world.token, X_Nova="page", Origin=origin)
+        return status, json.loads(said)
+
+    world.post = post
+    world.get = lambda path, **headers: _through_npm(page, path, cookie=world.token, **headers)
+    yield world
+    world.approvals.stop()
+    page.stop()
+
+
+def test_a_password_address_let_do_everything_shows_and_answers_an_approval(everything):
+    request = everything.approvals.request("Remove 'Dentist'")
+    with open(os.path.join(page_module.WEB_FOLDER, "approve.html"), "rb") as file:
+        served = file.read()
+    status, _, body = everything.get(f"/approve/{request.id}?go=1")
+    assert (status, body == served) == (200, True)
+    assert everything.get("/approve.js")[0] == 200
+    status, _, body = everything.get(f"/api/approvals/request?id={request.id}")
+    assert (status, json.loads(body)["description"]) == (200, "Remove 'Dentist'")
+    status, _, body = everything.get("/api/approvals")
+    assert (status, [each["name"] for each in json.loads(body)["passkeys"]]) == (200, ["Phone"])
+    assert everything.post("/api/approvals/refuse", {"id": request.id}) == (200, {"success": True, "message": "Refused."})
+    assert request.outcome == "refused"
+
+
+def test_a_passkey_added_at_the_password_address_is_where_the_phones_link_opens_from_then_on(everything):
+    # One is there already, so this one needs its approval, as at the Tailscale address.
+    said = everything.asked("/api/passkeys/begin", {}, everything.refuse)
+    assert said == (200, {"success": False, "message": NEEDS_OK})
+    everything.clock.move(1)
+    status, begun = everything.asked("/api/passkeys/begin", {}, everything.approve_with(everything.phones[0]))
+    assert status == 200 and begun["rp_id"] == "nova.example.com"
+    phone = FakeAuthenticator(origin=PROXY_ORIGIN)
+    assert _register(everything, phone, "Here", origin=PROXY_ORIGIN, begun=begun) == {
+        "success": True, "message": "Added Here."}
+    assert [(each.name, each.origin) for each in everything.passkeys.all()] == [
+        ("Phone", AUTH_ORIGIN), ("Here", PROXY_ORIGIN)]
+    request = everything.approvals.request("Remove 'Dentist'", fresh=True)
+    assert everything.ntfy.sent[-1]["click"] == f"{PROXY_ORIGIN}/approve/{request.id}?go=1"
+    everything.approve_with(phone)(request.id)
+    assert request.outcome == "approved"
+
+
+def test_a_password_address_let_do_everything_still_needs_the_login(everything):
+    request = everything.approvals.request("Remove 'Dentist'")
+    # The phone's page is served without one, as the plans page is, and its script says to log in.
+    assert _through_npm(everything.npm, f"/approve/{request.id}")[0] == 200
+    for path in ("/api/approvals", f"/api/approvals/request?id={request.id}", "/api/state"):
+        status, _, body = _through_npm(everything.npm, path, Tailscale_User_Login=LOGIN)
+        assert (status, json.loads(body)) == (401, {"success": False, "message": "Log in first."}), path
+    for path, body in (("/api/approvals/refuse", {"id": request.id}), ("/api/passkeys/begin", {}),
+                       ("/api/satellites/remove", {"name": "pc"}),
+                       ("/api/settings", {"changes": {"updates.follow": "releases"}})):
+        assert _through_npm(everything.npm, path, body, X_Nova="page")[0] == 401, path
+    assert request.outcome is None and everything.npm.brain.satellites() == ["bedroom", "pc"]
+
+
+def test_a_password_address_let_do_everything_saves_and_shows_what_it_was_refused(everything, files):
+    for change in ({"updates.follow": "releases"}, {"approvals.trust_minutes": 1},
+                   {"home_assistant.url": "http://elsewhere.test:8123"},
+                   {"settings_page.address": PROXY_ORIGIN}):
+        status, said = everything.post("/api/settings", {"changes": change})
+        assert (status, said["success"]) == (200, True), change
+    status, said = everything.post("/api/keys", {"name": "SPOTIFY_REDIRECT_URI",
+                                                 "value": "http://127.0.0.1:8888/callback"})
+    assert (status, said["success"]) == (200, True)
+    shown = [each["key"] for each in json.loads(everything.get("/api/state")[2])["settings"]]
+    assert {"approvals.trust_minutes", "ntfy.phone", "ntfy.url"} <= set(shown)
+    # What needs an approval at the Tailscale address needs one here.
+    assert everything.asked("/api/settings", {"changes": {"approvals.trust_minutes": 30}}, everything.refuse) == (
+        200, {"success": False, "message": NEEDS_OK})
+
+
+def test_a_password_address_let_do_everything_names_the_brain_as_it_was_seen_and_never_from_the_request(
+        everything, tmp_path):
+    app = {"newest": 2, "get": "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"}
+    everything.npm.brain.updates = FakeRelease(app=app)
+    everything.npm.brain.update = FakeBrainUpdate()
+    everything.npm.brain.page_seen = seen = SeenAt(str(tmp_path / "page_address.json"))
+    spoof = {"Host": "evil.example.ts.net", "X_Forwarded_Proto": "https"}
+    # A satellite reaches the brain at its own name, not the proxy's, and any Host may be sent here.
+    told = json.loads(everything.get("/api/state", **spoof)[2])["set_up"]
+    assert (told["brain_address"], told["app"]) == (None, app["get"])
+    seen.note("brain.example.ts.net", "https")
+    told = json.loads(everything.get("/api/state", **spoof)[2])["set_up"]
+    assert told["brain_address"] == "brain.example.ts.net:10400"
+    everything.get("/", **spoof)
+    assert seen.address() == "https://brain.example.ts.net"
+
+
+def test_the_page_is_told_whether_its_password_address_does_everything(everything, npm):
+    assert json.loads(everything.get("/api/login-state")[2])["everything"] is True
+    assert json.loads(_through_npm(npm, "/api/login-state")[2])["everything"] is False
+    assert json.loads(_ask(npm, "/api/login-state")[2])["everything"] is True
+
+
+def test_what_the_password_address_can_do_is_opened_only_at_the_tailscale_address(npm, files):
+    # Or whoever had the password could open the rest to it.
+    page, running = _running(files)
+    npm.brain, npm.running = page.brain, running
+    token, before = npm.logins.make(), (files / "config.yaml").read_text()
+    for change in ({PROXY_EVERYTHING: True}, {"ntfy.quiet_from": "22:00", " Settings_Page.Proxy_Everything": True}):
+        status, _, said = _through_npm(npm, "/api/settings", {"changes": change}, cookie=token, X_Nova="page")
+        assert (status, json.loads(said)) == (403, {"success": False, "message": PROXY_EVERYTHING_ONLY_TAILNET})
+    assert (files / "config.yaml").read_text() == before
+    # Switched on at the Tailscale address, it's used at once; switched off at the other, so is that.
+    said = json.loads(_ask(npm, "/api/settings", {"changes": {PROXY_EVERYTHING: True}}, X_Nova="page")[2])
+    assert said == {"success": True, "message": "Saved. It's used straight away.", "restart_needed": False}
+    status, _, said = _through_npm(npm, "/api/settings", {"changes": {PROXY_EVERYTHING: False}}, cookie=token,
+                                   X_Nova="page")
+    assert (status, json.loads(said)["success"]) == (200, True)
+    assert _through_npm(npm, "/api/approvals", cookie=token)[0] == 403
+
+
+def test_opening_everything_to_the_password_needs_an_approval_and_closing_it_doesnt(approving, files):
+    before = (files / "config.yaml").read_text()
+    on = {"changes": {PROXY_EVERYTHING: True}}
+    assert approving.asked("/api/settings", on, approving.refuse) == (200, {"success": False, "message": NEEDS_OK})
+    assert approving.ntfy.sent[-1]["message"] == "Change 'Let the password address do everything'"
+    assert (files / "config.yaml").read_text() == before
+    assert approving.asked("/api/settings", on, approving.approve_with(approving.phones[0]))[1]["success"]
+    sent = len(approving.ntfy.sent)
+    # On already, or switched off, loosens nothing.
+    assert approving.post("/api/settings", on)[1]["success"]
+    assert approving.post("/api/settings", {"changes": {PROXY_EVERYTHING: False}})[1]["success"]
+    assert len(approving.ntfy.sent) == sent
+    # With a way to approve set up and none to ask, it's refused, as a raise is.
+    approving.ntfy.phone = ""
+    assert approving.post("/api/settings", on) == (200, {"success": False, "message": CANT_ASK})
 
 
 def test_a_change_needs_the_pages_own_header(approving):

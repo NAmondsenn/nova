@@ -88,7 +88,7 @@ Every way you have is asked at once, and the first answer settles it. Nova says 
 
 A passkey only counts once the phone's ntfy topic is set, because the notification is the only way the request reaches the phone. So do the ntfy steps above first.
 
-1. On the phone, with Tailscale on, open the settings page at its Tailscale address: `https://`, then the brain's name on your tailnet, such as `https://nova.example.ts.net`. A passkey can only be added there, never at a public address, and the same address is where the notification will send the phone.
+1. On the phone, with Tailscale on, open the settings page at its Tailscale address: `https://`, then the brain's name on your tailnet, such as `https://nova.example.ts.net`. A passkey is added there, not at a public address (unless you [let that do everything](settings-page.md#letting-the-password-address-do-everything)), and the address it is added at is where the notification will send the phone.
 2. Under Approvals, type a name such as `Phone` and press Add a passkey.
 3. When the phone asks where to save the passkey, choose the phone's own screen lock rather than a password manager app. Approving is then one fingerprint.
 
@@ -121,5 +121,5 @@ Nova does nothing and says what is missing:
 - Requests waiting for a yes are kept in memory only. If Nova restarts, whatever was waiting is not done.
 - "Undo that", for a change Nova itself just made, needs no approval.
 - Lowering an approval setting needs no yes. Raising one does.
-- The Approvals section of the settings page only works at the page's Tailscale address. At a public address it says "Approvals are only at the page's Tailscale address."
+- The Approvals section of the settings page only works at the page's Tailscale address. At a public address it says "Approvals are only at the page's Tailscale address.", unless you [let that address do everything](settings-page.md#letting-the-password-address-do-everything).
 - The design, and what else was considered, is in [decision 0037](decisions/0037-approval-for-big-actions.md).

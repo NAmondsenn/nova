@@ -85,7 +85,7 @@ function handClock() {
 // passkey prompt doing `prompt` (a function of the options it was given). What Nova says of the
 // request can be changed as it goes, through the `nova` handed back.
 // `protocol` is the page's, and `passkeys` false is a browser with no passkeys at all.
-async function page({ path = `/approve/${ID}`, search = "", request = null, prompt = null, down = false,
+async function page({ path = `/approve/${ID}`, search = "", request = null, prompt = null, down = false, out = false,
                       protocol = "https:", passkeys = true } = {}) {
   const nodes = new Map();
   const listeners = [];
@@ -112,9 +112,11 @@ async function page({ path = `/approve/${ID}`, search = "", request = null, prom
   const posted = [];
   const answers = { "/api/approvals/answer": { success: true, message: "Approved." },
                     "/api/approvals/refuse": { success: true, message: "Refused." } };
-  // `down`: Nova can't be reached at all, as when the phone is off the tailnet.
-  const nova = { request, down };
-  const answer = (body) => ({ ok: true, status: 200, json: async () => body });
+  // `down`: Nova can't be reached at all, as when the phone is off the tailnet. `out`: this phone's login
+  // at the password address has ended, so Nova refuses it all.
+  const nova = { request, down, out };
+  const answer = (body) => (nova.out ? { ok: false, status: 401, json: async () => ({ success: false, message: "Log in first." }) }
+    : { ok: true, status: 200, json: async () => body });
   const prompts = [];
   const context = vm.createContext({
     document,
@@ -298,6 +300,20 @@ test("Nova out of reach is said, as the page opens and as it answers", async () 
   await shown.node("refuse").click();
   assert.equal(shown.heading(), "Not refused yet");
   assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | buttons | Couldn't reach Nova. Try again in a moment.");
+});
+
+test("a phone whose login has ended is told to log in, with the way there, and never asked for a passkey", async () => {
+  const line = "Log in to Nova on this phone, then open the notification again.";
+  const out = await page({ request: OPEN, prompt: SIGNED, search: "?go=1", out: true });
+  assert.equal(`${out.heading()}|${out.shows()}|${out.node("log-in").hidden}`, `Log in first|${line}|false`);
+  assert.equal(out.prompts.length, 0);
+  assert.equal(HTML.includes(`<p class="said" id="log-in" hidden><a href="/">Log in</a></p>`), true);
+  // One which ends while the page is open is told so at the answer, which was not taken.
+  const ended = await page({ request: OPEN });
+  assert.equal(ended.node("log-in").hidden, true);
+  ended.nova.out = true;
+  await ended.node("refuse").click();
+  assert.equal(`${ended.heading()}|${ended.node("buttons").hidden}|${ended.node("log-in").hidden}`, "Log in first|true|false");
 });
 
 test("the heading is drawn good for a yes, bad for a refusal or a failure, and plain while it asks", async () => {

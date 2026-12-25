@@ -97,3 +97,5 @@ The checks this was built against, each with what is on record of it. What every
 - Locking the PC and turning its screen off chime and act, and "turn my PC on" chimes; shutting down and restarting are proved by `test_shutting_down_and_restarting_press_straight_away_with_the_chime` in `tests/test_pc.py` and the tests beside it, never by saying them: never run as now worded.
 - The brain's log holds nothing of a challenge, an assertion or a key: never run.
 - Finding your phone and a tracker tag through Find My, and stopping each: never run.
+
+**Since** (25 December 2026). "Tailscale only" is now how an install starts, not how every one is: [0049](0049-the-pages-password.md) has the setting which lets the page's password address do everything, approvals and passkeys included, for an address only the home network and the tailnet can reach. Switching it on asks for an approval. Every passkey check is as it was.

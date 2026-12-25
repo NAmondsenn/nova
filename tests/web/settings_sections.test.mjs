@@ -130,7 +130,7 @@ const APPROVALS = {
 // each { state, hash }, which belong to another load of a document - going back to one is a
 // whole new load, not a popstate. `state` is what Nova says of itself.
 function page({ hash = "", entry = null, before = [], loggedIn = true, wide = false, state = STATE, route = null,
-                approvals = APPROVALS, post = null, protocol = "https:" } = {}) {
+                everything = undefined, approvals = APPROVALS, post = null, protocol = "https:" } = {}) {
   const nodes = new Map();
   const document = {
     hidden: false,
@@ -188,7 +188,7 @@ function page({ hash = "", entry = null, before = [], loggedIn = true, wide = fa
       windowListeners[kind] = (windowListeners[kind] || []).filter((one) => one !== listener);
     },
   };
-  const login = { route: route || (loggedIn ? "direct" : "npm"), logged_in: loggedIn, password_set: true, page: "one" };
+  const login = { route: route || (loggedIn ? "direct" : "npm"), logged_in: loggedIn, password_set: true, everything, page: "one" };
   const answers = { state, approvals };
   // Each path the page asked Nova for, in order.
   const asked = [];
@@ -597,16 +597,19 @@ test("the approvals section is hidden through npm", async () => {
   assert.equal(shown.node("line-approvals").textContent, "Only at the page's Tailscale address");
   // Nor is Nova asked, which would refuse it.
   assert.equal(shown.asked.includes("/api/approvals"), false);
-  // At the Tailscale address it's shown, with the passkeys, who can approve and what was approved.
-  const tailnet = page();
-  await arrived(tailnet);
-  await tailnet.context.loadApprovals();
-  assert.equal(tailnet.node("approvals-body").hidden, false);
-  assert.equal(tailnet.node("approvals-npm").hidden, true);
-  assert.equal(tailnet.node("line-approvals").textContent, "1 passkey, the PC");
-  assert.equal(tailnet.node("passkeys").textContent.includes("Phone"), true);
-  assert.equal(tailnet.node("approvers").textContent.includes("Can approve"), true);
-  assert.equal(tailnet.node("recent-approvals").textContent.includes("Remove 'Dentist'"), true);
+  // At the Tailscale address it's shown, with the passkeys, who can approve and what was approved - and
+  // through a proxy which may do everything.
+  for (const where of [{}, { route: "npm", everything: true }]) {
+    const open = page(where);
+    await arrived(open);
+    await open.context.loadApprovals();
+    assert.equal(open.node("approvals-body").hidden, false);
+    assert.equal(open.node("approvals-npm").hidden, true);
+    assert.equal(open.node("line-approvals").textContent, "1 passkey, the PC");
+    assert.equal(open.node("passkeys").textContent.includes("Phone"), true);
+    assert.equal(open.node("approvers").textContent.includes("Can approve"), true);
+    assert.equal(open.node("recent-approvals").textContent.includes("Remove 'Dentist'"), true);
+  }
 });
 
 // A change Nova answers only once he approves, `after` milliseconds of the page's time on - or

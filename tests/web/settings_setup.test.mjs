@@ -487,6 +487,13 @@ test("through the proxy the section is one sentence, with no step, no line and n
   assert.equal(`${direct.node("setup-npm").hidden}|${direct.node("setup-body").hidden}`, "true|false");
 });
 
+test("through a proxy which may do everything the section has its steps, as at the Tailscale address", async () => {
+  const shown = await setUp({ answers: { "/api/login-state": { route: "npm", logged_in: true, password_set: true, everything: true, page: "one" } } });
+  assert.equal(`${shown.node("setup-npm").hidden}|${shown.node("setup-body").hidden}`, "true|false");
+  assert.notEqual(shown.node("setup-lines").children.length, 0);
+  assert.notEqual(shown.node("line-setup").textContent, "Only at the page's Tailscale address");
+});
+
 test("a brain which says nothing for the section still has its steps, with what it can't know said in words", async () => {
   const shown = await setUp({ told: null, kind: "Raspberry Pi" });
   assert.equal(boxes(shown.node("setup-lines")), "bash setup.sh");

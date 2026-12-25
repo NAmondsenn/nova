@@ -370,7 +370,8 @@ let restartSaid = "";
 
 // Whether the page is waiting for a login, as it is through NPM without one - when
 // nothing is asked for, as Nova would refuse it all - and what /api/login-state said
-// last: which route the page was reached by, and whether the page password is set.
+// last: which route the page was reached by, whether that route may do everything the page does,
+// and whether the page password is set.
 let locked = true;
 let loginState = null;
 
@@ -949,11 +950,11 @@ function updateRow(machine) {
   return row;
 }
 
-// What a phone's newer app is downloaded by, or why there is nothing to: through NPM Nova names nowhere
+// What a phone's newer app is downloaded by, or why there is nothing to: on a limited page Nova names nowhere
 // its code comes from, and an install can have an address of its own which no link can be made with.
 function newApp(machine) {
   if (typeof machine.get === "string" && machine.get.startsWith("https://")) return linkOut(`Download app ${machine.newest}`, machine.get);
-  return element("span", loginState && loginState.route === "npm" ? "The link to it is on this page at its Tailscale address."
+  return element("span", limited() ? "The link to it is on this page at its Tailscale address."
     : "There's no link to it, as settings_page.repository in config.yaml isn't an https address.", "detail");
 }
 
@@ -1133,6 +1134,12 @@ function every(milliseconds, work) {
 }
 
 // Logging in, through NPM
+
+// Whether the page was opened through NPM on an install which keeps approvals, satellites and Set-up to
+// its Tailscale address - see settings_page.py's PROXY_EVERYTHING.
+function limited() {
+  return Boolean(loginState && loginState.route === "npm" && !loginState.everything);
+}
 
 // Asks whether the page needs a login, and shows the page or the login form as it
 // says. Out of reach, what's shown stays - or, the first time, the page is shown, and
@@ -2250,13 +2257,12 @@ function chooseSetUpKind(kind) {
   if (stateSaid) showSetUp(stateSaid);
 }
 
-// Draws the section from what Nova last said. Through the proxy it is one sentence: a satellite can't be
+// Draws the section from what Nova last said. On a limited page it is one sentence: a satellite can't be
 // added there, and the brain says nothing for the section there either.
 function showSetUp(state) {
-  const npm = Boolean(loginState && loginState.route === "npm");
-  document.getElementById("setup-npm").hidden = !npm;
-  document.getElementById("setup-body").hidden = npm;
-  if (npm) return;
+  document.getElementById("setup-npm").hidden = !limited();
+  document.getElementById("setup-body").hidden = limited();
+  if (limited()) return;
   if (!setUpKind) setUpKind = firstSetUpKind();
   const kind = setUpKind;
   const facts = setUpFacts(state.set_up);
@@ -3093,13 +3099,12 @@ async function finishSignIn(service, reload) {
 // How big actions are approved - see voice_assistant/approvals.py. His passkeys (each one his
 // phone, say, which approves with its fingerprint, face or PIN), the satellites which can
 // approve (the PC, with Windows Hello), the approval settings, drawn with the others, and the
-// recent approvals. Through NPM Nova refuses all of it, so it isn't asked for and only that is said.
+// recent approvals. On a limited page Nova refuses all of it, so it isn't asked for and only that is said.
 
 async function loadApprovals() {
-  const npm = Boolean(loginState && loginState.route === "npm");
-  document.getElementById("approvals-body").hidden = npm;
-  document.getElementById("approvals-npm").hidden = !npm;
-  if (npm) {
+  document.getElementById("approvals-body").hidden = limited();
+  document.getElementById("approvals-npm").hidden = !limited();
+  if (limited()) {
     approvals = null;
     awaited("approvals", true);
     noted("approvals", true);
@@ -5021,7 +5026,7 @@ function currentView() {
                                                             connected: Boolean(one.connected),
                                                             isDefault: Boolean(one.default),
                                                             unheard: neverHeardFrom(one) })) : null,
-    setUp: { npm: Boolean(loginState && loginState.route === "npm") },
+    setUp: { npm: limited() },
     voice: Number.isFinite(volume) ? Math.round(volume) : null,
     webSearch: typeof searching === "boolean" ? searching : null,
     news: outlets.every((on) => typeof on === "boolean") ? { bbc: outlets[0], sky: outlets[1], guardian: outlets[2] } : null,
@@ -5036,7 +5041,7 @@ function currentView() {
     memories: state ? state.memories.length : null,
     memoryLimit: state && Number.isInteger(state.memory_limit) ? state.memory_limit : null,
     keys: state && state.keys.length ? { set: state.keys.filter((one) => one.set).length, total: state.keys.length } : null,
-    approvals: loginState && loginState.route === "npm" ? { npm: true }
+    approvals: limited() ? { npm: true }
       : had("approvals") && approvals ? { passkeys: approvals.passkeys.length, phone: approvals.phone_topic !== false,
                                           approvers: approvals.satellites.filter((one) => one.can_approve).map(spokenOf) } : null,
   };

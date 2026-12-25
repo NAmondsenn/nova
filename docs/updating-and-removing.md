@@ -24,7 +24,7 @@ An update changes the code, its Python packages and any new models. It never tou
 - **Releases**: the newest release, and nothing in between. A new install follows releases.
 - **Every change**: the newest code on GitHub's `main`, work in progress included.
 
-An install made before Nova had releases follows every change until you switch it. It is changed only at the page's Tailscale address, never at a public one.
+An install made before Nova had releases follows every change until you switch it. It is changed only at the page's Tailscale address, never at a public one unless you [let that do everything](settings-page.md#letting-the-password-address-do-everything).
 
 ### The phone's app
 
