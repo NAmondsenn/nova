@@ -2,7 +2,8 @@
 Phone App Test
 Checks what the brain says of the phone's own app: the number its code holds, and where the app of
 that number is fetched from. And what the app's own tests, run on a computer, don't see of it: the
-id Android knows it by, and what its web view is kept from.
+id Android knows it by, what its web view is kept from, what of it runs before the phone's first
+unlock, and that none of its data goes to another phone.
 """
 
 import re
@@ -14,6 +15,9 @@ import pytest
 from voice_assistant import mac_identity, paths, phone_app
 
 APP = Path(paths.PROJECT_DIRECTORY) / "android" / "app"
+
+# How the names of Android's own attributes begin, as they are read.
+ANDROID = "{http://schemas.android.com/apk/res/android}"
 
 
 def _written(tmp_path, text):
@@ -55,6 +59,11 @@ def test_an_address_which_isnt_a_plain_https_one_gives_no_link(repository):
     assert phone_app.link(repository, 2) is None
 
 
+def _application():
+    """The app as its manifest has it, with all its parts."""
+    return ElementTree.parse(APP / "src/main/AndroidManifest.xml").getroot().find("application")
+
+
 def test_the_app_goes_by_the_macs_id():
     # Never another once there is a release: Android would take that for a different app, beside the old one.
     ids = re.findall(r'applicationId = "([^"]*)"', (APP / "build.gradle.kts").read_text(encoding="utf-8"))
@@ -62,7 +71,24 @@ def test_the_app_goes_by_the_macs_id():
 
 
 def test_the_apps_web_view_sends_google_nothing():
-    android = "{http://schemas.android.com/apk/res/android}"
-    app = ElementTree.parse(APP / "src/main/AndroidManifest.xml").getroot().find("application")
-    said = {one.get(f"{android}name"): one.get(f"{android}value") for one in app.findall("meta-data")}
+    said = {one.get(f"{ANDROID}name"): one.get(f"{ANDROID}value") for one in _application().findall("meta-data")}
     assert said == {"android.webkit.WebView.EnableSafeBrowsing": "false", "android.webkit.WebView.MetricsOptOut": "true"}
+
+
+def test_only_what_rings_runs_before_the_phones_first_unlock():
+    aware = {one.get(f"{ANDROID}name") for one in _application() if one.get(f"{ANDROID}directBootAware") == "true"}
+    assert aware == {".alarms.RingService", ".alarms.RingReceiver"}
+
+
+def test_the_app_hears_of_whatever_loses_the_phones_alarm():
+    # Of a start of the phone twice: at once, and after its first unlock.
+    receiver, = (one for one in _application() if one.get(f"{ANDROID}name") == ".alarms.RingReceiver")
+    assert {one.get(f"{ANDROID}name").rsplit(".", 1)[1] for one in receiver.iter("action")} == {
+        "LOCKED_BOOT_COMPLETED", "BOOT_COMPLETED", "MY_PACKAGE_REPLACED", "TIME_SET"}
+
+
+def test_none_of_the_apps_data_goes_to_another_phone():
+    # What can be read before the first unlock is kept apart from the rest, and has names of its own here.
+    rules = ElementTree.parse(APP / "src/main/res/xml/extraction_rules.xml").getroot().find("device-transfer")
+    assert {(one.tag, one.get("domain"), one.get("path")) for one in rules} == {
+        ("exclude", before + kept, ".") for before in ("", "device_") for kept in ("root", "file", "database", "sharedpref")}

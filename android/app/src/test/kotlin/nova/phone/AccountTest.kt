@@ -26,7 +26,7 @@ class AccountTest {
 
     private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
-    private fun accounts(key: SecretKey = this.key) = Accounts(file) { key }
+    private fun accounts(key: SecretKey = this.key) = Accounts(file, { true }) { key }
 
     private fun assertSaved(address: String, name: String, password: String) {
         val saved = accounts().load()!!
@@ -59,7 +59,7 @@ class AccountTest {
 
     @Test fun `one which can't be read for now is an error, not none, and is there afterwards`() {
         accounts().save(account)
-        assertThrows(KeyStoreException::class.java) { Accounts(file) { throw KeyStoreException("Busy") }.load() }
+        assertThrows(KeyStoreException::class.java) { Accounts(file, { true }) { throw KeyStoreException("Busy") }.load() }
         assertSaved("brain.example", "phone", PASSWORD)
         val whole = file.readText()
         for (damaged in listOf("", "{}", "[]", whole.dropLast(20),
@@ -79,9 +79,27 @@ class AccountTest {
         assertThrows(FileNotFoundException::class.java) { accounts().load() }
     }
 
+    @Test fun `before the phone's first unlock it is an error, not none, as the file isn't to be seen`() {
+        accounts().save(account)
+        val hidden = File(folder.root, "hidden")
+        var unlocked = false
+        val waiting = Accounts(file, { unlocked }) { key }
+        // As Android has it then: the file is there, and looks as if it weren't.
+        file.renameTo(hidden)
+        assertThrows(IllegalStateException::class.java) { waiting.load() }
+        hidden.renameTo(file)
+        unlocked = true
+        assertEquals("brain.example", waiting.load()!!.address)
+        // And one which was never saved is only then known to be none.
+        file.delete()
+        assertNull(waiting.load())
+        unlocked = false
+        assertThrows(IllegalStateException::class.java) { waiting.load() }
+    }
+
     @Test fun `one which can't be saved is an error, and leaves what there was`() {
         accounts().save(account)
-        val broken = Accounts(file) { throw KeyStoreException("There is no key to be had") }
+        val broken = Accounts(file, { true }) { throw KeyStoreException("There is no key to be had") }
         assertThrows(KeyStoreException::class.java) { broken.save(Account("other.example", "tablet", "another password")) }
         assertSaved("brain.example", "phone", PASSWORD)
     }

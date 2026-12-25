@@ -369,6 +369,30 @@ class SwitchboardTest {
         pass()
     }
 
+    /**
+     * As [comeDue], but the phone has restarted meanwhile, and nobody has unlocked it since. The account
+     * can't be read before that, and the phone rings by itself.
+     */
+    private fun comeDueLocked() {
+        begin()
+        copy(alarm(due = now + 2 * MINUTE))
+        say("away_settled")
+        front(false)
+        pass(AFTER)
+        due.clear()
+        lines.clear()
+        load = { error("The phone hasn't been unlocked yet") }
+        make()
+        ringer.set()
+        pass(2 * MINUTE - AFTER)
+        assertEquals(Added.UNREADABLE, switchboard.added)
+        ringer.goneOff()
+        pass(3999)
+        assertEquals(RingState.WAITING, ringer.state)
+        pass(1)
+        assertEquals(RingState.ALARM, ringer.state)
+    }
+
     private fun away() = line.sent.last { it.type == "away" }.fields
 
     /** The app is closed, and not a thread has anything left to do. */
@@ -600,7 +624,63 @@ class SwitchboardTest {
         assertEquals(1, ear.opened)
     }
 
+    @Test fun `the phone's first unlock has the account read, if it couldn't be before`() {
+        load = { error("The phone hasn't been unlocked yet") }
+        pass()
+        assertEquals(Added.UNREADABLE, switchboard.added)
+        load = { null }
+        switchboard.unlocked()
+        pass()
+        assertEquals(Added.NO, switchboard.added)
+        // Android tells of it after an app which has started meanwhile has read it, too.
+        load = { error("Read once more") }
+        switchboard.unlocked()
+        pass()
+        assertEquals(Added.NO, switchboard.added)
+        assertEquals(0, lines.size)
+    }
+
     // A ring with the app closed
+
+    @Test fun `before the phone's first unlock it rings by itself, and has no link to look for the brain with`() {
+        comeDueLocked()
+        assertEquals(listOf("alarm_sound.b.wav"), bell.heard.values.toList())
+        assertEquals("Tap to stop", switchboard.look.words)
+        ringer.dismiss()
+        // The brain isn't waited for any longer than with no signal.
+        pass(MINUTE)
+        assertEquals(RingState.NOTHING, ringer.state)
+        assertEquals(0, bell.heard.size)
+        assertEquals(0, lines.size)
+    }
+
+    @Test fun `what was stopped before the first unlock is told after it, by an app which knows the phone`() {
+        comeDueLocked()
+        ringer.dismiss()
+        pass(MINUTE)
+        load = { ACCOUNT }
+        switchboard.unlocked()
+        pass()
+        assertEquals(Added.YES, switchboard.added)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        // Nothing wants the brain yet.
+        assertEquals(0, lines.size)
+        front()
+        connect()
+        assertEquals(listOf("alarm-1@1"), away()["dismissed"])
+    }
+
+    @Test fun `the first unlock during a ring has the brain looked for, and the phone rings on meanwhile`() {
+        comeDueLocked()
+        load = { ACCOUNT }
+        switchboard.unlocked()
+        pass()
+        assertEquals(1, open.size)
+        assertEquals(listOf("alarm_sound.b.wav"), bell.heard.values.toList())
+        connect()
+        assertEquals(listOf("alarm-1@1"), away()["ringing"])
+        assertEquals(RingState.ALARM, ringer.state)
+    }
 
     @Test fun `a ring with the app closed has a link from the asking until the brain has heard that it was stopped`() {
         comeDue()

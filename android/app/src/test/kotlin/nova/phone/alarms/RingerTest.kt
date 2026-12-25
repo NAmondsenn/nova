@@ -1261,6 +1261,26 @@ class RingerTest {
         assertNull(alarm)
     }
 
+    @Test fun `a restart of the phone which is told of again changes nothing, whether it waits, rings or was stopped`() {
+        left(entry())
+        restart(after = MINUTE)
+        assertEquals(RingState.WAITING, ringer.state)
+        // Android says so once as the phone has started, and again as it is unlocked.
+        ringer.set()
+        pass(4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        ringer.set()
+        pass(MINUTE)
+        assertEquals(1, mouth.started)
+        assertEquals(RingState.ALARM, ringer.state)
+        dismiss()
+        ringer.set()
+        pass(20 * MINUTE)
+        assertEquals(1, mouth.started)
+        assertNull(alarm)
+        assertFalse(service)
+    }
+
     @Test fun `one which came due while the phone was off rings if it isn't long ago`() {
         left(entry(), timer(due = NOW + 5 * MINUTE))
         restart(after = MINUTE + 5 * MINUTE + 1000)

@@ -46,7 +46,7 @@ private const val PROOF = 128
  * Keeps the phone's [Account] in [file], the password sealed with [key]. Not for Android's main
  * thread, as its keystore can take a while.
  */
-class Accounts(private val file: File, private val key: () -> SecretKey) {
+class Accounts(private val file: File, private val unlocked: () -> Boolean, private val key: () -> SecretKey) {
     /**
      * The account, or null if there is none. Throws if it can't be read, which may be for now only, as
      * Android's keystore has passing faults.

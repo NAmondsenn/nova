@@ -50,7 +50,7 @@ class NovaApp : Application() {
         super.onCreate()
         makeChannel(this)
         makeTalkChannel(this)
-        accounts = Accounts(File(filesDir, "account.json"), ::phoneKey)
+        accounts = Accounts(File(filesDir, "account.json"), { true }, ::phoneKey)
         // The Switchboard says what runs on each of these.
         val sender = worker("sender")
         val app = packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt()
