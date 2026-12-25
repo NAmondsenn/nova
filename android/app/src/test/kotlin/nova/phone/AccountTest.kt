@@ -97,6 +97,14 @@ class AccountTest {
         assertThrows(IllegalStateException::class.java) { waiting.load() }
     }
 
+    @Test fun `one is saved though its folder isn't there yet`() {
+        // As for an app whose data was cleared, and which the phone started before its first unlock.
+        val waiting = Accounts(File(folder.root, "files/account.json"), { true }) { key }
+        assertNull(waiting.load())
+        waiting.save(account)
+        assertEquals("brain.example", waiting.load()!!.address)
+    }
+
     @Test fun `one which can't be saved is an error, and leaves what there was`() {
         accounts().save(account)
         val broken = Accounts(file, { true }) { throw KeyStoreException("There is no key to be had") }

@@ -71,8 +71,13 @@ class Accounts(private val file: File, private val unlocked: () -> Boolean, priv
     }
 
     /** Puts it in place of whatever there was. Throws if it can't be saved, and then nothing has changed. */
-    fun save(account: Account) = writeWhole(file, JSONObject().put("address", account.address)
-        .put("name", account.name).put("password", seal(account.password)).toString())
+    fun save(account: Account) {
+        // Android makes the folder as it is first asked for, but can't before the phone's first unlock. An app
+        // which was started then, after its data was cleared, still has none.
+        file.parentFile?.mkdirs()
+        writeWhole(file, JSONObject().put("address", account.address)
+            .put("name", account.name).put("password", seal(account.password)).toString())
+    }
 
     private fun seal(text: String): String {
         val cipher = Cipher.getInstance(CIPHER)
