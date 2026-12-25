@@ -38,6 +38,7 @@
 - Music on the phone plays on under a ring the brain plays there. It stops for the phone's own.
 - At home, "pause" said at the phone gets the sentence about music too, though a Pi beside it is playing.
 - If the brain's Tailscale name changes, the app's data is cleared and the phone added again.
+- From 2027 Google plans to have Android take apps from outside its store only from a [registered developer](https://developer.android.com/blog/posts/android-developer-verification-rolling-out-to-all-developers-on-play-console-and-android-developer-console), by the app's id and the key it is signed with. The account is free for hobbyists, and once this reaches the UK the user needs one.
 - Nova doesn't tell people apart, so the daily article ([0053](0053-the-daily-article.md)) is said to whoever talks to her first, at a phone too.
 
 **Hardware.** None shapes this piece: the phone records and plays, and the brain does the rest. Two people talking at once share the brain's speech-to-text, which has no graphics card, so both would wait longer.
