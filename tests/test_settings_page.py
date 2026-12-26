@@ -8138,6 +8138,19 @@ def test_one_job_has_its_answer_and_every_step_and_nothing_the_helper_didnt_name
     assert found["steps_total"] == 2 and found["full_cut"] is False and found["steps"][0]["cut"] is False
 
 
+def test_a_step_says_whether_its_still_going_only_where_the_helper_did(helping):
+    helping.answers.add(JOB_ID, _midnight() + 5)
+    helping.answers.steps[JOB_ID] = [
+        {"at": _midnight() + 6, "what": "Wrote the change", "source": "workshop", "ok": True, "output": "", "going": False},
+        {"at": _midnight() + 7, "what": "Running the tests", "source": "workshop", "ok": True, "output": "", "going": True},
+        {"at": _midnight() + 8, "what": "Read the log", "source": "files", "ok": True, "output": ""},
+        {"at": _midnight() + 9, "what": "Ask the box", "source": "ssh", "ok": True, "output": "", "going": "yes"}]
+    steps = _json(_ask(helping, f"/api/jobs/job?id={JOB_ID}"))[1]["steps"]
+    # A helper from before this names none, and the page then goes by the job's own state.
+    assert [step.get("going") for step in steps] == [False, True, None, None]
+    assert "going" not in steps[2] and "going" not in steps[3]
+
+
 def test_text_which_was_cut_and_steps_which_were_left_out_are_said_to_be(helping):
     helping.answers.add(JOB_ID, _midnight() + 5)
     helping.answers.jobs[JOB_ID]["full"] = "y" * 30_000

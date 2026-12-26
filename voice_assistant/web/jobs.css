@@ -338,7 +338,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .state[data-status="running"]::before { animation: none; }
+  .state[data-status="running"]::before, .trail .now::before { animation: none; }
 }
 
 .pick {
@@ -715,6 +715,47 @@ body {
 #card-acts { margin-top: 20px; }
 
 .change .waiting { margin: 16px 0 0; overflow-wrap: anywhere; }
+
+/* What is done for a change while it's worked on: a line down the left, with a dot for each, the last one lit. */
+.trail { margin: 0; padding: 0; list-style: none; }
+
+.trail li {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  padding: 0 0 16px 22px;
+  color: var(--dusk);
+}
+
+.trail li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.45em;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--dusk);
+}
+
+.trail li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: calc(0.45em + 13px);
+  bottom: -3px;
+  width: 1px;
+  background: var(--field-edge);
+}
+
+.trail .when { flex: none; min-width: 3em; font-variant-numeric: tabular-nums; }
+.trail .words { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.trail p { margin: 0; }
+.trail .more { margin-top: 2px; font-size: 15px; }
+.trail .failed::before { background: var(--ember); }
+.trail .failed .what { color: var(--ember); }
+.trail .now::before { background: var(--aurora); animation: looking 1.6s ease-in-out infinite; }
+.trail .now .what { color: var(--starlight); font-weight: 600; }
 
 /* What became of what he pressed, where its buttons were. */
 .change .told {

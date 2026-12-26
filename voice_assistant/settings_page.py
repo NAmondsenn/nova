@@ -1782,6 +1782,7 @@ class SettingsPage:
                      "steps_total": len(steps),
                      "steps": [{"at": _job_time(step.get("at")), "what": _job_text(step.get("what"), 200),
                                 "source": _job_text(step.get("source"), 80), "ok": step.get("ok") is not False,
+                                **({"going": step["going"]} if isinstance(step.get("going"), bool) else {}),
                                 "output": _job_text(step.get("output"), MOST_JOB_TEXT),
                                 "cut": isinstance(step.get("output"), str) and len(step["output"]) > MOST_JOB_TEXT}
                                for step in steps[:MOST_STEPS]]}
