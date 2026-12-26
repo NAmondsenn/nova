@@ -259,7 +259,6 @@ def test_a_change_is_said_back_and_sent(helper, server):
 
 
 @pytest.mark.parametrize("understood,said_back", [
-    ("", "I'll work on it."), (None, "I'll work on it."), (7, "I'll work on it."), ("  ", "I'll work on it."),
     ("The clock goes dark at six", "The clock goes dark at six. I'll work on it."),
     ("Is it **always** dark?\nAt [six](http://x)?", "Is it always dark? I'll work on it."),
     ("The clock goes dark at six. I think it's the timer. I'd look there.",
@@ -277,6 +276,29 @@ def test_a_change_is_said_back_and_sent(helper, server):
 ])
 def test_what_was_understood_is_said_as_one_plain_line(helper, understood, said_back):
     assert helper.hand_over("fix the clock", ABOUT, "change", "", None, understood=understood)["message"] == said_back
+
+
+@pytest.mark.parametrize("understood", ["", None, 7, "  "])
+@pytest.mark.parametrize("about,said_back", [
+    (ABOUT, "About the clock's light: I'll work on it."), ("the clock's light.", "About the clock's light: I'll work on it."),
+    ("", "I'll work on it."), (" . ", "I'll work on it.")])
+def test_with_nothing_understood_a_change_is_said_back_by_what_its_about(helper, understood, about, said_back):
+    assert helper.hand_over("fix the clock", about, "change", "", None, understood=understood)["message"] == said_back
+
+
+def test_with_nothing_understood_one_which_waits_its_turn_is_named_as_well(helper, server):
+    server.post = Answer(201, {"job": {}, "ahead": 1})
+    assert helper.hand_over("x", ABOUT, "change", "", None)["message"] == \
+        "About the clock's light: I'll work on it once I've finished the last one."
+
+
+def test_a_change_handed_over_before_the_helper_has_said_what_it_does_is_said_back(start, server):
+    server.down = True
+    helper = start()
+    assert helper.takes() == [] and helper.may_change is False
+    server.down = False
+    assert helper.hand_over("fix the clock", ABOUT, "change", "", None, understood=UNDERSTOOD)["message"] == \
+        f"{UNDERSTOOD} I'll work on it."
 
 
 def test_a_change_behind_another_says_when(helper, server):
@@ -681,7 +703,7 @@ def test_a_helper_away_for_hours_loses_no_change_and_nothing_is_said(helper, ser
 
 def test_a_change_which_may_never_have_got_there_is_given_up_as_a_look_is(helper, server, told, clock):
     server.post = requests.ReadTimeout()
-    assert helper.hand_over("x", ABOUT, "change", "", "kitchen")["message"] == "I'll work on it."
+    assert helper.hand_over("x", ABOUT, "change", "", "kitchen")["message"] == "About the clock's light: I'll work on it."
     server.down = True
     for _ in range(200):
         look_again(helper, clock, 5)

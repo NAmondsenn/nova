@@ -17,7 +17,7 @@ It can be any job. Nova has no list of what it may be about: the helper says in 
 
 ## How a change goes
 
-1. **You ask.** "The clock on the wall goes dark at six, it should be ten." Nova says back what it understood, in a sentence, and "I'll work on it." If you only say "fix that", and nothing said before tells what's wrong, it asks "What's wrong with it?" first.
+1. **You ask.** "The clock on the wall goes dark at six, it should be ten." Nova first says back what it understood, in one short sentence, and then "I'll work on it." If Claude gave no such sentence, Nova names what the job is about instead: "About the clock's light: I'll work on it." If you only say "fix that", and nothing said before tells what's wrong, it asks "What's wrong with it?" first.
 2. **The helper works on it**: it looks into it, plans it, builds it and tries it out, apart from what you use. Nova says nothing meanwhile, as that can be hours. "How's that job going?" says where it is.
 3. **It may have a question.** Your phone gets "A question about the clock's light", and the satellite you asked at says "I've a question about the clock's light. It's on your phone." You answer on the Jobs page.
 4. **It's ready.** Your phone gets "Ready: the clock's light", and the satellite says "The change for the clock's light is ready. It's on your phone." On the Jobs page is a card: what there was and what there will be, how it was tested, what else changes, and pictures if there are any. **Nothing is live yet.** The card leads to the helper's own page, where you put it live. You can also say what isn't right, and it's built again with another card, or drop it.
