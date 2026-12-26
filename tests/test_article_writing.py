@@ -190,3 +190,51 @@ def test_instructions_never_guess_a_time_and_say_scores_as_the_facts_do():
     assert "only if its fact gives the day or time" in text and 'never "overnight"' in text
     assert "Where a fact is not from today" not in text and "late or not from today" not in text
     assert 'never "Arsenal beat Chelsea 2, 1"' in text
+
+
+# The football on 26 Dec, which the spoken version left out for his shift, the weather and the lab.
+FOOTBALL = Part("football", ["Hebburn Town play South Shields at 12:30 (National League N / S).",
+                             "Hull City play Liverpool at 17:30 (Premier League)."], quoted=True)
+FOOTBALL_SAID = "South Shields are at Hebburn at 12:30, and Liverpool are at Hull at 17:30."
+
+
+def test_the_football_is_always_read_aloud_when_there_is_some():
+    answer = _answer([{"key": "weather", "text": "Raining.", "said": "It's raining."},
+                      {"key": "football", "text": "Two matches.", "said": FOOTBALL_SAID}],
+                     spoken="You have a shift at 10 PM. It's raining.")
+    result = article_writing.write(FakeClient(_response(answer)), "m",
+                                   [Part("weather", ["Raining."]), FOOTBALL], DAY, lambda r, m: None)
+    assert result["spoken"] == f"You have a shift at 10 PM. It's raining. {FOOTBALL_SAID}"
+
+
+def test_the_football_read_aloud_is_its_facts_when_the_model_gave_it_no_section():
+    answer = _answer([], spoken="It's raining.")
+    result = article_writing.write(FakeClient(_response(answer)), "m",
+                                   [Part("weather", ["Raining."]), FOOTBALL], DAY, lambda r, m: None)
+    assert result["spoken"] == "It's raining. " + " ".join(FOOTBALL.facts)
+
+
+def test_the_football_already_read_aloud_isnt_read_twice():
+    answer = _answer([{"key": "football", "text": "Two matches.", "said": FOOTBALL_SAID}],
+                     spoken=f"{FOOTBALL_SAID} It's raining.")
+    result = article_writing.write(FakeClient(_response(answer)), "m",
+                                   [Part("weather", ["Raining."]), FOOTBALL], DAY, lambda r, m: None)
+    assert result["spoken"] == f"{FOOTBALL_SAID} It's raining."
+
+
+def test_football_which_couldnt_be_reached_isnt_added_to_what_is_read_aloud():
+    answer = _answer([{"key": "football", "text": "The football couldn't be reached.",
+                       "said": "The football couldn't be reached."}], spoken="Spoken.")
+    result = article_writing.write(FakeClient(_response(answer)), "m", _parts(), DAY, lambda r, m: None)
+    assert result["spoken"] == "Spoken."
+    assert article_writing.plain(_parts(), DAY)["spoken"] == "Disk on box1: still wrong (high). Cloudy, 8 degrees."
+
+
+def test_the_plain_article_reads_the_football_aloud_too():
+    result = article_writing.plain([Part("weather", ["Raining."]), Part("news", ["Headline."]), FOOTBALL], DAY)
+    assert result["spoken"] == "Raining. Headline. " + " ".join(FOOTBALL.facts)
+
+
+def test_the_model_is_told_the_football_is_read_after_its_spoken_version():
+    spoken_line = next(line for line in article_writing.INSTRUCTIONS.splitlines() if line.startswith("- spoken:"))
+    assert "football" in spoken_line

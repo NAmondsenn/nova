@@ -24,7 +24,7 @@ INSTRUCTIONS = """You write a short morning article for the person it works for,
 Use only the facts given: add nothing, guess nothing, and never invent a time, a name or a number. Say when something happened only if its fact gives the day or time; never guess one (never "overnight" or "this morning" unless the fact says it).
 
 Write two things:
-- spoken: two or three sentences to be read aloud, with what matters most today first, whichever part it is from.
+- spoken: two or three sentences to be read aloud, with what matters most today first, whichever part it is from, leaving out the football: its said is read after them.
 - sections: one for each part given, with its key, the text and the said. The text is a few plain sentences. The said is one or two sentences for reading aloud.
 
 Style: British spelling, no em dashes, no emojis, plain and brief, nothing padded. Never write a score with a dash: say "Arsenal 2, Chelsea 1" and never "2-1". Write every score as the facts do, "Arsenal 2, Chelsea 1", in the spoken version too: never "Arsenal beat Chelsea 2, 1". A line saying a part couldn't be had is kept as it is.
@@ -64,13 +64,27 @@ def _plain_section(part: Part) -> Dict:
             "jobs": list(part.jobs)}
 
 
+def _with_football(spoken: str, sections: List[Dict], active: List[Part]) -> str:
+    """
+    The spoken version with the football's said after it, when there are matches today or results since
+    the last article: left to the model, it went for the day's other news ("Hull City play Liverpool" went
+    unsaid on 26 Dec). Not twice, if it's there already, and not a football which couldn't be reached.
+    """
+    part = next((part for part in active if part.key == "football"), None)
+    section = next((section for section in sections if section["key"] == "football"), None)
+    if part is None or not part.facts or section is None or not section["said"] or section["said"] in spoken:
+        return spoken
+    return f"{spoken} {section['said']}".strip()
+
+
 def plain(parts: List[Part], day: date) -> Dict:
     """The article from the facts alone, with no model: the fallback, and the filler for gaps."""
     active = _active(parts)
-    said = " ".join(part.facts[0] for part in [p for p in active if p.facts][:2])
+    sections = [_plain_section(part) for part in active]
+    said = " ".join(part.facts[0] for part in [p for p in active if p.facts and p.key != "football"][:2])
     # Never that nothing happened when a part couldn't be had.
-    spoken = said or (GATHERED_LITTLE if active else QUIET)
-    return {"spoken": spoken, "sections": [_plain_section(part) for part in active], "plain": True}
+    spoken = _with_football(said, sections, active) or (GATHERED_LITTLE if active else QUIET)
+    return {"spoken": spoken, "sections": sections, "plain": True}
 
 
 def _request_text(parts: List[Part], day: date) -> str:
@@ -148,4 +162,4 @@ def write(client, model: str, parts: List[Part], day: date,
             section["text"] = body
             section["said"] = said or section["said"]
         sections.append(section)
-    return {"spoken": spoken, "sections": sections, "plain": False}
+    return {"spoken": _with_football(spoken, sections, active), "sections": sections, "plain": False}
