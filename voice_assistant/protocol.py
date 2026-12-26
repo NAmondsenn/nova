@@ -121,8 +121,9 @@ and what the brain sends a satellite:
     away_settled  (once the brain has saved what an away said, one for each)
     save_note  {"id": ..., "title": ...}  (payload: the note's text, as UTF-8 - a line of
         JSON is only MAX_LINE long, and a note may be far more)
-    quiet  {"on": ...}  (Nova has started, or stopped, speaking on another satellite, so
-        ignore the wake word meanwhile - see docs/decisions/0029)
+    quiet  {"on": ...}  (Nova has started, or stopped, speaking on another satellite, or an
+        open conversation this one may hear is on, or over, at another - so ignore the wake
+        word meanwhile; see docs/decisions/0029 and 0039)
     now_playing  {"state": "playing"|"paused"|"stopped", "track": ..., "artist": ...,
         "album": ..., "cover"?: ...}  (what the satellite's own music is doing, for a
         satellite which said it has Windows' media controls, sent when it changes;

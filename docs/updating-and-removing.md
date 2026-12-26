@@ -77,7 +77,7 @@ For anything else, see [Troubleshooting](troubleshooting.md).
 
 ## Changing your mind
 
-**Add another Pi.** Follow [A Raspberry Pi](install/pi.md) again. Give the new Pi a name of its own, add it under that name, and paste its own password. A wake-word model of your own is copied to each Pi. While Nova speaks at one satellite, the others ignore the wake word. For two satellites in one room, give both the same area in Home Assistant, so that one stays quiet for the whole of a conversation at the other.
+**Add another Pi.** Follow [A Raspberry Pi](install/pi.md) again. Give the new Pi a name of its own, add it under that name, and paste its own password. A wake-word model of your own is copied to each Pi. While Nova speaks at one satellite, the others ignore the wake word. While a conversation is on at one, the others ignore it until that ends. For two satellites in different rooms, give each its own area in Home Assistant, and a conversation at one leaves the other listening.
 
 **Choose where Nova speaks by itself.** Alerts from the ntfy topics you named, battery warnings, what happens in a followed team's match and a routine that names no satellite are said at the default satellite: the first one you added. To change it, on the settings page, under Satellites, press Make default at the one you want. It then carries "Default".
 

@@ -6024,6 +6024,36 @@ def test_a_conversation_on_a_phone_at_home_keeps_the_pi_quiet_whatever_room_it_w
     assert wait_for(lambda: pi.messages("quiet")[1:] == [{"type": "quiet", "on": False}])
 
 
+def test_a_conversation_beside_a_phone_keeps_the_phone_quiet_whatever_room_it_was_given(named, connect, passwords):
+    phone, pi = a_phone_and_a_pi(named, connect, passwords, home=True)
+
+    assert named.open_conversation.start("bedroom") == "started"
+    assert wait_for(lambda: phone.messages("quiet") == [{"type": "quiet", "on": True}])
+
+
+def test_the_house_is_told_at_once_as_a_phone_in_a_conversation_comes_home_and_goes_out(named, connect, passwords):
+    phone, pi = a_phone_and_a_pi(named, connect, passwords, home=False)
+
+    # Nobody speaks, and it's well before a renewal is due: the change itself wakes the thread.
+    assert named.open_conversation.start("phone") == "started"
+    phone.say("at_home", home=True)
+    assert wait_for(lambda: pi.messages("quiet") == [{"type": "quiet", "on": True}])
+    phone.say("at_home", home=False)
+    assert wait_for(lambda: pi.messages("quiet")[1:] == [{"type": "quiet", "on": False}])
+
+
+def test_a_conversation_whose_satellite_has_just_dropped_quiets_nobody(named, connect, passwords):
+    # Whether it was away goes with its connection, a moment before the conversation is ended for it.
+    a_phone_and_a_pi(named, connect, passwords, home=False)
+    assert named.open_conversation.start("phone") == "started"
+
+    named.sessions["phone"].satellite._connected = False
+    assert named._kept_quiet() == set()
+
+
+# These two hold what was so before a conversation quieted more than its own room.
+
+
 def test_a_conversation_on_a_phone_away_from_home_leaves_the_house_listening(named, connect, passwords):
     phone, pi = a_phone_and_a_pi(named, connect, passwords, home=False)
 

@@ -722,6 +722,8 @@ class RemoteSatellite:
         # Whether it is away from home, as it last said - see whereabouts.py. False until it
         # says, so a Pi, the PC and each new connection are at home.
         self.away: bool = False
+        # Set by the brain: called each time that changes.
+        self.on_whereabouts: Optional[Callable[[], None]] = None
         # What it last said is wrong with its microphone, one of protocol.MIC_PROBLEMS - None
         # until it says, and from one which never does, so each connection starts with nothing wrong.
         self.mic_problem: Optional[str] = None
@@ -1479,9 +1481,12 @@ class RemoteSatellite:
         if not isinstance(home, bool):
             logger.warning(f"The {self.name} satellite sent at_home without true or false: {ascii(home)[:40]}")
             return
-        if self.away == home:
-            logger.info(f"The {self.name} satellite is {'home again' if home else 'away from home'}")
+        changed = self.away == home
         self.away = not home
+        if changed:
+            logger.info(f"The {self.name} satellite is {'home again' if home else 'away from home'}")
+            if self.on_whereabouts is not None:
+                self.on_whereabouts()
 
     def _new_feed(self, recording: Optional[str], open: bool = False, uncapped: bool = False) -> AudioFeed:
         """

@@ -1954,6 +1954,7 @@ class Brain:
             session = Session(self, satellite)
             # Before it's registered, so nothing it says is missed.
             satellite.speaker.on_speech = lambda speaking: self._quiet_nudge.set()
+            satellite.on_whereabouts = self._quiet_nudge.set
             with self._lock:
                 stopped = self._stopped.is_set()
                 if not stopped:
@@ -1990,7 +1991,8 @@ class Brain:
         """
         Tells each satellite whether to ignore the wake word while Nova speaks on another
         - see quiet_others.py - whenever one starts or stops speaking, or one joins or
-        goes, or an open conversation starts or ends, and every QUIET_RENEW seconds besides.
+        goes, or leaves home or comes back, or an open conversation starts or ends, and every
+        QUIET_RENEW seconds besides.
         The others which may hear an open conversation are told to be quiet for the whole of
         it, whoever is speaking. The one thread works from who is speaking now, so nothing
         heard in the wrong order is acted on, and a satellite slow to take a message holds up
@@ -2020,17 +2022,23 @@ class Brain:
         Returns:
             The connections of the satellites at home which may be able to hear an open
             conversation: every one other than that it is on at, but for those known to be in
-            another room. Empty if no conversation is on, or the one it is on at is away from
-            home, where the house's satellites can't hear it and others may want them.
+            another room. Empty if no conversation is on, or the one it is on at has gone or is
+            away from home, where the house's satellites can't hear it and others may want them.
         """
         conversing = self.open_conversation.satellite
-        if conversing is None or self.away(conversing):
+        if conversing is None or self.session_for(conversing) is None or self.away(conversing):
             return set()
-        # A phone goes from room to room, so one it was given in Home Assistant isn't known to be where it is.
-        area = None if self.rooms.machine(conversing) == "phone" else self.rooms.area(conversing)
+        area = self._settled_area(conversing)
         return {session.satellite for session in self.connected_sessions()
                 if session.satellite.name != conversing and not self.away(session.satellite.name)
-                and (area is None or self.rooms.area(session.satellite.name) in (None, area))}
+                and (area is None or self._settled_area(session.satellite.name) in (None, area))}
+
+    def _settled_area(self, name: str) -> Optional[str]:
+        """
+        Returns the room a satellite is sure to be in, or None if that isn't known. A phone goes
+        from room to room, so the one it was given in Home Assistant doesn't say where it is.
+        """
+        return None if self.rooms.machine(name) == "phone" else self.rooms.area(name)
 
     def _removed(self, name: str, password: Optional[str] = None) -> bool:
         """

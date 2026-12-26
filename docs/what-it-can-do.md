@@ -88,7 +88,7 @@ Several things from a few words of your choosing ("Hey Nova, good morning"), or 
 
 ## Conversations
 
-"Hey Nova, let's talk" opens a conversation: you talk, Nova answers, and it listens again by itself, with no wake word or press between turns. It ends when you say "that's all" or "goodbye", or after five minutes of quiet, when Nova says "I'll leave it there." Until it ends, your other satellites ignore "Hey Nova", unless they are in another room. A conversation on a phone at home quiets them all.
+"Hey Nova, let's talk" opens a conversation: you talk, Nova answers, and it listens again by itself, with no wake word or press between turns. It ends when you say "that's all" or "goodbye", or after five minutes of quiet, when Nova says "I'll leave it there." Until it ends, your other satellites ignore "Hey Nova", unless Home Assistant has them in another room. A conversation on a phone quiets them all while it is on your home's Wi-Fi, and none while it isn't.
 
 A conversation uses the same quick Claude model as everything else until you say "think harder", or until the talk turns to planning if you allow that. It then moves up to a bigger model, which thinks for longer and costs more for each reply, and comes back down on "quick answers" or when the conversation ends. Which model, and its prices, are on the settings page, under Conversation and Claude. The reasons are in [decision 0039](decisions/0039-conversation-mode.md).
 
