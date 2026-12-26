@@ -2406,6 +2406,27 @@ def test_an_older_pc_satellite_which_doesnt_know_mic_says_so(windows_pc, monkeyp
     assert pc.conversation.handle("Mute the mic.").say == "I can't do that on this computer."
 
 
+def _going_off(brain, satellite):
+    """An alarm of the brain's going off on a satellite, on its clock itself."""
+    brain.clock.set_alarm(7, 0, None, satellite=satellite)
+    for alarm in brain.clock._alarms.values():
+        alarm["due_at"] = time.time() - 1
+    brain.clock._tick(time.time())
+    assert brain.clock.is_ringing(satellite=satellite)
+
+
+def test_a_snooze_said_at_the_satellite_ringing_rings_there_again(pi_and_pc, brain):
+    pi = pi_and_pc.pi
+    assert pi.intents.match("Snooze.") is None
+    _going_off(brain, "bedroom")
+    pi.conversation.start(brain.clock.ringing_state(satellite="bedroom"))
+    reply = pi.conversation.handle("Snooze for five minutes.")
+    assert (reply.say, reply.claude_answered) == ("Snoozed for 5 minutes.", False)
+    [alarm] = brain.clock._alarms.values()
+    assert not brain.clock.is_ringing() and alarm["satellite"] == "bedroom"
+    assert 290 < alarm["due_at"] - time.time() <= 300
+
+
 def test_unmute_leaves_a_ring_alone(pi_and_pc, pi_ringing):
     pi_and_pc.pi.set_muted(True)
     result = pi_and_pc.pc.actions.execute(Action("mute_microphone", {"muted": False, "where": "the Pi"}))

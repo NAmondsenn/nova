@@ -13,8 +13,8 @@
 5. **The length is a setting**, `timers.snooze_minutes`, 10 by default and from 1 to 60, on the settings page under Timers and alarms. It's read at each snooze.
 6. **Any switch, number, choice, time or day on the settings page can be changed by voice.** Claude reads the list of settings, with what each is now, only when he asks about one (`read_settings`), then changes it by its key (`change_setting`). The change is saved by the page's own save, with the same limits and the same checks. Nova says the new value and the old, and "undo that" puts it back.
 7. **What has to be typed isn't changed by voice:** addresses, ports, names, topics, folders, lists of sites and keys. Nova says it's on the settings page.
-8. **What the page asks approval for, voice asks approval for**: raising an approval setting or one of the helper's limits, and letting the password address do everything. Unlike the page, it is refused when no way to approve is set up, as anybody in the room can speak.
-9. **After a look on the web, or reading the news or a helper's answer, a change is asked first** ("Change the minutes a snooze lasts to 5?"), so text from outside can't change a setting.
+8. **What the page asks approval for, voice asks approval for**: raising an approval setting or one of the helper's limits, and letting the password address do everything. So does having updates bring work in progress, which the page only changes at its Tailscale address. Each needs an answer of its own, not one given a minute ago for something else. Unlike the page, it is refused when no way to approve is set up, as anybody in the room can speak.
+9. **After Claude has read anything others wrote, a change is asked first** ("Change Minutes a snooze lasts from 10 to 5?"): a web page, the news, a helper's answer, a song's title. So text from outside can't change a setting.
 
 **Approaches.**
 
