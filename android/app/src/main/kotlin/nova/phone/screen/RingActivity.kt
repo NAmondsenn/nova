@@ -119,10 +119,11 @@ class RingActivity : Activity() {
 internal fun ringButtons(context: Context, beside: Boolean, snooze: () -> Unit, stop: () -> Unit) = LinearLayout(context).apply {
     orientation = if (beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
     gravity = Gravity.CENTER
-    addView(ringButton(context, "Snooze", snooze))
+    // Said for each, as one above the other they would only be as wide as what is between them.
+    addView(ringButton(context, "Snooze", snooze), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
     addView(Space(context), LinearLayout.LayoutParams(px(APART), px(APART)))
     // The last, so that upright it is where a thumb is.
-    addView(ringButton(context, "Stop", stop))
+    addView(ringButton(context, "Stop", stop), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
 }
 
 private fun ringButton(context: Context, words: String, pressed: () -> Unit) =
