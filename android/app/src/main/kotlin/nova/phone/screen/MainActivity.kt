@@ -2,7 +2,9 @@ package nova.phone.screen
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -111,7 +113,23 @@ class MainActivity : Activity() {
         // There is no answer if the user was interrupted, and the next tap asks again. Allowed, it takes
         // another tap as well: the three questions take a while, and nobody expects to be heard by then.
         val answer = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
-        if (answer >= 0 && grantResults[answer] != PackageManager.PERMISSION_GRANTED) switchboard.refused()
+        if (answer < 0) return
+        if (grantResults[answer] == PackageManager.PERMISSION_GRANTED) askForLight() else switchboard.refused()
+    }
+
+    /**
+     * Opens Android's page with the switch which lets what rings light the screen up, if that is off. Android
+     * says that an app which rings alarms has it from the start, but on a Samsung one installed from a file hasn't.
+     */
+    private fun askForLight() {
+        val notifications = getSystemService(NotificationManager::class.java)
+        // With no notifications the switch does nothing, as it is one of them which lights the screen up.
+        if (!notifications.areNotificationsEnabled() || notifications.canUseFullScreenIntent()) return
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", packageName, null)))
+        } catch (e: ActivityNotFoundException) {
+            // A phone needn't have the page. What rings has its notification all the same.
+        }
     }
 }
 

@@ -20,7 +20,7 @@ Do these on the phone.
 4. Open Nova. It says "Hello. Where's Nova?" and has `nova` in the box. Press Connect. If your brain has another name on your tailnet, type that name first.
 5. Nova's settings open inside the app. Press "Add this phone". Wait for "This phone is added. Go back and tap the orb to talk."
 6. Go back. The screen shows the orb, with "Tap to talk" under it.
-7. Tap the orb. The first time, Android asks you three questions, which are listed below. Allow all three.
+7. Tap the orb. The first time, Android asks you three questions, which are listed below. Allow all three. If a page about full screen notifications opens next, switch it on for Nova and go back.
 8. Tap the orb again and ask "What time is it?"
 
 ## What Android asks
@@ -31,6 +31,7 @@ Do these on the phone.
 | The microphone | To hear you, once you have tapped. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. |
 | Notifications | To show Stop while you talk and while something rings. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
+| Full screen notifications, on some phones | To light the screen up with Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
 
 Android asks about Nearby devices and notifications only once, with the microphone. To allow them later, open the phone's Settings, Apps, Nova. Notifications is there, and Nearby devices is under Permissions.
 
@@ -78,7 +79,7 @@ Next: [What it can do](../what-it-can-do.md).
 - The screen lights up with "Timer" or "Alarm" and a big Stop, even when the phone is locked. Nothing else of Nova shows until you unlock.
 - If you are using the phone, a notification with Stop comes up over the screen instead. Or open Nova and tap: the orb says "Tap to stop".
 - That is decided as it starts to ring. If you lock the phone during a ring, the screen doesn't light up for it: open Nova and tap.
-- If the screen never lights up, open the phone's Settings and search for "full screen". Nova has to be allowed there.
+- If the screen never lights up, open the phone's Settings and search for "full screen". Nova has to be allowed there, and some phones have that off for an app which isn't from the Play Store.
 - It uses Android's alarm volume. It sounds from the phone's own speaker, even with headphones on.
 - While one is waiting on the phone, Android shows its alarm clock mark, as it does for its own.
 - With no signal it can be a few seconds late. The phone first tries to ask the brain whether you cancelled it.

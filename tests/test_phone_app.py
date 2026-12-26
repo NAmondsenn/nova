@@ -3,7 +3,7 @@ Phone App Test
 Checks what the brain says of the phone's own app: the number its code holds, and where the app of
 that number is fetched from. And what the app's own tests, run on a computer, don't see of it: the
 id Android knows it by, what its web view is kept from, what of it runs before the phone's first
-unlock, and what its start does for that.
+unlock, what its start does for that, and that its font has what it asks for.
 """
 
 import re
@@ -99,6 +99,16 @@ def test_the_app_asks_for_all_a_ring_needs():
     # ends the app as something goes off in a call.
     asked = {one.get(f"{ANDROID}name").rsplit(".", 1)[1] for one in _manifest().findall("uses-permission")}
     assert {"USE_FULL_SCREEN_INTENT", "VIBRATE", "USE_EXACT_ALARM"} <= asked
+
+
+def test_every_thickness_the_app_asks_of_its_letters_is_in_its_font():
+    # Android takes the nearest there is for one which isn't, and says nothing.
+    code = "".join(one.read_text(encoding="utf-8") for one in (APP / "src/main/kotlin").rglob("*.kt"))
+    asked = set(re.findall(r"R\.font\.outfit\), (\d+)", code))
+    fonts = ElementTree.parse(APP / "src/main/res/font/outfit.xml").getroot()
+    held = {one.get(f"{ANDROID}fontWeight"): one.get(f"{ANDROID}fontVariationSettings") for one in fonts}
+    assert {"300", "500"} <= asked <= set(held)
+    assert all(setting == f"'wght' {weight}" for weight, setting in held.items())
 
 
 def test_the_app_hears_of_whatever_loses_the_phones_alarm():
