@@ -251,6 +251,8 @@ class ScriptedConversation:
         # Whether a lone word was to be ignored, as each thing heard found it - see Conversation.start.
         self.ignore_lone_word = False
         self.lone = []
+        # Whether each conversation began heard with no wake word - see Conversation.start.
+        self.unwoken = []
         # Whether the last reply was the news, listened after with no question asked - see Conversation.
         self.after_news = False
         self.asked_first = None
@@ -272,10 +274,11 @@ class ScriptedConversation:
     def drop_question(self):
         self.asked_first = None
 
-    def start(self, ringing=None, talked_over=False, pressed=False, ignore_lone_word=False):
+    def start(self, ringing=None, talked_over=False, pressed=False, ignore_lone_word=False, unwoken=False):
         self.started.append(talked_over)
         self.pressed.append(pressed)
         self.ignore_lone_word = ignore_lone_word
+        self.unwoken.append(unwoken)
 
     def handle(self, text, follow_up=False, timeline=None, typed=False):
         self.heard.append((text, follow_up))
@@ -6218,6 +6221,10 @@ def test_only_a_turn_heard_with_no_wake_word_press_or_typing_has_a_lone_word_ign
     assert session.conversation.heard == [("Hello.", False), ("Leeds.", True), ("Tomorrow.", False), ("Jazz", False)]
     # After the wake word, no; the answer to a question is told apart by being one; the open turn, yes.
     assert session.conversation.lone[0] is False and session.conversation.lone[2:] == [True, False]
+    # Begun on an open listen: the open turns, the one typed into included - which Conversation tells apart by
+    # its being typed, as it does a follow-up by its being one.
+    # The next open turn may have begun already.
+    assert session.conversation.unwoken[:3] == [False, True, True]
     _ended(session)
 
 
@@ -8714,6 +8721,8 @@ def test_the_article_said_when_ready_is_listened_after_for_tell_me_more(brain, c
     assert len(pi.messages("listen")) == 1
     # Counted as a follow-up, so a television can't keep the microphone open.
     assert session.conversation.follow_ups == 1
+    # Heard with no wake word, so the room's talk may be taken for what it is.
+    assert session.conversation.unwoken is True
 
 
 def test_nothing_said_after_what_nova_said_by_itself_is_only_the_falling_sound(brain, connect, make_session):

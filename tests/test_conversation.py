@@ -105,6 +105,8 @@ class FakeLLM:
         self.tools, self.read_tools, self.offered = [], set(), []
         # What Claude was told of the device spoken through, for each request.
         self.devices = []
+        # Whether each request was heard with no wake word - see Conversation._handle.
+        self.unwoken = []
         # Whether it was to say nothing before its answer, for each request.
         self.quiet = []
         # The exchanges it keeps, which each answer it gives adds to, as the real one's do.
@@ -130,7 +132,8 @@ class FakeLLM:
         self.history.append(earlier)
 
     def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False,
-                      progress=None):
+                      progress=None, unwoken=False):
+        self.unwoken.append(unwoken)
         self.devices.append(device)
         self.quiet.append(quiet)
         self.asked.append(text)
@@ -1290,6 +1293,62 @@ def test_a_follow_up_gets_the_same_check():
     assert conversation.handle("Get out of the house!", follow_up=True) == Reply(not_for_me=True)
     assert llm.playing == [["Bedroom TV"], ["Bedroom TV"]]
     assert llm.recorded == [("turn the lights on", "Which room?")]
+
+
+def test_only_a_turn_heard_with_no_wake_word_press_or_typing_is_told_so():
+    llm = FakeLLM(*[_answer("Which room?") for _ in range(8)])
+    conversation = _conversation(llm=llm)
+    conversation.handle("turn the lights on")
+    conversation.handle("the bedroom", follow_up=True)
+    conversation.handle("the bedroom", follow_up=True, typed=True)
+    # Begun on an open listen - an open conversation's turn, or after something Nova said by itself.
+    conversation.start(unwoken=True)
+    conversation.handle("and the lamp")
+    conversation.handle("and the lamp", typed=True)
+    # A press is deliberate, follow-ups and all.
+    conversation.start(pressed=True)
+    conversation.handle("turn the lights on")
+    conversation.handle("the bedroom", follow_up=True)
+    # A wake word starts afresh.
+    conversation.start()
+    conversation.handle("turn the lights on")
+    assert llm.unwoken == [False, True, False, True, False, False, False, False]
+
+
+def test_a_routines_step_is_never_told_it_was_heard_with_no_wake_word():
+    llm = FakeLLM(_answer("Okay."))
+    conversation = _conversation(llm=llm)
+    conversation.start(unwoken=True)
+    conversation.handle("what's the weather", in_routine=True)
+    assert llm.unwoken == [False]
+
+
+def test_after_the_news_a_turn_is_told_it_was_heard_with_no_wake_word():
+    llm = FakeLLM(_answer("Here's the news."), _answer("Okay."))
+    conversation = _conversation(llm=llm)
+    conversation.start(pressed=True)
+    conversation.handle("what's the news")
+    conversation.after_news = True
+    conversation.handle("who won the match", follow_up=True)
+    # The press was the news's, not this.
+    assert llm.unwoken == [False, True]
+
+
+def test_talk_not_meant_for_nova_heard_with_no_wake_word_is_said_nothing_to_with_nothing_playing():
+    # "I didn't catch that." to someone on the phone was Nova talking to nobody.
+    llm = FakeLLM(_answer("Which room?"), NOT_FOR_ME)
+    actions = FakeActions()
+    conversation = _conversation(llm=llm, actions=actions, playing=FakePlaying([]))
+    assert conversation.handle("turn the lights on").listen_again is True
+    timeline = Timeline()
+    reply = conversation.handle("did you feed the cat", follow_up=True, timeline=timeline)
+    assert reply == Reply(not_for_me=True) and timeline.notes["outcome"] == "not_for_me_unwoken"
+    assert actions.run == [] and llm.recorded == [("turn the lights on", "Which room?")]
+
+    # With the wake word, Claude had no grounds for it, as before.
+    conversation.start()
+    llm.replies.append(NOT_FOR_ME)
+    assert conversation.handle("turn the lights off").say == "I didn't catch that."
 
 
 def test_a_fall_through_from_assist_gets_the_same_check():
@@ -2556,6 +2615,19 @@ def test_think_harder_alone_answers_the_last_turn_again():
     assert llm.history == [{"user": "hello", "assistant": "Hi.", "plain": True},
                            {"user": "help me plan my week", "assistant": "Monday, the gym; Tuesday, the library.",
                             "plain": True}]
+
+
+def test_think_harder_heard_with_no_wake_word_asks_again_as_meant_for_nova():
+    # His own words asked for it, so the remark asked again isn't the room's talk - told so, without the reply
+    # it had, it was let go in silence after "Let me think about that.".
+    llm = FakeLLM(_answer("Monday, the gym."), _answer("Okay."))
+    llm.history = [dict(EARLIER)]
+    conversation = _conversation(intents=FakeIntents({"think harder": _bigger()}), llm=llm)
+    conversation.start(unwoken=True)
+    conversation.handle("think harder")
+    # The next turn heard so is told so again.
+    conversation.handle("and on Friday?")
+    assert llm.unwoken == [False, True]
 
 
 def test_think_harder_said_over_a_reply_isnt_noted_as_talked_over(tmp_path):

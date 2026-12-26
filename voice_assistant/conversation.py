@@ -40,7 +40,7 @@ NOTHING_RINGING = {"insistent": False, "insistent_entries": [], "reminder": None
 
 # What start() sets afresh for each request: what was ringing as it began, how it began, and the
 # questions asked in it - kept aside by aside().
-TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "follow_ups", "reminder_offered",
+TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "unwoken", "follow_ups", "reminder_offered",
         "reminder_answer_pending", "asked_first", "after_news", "after_article")
 
 # Seconds to wait for Home Assistant's lights before asking Claude without them. Every
@@ -205,7 +205,7 @@ class Conversation:
         return self._chime_enabled() if callable(self._chime_enabled) else self._chime_enabled
 
     def start(self, ringing: Optional[Dict] = None, talked_over: bool = False, pressed: bool = False,
-              ignore_lone_word: bool = False):
+              ignore_lone_word: bool = False, unwoken: bool = False):
         """
         Starts a new conversation, as the wake word is heard.
 
@@ -221,11 +221,17 @@ class Conversation:
                 listen, with no wake word, press or typing before it, while the setting
                 for it is on: a lone word there which no rule takes is ignored - see
                 _lone_word.
+            unwoken: True for a turn heard through a listen left open, with no wake word, press or
+                typing before it - an open conversation's, or after something Nova said by itself.
+                Claude is told so, and may take it for talk not meant for Nova (see _handle).
         """
         self.ringing = ringing or dict(NOTHING_RINGING)
         self.talked_over = talked_over
         self.pressed = pressed
         self.ignore_lone_word = ignore_lone_word
+        self.unwoken = unwoken
+        # Whether the turn being answered was heard so - see _handle.
+        self.unwoken_turn = False
         # Counted per conversation, not per question, so a long back and forth still
         # ends after the cap is reached.
         self.follow_ups = 0
@@ -331,6 +337,10 @@ class Conversation:
             The Reply.
         """
         timeline = timeline or Timeline()
+        # A turn heard with no wake word, press or typing: a follow-up (the answer to Nova's question, or what's
+        # said after the news or the article), or one begun so (see start). Not in a conversation begun by a
+        # press, which is deliberate throughout, so nothing in it is taken for a film or the room's talk.
+        heard_open = (follow_up or self.unwoken) and not typed and not in_routine
 
         # Answering "Want a reminder?" or "Want me to download it?" - read before
         # anything else, the follow-up window's going straight to Claude included, and only
@@ -347,6 +357,7 @@ class Conversation:
             # Nor is the wake word's being said over a reply, or a press, still what's going on: nobody is
             # talking over anything, so "Stop." and "Mute." are commands, and a film's line may be heard.
             self.talked_over = self.pressed = False
+        self.unwoken_turn = heard_open and not self.pressed
         if asked_first is not None:
             chosen, answer = _answer_to(asked_first, text) if follow_up else (None, None)
             if answer is not None:
@@ -485,6 +496,9 @@ class Conversation:
                 return Reply(say="Okay.")
             text, earlier = asked
             local, claude_answered = False, True
+            # Asked for in the user's own words, so what's asked again is plainly meant for Nova - told it was heard
+            # with no wake word, the remark it was, without the reply it had, was let go.
+            self.unwoken_turn = False
             # The wait for the slower model isn't silence, as when Claude moves up by itself.
             if self.say_first is not None and not in_routine:
                 try:
@@ -514,7 +528,7 @@ class Conversation:
                 # Heard where the answer to Nova's question was waited for, it wasn't the answer: the
                 # question stands, with what a yes to it would do, for what the user says next.
                 self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
-            return self._not_for_me(result["playing"], timeline, in_routine)
+            return self._not_for_me(result["playing"], timeline, in_routine, result.get("unwoken", False))
         actions = result.get("actions", [])
 
         # Every action asked for is run, in order - "pause the music and set a ten
@@ -536,7 +550,7 @@ class Conversation:
             result = self._ask_claude(text, in_routine=in_routine)
             timeline.mark("llm_done")
             if result.get("not_for_me"):
-                return self._not_for_me(result["playing"], timeline, in_routine)
+                return self._not_for_me(result["playing"], timeline, in_routine, result.get("unwoken", False))
             actions = result.get("actions", [])
             action_results = self._run(actions, in_routine=in_routine)
         response_text = result["response"]
@@ -746,12 +760,13 @@ class Conversation:
             return outcome.say
 
         # What Claude reads, such as home_status, goes back to it to answer from.
+        unwoken = self.unwoken_turn and not in_routine
         result = self.llm.process_query(text, context=timers, lights=lights, playing=playing, read=read,
                                         # Nobody spoke a routine's steps, so no device was spoken through. And
                                         # what they say is said together at the end, with no "Let me check."
                                         # before each.
                                         device=self.here() if self.here and not in_routine else None,
-                                        quiet=in_routine, progress=self.progress)
+                                        quiet=in_routine, progress=self.progress, unwoken=unwoken)
         self.progress()
         if writes_plan:
             if result.get("success") and not result.get("not_for_me"):
@@ -767,24 +782,32 @@ class Conversation:
         if result.get("success") and any(helper_read):
             result = {**result, "helper_read": True}
         if result.get("not_for_me"):
-            result["playing"] = playing
+            result["playing"], result["unwoken"] = playing, unwoken
         return result
 
-    def _not_for_me(self, playing: List[str], timeline: Timeline, in_routine: bool = False) -> Reply:
+    def _not_for_me(self, playing: List[str], timeline: Timeline, in_routine: bool = False,
+                    unwoken: bool = False) -> Reply:
         """
         The reply when Claude took what it heard for speech from what's playing - a line
-        from a film, heard as the wake word and a request.
+        from a film, heard as the wake word and a request - or, heard with no wake word, for
+        talk not meant for Nova.
 
         Args:
             playing: What Claude was told plays in the room.
             timeline: The Timeline the turn is marked on.
             in_routine: True for a step of a routine, whose turn stays noted as the routine.
+            unwoken: Whether Claude was told it was heard with no wake word.
 
         Returns:
             Nothing at all while something played, so a film is never answered, and the
-            music comes back as after any reply with nothing to say - else NOT_CAUGHT, as
-            Claude had no grounds for it.
+            music comes back as after any reply with nothing to say. So too for a turn heard
+            with no wake word: the room's talk isn't Nova's to answer, and "I didn't catch that."
+            over it is said to nobody. Else NOT_CAUGHT, as Claude had no grounds for it.
         """
+        if not playing and unwoken:
+            timeline.note(outcome="not_for_me_unwoken")
+            logger.info("Taken as talk not meant for Nova, heard with no wake word, so ignored")
+            return Reply(not_for_me=True)
         if not playing:
             # It counts how often Claude takes what it heard for a film with nothing playing,
             # which tunes the prompt. A routine's step wasn't heard - it's the user's own words.

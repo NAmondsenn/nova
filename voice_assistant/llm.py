@@ -108,11 +108,17 @@ FORGET_WORD = re.compile(r"\bforget\b", re.IGNORECASE)
 # whether it counts.
 NOT_FOR_ME = {
     "name": "not_for_me",
-    "description": ("Say that what was heard was speech from what's playing in the room, not a request to you, "
-                    "so nothing is said or done. Only when the message says something is playing, and never "
-                    "with any other tool."),
+    "description": ("Say that what was heard was speech from what's playing in the room, or talk not meant for "
+                    "you, not a request to you, so nothing is said or done. Only when the message says something "
+                    "is playing or that it was heard with no wake word, and never with any other tool."),
     "input_schema": {"type": "object", "properties": {}},
 }
+
+# not_for_me as Claude's words rather than called - see LLMHandler.process_query.
+NOT_FOR_ME_WRITTEN = re.compile(r"\W*not[\s_-]*for[\s_-]*me\W*", re.IGNORECASE)
+
+# What the message says of a turn heard with no wake word - see LLMHandler._situation.
+UNWOKEN = "Heard with no wake word."
 
 # Claude's way to say the answer has to be looked up on the web. Every search costs money and seconds, so
 # the search isn't attached to a request until Claude asks for it with this: it's then answered SEARCH_NOW,
@@ -246,7 +252,8 @@ CONVERSATION_PROMPT = (
     "The 1-2 sentence limit above is lifted: answer in a few short sentences, and go longer only if they ask "
     "for more. Ask one thing at a time. Don't end every reply with a question - a question mark means you're "
     "waiting for an answer, so keep it for when you need one. The microphone stays open between turns, so "
-    "speech from something playing is still not_for_me, exactly as above. "
+    "for speech from something playing, and for talk not meant for you, call the not_for_me tool exactly as "
+    "above, and never write its name. The user's own remarks and new topics are for you, as in any conversation. "
     "If the write_up_plan tool is offered and a plan has taken shape in the talk, offer once to write it up; "
     "if they say no, don't offer again."
 )
@@ -906,6 +913,21 @@ class LLMHandler:
             "Never make conversation about something you heard while something's playing. "
         )
 
+        # Nova listens on after some replies with no wake word - for the answer to its question, after the news or
+        # the day's article, through an open conversation - and the room's talk is heard there too: someone on the
+        # phone, a voice from the next room, a video Home Assistant doesn't show. So Claude may say that was it,
+        # playing or not, and Nova goes quiet rather than answering it with a question the next voice answers:
+        # a question met with anything but its answer is let go. The message says so for each such turn - see
+        # _situation. A line asking Claude to check with a yes-or-no question when unsure was tried too, while
+        # something played: it let more film lines through (6 of 15 ignored, against 8 of 15 without it).
+        system_prompt += (
+            "When the message says it was heard with no wake word, the microphone was only left open after you "
+            "spoke, so it may be people talking to each other, someone on the phone, a voice in the background "
+            "or a video. Treat it as for you if it answers or follows on from what you just said, or asks you for "
+            "something, or is the user telling you something. Otherwise call not_for_me and nothing else: words "
+            "said to someone else, one side of a phone call, or words which make no sense here. "
+        )
+
         # What's known about the user. It only changes when something new is learnt, so
         # the instructions can still be cached from one request to the next.
         if self.memory is not None:
@@ -955,7 +977,7 @@ class LLMHandler:
 
     @staticmethod
     def _situation(now: datetime, context: Optional[str], lights: Optional[str] = None,
-                   playing: Sequence[str] = (), device: Optional[str] = None) -> str:
+                   playing: Sequence[str] = (), device: Optional[str] = None, unwoken: bool = False) -> str:
         """
         The details which change from one request to the next, put in front of what
         the user said - see _system_prompt.
@@ -968,6 +990,7 @@ class LLMHandler:
             playing: The names of what's playing in the room - see Session.playing_here.
             device: Which satellite the user is speaking through, as words - see
                 Session._here - or None.
+            unwoken: Whether it was heard with no wake word - see process_query.
 
         Returns:
             e.g. "[Monday 19 October 2026, 7:36 PM (BST). Timers and reminders running:
@@ -984,11 +1007,13 @@ class LLMHandler:
             situation += f" {lights.rstrip('.')}."
         if playing:
             situation += f" Playing in this room: {', '.join(playing)}."
+        if unwoken:
+            situation += f" {UNWOKEN}"
         return situation + "] "
 
     def process_query(self, text, context=None, lights=None, read: Optional[Callable[[Action], str]] = None,
                       playing: Sequence[str] = (), device: Optional[str] = None, quiet: bool = False,
-                      progress: Optional[Callable[[], None]] = None):
+                      progress: Optional[Callable[[], None]] = None, unwoken: bool = False):
         """
         Asks Claude to answer what the user said, with the recent conversation and
         the tools it may call. The keyword parser (_parse_action) is only used when
@@ -1012,8 +1037,9 @@ class LLMHandler:
 
         A response which calls not_for_me ends it all there: nothing in it is run or read,
         and the turn isn't kept in the history, the user's words included. So does a
-        refusal while something plays, which a line from the film is the likeliest cause of -
-        and any other refusal, but for REFUSED said.
+        refusal while something plays, which a line from the film is the likeliest cause of,
+        or of a turn heard with no wake word, which the room's talk is - and any other refusal,
+        but for REFUSED said.
 
         Args:
             text: What the user said.
@@ -1027,12 +1053,14 @@ class LLMHandler:
                 routine's step, as what a routine says is all said together at its end.
             progress: Called with nothing as each of Claude's responses comes in, as there may be
                 several, or None - see Conversation.
+            unwoken: Whether it was heard with no wake word, press or typing before it, through a listen
+                left open after a reply - as said to Claude, who may then take it for talk not meant for Nova.
 
         Returns:
             Dict with 'response' (what to say), 'actions' (the Actions asked for)
             and 'success' (False if Claude couldn't be asked, the request failed or Claude refused) -
             and 'not_for_me', True, when Claude called it, or refused while something
-            played, with no response or actions. An answer from Claude has 'answers' too:
+            played or of an unwoken turn, with no response or actions. An answer from Claude has 'answers' too:
             True if it looked something up, read the headlines, or called something to do beside
             something to find out, so the response is what the user asked to know - or that it
             couldn't be found out - to be said whatever the actions say. 'news' is True if it was
@@ -1092,7 +1120,7 @@ class LLMHandler:
             # Any notes for it at its head, as the history will have them.
             notes = list(self._notes)
             messages.append({"role": "user", "content": self._noted(
-                notes, self._situation(now, context, lights, playing, device) + text)})
+                notes, self._situation(now, context, lights, playing, device, unwoken) + text)})
 
             # The tools are always offered, so the model decides what the user meant
             # rather than a keyword match guessing at it.
@@ -1158,7 +1186,8 @@ class LLMHandler:
                 # answer, one exchange for the turn. All of it is the bigger model's to ask for again.
                 elif can_move_up and whole and THINK_HARDER in called and self._moved_up(number, quiet):
                     return self.process_query(text, context=context, lights=lights, read=read,
-                                              playing=playing, device=device, quiet=quiet, progress=progress)
+                                              playing=playing, device=device, quiet=quiet, progress=progress,
+                                              unwoken=unwoken)
                 elif whole and self._to_be_answered(turn, response, called, read):
                     request = self._answered(turn, request, response, uses, read, quiet)
                 else:
@@ -1184,13 +1213,21 @@ class LLMHandler:
 
             # Nor is a refusal answered while something plays - the user's call: "Sorry, that
             # didn't work. Try asking again." was said over the film whose line tripped it. It
-            # ends as not_for_me does, with nothing said, run or kept in the history.
-            if stop_reason == "refusal" and playing:
+            # ends as not_for_me does, with nothing said, run or kept in the history. Nor of a turn
+            # heard with no wake word, which is as likely the room's talk.
+            if stop_reason == "refusal" and (playing or unwoken):
                 return {"response": "", "actions": [], "success": True, "not_for_me": True}
             # With nothing playing it's said, and the rest is as above: nothing run or kept. Not a
             # success, so an exchange taken back to be asked again of the bigger model is put back.
             if stop_reason == "refusal":
                 return {"response": REFUSED, "actions": [], "success": False}
+
+            # Nor is not_for_me written as Claude's words rather than called - "[not_for_me]", seen in a trial of an
+            # open conversation's turns - where it could have been called: said aloud, it would answer the very talk
+            # it was to let go.
+            if (playing or unwoken) and NOT_FOR_ME_WRITTEN.fullmatch(self._words(response) or ""):
+                logger.debug("Claude wrote not_for_me rather than calling it")
+                return {"response": "", "actions": [], "success": True, "not_for_me": True}
 
             # Picks up every tool the model called, in order - "pause the music and set a
             # ten minute timer" comes back as two, and only running the first did half of
