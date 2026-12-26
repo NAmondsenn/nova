@@ -1124,9 +1124,10 @@ class Helper:
         Returns:
             {"success", "message"}, the message being what to say, which names the job when more than one was
             open. Once "Okay, I've stopped." is promised it's a success whatever the helper answered, as the stop
-            is sent until it's delivered.
+            is sent until it's delivered. One which names a change has "private" and "told_claude" as well: what a
+            change is about can be the helper's words, and Claude is given those marked.
         """
-        said = STOPPED
+        said, marked = STOPPED, {}
         with self._lock:
             if id is None:
                 open_jobs = [job for job in self._jobs if job.stands != ENDED and not job.to_stop]
@@ -1137,8 +1138,10 @@ class Helper:
                     called = {self._called(other).casefold() for other in open_jobs}
                     if job is None and len(called) > 1:
                         names = [self._called(other) for other in open_jobs]
+                        if any(other.kind == changes.CHANGE for other in open_jobs):
+                            marked = changes.marked("I asked which of these jobs to stop", names)
                         return {"success": False, "message": f"I'm looking into {', '.join(names[:-1])} and "
-                                                             f"{names[-1]}. Which one should I stop?"}
+                                                             f"{names[-1]}. Which one should I stop?", **marked}
                     # None fits, and one is open or all are called the same: the last handed over.
                     job = job or max(open_jobs, key=lambda job: job.asked)
                 else:
@@ -1146,6 +1149,7 @@ class Helper:
                 if job.kind == changes.CHANGE:
                     # It may have been asked for days ago, so it's always said which it was.
                     said = f"Okay, I've stopped working on {self._called(job)}."
+                    marked = changes.marked("I said that I've stopped working on a change", [self._called(job)])
                 elif len(open_jobs) > 1 or _words(about) - {_ONE}:
                     said = f"Okay, I've stopped looking into {self._called(job)}."
             else:
@@ -1166,7 +1170,7 @@ class Helper:
                 self._promise(job)
         if not free:
             self._save()
-            return {"success": True, "message": said}
+            return {"success": True, "message": said, **marked}
         try:
             self._save()
             brought, status, found = self._exchange("stop", job)
@@ -1198,7 +1202,7 @@ class Helper:
                         self._let_go(job)
                 if brought != NOT_SENT:
                     self._heard(job, brought, status, found)
-            return {"success": stopped, "message": message}
+            return {"success": stopped, "message": message, **(marked if message == said else {})}
         finally:
             self._give_back(job)
 
