@@ -52,7 +52,7 @@ With a change, to a helper which takes it:
 - who pays for the code work, your plan or your key, and the most it may cost;
 - which version of Nova's code is running, if Nova knows, so that a change to Nova is made from what you have.
 
-With a job about Nova herself, to a helper which makes changes: **the last ten minutes of Nova's own log**, up to 8,000 characters, the newest kept. So "you just said that twice" can be looked into. With "Keep what's said in the logs" on, what was said in those minutes is in it. The helper is to mask keys and the like before it keeps or shows any of it. The log is sent with no other job.
+With a job about Nova herself, to a helper which makes changes: **the last ten minutes of Nova's own log**, up to 8,000 characters, the newest kept. So "you just said that twice" can be looked into. With "Keep what's said in the logs" on, what was said in those minutes is in it. With it off the log still names songs, rooms and devices, has errors, and says which login did what on the settings page. The helper is to mask keys and the like before it keeps or shows any of it. The log is sent with no other job.
 
 Nothing else: not your memory, your lights, your calendar or the last few exchanges. Nova's key for the helper is sent as a bearer token to the one address you set, and never anywhere else. A redirect is never followed, so the key can't be sent on.
 
