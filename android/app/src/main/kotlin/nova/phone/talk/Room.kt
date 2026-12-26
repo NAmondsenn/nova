@@ -15,8 +15,11 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
 
-/** Twice, as once is what a message does, in milliseconds: none of it, on, off, and on. */
-private val BUZZ = longArrayOf(0, 400, 200, 400)
+/**
+ * In milliseconds: none of it, then on and off in turn. Two buzzes, as one is what a message does,
+ * and after two seconds the same two again, for whoever missed the first in the middle of talking.
+ */
+private val BUZZ = longArrayOf(0, 400, 200, 400, 2000, 400, 200, 400)
 
 /** The rest of the phone's sound: its calls, what it plays through, and the other apps. */
 interface Room {
