@@ -1001,6 +1001,20 @@ def test_the_helper_is_told_once_its_back(life):
     held(life, id, True, 1)
 
 
+@pytest.mark.parametrize("fails", [None, "fetch"])
+def test_a_change_her_own_update_didnt_bring_is_in_if_the_next_one_did(life, fails):
+    # Out of reach, the helper hasn't been told that it didn't go in, so the change is on GitHub still.
+    life.meanwhile = lambda: setattr(life.server, "down", bool(life.requests))
+    id, life.fails = life.goes_live(), "fetch"
+    life.goes_on()
+    assert life.requests == [[id]] and life.runs == 0 and life.server.heard == []
+    life.fails = fails
+    life.update.start("study")
+    # Back just before that one is over, it isn't told what the one before came to.
+    life.meanwhile = lambda: setattr(life.server, "down", life.stage != "checking" and life.server.down)
+    held(life, id, fails is None, 2)
+
+
 def test_the_helper_is_told_for_two_days_at_most(life):
     id = life.goes_live()
     life.goes_on(40)

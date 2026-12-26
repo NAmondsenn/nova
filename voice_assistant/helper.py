@@ -66,6 +66,8 @@ What's different about a change to Nova herself, which needs her to update befor
 - How it went is noted once (`update_end`), and in the file before the helper is told, which it is until it has
   answered: any word of its that it has it is enough (`update_told`). From then on, whatever the helper goes on
   saying, there is nothing more to do but to look at how the job ends.
+- Until the helper has been told that a change didn't go in, it's still on GitHub and the next update brings it. So that
+  isn't told while another update is under way, and the change is in after all if that one went in.
 """
 
 import json
@@ -1158,9 +1160,13 @@ class Helper:
     # Nova's own update, for a change to her
 
     def _owes(self, job: _Job) -> bool:
-        """Whether the helper is still to be told how Nova's update for a job went."""
+        """
+        Whether the helper is still to be told how Nova's update for a job went. That it didn't go in waits for as
+        long as another update is under way, which may bring it.
+        """
         return job.stands == SENT and bool(job.update_end) and not job.update_told \
-            and self._now() - job.moved < changes.UPDATE_TOLD_FOR
+            and self._now() - job.moved < changes.UPDATE_TOLD_FOR \
+            and not (job.update_end == changes.NOT_IN and self._update is not None and self._update.under_way)
 
     def _see_to_update(self, job: _Job) -> None:
         """
@@ -1189,7 +1195,8 @@ class Helper:
     def update_begins(self, run: str) -> int:
         """
         Notes, in the file as well, which jobs an update that's about to be started is for: every one a change to
-        Nova is ready of, and any whose own update was neither done nor failed. For the update to call.
+        Nova is ready of, and any whose own update was neither done nor failed. One whose own hadn't brought it, which
+        the helper hasn't been told yet, goes along with it. For the update to call.
 
         Args:
             run: The update's id.
@@ -1199,9 +1206,11 @@ class Helper:
         """
         with self._lock:
             jobs = [job for job in self._jobs if self._may_update(job) and (job.wants_update or job.update_run)]
-            for job in jobs:
+            for job in jobs + [job for job in self._jobs if self._untold(job)]:
                 job.update_run = run
-        if not jobs or self._save():
+        # Saved with none as well: how the one before went may be in there only, and its own note goes with this one.
+        saved = self._save()
+        if saved or not jobs:
             return len(jobs)
         self.update_ended(run, False, changes.CANT_KEEP)
         return 0
@@ -1209,7 +1218,7 @@ class Helper:
     def update_ended(self, run: str, ok: bool, why: str) -> bool:
         """
         Notes how an update went for the jobs it was for, for the helper to be told. Only the first word on it
-        counts. For the update to call.
+        counts - but for those which only went along with it, which are in if it went in. For the update to call.
 
         Args:
             run: The update's id, as update_begins was given it.
@@ -1221,11 +1230,19 @@ class Helper:
         """
         with self._lock:
             for job in self._jobs:
-                if job.update_run == run and not job.update_end:
+                if job.update_run == run and (not job.update_end or ok and self._untold(job)):
                     self._update_over(job, ok, why)
         saved = self._save()
         self._watch_soon()
         return saved
+
+    @staticmethod
+    def _untold(job: _Job) -> bool:
+        """
+        Whether a job's update hadn't brought it and the helper hasn't been told, so that the change is still on
+        GitHub: the next update brings it all the same.
+        """
+        return job.update_end == changes.NOT_IN and not job.update_told
 
     def _update_over(self, job: _Job, ok: bool, why: str) -> None:
         """Notes how the update for a job went, which the helper is told at the next look. Call with the lock held."""

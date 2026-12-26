@@ -261,6 +261,11 @@ class BrainUpdate:
             return self._running
 
     @property
+    def under_way(self) -> bool:
+        """Whether an update is going on, or the code the last one brought can still be taken back."""
+        return not self._ready or self.running or self._holding
+
+    @property
     def waiting(self) -> Optional[Dict]:
         """What the update waits for Nova to finish, for the settings page, or None if it isn't waiting.
 
