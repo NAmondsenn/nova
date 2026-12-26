@@ -50,7 +50,7 @@
 
   // The most each thing he says about a change is given, in milliseconds. Each is longer than Nova itself may
   // take over it (see helper.py): given up sooner, the page would say it can't tell where Nova soon could.
-  const SAY_WITHIN = { answer: 30000, again: 45000, drop: 45000, "take-over": 70000, "put-back": 25000 };
+  const SAY_WITHIN = { answer: 30000, again: 45000, drop: 50000, "take-over": 70000, "put-back": 25000 };
   const STOP_CHANGE_WITHIN = 30000;
 
   // How long a yes or an answer has to have been there before it can be pressed: a tap which was meant as one can
@@ -132,31 +132,31 @@
     "take-over": "Stopping Nova's work on it. This can take a minute...", "put-back": "Asking for it to be put back...",
   };
 
-  // What became of each, by the word Nova sent back for it (see helper_changes.py): what is so, and what he can
-  // do next if there's anything. The first is what most of them say, and the rest are what one says otherwise.
+  // What became of each, by the word Nova sent back for it (see helper_changes.py): what is so, in every way that word
+  // can come, and what he can do next if there's anything. "all" is for those which have no words of their own.
   const CAME = {
     answered: {
-      answer: "This question isn't waiting any more. It was answered already, or the job has moved on.",
-      again: "This card isn't waiting any more. It was dealt with already, or it's going live.",
-      drop: "This card isn't waiting any more. It was dealt with already, or it's going live.",
-      "take-over": "It's going live, so it can't be carried on in Claude now.",
-      "put-back": "This can't be put back from here now. Look in the list for what became of it.",
+      answer: "This question isn't waiting any more. The job has gone on, or it has ended.",
+      "take-over": "It was going live already, so it couldn't be carried on in Claude.",
+      "put-back": "This can't be put back just now.",
+      all: "This card isn't waiting any more. The job has gone on, or it has ended.",
     },
     ended: {
       all: "This job had ended already, so there was nothing to do.",
       "take-over": "This job had ended already, so there's nothing to carry on.",
     },
-    nothing_live: {
-      all: "Nothing of it is live, so there was nothing to do.",
-      "put-back": "Nothing of it is live any more, so there's nothing to put back.",
-    },
+    // So it is for one which itself put another back, and is in place.
+    nothing_live: { all: "There's nothing of this one to put back." },
     busy: { all: "Too many jobs are waiting their turn. Try again when one has finished." },
-    stopping: { all: "You've told it to stop, so this wasn't sent." },
+    stopping: { all: "It's been told to stop, so this wasn't sent." },
+    // Never that it failed: one he pressed before this may still get there.
     try_again: {
-      answer: "That didn't go through. Send it again.",
-      again: "That didn't go through. Send it again: until you do, Put it live may not work.",
-      drop: "That didn't go through. Press it again: until you do, Put it live may not work.",
-      all: "That didn't go through. Press it again.",
+      answer: "The question is still waiting for you. Send your answer again.",
+      again: "The card is still waiting for you. Send this again: until you do, Put it live may not work.",
+      drop: "The card is still waiting for you. Press Drop it again: until you do, Put it live may not work.",
+      "take-over": "It's still with Nova. Press Continue in Claude again.",
+      "take-over card": "It's still with Nova. Press Continue in Claude again: until you do, Put it live may not work.",
+      all: "Your helper couldn't take that just now. Press Put it back again.",
     },
     no_answer: {
       answer: "No answer came back, so it may have got there or not. If the question is still here in a moment, send it again.",
@@ -165,23 +165,26 @@
       "take-over": "No answer came back, so it may have stopped or not. Press it again to get your line.",
       "put-back": "No answer came back, so it may have started or not. Press it again: it's never put back twice.",
     },
-    unreachable: { all: "Your helper can't be reached, so nothing was sent. Try again in a moment." },
+    unreachable: {
+      all: "Your helper can't be reached right now, or it doesn't accept its key, so this wasn't taken. "
+        + "Try again, or check it on the settings page, under Helper.",
+    },
     no_such_job: { all: "Your helper can't do that just now, or it doesn't have this job any more." },
     refused: {
-      answer: "Your helper couldn't take that answer. Try other words.",
-      again: "Your helper couldn't take that. Try other words.",
+      answer: "Your helper couldn't take that answer. Other words may do.",
+      again: "Your helper couldn't take that. Other words may do.",
       all: "Your helper wouldn't do that.",
     },
   };
   const DONE = {
-    again: "Sent. It's being built again, and you get a new card when it's ready.", drop: "Dropped. Nothing goes live.",
-    "put-back": "It's being put back, as a job of its own in the list.",
+    again: "Sent. You get a new card once it's been built again.", drop: "Dropped. Nothing goes live.",
+    "put-back": "A job of its own puts it back, and is in the list.",
   };
   // The words after which there's nothing left to press for what it was about.
   const SETTLED = ["done", "answered", "ended", "nothing_live", "stopping"];
-  const NEW_JOB = "This is a new job, which puts it back.";
-  const OLDER = "That was for an older one, so it did nothing. This one is new.";
-  const NOT_LET_THROUGH = "That wasn't let through, so nothing was sent.";
+  const PUTS_BACK = "This is the job which puts it back.";
+  const OLDER = "That was for an older one. This one is new.";
+  const NOT_LET_THROUGH = "That press wasn't let through, so it sent nothing.";
   const LINE_UNHEARD = "If you carried this on in Claude, its line can't be had just now. Open the job again to try once more.";
   const NOT_COPIED = "Couldn't copy it, so it's selected. Copy it from there.";
 
@@ -214,10 +217,13 @@
     return statusWords(job.status);
   }
 
-  // Which of its waits a job is at: what is said about one of them is not about the next.
-  function standing(job) {
-    return `${isOpen(job) ? "open" : "ended"} ${job.needs ? job.needs.n : ""}`;
+  // Which of its waits a job is at: what he is asked, and what he sends, is about that one and not about the next.
+  function waitOf(job) {
+    return `${job.stage === GOING_LIVE ? "live" : isOpen(job) ? "open" : "ended"} ${job.needs ? job.needs.n : ""}`;
   }
+
+  // How a job stands, to the letter: what became of something he did is said only while that is as it was then.
+  const standing = (job) => `${job.status} ${job.stage} ${job.needs ? job.needs.n : ""}`;
 
   const clockOf = (date) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 
@@ -303,18 +309,23 @@
   let drawnJob = null;
   let drawnFound = null;
   let stepsDrawn = [];
-  // The jobs being stopped: until each is seen to have ended, its button says so and stays off.
-  const stopping = new Set();
+  // The jobs being stopped, each with whether the stop is still on its way to Nova: until one is seen to have ended,
+  // or Nova says of a change that it isn't being stopped, its button says so and stays off.
+  const stopping = new Map();
+  // How the change which is drawn stood as it was read after a stop which came to nothing: null until it has been.
+  let stopSaidOf = null;
   // The job drawn, as it last came, if it is a change: what follows is drawn over from it as he presses things.
   let changed = null;
   let drawnNeed = null;
   // When what he can say yes to, or answer with, was last put there.
   let putAt = 0;
   let drawnPlan = null;
-  // What he is being asked before it is done, or what isn't right: {id, what, at}, with `at` the job's standing.
+  // What he is being asked before it is done, or what isn't right: {id, what, at}, with `at` the wait it is about.
   let asking = null;
-  // What he last said about each change, by the job's id: {what, came, at, n, text}, with `came` "sending" until an
-  // answer to it is in. And the line to carry each on with, for those he has taken over.
+  // What he last did about each change, by the job's id: {what, came, at, of, text}. `came` is "sending" until an
+  // answer to it is in, `at` the wait it was sent for, and `of` how the job stood as it was read after that answer,
+  // which is what the text is said of: null until it has been read. And the line to carry each on with, for those he
+  // has taken over.
   const told = new Map();
   const lines = new Map();
   // What he has typed but not sent, by the job's id and the number of what it answers.
@@ -731,10 +742,10 @@
     notice(byId("job-notice"), "");
     drawMeta(found, found.job);
     const going = isOpen(found);
-    if (!going) stopping.delete(found.id);
+    const change = found.change === true;
+    if (!going || (change && found.stopping !== true && !stopping.get(found.id))) stopping.delete(found.id);
     byId("job-actions").hidden = !going;
     drawStop(found.id);
-    const change = found.change === true;
     arrange(change);
     if (change) {
       // One which had stopped before it was opened may be one he took over: its line is still to be had. So is that
@@ -742,6 +753,7 @@
       const lost = told.get(found.id);
       const unread = opened || Boolean(lost && lost.what === "take-over" && lost.came === "no_answer");
       changed = found;
+      readSince(found);
       drawChange();
       if (unread && found.status === "stopped" && found.acts === true && !lines.has(found.id)) fetchLine(found.id);
     } else {
@@ -755,15 +767,27 @@
 
   const hide = (name, hidden) => { byId(name).hidden = Boolean(hidden); };
 
-  // Whether what was last said about a job still holds, as the job stands now. What went wrong is about the wait it
-  // was sent for, and goes with that; what is so of the job itself stays until another is opened.
+  // Takes in a change which has just been read, for what was said of it before: from now on that is about how the job
+  // stands here. What went wrong with something is about the wait it was sent for, so it goes if that has gone.
+  function readSince(job) {
+    if (stopSaidOf === null) stopSaidOf = standing(job);
+    else if (stopSaidOf !== standing(job)) setText(byId("stop-said"), "");
+    const one = told.get(job.id);
+    if (!one || one.came === "sending" || one.of !== null) return;
+    const ofTheJob = ["answered", "ended"].includes(one.came) || (one.came === "done" && one.what !== "answer");
+    if (ofTheJob || one.at === waitOf(job)) one.of = standing(job);
+    else told.delete(job.id);
+  }
+
+  // Whether what was last said about a job still holds, as the job stands now.
   function stillHolds(one, job) {
-    const moved = one.at !== standing(job);
-    if (one.came === "sending" || !moved) return true;
-    if (one.came === "answered" || one.came === "ended") return true;
-    if (one.came !== "done") return false;
-    if (one.what === "drop") return true;
-    return one.what !== "answer" && isOpen(job) && (one.what === "new" || !needsHim(job));
+    if (one.came === "sending") return true;
+    if (one.came === "stopping" && isOpen(job)) return stopping.has(job.id);
+    if (one.of === null) return true;
+    const done = one.came === "done" ? one.what : "";
+    // It is built again through more than one stage, and that ends with whatever it waits for next.
+    if (done === "again") return ["queued", "running"].includes(job.status) && job.stage !== GOING_LIVE;
+    return one.of === standing(job) && (done !== "drop" || job.status === "stopped");
   }
 
   // What is said under a change now, or null for nothing.
@@ -774,8 +798,8 @@
       told.delete(job.id);
       return null;
     }
-    const newer = ["answered", "ended"].includes(one.came) && needsHim(job) && one.at !== standing(job);
-    return newer ? { ...one, text: OLDER } : one;
+    const older = one.came === "answered" && one.what !== "take-over" && needsHim(job) && one.at !== waitOf(job);
+    return older ? { ...one, text: OLDER } : one;
   }
 
   // What a change which wants nothing of him is doing, or waits for: "" for one which has ended.
@@ -797,11 +821,11 @@
     const need = needsHim(job);
     const acts = job.acts === true;
     const line = lines.get(id) || "";
-    if (asking && (asking.id !== id || asking.at !== standing(job))) asking = null;
+    if (asking && (asking.id !== id || asking.at !== waitOf(job))) asking = null;
     const said = saidOf(job);
     const busy = stopping.has(id) || Boolean(said && said.came === "sending");
     // Dealt with, though the job hasn't moved on yet: nothing which was for it can be pressed again.
-    const settled = Boolean(said) && said.at === standing(job) && SETTLED.includes(said.came);
+    const settled = Boolean(said) && said.at === waitOf(job) && SETTLED.includes(said.came);
     const free = acts && !busy && !asking && !line;
 
     drawNeed(job, need);
@@ -812,7 +836,7 @@
     hide("card-choices", !acts);
     hide("why-box", !asking || asking.what !== "why");
 
-    // "It's being built again" says it already.
+    // That it's being built again says it already.
     const again = said && said.what === "again" && said.came === "done";
     notice(byId("waiting"), need || line || again ? "" : doing(job));
 
@@ -837,8 +861,8 @@
     hide("claude-part", byId("claude-ask").hidden && !line);
     setText(byId("claude-line"), line);
     // A card is dropped, which is the same: Stop is there with one only while it is under way.
-    const stops = stopping.has(id) || (over && free && need !== "card");
-    hide("job-actions", !open || !stops);
+    // Nor is one stopped which goes live, though the word of that may not have got to Nova yet.
+    hide("job-actions", !over || !(stopping.has(id) || (free && need !== "card")));
 
     drawPlan(job);
     drawCode();
@@ -974,15 +998,16 @@
   // Whether something he said about a job is on its way: one at a time.
   const onItsWay = (id) => (told.get(id) || {}).came === "sending";
 
-  // What became of one of them, as {came, text, result}: a word of Nova's and what the page says for it. Anything
-  // but a word it knows is an answer which wasn't heard, as it may well have got there.
-  async function sendWord(what, body) {
+  // What became of one of them, as {came, text, result}: a word of Nova's and what the page says for it, which can
+  // depend on what waited as he did it (`need`). Anything but a word it knows is an answer which wasn't heard, as it
+  // may well have got there.
+  async function sendWord(what, body, need = "") {
     const { status, result } = await send(SAY + what, body, SAY_WITHIN[what]);
     if (status === 401 || status === 403) return { came: "refused", text: messageOf(result) || NOT_LET_THROUGH, result };
     const came = result && typeof result.came === "string" ? result.came : "";
     if (came === "done" && result.success === true) return { came, text: DONE[what] || "", result };
     const known = has(CAME, came) ? came : "no_answer";
-    return { came: known, text: CAME[known][what] || CAME[known].all, result };
+    return { came: known, text: CAME[known][`${what} ${need}`] || CAME[known][what] || CAME[known].all, result };
   }
 
   // Tells the helper something about the change which is drawn, and says what became of it under that job, and under
@@ -991,18 +1016,18 @@
     const job = changed;
     if (!job || job.id !== wanted() || job.acts !== true || stopping.has(job.id) || onItsWay(job.id)) return null;
     const { id } = job;
-    const at = standing(job);
+    const at = waitOf(job);
     asking = null;
-    told.set(id, { what, came: "sending", at, text: SENDING[what] });
+    told.set(id, { what, came: "sending", at, of: null, text: SENDING[what] });
     drawChange();
     // The button which was pressed has gone: what is said of it is in its place, for the eye and for the keyboard.
     byId("told").focus({ preventScroll: true });
     byId("told").scrollIntoView({ block: "nearest" });
-    const { came, text, result } = await sendWord(what, { id, ...body });
-    const answered = came === "done" && what === "answer";
-    told.set(id, { what, came, at, text: answered ? `You said: "${words}". It carries on now.` : text });
+    const { came, text, result } = await sendWord(what, { id, ...body }, needsHim(job));
+    const youSaid = came === "done" && what === "answer" ? `You said: "${words}". The job goes on.` : "";
+    told.set(id, { what, came, at, of: null, text: youSaid || text });
     // Told to stop on another screen: Stop says so here too.
-    if (came === "stopping") stopping.add(id);
+    if (came === "stopping") stopping.set(id, false);
     if (came === "done" && what === "take-over" && typeof result.line === "string") {
       lines.set(id, result.line);
       told.delete(id);
@@ -1013,7 +1038,7 @@
     }
     if (came === "done" && what === "put-back" && /^[0-9a-f]{32}$/.test(result.new)) {
       told.delete(id);
-      told.set(result.new, { what: "new", came: "done", at: "", text: NEW_JOB });
+      told.set(result.new, { what: "new", came: "done", at: "", of: null, text: PUTS_BACK });
       if (wanted() === id) {
         // The page goes to the job which puts it back, and asks for that as it does.
         window.location.hash = `#${result.new}`;
@@ -1032,7 +1057,7 @@
     if (lines.has(id)) {
       if ((told.get(id) || {}).what === "line") told.delete(id);
     } else if (["no_answer", "unreachable", "try_again"].includes(came)) {
-      told.set(id, { what: "line", came, at: standing(changed), text: LINE_UNHEARD });
+      told.set(id, { what: "line", came, at: waitOf(changed), of: standing(changed), text: LINE_UNHEARD });
     }
     drawChange();
   }
@@ -1041,7 +1066,7 @@
   function askFirst(what) {
     const job = changed;
     if (!job || job.id !== wanted()) return;
-    asking = { id: job.id, what, at: standing(job) };
+    asking = { id: job.id, what, at: waitOf(job) };
     putAt = Date.now();
     told.delete(job.id);
     drawChange();
@@ -1059,9 +1084,11 @@
     if (button) byId(button).focus();
   }
 
-  // Yes, to what was asked: nothing, if the job has moved on under it.
+  // Yes, to what was asked: nothing, if the job has moved on under it. A card is dropped by its number, as another may
+  // have come which the page hasn't seen.
   function sure() {
-    return asking && has(SURE, asking.what) && !tooSoon() ? tell(asking.what, {}) : null;
+    if (!asking || !has(SURE, asking.what) || tooSoon()) return null;
+    return tell(asking.what, asking.what === "drop" ? { n: changed.needs.n } : {});
   }
 
   const tooSoon = () => Date.now() - putAt < SEEN_AFTER;
@@ -1118,9 +1145,9 @@
 
   // The job's pane with no job in it: the way to pick one, or why there is none.
   function noJob(text) {
+    resetJob();
     drawnJob = null;
     jobGoing = false;
-    resetJob();
     byId("job").hidden = true;
     byId("pick").hidden = false;
     notice(byId("job-notice"), text);
@@ -1165,7 +1192,7 @@
     const id = drawnJob;
     if (!id || id !== wanted() || stopping.has(id) || onItsWay(id)) return null;
     const change = Boolean(changed);
-    stopping.add(id);
+    stopping.set(id, true);
     drawStop(id);
     byId("stop-said").textContent = "";
     drawChange();
@@ -1175,9 +1202,12 @@
       // Said only where the job it is about is still shown: never under another.
       if (drawnJob === id) {
         byId("stop-said").textContent = messageOf(result) || (unheard || change ? STOP_UNHEARD : STOP_FAILED);
+        stopSaidOf = null;
         drawStop(id);
         drawChange();
       }
+    } else if (stopping.has(id)) {
+      stopping.set(id, false);
     }
     return ask();
   }

@@ -8231,8 +8231,9 @@ def test_the_jobs_files_are_served_with_the_pages_safety_and_no_markup_from_the_
 PICTURE = b"\x89PNG\r\n\x1a\n" + b"made up"
 CHANGES_ONLY_TAILNET = ("What your helper changes is answered, stopped and put back only at the page's "
                         "Tailscale address.")
-SAID_OF_A_CHANGE = [("/api/jobs/answer", {"n": 3, "answer": "This"}), ("/api/jobs/again", {"n": 3, "why": "Too bright"}),
-                    ("/api/jobs/drop", {}), ("/api/jobs/take-over", {}), ("/api/jobs/put-back", {})]
+SAID_OF_A_CHANGE = [("/api/jobs/answer", {"n": 3, "answer": "This"}),
+                    ("/api/jobs/again", {"n": 3, "why": "Too bright"}), ("/api/jobs/drop", {"n": 3}),
+                    ("/api/jobs/take-over", {}), ("/api/jobs/put-back", {})]
 A_CARD = {"kind": "card", "n": 3, "project": "Clock", "was": "Dark at six.", "now": "Dark at ten.",
           "tests": "All passed.", "also": ["A smaller font"], "flags": ["rules", "approvals"],
           "link": "https://door.example.test/p/1", "pictures": ["before.png", "after-2.png"]}
@@ -8250,8 +8251,9 @@ def _changer(monkeypatch, tmp_path):
 def _add_change(changer, id, needs=None, **more):
     """A change at the stand-in: one which waits for something if that's given, else one being built."""
     changer.jobs[id] = {"id": id, "job": "the clock goes dark at six", "about": "the clock's light", "from": "kitchen",
-                        "status": "waiting" if needs else "running", "stage": "building", "needs": needs, "update": False,
-                        "asked_at": 1_800_000_000, "started_at": 1_800_000_001, "finished_at": None, "cost_usd": 0.5,
+                        "status": "waiting" if needs else "running", "stage": "building", "needs": needs,
+                        "update": False, "asked_at": 1_800_000_000, "started_at": 1_800_000_001,
+                        "finished_at": None, "cost_usd": 0.5,
                         "say": None, "full": None, "items": None, "plan": None, "diff": None, "steps": [], **more}
 
 
@@ -8275,20 +8277,21 @@ def _say(page, path, **body):
 
 
 def test_only_the_fields_the_page_draws_are_passed_on(changing):
-    _add_change(changing.answers, JOB_ID, {**A_CARD, "secret_field": "x"}, secret_field="x", plan="1. Look", diff="-a\n+b")
+    _add_change(changing.answers, JOB_ID, {**A_CARD, "secret_field": "x"}, secret_field="x", plan="1. Look",
+                diff="-a\n+b")
     row = {"id": JOB_ID, "job": "the clock goes dark at six", "about": "the clock's light", "status": "waiting",
            "asked_at": 1_800_000_000, "started_at": 1_800_000_001, "finished_at": None, "cost_pounds": 0.25, "say": "",
            "change": True, "stage": "building", "needs": {"kind": "card", "n": 3}}
     assert _json(_ask(changing, "/api/jobs"))[1]["jobs"] == [row]
     status, found = _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))
     assert status == 200 and found == {
-        **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "full": "", "full_cut": False,
+        **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "stopping": False, "full": "", "full_cut": False,
         "plan": "1. Look", "plan_cut": False, "diff": "-a\n+b", "diff_cut": False, "steps": [], "steps_total": 0}
 
 
 def test_a_question_and_a_limit_are_passed_on_field_by_field(changing):
-    _add_change(changing.answers, JOB_ID, {"kind": "question", "n": 1, "text": "Which?", "options": ["This", 7, " ", "That"],
-                                           "x": 1})
+    _add_change(changing.answers, JOB_ID, {"kind": "question", "n": 1, "text": "Which?",
+                                           "options": ["This", 7, " ", "That"], "x": 1})
     _add_change(changing.answers, OTHER_JOB_ID, {"kind": "limit", "n": 2, "until": 1_800_003_600, "x": 1})
     rows = {job["id"]: job["needs"] for job in _json(_ask(changing, "/api/jobs"))[1]["jobs"]}
     limit = {"kind": "limit", "n": 2, "until": 1_800_003_600}
@@ -8307,13 +8310,15 @@ def test_whatever_a_change_holds_each_part_is_cut_to_its_size_or_left_out(changi
     found = _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]
     needs = found["needs"]
     # What was cut shows that it was.
-    assert (len(needs["project"]), needs["project"][-4:], len(needs["was"]), needs["was"][-4:]) == (200, "p...", 2000, "w...")
+    assert (len(needs["project"]), needs["project"][-4:]) == (200, "p...")
+    assert (len(needs["was"]), needs["was"][-4:]) == (2000, "w...")
     assert (needs["now"], needs["tests"], needs["link"], found["stage"]) == ("", "", "", "")
     assert (len(needs["also"]), {len(line) for line in needs["also"]}, needs["also_more"]) == (50, {200}, 10)
     # One the page has no words for still says to take care.
     assert needs["flags"] == ["rules", "other"]
     assert needs["pictures"] == ["ok.png", *[f"n{number}.png" for number in range(9)]]
-    assert (len(found["plan"]), found["plan_cut"], len(found["diff"]), found["diff_cut"]) == (20_000, True, 100_000, True)
+    assert (len(found["plan"]), found["plan_cut"]) == (20_000, True)
+    assert (len(found["diff"]), found["diff_cut"]) == (100_000, True)
 
 
 @pytest.mark.parametrize("needs", [None, 7, {}, {"kind": "card"}, {"kind": "card", "n": 0}, {"kind": "card", "n": True},
@@ -8335,9 +8340,10 @@ GOOD_LINKS = ["https://door.example.test", "https://door.example.test/", "https:
     "javascript:alert(1)//https://door.example.test", "data:text/html,x", "https:door.example.test", "https:///p/1",
     "https://", "https://?x", "https://user@door.example.test/", "https://user:pw@door.example.test/",
     "https://door.example.test@elsewhere.test/", "https://door.example.test\\@elsewhere.test/",
-    "https://door.example.test/a b", " https://door.example.test/", "https://door.example.test/\n", "https://door.example.test\n",
-    "https://d\u043e\u043er.example.test/", "https://door.example.test/\u202e", "https://door.example.test:/", "https://door.example.test:x/",
-    "https://door.example.test:0/", "https://1/", "https://0x7f.1/", "https://010.0.0.1/", "https://192.0.2.777/", "https://-door.example.test/",
+    "https://door.example.test/a b", " https://door.example.test/", "https://door.example.test/\n",
+    "https://door.example.test\n", "https://d\u043e\u043er.example.test/", "https://door.example.test/\u202e",
+    "https://door.example.test:/", "https://door.example.test:x/", "https://door.example.test:0/", "https://1/",
+    "https://0x7f.1/", "https://010.0.0.1/", "https://192.0.2.777/", "https://-door.example.test/",
     "https://door..example.test/", "https://.door.example.test/", "https://[::1]/", "https://door.example.test/<b>",
     'https://door.example.test/"x', "https://door.example.test/" + "x" * 600])
 def test_a_link_which_is_not_https_is_not_shown(changing, link):
@@ -8360,7 +8366,8 @@ def test_with_a_helper_which_only_looks_the_page_is_sent_what_it_always_was(help
     assert set(found) == {"set_up", "reachable", "jobs"}
     assert [(set(job), job["status"]) for job in found["jobs"]] == [(look, "done"), (look, "unknown")]
     for id in (JOB_ID, OTHER_JOB_ID):
-        assert set(_json(_ask(helping, f"/api/jobs/job?id={id}"))[1]) == look | {"full", "full_cut", "steps", "steps_total"}
+        found = _json(_ask(helping, f"/api/jobs/job?id={id}"))[1]
+        assert set(found) == look | {"full", "full_cut", "steps", "steps_total"}
     asked = {path.split("?")[0] for _, path in helping.answers.asked}
     assert asked <= {"/v1/about", "/v1/jobs", f"/v1/jobs/{JOB_ID}", f"/v1/jobs/{OTHER_JOB_ID}"}
 
@@ -8375,7 +8382,10 @@ def test_what_he_says_of_a_change_goes_through_the_helper_and_a_word_comes_back(
     sent = [(call["path"].rsplit("/", 1)[1], call["json"]) for call in changer.calls if call["method"] == "POST"]
     assert sent == [("answer", {"n": 3, "answer": "This"}), ("again", {"n": 4, "why": "It's too bright"})]
     changer.needs(JOB_ID, "card", 5)
-    assert _say(changing, "/api/jobs/drop") == {"success": True, "came": "done"}
+    # A yes to the card before it drops nothing.
+    assert _say(changing, "/api/jobs/drop", n=4) == {"success": False, "came": "answered"}
+    assert changer.jobs[JOB_ID]["status"] == "waiting"
+    assert _say(changing, "/api/jobs/drop", n=5) == {"success": True, "came": "done"}
     assert changer.jobs[JOB_ID]["status"] == "stopped"
 
 
@@ -8386,8 +8396,8 @@ def test_a_second_tap_says_it_was_answered(changing):
     assert _say(changing, "/api/jobs/answer", n=3, answer="This")["came"] == "done"
     assert _say(changing, "/api/jobs/answer", n=3, answer="This") == {"success": False, "came": "answered"}
     changer.needs(JOB_ID, "card", 4)
-    assert _say(changing, "/api/jobs/drop")["came"] == "done"
-    assert _say(changing, "/api/jobs/drop") == {"success": False, "came": "answered"}
+    assert _say(changing, "/api/jobs/drop", n=4)["came"] == "done"
+    assert _say(changing, "/api/jobs/drop", n=4) == {"success": False, "came": "answered"}
 
 
 def test_taking_one_over_gives_the_line_and_gives_it_again(changing):
@@ -8410,18 +8420,44 @@ def test_what_cant_be_said_of_a_change_comes_back_as_a_word_too(changing):
     _add_change(changer, JOB_ID, A_CARD)
     assert _say(changing, "/api/jobs/again", n=3, why=" ")["came"] == "refused"
     assert _say(changing, "/api/jobs/again", n="3", why="x")["came"] == "refused"
-    assert _say(changing, "/api/jobs/drop", id="../x")["came"] == "no_such_job"
+    assert _say(changing, "/api/jobs/drop", id="../x", n=3)["came"] == "no_such_job"
+    assert _say(changing, "/api/jobs/drop", n=None)["came"] == "refused"
     # With a part missing nothing is sent.
-    assert _json(_ask(changing, "/api/jobs/answer", {"id": JOB_ID, "n": 3}, X_Nova="page"))[1] == {
-        "success": False, "message": "That didn't make sense."}
+    for path, body in (("/api/jobs/answer", {"n": 3}), ("/api/jobs/drop", {})):
+        assert _json(_ask(changing, path, {"id": JOB_ID, **body}, X_Nova="page"))[1] == {
+            "success": False, "message": "That didn't make sense."}
     assert not [call for call in changer.calls if call["method"] == "POST"]
     changer.down = True
-    assert _say(changing, "/api/jobs/drop")["came"] == "unreachable"
+    assert _say(changing, "/api/jobs/drop", n=3)["came"] == "unreachable"
     helper, changing.brain.helper = changing.brain.helper, None
-    assert _say(changing, "/api/jobs/drop") == {"success": False, "came": "unreachable"}
+    assert _say(changing, "/api/jobs/drop", n=3) == {"success": False, "came": "unreachable"}
     changing.brain.helper = helper
-    helper.drop = lambda id: 1 / 0
-    assert _say(changing, "/api/jobs/drop") == {"success": False, "came": "no_answer"}
+    helper.drop = lambda id, n: 1 / 0
+    assert _say(changing, "/api/jobs/drop", n=3) == {"success": False, "came": "no_answer"}
+
+
+def test_the_page_is_told_whether_a_change_is_being_stopped(changing):
+    changer, helper = changing.answers, changing.brain.helper
+    helper._watch_soon = lambda: None
+    _add_change(changer, JOB_ID)
+
+    def stopping():
+        return _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]["stopping"]
+
+    assert stopping() is False
+    changer.stop_for[JOB_ID] = 503
+    assert _say(changing, "/api/jobs/stop")["success"] and stopping() is True
+    # The stop gets there as the job is read, and what was read is from just before: it isn't said to go on.
+    changer.in_get = lambda id: helper._jobs.clear()
+    assert stopping() is True
+    changer.in_get = None
+    assert _say(changing, "/api/jobs/stop")["success"] and stopping() is True
+    # It went live first, so no stop reaches it, and the next try hears so.
+    del changer.stop_for[JOB_ID]
+    changer.goes_on(JOB_ID, "going_live")
+    helper._jobs[0].due = 0
+    helper._look()
+    assert stopping() is False
 
 
 def test_only_the_page_itself_may_say_something_of_a_change(changing):
@@ -8463,7 +8499,8 @@ def test_a_picture_is_served_as_a_png_and_nothing_else(changing):
     assert policy == "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"
     asked = [call["path"] for call in changer.calls]
     assert asked == [f"/v1/jobs/{JOB_ID}/pictures/after-2.png"]
-    for name in ("../after-2.png", "After.png", "after-2.svg", "after-2.png/", "a%2fb.png", "x" * 41 + ".png", ".png", ""):
+    for name in ("../after-2.png", "After.png", "after-2.svg", "after-2.png/", "a%2fb.png", "x" * 41 + ".png",
+                 ".png", ""):
         assert _ask(changing, f"/api/jobs/{JOB_ID}/pictures/{name}")[0] == 404, name
     assert _ask(changing, "/api/jobs/short/pictures/after-2.png")[0] == 404
     assert [call["path"] for call in changer.calls] == asked
@@ -8516,7 +8553,7 @@ def test_what_he_says_of_a_change_is_refused_at_the_public_address_and_looking_i
     # At the Tailscale address, all of it is done.
     del changer.get_for[JOB_ID]
     assert _json(_ask(page, f"/api/jobs/job?id={JOB_ID}"))[1]["acts"] is True
-    assert _say(page, "/api/jobs/drop")["came"] == "done"
+    assert _say(page, "/api/jobs/drop", n=3)["came"] == "done"
 
 
 def test_a_look_is_stopped_at_the_public_address_as_ever_and_a_change_only_if_its_known_not_to_be_one(npm_changing):
@@ -8542,7 +8579,7 @@ def test_a_public_address_let_do_everything_says_all_of_it_of_a_change(npm_chang
     assert json.loads(page.get(f"/api/jobs/job?id={JOB_ID}")[2])["acts"] is True
     assert page.post("/api/jobs/answer", n=3, answer="This") == (200, {"success": True, "came": "done"})
     assert page.post("/api/jobs/stop") == (200, {"success": True, "message": "Stopped."})
-    assert _through_npm(page, "/api/jobs/drop", {"id": JOB_ID}, X_Nova="page")[0] == 401
+    assert _through_npm(page, "/api/jobs/drop", {"id": JOB_ID, "n": 3}, X_Nova="page")[0] == 401
 
 
 def test_the_helpers_address_is_refused_through_the_proxy_and_its_key_is_a_tile(npm, files):
