@@ -67,7 +67,7 @@ MOST_LINE = 500
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _JOB_ID = re.compile(r"[0-9a-f]{32}")
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f  ]+")
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Higher than any job counts to, and a number the jobs file can always be read back with.
 _MOST_N = 10 ** 9
 

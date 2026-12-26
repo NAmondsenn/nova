@@ -5415,8 +5415,8 @@ function followSaveBar() {
 
 // Whether a changed setting needs his OK before Nova saves it: raising an approval setting or one of the
 // helper's spending limits, which loosens what each is held to, lowering the rate those limits are turned into
-// dollars at with a helper set up, which does the same, having his key pay for code work, letting the password address do everything, which opens
-// all of it to a password, or changing where the phone's approvals go.
+// dollars at with a helper set up, which does the same, having his key pay for code work, letting the password
+// address do everything, which opens all of it to a password, or changing where the phone's approvals go.
 // The same ones voice_assistant/settings_page.py asks for (_approve_raises).
 const CODE_LIMITS = ["helper.code_job_limit", "helper.code_day_limit"];
 const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit", ...CODE_LIMITS];

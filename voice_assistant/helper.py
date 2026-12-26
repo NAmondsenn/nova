@@ -1327,7 +1327,7 @@ class Helper:
         return self._came(came, found)
 
     def _follow(self, found: Dict) -> None:
-        """Follows a change which goes on and which Nova wasn't waiting for, unless she is, as one asked for just now."""
+        """Follows a change which goes on, as one asked for just now, unless Nova is waiting for it already."""
         with self._lock:
             if any(job.id == found["id"] for job in self._jobs):
                 return

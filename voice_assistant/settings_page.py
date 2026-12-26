@@ -2521,9 +2521,10 @@ class SettingsPage:
         longer trust window or wait, or more albums before a download is big - as each
         loosens what approval guards, and of each of the helper's spending limits
         (HELPER_LIMITS), which loosen what the helper is held to, or the rate they're turned into dollars at
-        lowered, which does the same, of his key being picked to pay for code work, of the password address being let do everything, which
-        opens all of this to a password, and of a change to the phone's ntfy topic or
-        server, which could send his requests where he'd never see them. Lowering a limit
+        lowered, which does the same, of his key being picked to pay for code work, of the
+        password address being let do everything, which opens all of this to a password, and
+        of a change to the phone's ntfy topic or server, which could send his requests
+        where he'd never see them. Lowering a limit
         tightens it, so is free; and so is any change while no way to approve is set up,
         or approvals could never be set up. With one set up but none reachable now, a
         raise is refused; the phone's topic and server are still free then, as setting

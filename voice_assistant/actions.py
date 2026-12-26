@@ -111,9 +111,9 @@ JOB_KINDS = ("look", "change", "other")
 CHANGING_ONLY = ("understood", "about_nova")
 CHANGING_HAND_OVER = {
     "description": (
-        "Hand a job to your helper: anything the user wants looked into, fixed, made or changed, whatever it is. A look "
-        "takes it a minute or more and a change up to some hours, and a change goes live only once the user has said "
-        "yes to it on the Jobs page. How it went is said to them for you. Use it whenever none of your other tools can "
+        "Hand a job to your helper: anything the user wants looked into, fixed, made or changed, whatever it is. A "
+        "look takes it a minute or more and a change up to some hours, and a change goes live only once the user has "
+        "said yes to it on the Jobs page. How it went is said to them for you. Use it whenever none of your other tools can "
         "find something out or do it, or it takes several steps, and for what you yourself got wrong or can't do and "
         "they say you should. What it can do now: {can} Before you tell the user you can't find something out, do it "
         "or change it, call this, unless another tool's answer says what to tell them: if the helper can't, the helper "
@@ -128,7 +128,8 @@ CHANGING_HAND_OVER = {
         "kind": {"type": "string", "enum": ["look", "change"],
                  "description": "look if it only needs finding out, change if anything would be fixed, made, changed, "
                                 "restarted, installed, deleted or sent."}}}
-# What's asked of a change which says nothing of what to change, and the jobs which don't, though Claude was told to ask.
+# What's asked of a change which says nothing of what to change, and the jobs which don't, though Claude was told
+# to ask.
 WHATS_WRONG = "What's wrong with it?"
 _NAMES_NOTHING = re.compile(r"(?:(?:please|can you|could you)\s+)*(?:fix|change|repair|sort|mend)\s+(?:that|this|it)"
                             r"(?:\s+(?:out|please|for me|now))*[\s.!?]*", re.IGNORECASE)
@@ -873,7 +874,7 @@ class ActionExecutor:
         return f" The user follows: {names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]}."
 
     def _helper_changes(self) -> bool:
-        """Whether there's a helper which makes changes now, and doesn't only look. Never raises, as _helper_can_told."""
+        """Whether there's a helper which makes changes now, and not only looks. Never raises, as _helper_can_told."""
         try:
             return getattr(self.helper, "may_change", False) is True
         except Exception:
@@ -896,9 +897,9 @@ class ActionExecutor:
     def _helper_can_told(self) -> str:
         """
         What the helper can do now, for hand_over's description, as it last said - or, before it has answered,
-        that it can look into things and nothing else, or into things and change them. The helper's text is kept as it is while it doesn't
-        change, so the tools, and the API's cache of them, don't change from one request to the next. Never
-        raises, as it's read with every request to Claude.
+        that it looks into things and nothing else, unless it's known to make changes. The helper's text is
+        kept as it is while it doesn't change, so the tools, and the API's cache of them, don't change from
+        one request to the next. Never raises, as it's read with every request to Claude.
         """
         try:
             can = self.helper.can
@@ -907,7 +908,7 @@ class ActionExecutor:
             can = ""
         can = can.strip() if isinstance(can, str) else ""
         if not can:
-            return "look into things and change them." if self._helper_changes() else "look into things, and nothing else."
+            return "look into things" + (" and change them." if self._helper_changes() else ", and nothing else.")
         return can if can[-1] in ".!?" else can + "."
 
     def _find_my_told(self) -> str:
