@@ -30,6 +30,7 @@ from test_helper import Clock, by_hand
 from test_helper_changes import Changer
 from voice_assistant import brain as brain_module
 from voice_assistant import clock as clock_module
+from voice_assistant import helper_changes
 from voice_assistant import memory as memory_module
 from voice_assistant import quiet_others as quiet_others_module
 from voice_assistant import ntfy as ntfy_module
@@ -4862,7 +4863,7 @@ class HisPhone(FakeNtfy):
     def quiet(self):
         return self.night
 
-    def send_trying(self, topic, message, title="", priority=0, click=""):
+    def send_trying(self, topic, message, title="", priority=0, click="", level=logging.WARNING):
         self.given.append({"topic": topic, "message": message, "title": title, "priority": priority, "click": click})
         return self.takes
 
@@ -5010,6 +5011,59 @@ def test_a_phone_away_as_a_card_comes_has_it_once_its_back_and_its_said_once(bra
         look(700)
     assert [sent["message"] for sent in brain.ntfy.given] == ["Ready: the clock's light"] * 4
     assert len(his_kitchen.announced) == 1
+
+
+def test_a_phone_away_for_hours_is_warned_of_once_and_that_its_back_is_logged_once(brain, his_kitchen, monkeypatch,
+                                                                                    caplog):
+    # Two cards wait, one asked for where nobody can say it, and each is tried again every ten minutes.
+    clock = Clock()
+    monkeypatch.setattr(brain_module.time, "monotonic", clock)
+    monkeypatch.setattr(ntfy_module, "RETRY_WAITS", ())
+    monkeypatch.setattr(ntfy_module.network, "online", lambda: True)
+    away = [True]
+
+    def post(url, **more):
+        if away[0]:
+            raise requests.ConnectionError("reset")
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    brain.ntfy = Ntfy("https://ntfy.example.com", phone="phone", quiet_from="00:00", quiet_until="00:00",
+                      session=SimpleNamespace(post=post))
+
+    def rounds(count):
+        """What was logged of it, as a warning and as a note, in some rounds ten minutes apart."""
+        caplog.clear()
+        for _ in range(count):
+            brain._tell_change("kitchen", "", *CARD[1:])
+            brain._tell_change("attic", *CARD)
+            clock.at += helper_changes.TELL_AGAIN + 30
+        return [[record.getMessage() for record in caplog.records if record.levelno == level]
+                for level in (logging.WARNING, logging.INFO)]
+
+    with caplog.at_level(logging.INFO):
+        warned, _ = rounds(12)
+        assert len(warned) == 1 and "Couldn't send to the phone's topic" in warned[0]
+        away[0] = False
+        warned, noted = rounds(3)
+        assert len([line for line in noted if "again" in line]) == 1
+        # The satellite is still away, but he was told.
+        assert all("satellite isn't connected" in line for line in warned)
+        # Trouble which begins later is warned of again.
+        away[0] = True
+        assert len(rounds(3)[0]) == 1
+
+
+def test_trouble_nobody_was_told_the_end_of_isnt_kept_quiet_of_days_later(brain, his_kitchen, monkeypatch, caplog):
+    # He answered on the page meanwhile, so nothing was ever told him again.
+    clock = Clock()
+    monkeypatch.setattr(brain_module.time, "monotonic", clock)
+    brain.ntfy.phone = ""
+    for days in (0, 2):
+        clock.at += days * 24 * 3600
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert brain._tell_change("attic", *MADE) is False
+        assert "no phone topic" in caplog.text
 
 
 def test_its_noted_as_told_once_its_on_his_phone_and_before_its_said(brain, his_kitchen, monkeypatch):

@@ -331,18 +331,25 @@ class Ntfy:
                          args=(topic, message, title, priority, click, tuple(waits), failed),
                          name="ntfy-send", daemon=True).start()
 
-    def send_trying(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "") -> bool:
+    def send_trying(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "",
+                    level: int = logging.WARNING) -> bool:
         """
         Sends a message as send_soon does, trying again as it does, and waits for it: for who is on a
         thread of its own already, and has to know. Returns whether the server took it.
+
+        Args:
+            topic, message, title, priority, click: As for send.
+            level: The log's level for one which wasn't sent: lower for who sends the same again and again and
+                has had it warned of already.
         """
-        return self._send_trying(topic, message, title, priority, click, RETRY_WAITS)
+        return self._send_trying(topic, message, title, priority, click, RETRY_WAITS, None, level)
 
     def _send_trying(self, topic: str, message: str, title: str, priority: int, click: str,
-                     waits: Sequence[float], failed: Optional[Callable[[], None]] = None) -> bool:
+                     waits: Sequence[float], failed: Optional[Callable[[], None]] = None,
+                     level: int = logging.WARNING) -> bool:
         """
         send, tried again after each wait in `waits` while no answer came back or the server erred,
-        telling `failed` if it wasn't sent. Returns whether it was.
+        telling `failed` if it wasn't sent, and logging that at `level`. Returns whether it was.
         """
         if not topic:
             self._tell(failed, topic)
@@ -351,7 +358,7 @@ class Ntfy:
         for wait in (None,) + tuple(waits):
             if wait is not None:
                 if self._stopping.wait(wait):
-                    logger.warning(f"Couldn't send to {self._named(topic)}: {why}; Nova stopped before trying again")
+                    logger.log(level, f"Couldn't send to {self._named(topic)}: {why}; Nova stopped before trying again")
                     return False
                 logger.debug(f"Trying to send to {self._named(topic)} again")
             how, why = self._try_send(topic, message, title, priority, click)
@@ -360,8 +367,8 @@ class Ntfy:
                 return True
             if how not in (NO_ANSWER, SERVER_ERROR):
                 break
-        logger.warning(f"Couldn't send to {self._named(topic)}: {why}"
-                       + (f", after {tries} tries" if tries > 1 else ""))
+        logger.log(level, f"Couldn't send to {self._named(topic)}: {why}"
+                          + (f", after {tries} tries" if tries > 1 else ""))
         self._tell(failed, topic)
         return False
 
@@ -447,7 +454,8 @@ class Ntfy:
                 # Closing the connection is how listening is stopped part way.
                 if self._stopping.is_set():
                     return
-                # Said once each time it's lost, rather than at every try.
+                # Said once each time it's lost, rather than at every try - and never in the error's own words, as
+                # the address in them is made of the topics' names.
                 if wait == 1:
                     status = getattr(getattr(e, "response", None), "status_code", None)
                     why = f"it answered with {status}" if status else type(e).__name__

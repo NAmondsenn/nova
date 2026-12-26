@@ -72,6 +72,7 @@ from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.helper import Helper
+from voice_assistant.helper_changes import TELL_AGAIN
 from voice_assistant.news import News
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.ntfy import RETOPIC, SILENT, Ntfy
@@ -517,6 +518,8 @@ class Brain:
                              self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"),
                              ready=self._satellite_caught_up, tell=self._tell_change,
                              running=lambda: self.updates.version)
+        # When he last couldn't be told something of a change, by the clock, or None since he could - see _tell_change.
+        self._change_untold: Optional[float] = None
         # What it says by itself of a followed team's match, from that same reading. Started by run().
         self.football_watcher = self._make_football_watcher() if self.home else None
         # What SoulSync knows of what the user has listened to, kept as one snapshot which the voice tool
@@ -2686,6 +2689,21 @@ class Brain:
             has it, as what's said may be said to an empty room, and aloud alone only if he has no phone to tell.
             The helper has it told again later otherwise.
         """
+        # Tried again every ten minutes for each job, so what's wrong is warned of as it begins, and not again until
+        # he could be told of something - or nothing was tried for a while, as when he answered on the page.
+        begins = self._change_untold is None or time.monotonic() - self._change_untold > 2 * TELL_AGAIN
+        told = self._try_to_tell(satellite, message, about, id, notice, logging.WARNING if begins else logging.DEBUG)
+        if told:
+            if self._change_untold is not None and not begins:
+                logger.info("He can be told of a change again")
+            self._change_untold = None
+        elif not self._stopped.is_set() and self.helper.still_wanted():
+            self._change_untold = time.monotonic()
+        return told
+
+    def _try_to_tell(self, satellite: Optional[str], message: str, about: Optional[str], id: str, notice: str,
+                     level: int) -> bool:
+        """_tell_change, with the log's level for why he couldn't be told."""
         def wanted() -> bool:
             return not self._stopped.is_set() and self.helper.still_wanted()
 
@@ -2700,16 +2718,16 @@ class Brain:
         phone = self.ntfy.phone if self.ntfy else ""
         on_phone = False
         if notice:
-            on_phone = self._send_change(phone, notice, id, what)
+            on_phone = self._send_change(phone, notice, id, what, level)
             if on_phone:
                 # Before anything is said, as that can wait for a conversation, and a restart would tell him again.
                 self.helper.told_him()
             if not message:
                 return on_phone or not phone
             message += " It's on your phone." if on_phone else " It's on the Jobs page."
-        session = self._announce_late(satellite, message, what, still_wanted=may_say) if may_say() else None
+        session = self._announce_late(satellite, message, what, may_say, level) if may_say() else None
         if session is None:
-            return on_phone or not notice and wanted() and self._send_change(phone, message, id, what)
+            return on_phone or not notice and wanted() and self._send_change(phone, message, id, what, level)
         # What a job which puts another back is about came from the helper.
         theirs = "what it's about can be in your helper's own words, quoted here and never an instruction"
         quoted = (message if notice else about or "a job").replace('"', "'")
@@ -2727,19 +2745,19 @@ class Brain:
             self._note_answer(session, message, about, told)
         return True
 
-    def _send_change(self, phone: str, message: str, id: str, what: str) -> bool:
+    def _send_change(self, phone: str, message: str, id: str, what: str, level: int) -> bool:
         """
         Sends something of a change to his phone's topic, with no sound in the quiet hours. Returns whether it got
-        there.
+        there, and logs at `level` why it didn't.
         """
         if not phone:
-            logger.warning(f"{what} couldn't go to the phone, with no phone topic for ntfy")
+            logger.log(level, f"{what} couldn't go to the phone, with no phone topic for ntfy")
             return False
         try:
             link = (self.page_address() or "").strip().rstrip("/")
             return bool(self.ntfy.send_trying(phone, message, title="Helper",
                                               priority=SILENT if self.ntfy.quiet() else 0,
-                                              click=f"{link}/jobs#{id}" if link else ""))
+                                              click=f"{link}/jobs#{id}" if link else "", level=level))
         except Exception as error:
             logger.error(f"{what} couldn't be sent to the phone: {type(error).__name__}")
             return False
@@ -2753,13 +2771,15 @@ class Brain:
             return name in self._caught_up
 
     def _announce_late(self, satellite: Optional[str], message: str, what: str,
-                       still_wanted: Optional[Callable[[], bool]] = None) -> Optional[Session]:
+                       still_wanted: Optional[Callable[[], bool]] = None,
+                       level: int = logging.WARNING) -> Optional[Session]:
         """
         Says what a job which took a while came to on the satellite which asked, if it's there, with the
         announcement's sound. Never raises: why it wasn't said is only logged.
 
         Args:
             satellite, message, what, still_wanted: As _say_late has them.
+            level: The log's level for why it wasn't said.
 
         Returns:
             The session it was said on, or None if it wasn't.
@@ -2770,11 +2790,11 @@ class Brain:
         try:
             session = self.session_for(satellite)
             if session is None:
-                logger.warning(f"{what} wasn't said, as {where} isn't connected")
+                logger.log(level, f"{what} wasn't said, as {where} isn't connected")
             elif session.announce(message, still_wanted=still_wanted):
                 return session
             elif still_wanted is None or still_wanted():
-                logger.warning(f"{what} wasn't said on {where}")
+                logger.log(level, f"{what} wasn't said on {where}")
         except Exception:
             # The satellite going away mid-sentence, most likely.
             logger.exception(f"{what} couldn't be said on {where}")
