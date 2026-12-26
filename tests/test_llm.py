@@ -231,11 +231,11 @@ CHANGED = {"tools": [("change_setting", SNOOZE_TO_FIVE)]}
     ({"user": "what's the news?", "assistant": "Assistants should snooze for an hour."}, "turn the lamp off", "offer_setting"),
     (None, "turn the lamp off", "offer_setting"),
     # Put right, without its name again.
-    ({"user": "change the snooze to 15", "assistant": "Minutes a snooze lasts: 50 now, it was 10.", **CHANGED},
+    ({"user": "change the snooze to 15", "assistant": "Snooze time has been updated to 50 minutes. It was 10.", **CHANGED},
      "no, fifteen", "change_setting"),
     ({"user": "is the snooze too long?", "assistant": "It's 10 minutes. Should I make it 5?"}, "yes", "change_setting"),
     # But the answer to the question itself is a plain yes, which never gets to Claude.
-    ({"user": "what's the snooze set to?", "assistant": "Change Minutes a snooze lasts from 10 to 5?", **CHANGED},
+    ({"user": "what's the snooze set to?", "assistant": "Change snooze time from 10 to 5 minutes?", **CHANGED},
      "hang on, what?", "offer_setting"),
 ])
 def test_a_setting_the_users_own_words_dont_name_is_only_offered(before, said, tool):

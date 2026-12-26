@@ -21,8 +21,9 @@ const val ORB = 526f
 private const val GREYS = 20
 
 /**
- * The orb, which is the button to talk. [OrbMath] says where each part is, and this draws them as
- * voice_assistant/orb_drawing.py does: each plainly over the last, but the core, which is lit over them.
+ * The orb, which is the button to talk, and without its white [core] the glow under what rings. [OrbMath]
+ * says where each part is, and this draws them as voice_assistant/orb_drawing.py does: each plainly over
+ * the last, but the core, which is lit over them.
  *
  * It is drawn straight onto the window, which has to be black under it. There a black laid over the orb,
  * see-through by as much as the orb is to show, does what fading it does on a page, and it costs less: to
@@ -30,9 +31,9 @@ private const val GREYS = 20
  * and with no link nothing moves.
  *
  * Each frame asks for the next, and Android draws none while the orb can't be seen, so with the app away
- * or the phone locked it stops by itself.
+ * or the phone dark it stops by itself.
  */
-class OrbView(context: Context) : View(context) {
+class OrbView(context: Context, private val core: Boolean = true) : View(context) {
     private val orb = OrbMath()
 
     // Dithered, as the auras would otherwise fade out in steps which can be seen on black.
@@ -103,7 +104,7 @@ class OrbView(context: Context) : View(context) {
         canvas.translate(width / 2f, height / 2f)
         val dp = (width / ORB * orb.scale).toFloat()
         canvas.scale(dp, dp)
-        for (i in PARTS.indices) draw(canvas, PARTS[i], orb.poses[i], paints[i])
+        for (i in PARTS.indices) if (core || i != CORE) draw(canvas, PARTS[i], orb.poses[i], paints[i])
         canvas.restoreToCount(whole)
         veil.alpha = ((1 - orb.opacity) * 255).roundToInt()
         if (veil.alpha > 0) canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), veil)

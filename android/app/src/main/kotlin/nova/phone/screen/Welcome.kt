@@ -26,7 +26,7 @@ internal const val FAINT = 0xFFA3A3A8.toInt()
 private const val GOLD = 0xFFF3D6A0.toInt()
 private const val ON_GOLD = 0xFF21180A.toInt()
 
-/** What a finger adds to it, which is a little of the letters' colour. */
+/** What a finger adds to a button, which is a little darkness. */
 private const val PRESSED = 0x3321180A
 
 /** A box to type in: white, nearly see-through, with an edge a little less so. */
@@ -129,14 +129,16 @@ internal fun letters(context: Context, text: String, size: Float, colour: Int) =
 }
 
 /** The button there is one of on a screen. */
-internal fun goldButton(context: Context, text: String) = Button(context, null, 0).apply {
+internal fun goldButton(context: Context, text: String) = pill(context, text, GOLD, ON_GOLD)
+
+/** A button round at its ends, however tall its text makes it, with [letters] for that text's colour. */
+internal fun pill(context: Context, text: String, colour: Int, letters: Int) = Button(context, null, 0).apply {
     this.text = text
     typeface = Typeface.create(resources.getFont(R.font.outfit), 500, false)
     textSize = 17f
-    setTextColor(ON_GOLD)
+    setTextColor(letters)
     gravity = Gravity.CENTER
-    // Round at its ends, however tall the letters make it.
-    background = RippleDrawable(ColorStateList.valueOf(PRESSED), rounded(GOLD, px(100f).toFloat()), null)
+    background = RippleDrawable(ColorStateList.valueOf(PRESSED), rounded(colour, px(100f).toFloat()), null)
     setPadding(px(24f), px(15f), px(24f), px(15f))
 }
 

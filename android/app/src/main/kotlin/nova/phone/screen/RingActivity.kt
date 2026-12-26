@@ -4,14 +4,47 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
 import nova.phone.NovaApp
+import nova.phone.R
+import nova.phone.talk.Face
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+// The gaps above what rings, between it and Stop, and below that, in dp in the picture this screen was made
+// from, which is 860 dp tall. A lower window gives each as much less for its size.
+private const val ABOVE = 270f
+private const val BETWEEN = 290f
+private const val BELOW = 124f
+
+// The same picture's glow, for its height: how wide it is, and how far down its middle is.
+private const val GLOW = 1.285f
+private const val GLOW_MIDDLE = 1.01f
+
+/** Stop's letters, on its white. */
+private const val ON_WHITE = 0xFF1A1030.toInt()
+
+/** The glow's place: how far it is [across], which is as far as it is down, and how far its [top] is under the window's. */
+class Glow(val across: Float, val top: Float)
+
+/**
+ * The glow in a window [width] by [height]. It is as wide as the window at least, or on its side the phone
+ * would have all of it behind Stop.
+ */
+fun glowFor(width: Float, height: Float): Glow {
+    val across = max(height * GLOW, width)
+    return Glow(across, height * GLOW_MIDDLE - across / 2)
+}
 
 /**
  * Lights the screen up while something rings, over the lock too, with what it is and a Stop which is easy
@@ -30,24 +63,27 @@ class RingActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        what = letters(this, "", 48f, PLAIN)
-        val stop = goldButton(this, "Stop").apply {
-            textSize = 34f
-            minWidth = px(280f)
-            minHeight = px(112f)
+        what = letters(this, "", 64f, PLAIN).apply { typeface = Typeface.create(resources.getFont(R.font.outfit), 300, false) }
+        val stop = pill(this, "Stop", Color.WHITE, ON_WHITE).apply {
+            textSize = 32f
+            minWidth = px(300f)
+            minHeight = px(96f)
             setOnClickListener { nova.ringer.dismiss() }
         }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+        setContentView(FrameLayout(this).apply {
             // As an alarm clock's does, for whoever is still asleep as it opens.
             keepScreenOn = true
-            // Stop is where a thumb is. On its side the phone has less room, which each of the gaps gives up some of.
-            addView(Space(context), LinearLayout.LayoutParams(0, 0, 4f))
-            addView(what, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            addView(Space(context), LinearLayout.LayoutParams(0, 0, 3f))
-            addView(stop, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            addView(Space(context), LinearLayout.LayoutParams(0, 0, 2f))
+            addView(Rising(context))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(Space(context), LinearLayout.LayoutParams(0, 0, ABOVE))
+                addView(what, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                addView(Space(context), LinearLayout.LayoutParams(0, 0, BETWEEN))
+                // Where a thumb is.
+                addView(stop, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+                addView(Space(context), LinearLayout.LayoutParams(0, 0, BELOW))
+            })
         })
         // Back does nothing: a hand which picks the phone up can swipe by accident, and that would leave no Stop.
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {}
@@ -71,6 +107,29 @@ class RingActivity : Activity() {
         what.text = rings
         // Which TalkBack says as it opens.
         title = rings
+    }
+}
+
+/** The glow behind it all: Nova's orb without its core, so large that no more than its upper half is in the window. */
+private class Rising(context: Context) : ViewGroup(context) {
+    private val orb = OrbView(context, core = false).apply {
+        // Its calmest at its full size.
+        face = Face.LISTENING
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    init {
+        addView(orb)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val glow = glowFor(width.toFloat(), height.toFloat())
+        val across = glow.across.roundToInt()
+        val side = MeasureSpec.makeMeasureSpec(across, MeasureSpec.EXACTLY)
+        orb.measure(side, side)
+        val from = (width - across) / 2
+        val down = glow.top.roundToInt()
+        orb.layout(from, down, from + across, down + across)
     }
 }
 
