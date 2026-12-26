@@ -40,6 +40,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The tests run on a computer, where Android's own JSON is only an empty shell.
     testImplementation("org.json:json:20261213")
+    // And its views too. With this a test lays out the real ones, as a phone does.
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }
 
 tasks.withType<Test>().configureEach {
@@ -47,4 +49,6 @@ tasks.withType<Test>().configureEach {
     val examples = rootProject.file("../tests/fixtures/protocol_examples.json")
     inputs.file(examples)
     systemProperty("protocol.examples", examples.path)
+    // Android's own code takes more than the half a gigabyte a test has by itself.
+    maxHeapSize = "2g"
 }

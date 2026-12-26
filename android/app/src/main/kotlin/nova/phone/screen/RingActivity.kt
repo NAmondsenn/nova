@@ -75,15 +75,7 @@ class RingActivity : Activity() {
         super.onCreate(savedInstanceState)
         what = letters(this, "", 64f, PLAIN).apply { typeface = Typeface.create(resources.getFont(R.font.outfit), 300, false) }
         val size = resources.configuration
-        val buttons = LinearLayout(this).apply {
-            val beside = beside(size.screenWidthDp, size.screenHeightDp)
-            orientation = if (beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(button("Snooze") { nova.ringer.snooze() })
-            addView(Space(context), LinearLayout.LayoutParams(px(APART), px(APART)))
-            // The last, so that upright it is where a thumb is.
-            addView(button("Stop") { nova.ringer.dismiss() })
-        }
+        val buttons = ringButtons(this, beside(size.screenWidthDp, size.screenHeightDp), nova.ringer::snooze, nova.ringer::dismiss)
         setContentView(FrameLayout(this).apply {
             // As an alarm clock's does, for whoever is still asleep as it opens.
             keepScreenOn = true
@@ -105,13 +97,6 @@ class RingActivity : Activity() {
         draw()
     }
 
-    private fun button(words: String, pressed: () -> Unit) = pill(this, words, BUTTON, Color.WHITE, BUTTON_EDGE).apply {
-        textSize = 26f
-        minWidth = px(196f)
-        minHeight = px(72f)
-        setOnClickListener { pressed() }
-    }
-
     override fun onDestroy() {
         nova.onRing -= redraw
         super.onDestroy()
@@ -129,6 +114,24 @@ class RingActivity : Activity() {
         title = rings
     }
 }
+
+/** Snooze and Stop, [beside] each other or Snooze above Stop. */
+internal fun ringButtons(context: Context, beside: Boolean, snooze: () -> Unit, stop: () -> Unit) = LinearLayout(context).apply {
+    orientation = if (beside) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+    gravity = Gravity.CENTER
+    addView(ringButton(context, "Snooze", snooze))
+    addView(Space(context), LinearLayout.LayoutParams(px(APART), px(APART)))
+    // The last, so that upright it is where a thumb is.
+    addView(ringButton(context, "Stop", stop))
+}
+
+private fun ringButton(context: Context, words: String, pressed: () -> Unit) =
+    pill(context, words, BUTTON, Color.WHITE, BUTTON_EDGE).apply {
+        textSize = 26f
+        minWidth = px(196f)
+        minHeight = px(72f)
+        setOnClickListener { pressed() }
+    }
 
 /** The glow behind it all: Nova's orb without its core, so large that no more than its upper half is in the window. */
 private class Rising(context: Context) : ViewGroup(context) {
