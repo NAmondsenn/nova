@@ -275,7 +275,7 @@ class VoiceSettings:
             # Which way a switch was before goes without saying.
             changed = (f"{spoken} has been turned {_said(value)}." if isinstance(value, bool) else
                        f"{spoken} has been updated to {self._aloud(section, name, value)}. "
-                       + (f"It was {self._aloud(section, name, old, unit=False)}." if old not in ("", None)
+                       + (f"It was previously {self._aloud(section, name, old, unit=False)}." if old not in ("", None)
                           else "It wasn't chosen."))
             return {"success": True, "message": f"{changed}{waits}",
                     "undo": lambda: self._put_back(found, old, value, who, approve)}
