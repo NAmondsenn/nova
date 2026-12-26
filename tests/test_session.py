@@ -36,7 +36,7 @@ from voice_assistant.clock import Clock
 from voice_assistant.config import Config
 from voice_assistant.computers import ComputerControl, Computers
 from voice_assistant.conversation import NOT_CAUGHT, Reply
-from voice_assistant.conversation import ARTICLE_OFFER_NOTE
+from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOTHING_RINGING
 from voice_assistant.session import ARTICLE_OFFER
 from voice_assistant.devices import RangLately
 from voice_assistant.feishin import FeishinPlayer
@@ -8681,3 +8681,56 @@ def test_listen_after_knows_only_its_own_kinds(brain, connect, make_session):
     session, pi = _said_by_itself(brain, connect, make_session, [])
     with pytest.raises(ValueError):
         session.listen_after("news")
+
+
+def test_nothing_is_listened_after_an_announcement_stopped_with_stop(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    assert session.announce(FakeArticle.SPOKEN) is True
+    # Stop pressed in Home Assistant or on the page as it was said: he wanted quiet.
+    session.stop_what_rings_and_speaks()
+    assert session.listen_after("article") is False
+    assert pi.messages("listen") == []
+    # The next one, not stopped, is.
+    assert session.announce(FakeArticle.SPOKEN) is True
+    assert session.listen_after("article") is True
+
+
+def test_nothing_is_listened_after_while_another_announcement_or_a_ring_or_something_typed_waits(
+        brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    session.announce(FakeArticle.SPOKEN)
+    # Another announcement going: the listen would silence it part way.
+    with session._announcing:
+        assert session.listen_after("more") is False
+    # A timer or an alarm ringing: what the microphone heard could stop it.
+    real = brain.clock.ringing_state
+    brain.clock.ringing_state = lambda satellite=None: dict(NOTHING_RINGING, insistent=True)
+    assert session.listen_after("more") is False
+    brain.clock.ringing_state = real
+    # Something typed waiting: it's answered first.
+    session._typed.put(("What time is it?", time.monotonic()))
+    assert session.listen_after("more") is False
+    assert pi.messages("listen") == []
+
+
+def test_listening_after_marks_the_session_busy_so_an_announcement_waits_for_it(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, [""])
+    session.announce(FakeArticle.SPOKEN)
+    session._idle.set()
+    real_put = session.satellite.wakes.put
+    seen = []
+    session.satellite.wakes.put = lambda wake: seen.append(session._idle.is_set()) or real_put(wake)
+    assert session.listen_after("more") is True
+    assert seen == [False]
+
+
+def test_something_typed_while_it_listens_after_ends_the_listen_and_is_answered(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    pi.held = set()
+    session.announce(FakeArticle.SPOKEN)
+    session.conversation.intents.article_given()
+    pi.answers = []
+    assert session.listen_after("article") is True
+    assert wait_for(lambda: session._answer_feed is not None)
+    session.ask("What time is it?")
+    assert wait_for(lambda: session._idle.is_set() and brain.tts.said[-1].startswith("It's "))

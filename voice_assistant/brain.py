@@ -2651,20 +2651,25 @@ class Brain:
             return not self._stopped.is_set() and self.helper.still_wanted()
 
         session = self._say_late(satellite, message, "A helper message", "Helper", log_message=False,
-                                 still_wanted=wanted)
+                                 still_wanted=wanted, listen_if_asked=False)
         if session is None:
             return wanted()
         if about is not None:
             told = f"You have just told them how your helper got on with {about or 'a job'}. "
             self._note_answer(session, message, about, told)
-            # Once Claude knows of it, so what he asks about it next is answered.
+        if about is not None or message.rstrip().endswith("?"):
+            # An answer, or a question: listened after once Claude knows of it, so what he asks next is answered.
             self._listen_after(session, "more")
         return True
 
-    @staticmethod
-    def _listen_after(session: Session, after: str) -> None:
-        """Has a satellite listen after what it said by itself, as Session.listen_after. Never raises."""
+    def _listen_after(self, session: Session, after: str) -> None:
+        """
+        Has a satellite listen after what it said by itself, as Session.listen_after - not in the quiet hours, when
+        what's said at any hour (the helper's) is for the morning, not an open microphone. Never raises.
+        """
         try:
+            if (self.ntfy or self._night).quiet():
+                return
             session.listen_after(after)
         except Exception:
             logger.exception("Nova couldn't listen after what it said by itself")
@@ -2789,7 +2794,7 @@ class Brain:
 
     def _announce_late(self, satellite: Optional[str], message: str, what: str,
                        still_wanted: Optional[Callable[[], bool]] = None,
-                       level: int = logging.WARNING) -> Optional[Session]:
+                       level: int = logging.WARNING, listen_if_asked: bool = True) -> Optional[Session]:
         """
         Says what a job which took a while came to on the satellite which asked, if it's there, with the
         announcement's sound. Never raises: why it wasn't said is only logged.
@@ -2797,6 +2802,7 @@ class Brain:
         Args:
             satellite, message, what, still_wanted: As _say_late has them.
             level: The log's level for why it wasn't said.
+            listen_if_asked: False for a caller which listens after it itself, once Claude is told of it.
 
         Returns:
             The session it was said on, or None if it wasn't.
@@ -2809,7 +2815,7 @@ class Brain:
             if session is None:
                 logger.log(level, f"{what} wasn't said, as {where} isn't connected")
             elif session.announce(message, still_wanted=still_wanted):
-                if message.rstrip().endswith("?"):
+                if listen_if_asked and message.rstrip().endswith("?"):
                     # It asks something, so his answer needs no wake word. A caller whose question needs more than
                     # its words for Claude to take the answer tells it so, as the helper's and the changes' do.
                     self._listen_after(session, "more")
@@ -2822,7 +2828,8 @@ class Brain:
         return None
 
     def _say_late(self, satellite: Optional[str], message: str, what: str, title: str,
-                  log_message: bool = True, still_wanted: Optional[Callable[[], bool]] = None) -> Optional[Session]:
+                  log_message: bool = True, still_wanted: Optional[Callable[[], bool]] = None,
+                  listen_if_asked: bool = True) -> Optional[Session]:
         """
         Says what a job which took a while came to, as _say_download and _say_helper do: on the satellite
         which asked, with the announcement's sound at any hour, or else on the user's phone.
@@ -2835,11 +2842,12 @@ class Brain:
             title: What the phone's notification is titled.
             log_message: False to keep the message out of the log, as words somebody else wrote are.
             still_wanted: As announce has it: once it's False the message isn't said, on the phone either.
+            listen_if_asked: As _announce_late has it.
 
         Returns:
             The session it was said on, or None if it went to the phone, or nowhere.
         """
-        session = self._announce_late(satellite, message, what, still_wanted)
+        session = self._announce_late(satellite, message, what, still_wanted, listen_if_asked=listen_if_asked)
         if session is not None:
             return session
         if still_wanted is not None and not still_wanted():

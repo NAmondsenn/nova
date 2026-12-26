@@ -240,6 +240,10 @@ class FakeNtfy:
     def send_soon(self, topic, message, title="", priority=0, waits=()):
         self.sent.append((topic, title, message))
 
+    def quiet(self):
+        # Never the quiet hours, unless a test says it is.
+        return False
+
     def start(self):
         pass
 
@@ -5331,6 +5335,20 @@ def test_a_helper_answer_is_listened_after_once_claude_is_told_of_it(brain, conn
     assert seen == [("more", 1)]
     brain._say_helper("kitchen", "Two jobs are running: the disk and the backup. Which one should I stop?", None)
     assert seen == [("more", 1), ("more", 1)]
+    # An answer which asks something: once, after Claude is told.
+    brain._say_helper("kitchen", "About the disk: It's full. Shall I look at what filled it?", "the disk")
+    assert seen == [("more", 1), ("more", 1), ("more", 2)]
+
+
+def test_nothing_said_later_is_listened_after_in_the_quiet_hours(brain, connect, monkeypatch):
+    brain.ntfy = FakeNtfy()
+    monkeypatch.setattr(brain.ntfy, "quiet", lambda: True, raising=False)
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    brain._say_helper("kitchen", "About the backup sync: It failed because the PC was off.", "the backup sync")
+    brain._say_late("kitchen", "Gooba is ready. Want me to play it?", "A download message", "Music download")
+    assert kitchen.announced and getattr(kitchen, "listened", []) == []
 
 
 def test_a_message_said_later_which_asks_something_is_listened_after(brain, connect):

@@ -412,6 +412,8 @@ class Session:
         # page's - so an alert or a battery warning can tell it was stopped during its
         # sound. See _announce_in_turn.
         self._stops = 0
+        # The Stop count as the last announcement began, so one stopped with Stop isn't listened after.
+        self._announced_stops = 0
 
         # What the assistant is doing - "idle", "listening", "thinking" or "speaking" -
         # for the settings page's star and the clock displays. Only ever read for show.
@@ -1048,20 +1050,31 @@ class Session:
         article said when it was ready, for "tell me more", and "more" for the helper's findings or a question. As
         after the news, what he says is a fresh request, nothing said ends it quietly, and it counts as a follow-up.
         Not in an open conversation, which listens anyway; not at a muted satellite, bar one which listens on a press;
-        nor once he has woken Nova again, a hold is open, or the satellite has gone.
+        not after an announcement he stopped with Stop, which wants quiet; nor once he has woken Nova again, a hold is
+        open, something typed waits, a timer or an alarm rings, or the satellite has gone. Nor while another
+        announcement goes, which the listen would silence part way: taken with their lock held, and the session marked
+        busy before it's let go, so the next one waits for the listen, as for a typed turn (see _typed_turn).
 
         Returns:
             True once the satellite has been asked to listen.
         """
         if after not in ("article", "more"):
             raise ValueError(f"Not something listened after: {after}")
-        with self._held_lock:
-            if (self._held is not None or not self._idle.is_set() or self._closed.is_set()
-                    or not self.satellite.connected or not self.satellite.wakes.empty()
-                    or self._conversation_here() or (self.muted and not self.satellite.push_to_talk)):
-                return False
-            self.satellite.wakes.put({"after": after, "talked_over": False, "pre_roll": 0,
-                                      "feed": self.satellite.listen()})
+        if not self._announcing.acquire(blocking=False):
+            return False
+        try:
+            ringing = self.brain.clock.ringing_state(satellite=heard_in(self.brain.room_of(self.satellite.name)))
+            with self._held_lock:
+                if (self._held is not None or not self._idle.is_set() or self._closed.is_set()
+                        or not self.satellite.connected or not self.satellite.wakes.empty() or not self._typed.empty()
+                        or self._stops != self._announced_stops or ringing["insistent"]
+                        or self._conversation_here() or (self.muted and not self.satellite.push_to_talk)):
+                    return False
+                self._idle.clear()
+                self.satellite.wakes.put({"after": after, "talked_over": False, "pre_roll": 0,
+                                          "feed": self.satellite.listen()})
+        finally:
+            self._announcing.release()
         logger.info("Said by itself and inviting an answer, so listening for one")
         return True
 
@@ -2010,6 +2023,9 @@ class Session:
             if typed is not None:
                 return self._handle_typed(typed, timeline=timeline)
             if after is not None:
+                # As after the news: what's typed meanwhile ends the listen and is answered instead.
+                self._open_answer()
+                self._listening_for_answer(wake["feed"])
                 return self._handle_interaction(wake["feed"], follow_up=True, timeline=timeline)
             unheard = SATELLITE_SAYS.get(wake.get("unheard"))
             if unheard is not None:
@@ -3360,6 +3376,7 @@ class Session:
             sound = None
         try:
             with self._announcing:
+                self._announced_stops = self._stops
                 try:
                     return self._announce_in_turn(message, sound, boost, still_wanted, start, length, level,
                                                   ringing, volume_kind)
