@@ -1556,6 +1556,25 @@ def test_an_update_put_in_place_over_another_is_started_on(life):
     assert sorted(heard[:2] for heard in life.server.heard) == sorted([(light, True), (door, True)])
 
 
+def test_an_update_she_is_stopped_in_which_began_on_code_she_hadnt_run_is_gone_on_with(life):
+    # The code of the one before is in place and not started, so the updater goes from that and not from what she runs.
+    light = life.goes_live()
+    life.service = False
+    life.goes_on()
+    assert life.disk == 1 and life.runs == 0
+    life.service, door, starts = True, life.goes_live(DOOR), life.starts_made
+    life.meanwhile = lambda: life.stage == "checking" and life.starts_made == starts and life.stop()
+    life.goes_on()
+    assert life.dead and life.disk == 1
+    # She starts on what was in place, and the newest is put there once she has.
+    life.starts(2)
+    assert life.runs == 1 and life.disk == 2
+    life.goes_on(HOUR)
+    assert life.runs == 2 and life.said[-1] == ("kitchen", "I'm updated.")
+    assert sorted(heard[:2] for heard in life.server.heard) == sorted([(light, True), (door, True)])
+    assert life.update.outcome()["state"] == "done" and not (life.folder / "previous").exists()
+
+
 def test_code_in_place_which_he_takes_back_is_told_as_gone(life):
     id = life.goes_live()
     life.service = False

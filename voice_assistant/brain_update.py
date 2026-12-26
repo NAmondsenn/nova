@@ -1109,8 +1109,9 @@ class BrainUpdate:
         if moved or taken_back is not None:
             return None
         target = _commit(status.get("to"))
-        if run.source is not None and self.version not in (run.source, target):
-            # He has gone elsewhere by hand since, and what became of it says nothing of what she runs now.
+        if run.source is not None and self.version not in (run.source, _commit(status.get("from")), target):
+            # He has gone elsewhere by hand since, and what became of it says nothing of what she runs now. Where the
+            # updater went from is no such place: it's what an update before had put there, and she has started on it.
             return None
         if state == "checking":
             return None if previous is not None else \
