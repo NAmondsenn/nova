@@ -8441,6 +8441,20 @@ def test_the_page_is_told_whether_a_change_can_be_put_back(changing, ended):
     assert _json(_ask(changing, f"/api/jobs/job?id={second}"))[1]["can_put_back"] is False
 
 
+def test_a_change_with_something_newer_in_place_can_be_put_back_once_that_has_been(changing):
+    changer = changing.answers
+    for id in (JOB_ID, OTHER_JOB_ID):
+        _add_change(changer, id, status="done", stage="")
+
+    def can():
+        return [_json(_ask(changing, f"/api/jobs/job?id={id}"))[1]["can_put_back"] for id in (JOB_ID, OTHER_JOB_ID)]
+
+    assert can() == [False, True]
+    assert _say(changing, "/api/jobs/put-back") == {"success": False, "came": "nothing_live"}
+    changer.ends(_say(changing, "/api/jobs/put-back", id=OTHER_JOB_ID)["new"])
+    assert can() == [True, False] and _say(changing, "/api/jobs/put-back")["came"] == "done"
+
+
 @pytest.mark.parametrize("says", [None, 1, "yes", [True]])
 def test_a_helper_which_doesnt_say_that_a_change_can_be_put_back_has_no_button_for_it(changing, says):
     changer = changing.answers

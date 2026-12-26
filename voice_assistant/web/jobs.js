@@ -152,8 +152,8 @@
       "take-over": "This job had ended already, so there's nothing to carry on.",
       "take-over ended": "Your helper has nothing of this job any more, so it can't be carried on in Claude.",
     },
-    // So it is for one which itself put another back, and is in place.
-    nothing_live: { all: "There's nothing of this one to put back." },
+    // The page can't tell why: it has been, something newer of that project is there, or it put another back itself.
+    nothing_live: { all: "This can't be put back now. It may be back already, or something newer has to be put back first." },
     busy: { all: "Too many jobs are waiting their turn. Try again when one has finished." },
     stopping: { all: "It's been told to stop, so this wasn't sent." },
     // Never that it failed: one he pressed before this may still get there.
@@ -818,6 +818,8 @@
     if (one.came === "sending") return true;
     if (one.came === "stopping" && isOpen(job)) return stopping.has(job.id);
     if (one.of === null) return true;
+    // It can be again, as what was newer has been put back itself.
+    if (one.came === "nothing_live" && job.can_put_back === true) return false;
     // What went wrong with something is so whatever stage the job goes on to, until it waits for something else.
     if (!ofTheJob(one)) return one.at === waitOf(job);
     const done = one.came === "done" ? one.what : "";

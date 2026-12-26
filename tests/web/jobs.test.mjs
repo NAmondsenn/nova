@@ -1147,7 +1147,10 @@ function changer(state) {
   return (path, options = {}) => {
     if (options.method !== "POST" || path === "/api/jobs/stop") return look(path, options);
     const on = (state.on || {})[path.split("/").pop()];
-    const came = typeof on === "function" ? on(JSON.parse(options.body)) : on;
+    const body = JSON.parse(options.body);
+    const came = typeof on === "function" ? on(body) : on;
+    // The helper says so of the job as well.
+    if (came === "nothing_live") state.jobs[body.id] = { ...state.jobs[body.id], can_put_back: false };
     return came && came.then ? came : typeof came === "object" && came !== null ? came
       : { body: { success: came === "done", came: came || "no_such_job" } };
   };
@@ -1634,8 +1637,9 @@ test("a helper which can't be had is out of reach or doesn't take its key, for a
 });
 
 test("what is said of a word is true of every way it can come", async () => {
-  // A change which put another back gives this too, and what it did is in place.
-  assert.equal(await sentence("put-back", "nothing_live"), "There's nothing of this one to put back.");
+  // It has been put back, something newer went live as he pressed, or it's one which put another back itself.
+  assert.equal(await sentence("put-back", "nothing_live"),
+    "This can't be put back now. It may be back already, or something newer has to be put back first.");
   // By a card's end it may have been sent back, put live, dropped or left for too long.
   for (const what of ["again", "drop"]) {
     assert.equal(await sentence(what, "answered"),
@@ -2013,6 +2017,18 @@ test("one which went wrong and can be put back says only that some of it may sti
   const read = await opened({ ...left, acts: false });
   for (const id of ["put-back", "put-back-why", "claude-part"]) assert.equal(sees(read, id), false, id);
   assert.match(read.nodes.elsewhere.textContent, /^You can read this here\./);
+});
+
+test("a change something newer was in the way of can be put back once that has been", async () => {
+  const page = await opened(isLive(ID), { on: { "put-back": "nothing_live" } });
+  await DO["put-back"].press(page);
+  assert.deepEqual([sees(page, "told"), sees(page, "put-back")], [true, false]);
+  // For as long as the helper says so.
+  await page.page.refresh();
+  assert.deepEqual([sees(page, "told"), sees(page, "put-back")], [true, false]);
+  page.state.jobs[ID] = isLive(ID);
+  await page.page.refresh();
+  assert.deepEqual([sees(page, "told"), sees(page, "put-back")], [false, true]);
 });
 
 test("a put back which wasn't heard from isn't to be pressed again once the helper has no more to put back", async () => {

@@ -84,10 +84,16 @@ class Changer(Server):
         return answer
 
     def can_put_back(self, job):
-        """Whether putting it back would start a job now: something of it is in place, and nothing has or is at it."""
+        """Whether putting it back would start a job now: it's there, with nothing newer, and no job is at it."""
+        *_, newest = [None, *filter(self.in_place, self.jobs.values())]
         back = self.jobs.get(job.get("back"), {}).get("status")
-        in_place = job["status"] == "done" or job["status"] == "failed" and job.get("left", False)
-        return in_place and not job.get("puts_back") and back not in ("queued", "running", "waiting", "done")
+        return job is newest and back not in ("queued", "running", "waiting")
+
+    def in_place(self, job):
+        """Whether something a change did is there. All of them are of one project, the oldest first."""
+        there = job["status"] == "done" or job["status"] == "failed" and job.get("left", False)
+        return "stage" in job and there and not job.get("puts_back") \
+            and self.jobs.get(job.get("back"), {}).get("status") != "done"
 
     def ended(self, id):
         job = self.jobs[id]
