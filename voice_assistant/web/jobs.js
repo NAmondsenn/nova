@@ -197,8 +197,9 @@
   const LINE_OWED = ["no_answer", "try_again", "ended"];
   const REACHED_SINCE = "Your helper couldn't be reached just then, so this wasn't taken. Try again.";
   const PUTS_BACK = "This is the job which puts it back.";
-  // For one which wasn't heard from and has started all the same: by that press, or by one on another screen.
-  const BACK_STARTED = "The job which puts it back has started. It's in the list of jobs.";
+  // For one which wasn't heard from, once the button has gone: it started all the same, by that press or by one on
+  // another screen, or the helper has no more to put back.
+  const BACK_STARTED = "It has started, or it can't be put back now. The list of jobs shows which.";
   // For one which didn't end well. It may be there half way, be on GitHub only, or be live with nobody able to tell.
   const MAY_BE_THERE = "Some of this change may still be there. You can put it back to how it was. Nothing changes until " +
     "you say yes with your fingerprint.";

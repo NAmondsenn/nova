@@ -2015,7 +2015,7 @@ test("one which went wrong and can be put back says only that some of it may sti
   assert.match(read.nodes.elsewhere.textContent, /^You can read this here\./);
 });
 
-test("a put back which wasn't heard from, and which has started all the same, isn't to be pressed again", async () => {
+test("a put back which wasn't heard from isn't to be pressed again once the helper has no more to put back", async () => {
   for (const came of ["no_answer", "try_again", "busy", "unreachable"]) {
     const page = await opened(isLive(ID), { on: { "put-back": came } });
     await DO["put-back"].press(page);
@@ -2023,7 +2023,7 @@ test("a put back which wasn't heard from, and which has started all the same, is
     assert.equal(sees(page, "put-back"), true, came);
     page.state.jobs[ID] = isLive(ID, { can_put_back: false });
     await page.page.refresh();
-    assert.equal(page.nodes.told.textContent, "The job which puts it back has started. It's in the list of jobs.", came);
+    assert.equal(page.nodes.told.textContent, "It has started, or it can't be put back now. The list of jobs shows which.", came);
     assert.equal(sees(page, "put-back"), false, came);
   }
 });
