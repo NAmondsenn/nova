@@ -4984,8 +4984,9 @@ def test_a_phone_away_as_a_card_comes_has_it_once_its_back_and_its_said_once(bra
     settings = {"url": "http://helper.test", "job_limit": 1, "day_limit": 5}
 
     def start():
-        brain.helper = by_hand(Helper(lambda: settings, lambda: "secret", brain._say_helper, str(tmp_path / "jobs.json"),
-                                      ask=server, now=clock, clock=clock, tell=brain._tell_change))
+        brain.helper = by_hand(Helper(lambda: settings, lambda: "secret", brain._say_helper,
+                                      str(tmp_path / "jobs.json"), ask=server, now=clock, clock=clock,
+                                      tell=brain._tell_change))
         brain.helper.start()
         brain.helper._about_thread.join(5)
 

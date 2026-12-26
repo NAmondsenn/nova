@@ -500,8 +500,8 @@ def test_no_topic_is_named_in_the_log_but_by_its_setting(quick_tries, caplog):
     assert "SECRET" not in caplog.text
     for words in ("Sent to the phone's topic: 'Hello'", "Couldn't send to the phone's topic: ",
                   "Couldn't send to the reminders topic: ", "Couldn't send to the restarts topic: ",
-                  "Couldn't send to a topic: ", "Nova stopped before trying again", "Trying to send to the phone's topic again",
-                  "waiting on a message to the phone's topic"):
+                  "Couldn't send to a topic: ", "Nova stopped before trying again",
+                  "Trying to send to the phone's topic again", "waiting on a message to the phone's topic"):
         assert words in caplog.text, words
 
 
