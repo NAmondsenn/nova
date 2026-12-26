@@ -462,7 +462,7 @@ def test_back_on_the_previous_code_is_taken_for_taken_back(folder):
     assert not (folder / "previous").exists()
 
 
-def test_an_update_killed_after_it_moved_the_code_says_it_may_not_be_finished(folder):
+def test_an_update_killed_after_it_moved_the_code_says_it_may_not_be_finished(folder, monkeypatch):
     # A power cut or a kill while the packages went in: the new code runs, and the page said
     # "Nova is updated." and, at the next press, "Already up to date."
     (folder / "previous").write_text(OLD + "\n")
@@ -476,14 +476,17 @@ def test_an_update_killed_after_it_moved_the_code_says_it_may_not_be_finished(fo
     assert outcome["state"] == "done" and outcome["needs_you"] == [note]
     assert outcome["message"] == "Nova is updated. One thing needs you on the settings page, under Updates."
     # A press with nothing newer keeps the note.
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.2)
+    update.after_start()
     updater(folder, "checking", "current", to=NEW)
     update.start(None)
     assert wait_for(lambda: update.outcome()["state"] == "current")
     assert update.outcome()["needs_you"] == [note]
     assert update.outcome()["message"] == ("Already up to date. "
                                            "One thing needs you on the settings page, under Updates.")
+    assert wait_for(lambda: not update.running)
     # And it goes once root has run it, which restarts the brain.
-    (folder / "previous").unlink()
+    (folder / "previous").unlink(missing_ok=True)
     (folder / "rooted").write_text(NEW + " units\n")
     again = make(FakeBrain(), folder, version=NEW)
     again.after_start()

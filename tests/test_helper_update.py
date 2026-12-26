@@ -125,11 +125,17 @@ class Life:
         # The updater: how far it is, what goes wrong with it next, and whether systemd has it at all.
         self.stage, self.fails, self.installed, self.came_from = None, None, True, 0
         self.follow, self.service, self.restart_breaks = "every_change", True, False
-        self.going_to = 0           # Where the updater moves the code to
+        self.moved = (0, 0)         # Where the updater last moved the code from and to
         self.refuses = False        # Whether a file in the way keeps the code from being taken back, but by hand
+        self.broken = None          # Which commit's packages couldn't be installed, and is there as it was in the way
         self.silent = False         # Whether systemd gives no answer
+        self.away = set()           # The satellites which aren't back after a start
+        self.own = 0                # How many commits of his own are on top of GitHub's
+        self.brought = {}           # Which changes had an update by the time the code was moved to a commit
+        self.unknown = 0            # How often the helper was told that a change isn't in which is
         self.restarted = {}         # How often she has restarted by herself, by the update's id
         self.requests = []          # The jobs each request to it was for
+        self.for_change = []        # And whether it was started for a change, and not by him
         self.dead = False
         # Whether she's killed as a file is written: called with "before" or "after" and which.
         self.stops = None
@@ -177,9 +183,9 @@ class Life:
             raise OSError("no space")
         write(path, text)
         if name == "request":
-            # One he asks for in the first minute of the last one is only his own.
             self.requests.append([job["id"] for job in self.kept() if job.get("update_run")
-                                  and not job.get("update_end") and not self.update._in_first_minute()])
+                                  and not job.get("update_end")])
+            self.for_change.append(json.loads((self.folder / "run.json").read_text())["change"])
         self.stop_if("after", name)
 
     def stop_if(self, when, name):
@@ -220,7 +226,7 @@ class Life:
                 self.stage, self.came_from = "checking", self.disk
                 self.says("checking")
         elif self.stage == "checking":
-            newest, self.stage = len(self.main) - 1, None
+            newest, self.stage = len(self.main) - 1 - self.own, None
             if self.fails == "fetch":
                 self.says("failed", error="Couldn't fetch the update from GitHub.")
             elif self.fails == "changes":
@@ -230,34 +236,40 @@ class Life:
                 self.says("current", self.disk)
             else:
                 (self.folder / "previous").write_text(self.commit(self.disk) + "\n")
-                self.disk, self.going_to, self.stage = newest, newest, "moved"
+                self.disk, self.moved, self.stage, self.refuses = newest, (self.disk, newest), "moved", False
+                self.brought[newest] = {id for asked in self.requests for id in asked}
                 return
             self.fails = None
         else:
             self.stage = None
             if self.fails == "refused" and self.disk != self.came_from:
-                self.refuses = True
-                self.says("needs_you", self.going_to, error=STUCK, needs_you=[{"why": STUCK, "command": self.reset()}])
+                self.refuses, self.broken = True, self.disk
+                self.says("needs_you", self.moved[1], error=STUCK, needs_you=[{"why": STUCK, "command": self.reset()}])
             elif self.fails in ("step", "refused"):
                 self.disk = self.came_from
                 (self.folder / "previous").unlink(missing_ok=True)
-                self.says("failed", self.going_to, error="The update failed at the packages.")
+                self.says("failed", self.moved[1], error="The update failed at the packages.")
             else:
-                self.says("ready", self.going_to)
+                self.broken = None if self.broken == self.moved[1] else self.broken
+                self.says("ready", self.moved[1])
             self.fails = None
 
     def reset(self):
         """What the page has him run where the updater couldn't take the new code back."""
-        return f"git reset --keep {self.commit(self.came_from)}"
+        return f"git reset --keep {self.commit(self.moved[0])}"
 
     def takes_back_by_hand(self):
         """He runs that, with whatever was in the way put right. Nothing is noted of it."""
-        self.disk, self.refuses = self.came_from, False
+        self.disk, self.refuses = self.moved[0], False
 
     def restarts_by_herself(self):
-        """She restarts for an update, which is to have an end."""
+        """She restarts for an update, which is to have an end - and never into code the page says to take back."""
         run = json.loads((self.folder / "run.json").read_text())["id"]
         self.restarted[run] = self.restarted.get(run, 0) + 1
+        if self.restarted[run] > MOST_RESTARTS:
+            raise Untrue(f"restarted {self.restarted[run]} times for one update")
+        if self.disk == self.broken != self.runs:
+            raise Untrue("restarted into code whose packages couldn't be installed")
 
     def sleep(self, seconds):
         self.clock.at += seconds
@@ -305,8 +317,14 @@ class Life:
         self.helper._look()
         self.first()
         self.update.after_start()
-        self.brain.caught_up.add("kitchen")
-        self.update.caught_up("kitchen")
+        self.catches_up()
+
+    def catches_up(self):
+        """The satellites are back, once she has started."""
+        for satellite in ("kitchen", "study"):
+            if satellite not in self.away:
+                self.brain.caught_up.add(satellite)
+                self.update.caught_up(satellite)
 
     def restarts(self, meanwhile=0):
         """Nova is started again, by systemd or by hand, or because the power is back."""
@@ -358,6 +376,12 @@ class Life:
         back = self.update.may_go_back_to()
         if ok and back is not None and id not in self.main[int(back, 16) - 1]:
             raise Untrue("told that it's done while it can still be taken back")
+        if not ok and self.runs_change(id) and id in self.main[self.disk]:
+            # One which came in with another's update before it had one can't be known to have, nor one in a release.
+            # And one whose packages couldn't be installed is told of as that, though she may start on it later.
+            self.unknown += 1
+            if id in self.brought.get(self.runs, ()) and self.runs != self.broken and self.follow != "releases":
+                raise Untrue("told that it isn't done, and she runs it")
         if not ok and not why:
             raise Untrue("told that it isn't done without a word of why")
 
@@ -841,58 +865,351 @@ def test_pressed_as_she_starts_before_what_was_left_is_read(life):
     held(life, id, True, 1)
 
 
-def test_an_update_of_his_own_failing_in_the_first_minute_of_the_last_changes_nothing(life):
-    # It takes away where to go back to, and how the last one went is told all the same, once its minute is over.
-    light = life.goes_live()
-    door = change(life.helper, DOOR)
+JUST_UPDATED = "I've only just updated, so I'll look for anything newer in a minute."
+
+
+@pytest.mark.parametrize("ends", ["wont_start", "step", "fetch", "refused"])
+def test_an_update_of_his_own_in_the_first_minute_of_the_last_changes_nothing_for_that(life, ends):
+    # The change runs, whatever becomes of what he pressed for. His update waits until the minute is over, and the page
+    # and she say so meanwhile.
+    id = life.goes_live()
     life.goes_on(40)
     assert life.starts_made == 2 and life.server.sent == 0
+    life.main.append(life.main[-1] | {"newer"})
+    if ends == "wont_start":
+        life.wont_start.add("newer")
+    else:
+        life.fails = ends
+    assert life.update.start("study") == JUST_UPDATED
+    waited = []
+
+    def meanwhile():
+        if life.update.waiting:
+            waited.append(life.update.waiting)
+            assert life.update.running and len(life.requests) == 1
+            assert life.update.start(None) == "I'm already updating."
+
+    life.meanwhile = meanwhile
+    life.goes_on(300)
+    assert waited and all(what == {"what": "the last update's first minute", "satellite": None} for what in waited)
+    assert life.said[-1] == ("study", NEEDS_YOU if ends == "refused" else FAILED)
+    held(life, id, True, 2)
+    assert life.requests == [[id], []]
+
+
+def test_an_update_of_his_own_in_the_first_minute_brings_what_is_newer(life):
+    light, door = life.goes_live(), change(life.helper, DOOR)
+    life.goes_on(40)
     life.on_github(door)
-    life.server.jobs[door]["update"], life.fails = False, "step"
     life.update.start("study")
-    life.goes_on(5)
-    assert life.requests == [[light], []] and not (life.folder / "previous").exists() and life.server.sent == 0
-    life.server.jobs[door]["update"] = True
     life.goes_on(HOUR)
-    assert life.requests == [[light], [], [door]]
+    assert life.requests == [[light], [door]] and life.said[-1] == ("study", "I'm updated.")
     assert life.server.heard == [(light, True, ""), (door, True, "")]
 
 
-def test_an_update_of_his_own_still_going_as_the_first_minute_ends_leaves_nothing_untold(life):
-    # It has moved the code on by then, and fails after that.
-    id = life.goes_live()
-    life.goes_on(40)
-    life.main.append(life.main[-1])
-    life.update.start("study")
-    taking = life.updater
-    until = life.clock.at + 100
-    life.updater = lambda: taking() if life.stage != "moved" or life.clock.at > until else None
-    life.fails = "step"
-    life.goes_on(300)
-    assert life.starts_made == 2 and life.update.outcome()["state"] == "failed"
-    held(life, id, True, 2)
-
-
 @pytest.mark.parametrize("fails", [None, "fetch"])
-def test_stopped_in_an_update_of_his_own_in_the_first_minute_of_the_last(life, fails):
-    # The updater looks once more, and has nothing newer or can't look. What the last one brought is still in its
-    # first minute, and is only there once that's over.
+def test_stopped_in_an_update_of_his_own_just_after_the_last_ones_first_minute(life, fails):
     id = life.goes_live()
     life.goes_on(40)
-    assert life.starts_made == 2 and life.server.sent == 0
     life.update.start("study")
     life.meanwhile = lambda: life.stage == "checking" and life.starts_made == 2 and life.stop()
     life.goes_on()
     assert life.dead
     life.fails = fails
     life.starts()
-    life.goes_on(40)
-    if fails is None:
-        assert life.server.sent == 0
+    held(life, id, True, 2)
+
+
+def test_pressed_on_the_page_before_the_first_minute_is_known_of(life):
+    # The page is there before what the last update left is read, as in a start of that one's own.
+    life.main.append(life.main[-1])
+    life.disk = 1
+    (life.folder / "previous").write_text(life.commit(0) + "\n")
+    pressed = []
+    life.first = lambda: pressed.append(life.update.start(None))
+    life.starts()
+    life.first = lambda: None
+    assert pressed == [JUST_UPDATED]
+    at = life.clock.at
+    life.meanwhile = lambda: life.requests and life.clock.at < at + 60 and pytest.fail("asked in the first minute")
+    life.goes_on()
+    assert len(life.requests) == 1 and not life.update.running
+
+
+def test_what_she_runs_is_there_though_its_update_needs_him(life):
+    # She was moved on by hand to something of his own on top of it, which the updater won't touch.
+    id = life.goes_live()
+    life.main.append(life.main[-1])
+    life.disk, life.own = 2, 1
+    life.restarts()
+    life.fails = "changes"
+    life.goes_on()
+    assert life.runs_change(id) and [heard[:2] for heard in life.server.heard] == [(id, True)]
+    assert life.said[-1] == ("kitchen", NEEDS_YOU)
+
+
+# Code which goes back, by hand or by itself
+
+def in_place(life):
+    """An update of his own whose code is in place and which she couldn't restart into."""
+    life.main.append(life.main[-1])
+    life.service = False
+    life.update.start("kitchen")
+    life.goes_on()
+    assert life.disk == 1 and life.runs == 0 and life.said[-1] == ("kitchen", NEEDS_YOU)
+    life.service = True
+
+
+def pressed_again(life, id=None):
+    """He presses Update Nova, which finds nothing newer."""
+    if id is not None:
+        life.main[1] = frozenset({id})
+        life.server.goes_on(id, "going_live")
+        life.server.jobs[id]["update"] = True
+    life.update.start("study")
+    # The helper is looked at before she's free, so his update is for the change as well.
+    life.clock.at += 60
+
+
+def ends_on_the_old_code(life, id):
+    """Holds that she stays on the code he went back to, tells how it is once, and doesn't restart any more."""
+    starts = life.starts_made
     life.goes_on(HOUR)
-    # Not knowing what there was to bring, it can't be said to be there.
-    assert [heard[:2] for heard in life.server.heard] == [(id, fails is None)]
-    assert not (life.folder / "previous").exists() and not (life.folder / "run.json").exists()
+    assert life.starts_made == starts and life.runs == life.disk == 0
+    life.restarts()
+    life.goes_on(HOUR)
+    assert life.starts_made == starts + 1 and max(life.restarted.values(), default=0) <= MOST_RESTARTS
+    assert [heard[:2] for heard in life.server.heard] == [(id, False)] and life.server.heard[0][2]
+    assert not (life.folder / "run.json").exists() and not life.update.running
+    # And nothing says that she's on the new.
+    assert life.update.outcome()["state"] == "failed"
+
+
+def test_taken_back_by_hand_in_the_first_minute_she_stays_on_the_old_code(life):
+    in_place(life)
+    id = change(life.helper)
+    pressed_again(life, id)
+    life.goes_on(30)
+    assert life.runs == 1 and life.starts_made == 2 and life.server.sent == 0
+    life.takes_back_by_hand()
+    life.restarts()
+    ends_on_the_old_code(life, id)
+
+
+def test_taken_back_by_hand_while_she_waits_to_be_free_she_doesnt_restart(life):
+    in_place(life)
+    id = change(life.helper)
+    pressed_again(life, id)
+
+    def meanwhile():
+        if life.requests[1:] and life.busy is None and life.stage is None and life.disk == 1 and life.runs == 0:
+            life.busy = "a conversation"
+        if life.busy and life.update.waiting and life.stage is None:
+            life.takes_back_by_hand()
+            free(life)
+
+    life.meanwhile = meanwhile
+    life.goes_on(HOUR)
+    assert life.starts_made == 1
+    ends_on_the_old_code(life, id)
+
+
+def test_a_take_back_cut_off_before_its_note_leaves_her_on_the_old_code(life):
+    in_place(life)
+    id = change(life.helper)
+    pressed_again(life, id)
+    life.goes_on(30)
+    assert life.runs == 1
+    # nova-takeback.service had moved the code, and the power went before it noted that.
+    life.disk = 0
+    life.restarts()
+    ends_on_the_old_code(life, id)
+
+
+@pytest.mark.parametrize("breaks", [True, False])
+def test_with_no_word_from_systemd_an_end_which_wasnt_kept_is_read_and_not_waited_for(life, breaks):
+    # The new code has held its first minute, and that couldn't be kept, or she was killed just before it was.
+    id = life.goes_live()
+    life.goes_on(40)
+    if breaks:
+        life.breaks = lambda name: name == "helper_jobs.json"
+        life.server.down = True
+        life.goes_on(60)
+        life.breaks, life.server.down = lambda name: False, False
+    else:
+        life.stops = lambda when, name: when == "before" and name == "helper_jobs.json" \
+            and not (life.folder / "previous").exists()
+        life.goes_on(60)
+        assert life.dead
+    assert (life.folder / "run.json").exists() and not (life.folder / "previous").exists()
+    life.silent = True
+    life.restarts()
+    held(life, id, True, 1)
+    assert life.starts_made == 4 and life.said == [("kitchen", STARTING), ("kitchen", "I'm updated.")]
+
+
+def test_stopped_with_a_request_of_his_own_not_taken_after_the_last_one(life):
+    id = life.goes_live()
+    life.goes_on(40)
+    life.installed = False
+    life.update.start("study")
+    life.meanwhile = lambda: (life.folder / "request").exists() and life.starts_made == 2 and life.stop()
+    life.goes_on()
+    assert life.dead
+    life.starts()
+    held(life, id, True, 2)
+    assert life.starts_made == 4 and life.said[-1] == ("study", NEEDS_YOU)
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_whatever_is_read_wrongly_she_restarts_twice_for_an_update_at_most(life, monkeypatch, full):
+    # Everything found at a start is taken for new code in place, which is what would have her restart for ever.
+    monkeypatch.setattr(BrainUpdate, "_rest_of", lambda self, run, status, *what: lambda: dict(
+        status, state="ready", **{"from": life.commit(0), "to": life.commit(1)}))
+    monkeypatch.setattr(BrainUpdate, "_there", lambda self, commit: True)
+    id = life.goes_live()
+    if full:
+        # From the first restart on nothing more can be written, so none of them can be counted.
+        life.breaks = lambda name: life.starts_made > 1
+    life.goes_on(HOUR)
+    assert life.restarted == {run: 1 if full else MOST_RESTARTS for run in life.restarted} and len(life.restarted) == 1
+    assert life.starts_made == (2 if full else 3)
+    assert life.update.outcome()["state"] == "needs_you" or full
+    assert life.said[-1] == ("kitchen", NEEDS_YOU)
+    life.breaks = lambda name: False
+    life.goes_on(HOUR)
+    if not full:
+        assert life.server.heard == [(id, True, "")] and not (life.folder / "run.json").exists()
+
+
+def test_a_restart_which_cant_be_counted_isnt_made(life):
+    id = life.goes_live()
+    life.breaks = lambda name: name == "run.json" and life.stage == "moved" or life.disk == 1 and name == "run.json"
+    life.goes_on(HOUR)
+    assert life.starts_made == 1 and life.server.sent == 0 and life.said[-1] == ("kitchen", NEEDS_YOU)
+    assert life.update.outcome()["command"] == "systemctl restart nova-backend"
+    # It's in place, so it's there once he has restarted her.
+    life.breaks = lambda name: False
+    life.restarts()
+    held(life, id, True, 1)
+
+
+@pytest.mark.parametrize("between", [None, "fetch", "changes"])
+def test_code_which_couldnt_be_taken_back_isnt_started_by_a_press(life, between):
+    life.main.append(life.main[-1])
+    life.fails = "refused"
+    life.update.start("kitchen")
+    life.goes_on()
+    assert life.disk == 1 and life.runs == 0 and life.said == [("kitchen", NEEDS_YOU)]
+    command = life.reset()
+    assert life.update.outcome()["command"] == command
+    if between:
+        # Whatever a press in between came to, he's still told of it.
+        life.main.append(life.main[-1])
+        life.fails = between
+        life.update.start("study")
+        life.goes_on()
+        assert command in [need["command"] for need in life.update.outcome()["needs_you"]]
+        life.main = life.main[:2]
+    for _ in range(2):
+        life.update.start("study")
+        life.goes_on()
+        kept = life.update.outcome()
+        assert (kept["state"], kept["command"], kept["message"]) == ("needs_you", command, NEEDS_YOU)
+        assert kept["reason"] == STUCK and life.said[-1] == ("study", NEEDS_YOU)
+    assert life.starts_made == 1 and life.runs == 0
+    # Once he has done it an update goes as ever, and says nothing of it any more.
+    life.takes_back_by_hand()
+    life.restarts()
+    life.main.append(frozenset())
+    life.update.start("study")
+    life.goes_on()
+    assert life.runs == life.disk == len(life.main) - 1 and life.said[-1] == ("study", "I'm updated.")
+    assert life.update.outcome()["needs_you"] == []
+
+
+@pytest.mark.parametrize("fails", ["fetch", "changes", "step", None])
+@pytest.mark.parametrize("to", [0, 3])
+def test_an_update_from_before_he_went_elsewhere_by_hand_is_only_passed_on(life, fails, to):
+    # A version which knows nothing of run.json leaves it, and what the updater last said with it.
+    life.main.append(life.main[-1])
+    life.disk = 1
+    life.restarts()
+    id = life.goes_live()
+    life.fails = fails
+    life.meanwhile = lambda: life.stage == "checking" and life.stop()
+    life.goes_on()
+    life.updater()
+    life.updater()
+    assert life.dead and life.stage is None
+    (life.folder / "previous").unlink(missing_ok=True)
+    life.main.append(life.main[-1])
+    life.disk = to
+    life.meanwhile = lambda: None
+    life.said.clear()
+    life.starts()
+    life.goes_on(HOUR)
+    assert life.said == [] and life.starts_made == 3 and life.update.outcome()["state"] is None
+    # Where the updater never got to see what there was, she can't know that she runs it.
+    assert [heard[:2] for heard in life.server.heard] == [(id, to == 3 and fails != "fetch")]
+    assert not (life.folder / "run.json").exists()
+
+
+def on_code_taken_back(life):
+    """She has started on new code whose packages the updater can't install after all."""
+    id = life.goes_live()
+    life.meanwhile = lambda: life.stage == "moved" and life.starts_made == 1 and life.stop()
+    life.goes_on()
+    life.fails = "step"
+    life.starts()
+    assert life.runs_change(id)
+    return id
+
+
+@pytest.mark.parametrize("breaks", [True, False])
+def test_the_music_plays_on_when_she_cant_go_back_to_the_old_code(life, breaks):
+    id = on_code_taken_back(life)
+    life.service, life.restart_breaks = breaks, breaks
+    life.goes_on()
+    assert life.starts_made == 2 and life.brain.kept == life.brain.resumed == 1
+    # It's told as it stands: what's there for her next start is the old code, for which he's to restart her.
+    kept = life.update.outcome()
+    assert (kept["state"], kept["command"]) == ("needs_you", "systemctl restart nova-backend")
+    assert life.said == [("kitchen", STARTING), ("kitchen", NEEDS_YOU)]
+    life.service, life.restart_breaks = True, False
+    held(life, id, False, 1, "The update failed at the packages.")
+
+
+def test_that_it_didnt_work_is_said_though_the_satellite_is_only_back_after_the_second_start(life):
+    life.away = {"kitchen"}
+    id = on_code_taken_back(life)
+    life.goes_on()
+    assert life.starts_made == 3 and life.said == [("kitchen", STARTING)]
+    life.away = set()
+    life.catches_up()
+    life.goes_on(5)
+    assert life.said == [("kitchen", STARTING), ("kitchen", FAILED)]
+    held(life, id, False, 1, "The update failed at the packages.")
+
+
+def test_something_going_wrong_in_the_first_minute_leaves_nothing_to_go_back_to_after_it(life, monkeypatch):
+    # Else a crash of some later day would take good code back.
+    id = life.goes_live()
+    life.meanwhile = lambda: life.stage == "moved" and life.starts_made == 1 and life.stop()
+    life.goes_on()
+
+    def breaks(*what):
+        raise RuntimeError("secret words")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(BrainUpdate, "_hear", breaks)
+        life.starts()
+        life.goes_on(30)
+    assert life.runs_change(id) and (life.folder / "previous").exists() and life.server.sent == 0
+    assert life.update.outcome()["reason"] == "Something went wrong in the brain while it updated."
+    life.goes_on(60)
+    assert not (life.folder / "previous").exists()
+    held(life, id, True, 1)
 
 
 # When something can't be written
@@ -1081,14 +1398,19 @@ def test_a_note_of_a_run_with_anything_in_it_is_read(life, run):
 class Story(Life):
     """
     One made-up run of events from a seed: changes go live, some of them with code she doesn't start, while she's busy,
-    is killed, loses the power, is told to update, the updater fails and the helper is away. What the helper was told
-    is held against what she runs as it's told.
+    is killed, loses the power, is told to update, the updater fails, can't take its code back, is killed or isn't
+    there, systemd says nothing, he takes code back by hand, files can't be written and the helper is away. What the
+    helper was told is held against what she runs as it's told, and her restarts against how many there may be.
     """
+
+    FILES = ("helper_jobs.json", "run.json", "outcome.json", "asked.json", "request")
 
     def __init__(self, folder, monkeypatch, seed):
         super().__init__(folder, monkeypatch)
         self.random = random.Random(seed)
-        self.calm, self.changes, self.kills = False, [], 0
+        self.calm, self.changes, self.kills, self.by_hand = False, [], 0, 0
+        self.full = ()              # The files which can't be written for now
+        self.breaks = lambda name: name in self.full
         self.meanwhile = self.something
         self.first = lambda: self.update.start(None) if self.chance(0.1) else None
 
@@ -1104,16 +1426,39 @@ class Story(Life):
             self.server.cant_change = not self.server.cant_change
         if self.chance(0.05):
             self.server.lost.add("updated")
-        if self.chance(0.05):
-            self.fails = self.random.choice(["fetch", "changes", "step"])
+        if self.chance(0.1):
+            self.fails = self.random.choice([None] * 12 + ["fetch", "changes", "step", "refused"])
+        # These are over sooner than they begin, or nothing would ever go in.
+        if self.chance(0.1 if not self.installed else 0.01):
+            self.installed = not self.installed
+        if self.chance(0.1 if self.silent else 0.02):
+            self.silent = not self.silent
+        if self.chance(0.2 if self.full else 0.02):
+            self.full = () if self.full else self.random.choice([self.FILES, (self.random.choice(self.FILES),)])
         if self.chance(0.04):
             self.update.start("kitchen")
-        if self.chance(0.06) and len(self.changes) < 5 and not self.server.down:
+        if self.chance(0.06) and len(self.changes) < 5 and not self.server.down \
+                and "helper_jobs.json" not in self.full:
             self.changes.append(self.goes_live(f"thing {len(self.changes)}"))
             if self.chance(0.25):
                 self.wont_start.add(self.changes[-1])
+        if self.chance(0.01):
+            # The updater, by itself.
+            self.stage = None
+        if self.chance(0.01):
+            self.taken_back()
         if self.chance(0.03):
             self.killed()
+
+    def taken_back(self):
+        """He takes the code back by hand to where the updater noted that it came from, if any. He may restart her."""
+        previous = self.folder / "previous"
+        if not previous.exists():
+            return
+        self.disk, self.refuses = int(previous.read_text().strip(), 16) - 1, False
+        self.by_hand += 1
+        if self.chance(0.5):
+            self.stop()
 
     def stop_if(self, when, name):
         if not self.dead and self.chance(0.02):
@@ -1134,6 +1479,8 @@ class Story(Life):
             for _ in range(self.random.choice([0, 0, 1, 2, 3])):
                 self.updater()
             try:
+                if self.chance(0.1):
+                    self.taken_back()
                 self.starts(self.random.choice([0, 0, 1, 2]))
                 return
             except Stopped:
@@ -1145,14 +1492,18 @@ class Story(Life):
 
     def told_through(self):
         self.goes_on(1500, once_killed=self.begins_again)
-        self.calm, self.busy, self.fails = True, None, None
+        self.calm, self.busy, self.fails, self.installed, self.silent, self.full = True, None, None, True, False, ()
         self.server.down = self.server.cant_change = False
         self.server.lost.clear()
         self.goes_on(4 * HOUR, every=40, once_killed=self.begins_again)
         heard = [id for id, _, _ in self.server.heard]
         assert sorted(heard) == sorted(self.changes), "not every change was told of once"
+        had = set()
+        for asked, change_started_it in zip(self.requests, self.for_change):
+            # One of his own, or for another change, takes along one whose own is in place and not started into.
+            assert not change_started_it or set(asked) - had, "a second update for a change"
+            had |= set(asked)
         for id in self.changes:
-            assert sum(id in asked for asked in self.requests) <= 1, "two updates for one change"
             assert (id in self.main[-1]) == next(ok for told, ok, _ in self.server.heard if told == id)
         # What's left is only what he asked for as she was killed, and never put live.
         assert not {job["id"] for job in self.kept()} & set(self.changes)
@@ -1161,7 +1512,7 @@ class Story(Life):
 
 
 def test_whatever_happens_each_change_is_told_of_once_and_truly(tmp_path, monkeypatch):
-    done, failed, kills = 0, 0, 0
+    done, failed, kills, by_hand, unknown, restarts, starts, wrong = 0, 0, 0, 0, 0, [0], [], []
     for seed in range(300):
         folder = tmp_path / str(seed)
         folder.mkdir()
@@ -1171,11 +1522,19 @@ def test_whatever_happens_each_change_is_told_of_once_and_truly(tmp_path, monkey
                 story.begins_again()
                 story.told_through()
             except (Exception, Untrue) as error:
-                raise AssertionError(f"story {seed}: {type(error).__name__}: {error}") from error
+                wrong.append(f"story {seed}: {type(error).__name__}: {str(error).splitlines()[0][:150]}")
             finally:
                 story.helper.close()
         done += sum(ok for _, ok, _ in story.server.heard)
         failed += sum(not ok for _, ok, _ in story.server.heard)
-        kills += story.kills
+        kills, by_hand = kills + story.kills, by_hand + story.by_hand
+        restarts += story.restarted.values()
+        starts.append(story.starts_made)
+        unknown += story.unknown
+    if wrong:
+        pytest.fail(f"{len(wrong)} stories went wrong:\n" + "\n".join(wrong[:20]), pytrace=False)
     # The stories do come to both ends, and she's killed in most of them.
-    assert done > 200 and failed > 200 and kills > 300
+    seen = {"done": done, "failed": failed, "kills": kills, "by hand": by_hand, "unknown": unknown,
+            "most restarts for one update": max(restarts), "most starts": max(starts)}
+    print(seen)
+    assert done > 400 and failed > 400 and kills > 3000 and by_hand > 300 and unknown < 30 and max(restarts), seen
