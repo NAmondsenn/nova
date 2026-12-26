@@ -269,8 +269,9 @@ class BrainUpdate:
         self._current: Optional[str] = None
         # Whether the new code's first minute is waited for, see _hold.
         self._holding = False
-        # The updater's note that it couldn't take its new code back, see _to_take_back.
+        # The updater's note that it couldn't take its new code back, and which commit that is, see _to_take_back.
         self._not_taken_back: List[Dict] = []
+        self._stuck_at: Optional[str] = None
         # What is said, and where, once the satellite he asked at is caught up after a
         # restart, and whether it's a change's - see after_start and caught_up.
         self._to_say: Optional[Tuple[str, str, bool]] = None
@@ -546,6 +547,9 @@ class BrainUpdate:
         state = status.get("state")
         source, target = _commit(status.get("from")), _commit(status.get("to"))
         needs = _needs(status.get("needs_you"))
+        if state == "ready":
+            # What's in place has installed well, also where that was refused a take-back before.
+            self._not_taken_back = []
         if state == "current" and target != self.version and self._read("previous") == self.version \
                 and code_version.running_version(self.project) == target:
             # An update before this one put it in place, and she was never restarted into it.
@@ -577,7 +581,7 @@ class BrainUpdate:
             self._end(run, status)
             self._tell(run, message)
             return False
-        if state == "needs_you" and target == self.version:
+        if state == "needs_you" and target == self.version and str(status.get("error")).startswith(NOT_TAKEN_BACK):
             # She started on the new code while the updater was at it, and it couldn't be taken back.
             self._keep("done", status.get("error"), needs, source, target, PAGE_UPDATED + UPDATED_NEEDS_YOU)
             self._end(run, status)
@@ -678,15 +682,13 @@ class BrainUpdate:
 
     def _to_take_back(self) -> List[Dict]:
         """
-        The updater's note that it couldn't take its new code back, with what he's to run, for as long as that code is
-        there and the brain doesn't run it - or [].
+        The updater's note that it couldn't take its new code back, with what he's to run, for as long as the clone is
+        on that commit and the brain doesn't run it - or []. Not looked for after a start, as what's in the clone then
+        is what the brain runs.
         """
-        found = self._not_taken_back or [need for need in self.outcome()["needs_you"]
-                                         if need["why"].startswith(NOT_TAKEN_BACK)]
-        if not found or self._read("previous") != self.version:
+        if not self._not_taken_back or self._stuck_at == self.version:
             return []
-        there = code_version.running_version(self.project)
-        return found if there is not None and there != self.version else []
+        return self._not_taken_back if code_version.running_version(self.project) == self._stuck_at else []
 
     def _end(self, run: _Run, status: Dict) -> None:
         """
@@ -917,9 +919,13 @@ class BrainUpdate:
                     logger.info("The brain was stopped in the middle of its update, so it's taken up from there")
                     self._set_off(run, hear)
                 return
-        target, needs = _commit(status.get("to")), _needs(status.get("needs_you"))
+        target = _commit(status.get("to"))
+        # Which code couldn't be taken back is said only of code the brain runs.
+        needs = [need for need in _needs(status.get("needs_you"))
+                 if target == self.version or not need["why"].startswith(NOT_TAKEN_BACK)]
         if taken_back is None and previous is not None and previous == self.version and status.get("state") != "ready":
             self._stale(previous, status)
+            self._settle_started(status)
             self._pass_on(run, False, word.get("error") or UPDATER_STOPPED)
             return
         asked, said_already, for_change = self._asked()
@@ -964,6 +970,7 @@ class BrainUpdate:
             kept = self.outcome()
             if kept["state"] in ("done", "current") and kept["to"] == self.version:
                 self._settle_done(kept)
+            self._settle_started(status)
             self._remove("asked.json")
             if run is not None:
                 # The new code had held its first minute, and that was still to be passed on. Or he has gone elsewhere
@@ -1132,6 +1139,33 @@ class BrainUpdate:
         except (OSError, TypeError) as e:
             logger.warning(f"Couldn't keep how the brain's update went: {e}")
 
+    def _settle_started(self, status: Dict) -> None:
+        """
+        Takes off the kept outcome what a start sees to: that the brain ran code which was gone, and that new code
+        couldn't be taken back, as by now the brain runs that or he has taken it back. What's left is that the update
+        failed. Status is what the updater last said.
+        """
+        kept = self.outcome()
+        gone = [need for need in kept["needs_you"]
+                if need["why"] == STILL_RUNS_IT or need["why"].startswith(NOT_TAKEN_BACK)]
+        if not gone:
+            return
+        needs = [need for need in kept["needs_you"] if need not in gone]
+        if kept["state"] in ("done", "current"):
+            self._settle_done(kept, needs, "What the brain's update needed him for has been seen to by its start")
+            return
+        reason = kept["reason"] or ""
+        for need in gone:
+            reason = reason.replace(need["why"], "")
+        reason = " ".join(reason.split()) or status.get("state") == "failed" and status.get("error") or WENT_BACK
+        kept.update(needs_you=needs, reason=reason, command=needs[0]["command"] if needs else None)
+        if kept["state"] == "needs_you" and not needs:
+            kept.update(state="failed", message=FAILED)
+        try:
+            storage.save_json(self._path("outcome.json"), kept)
+        except (OSError, TypeError) as e:
+            logger.warning(f"Couldn't keep how the brain's update went: {e}")
+
     def _started(self, previous: str, run: Optional[_Run], status: Dict):
         """
         Removes `previous` once the new code has run STARTED_AFTER seconds - if it is still
@@ -1241,10 +1275,13 @@ class BrainUpdate:
         follows releases and found none, for the page's line by the button.
         """
         needs = needs or []
-        # What he's to take back by hand he's told of until he has, whatever an update since came to.
-        left = [need for need in self._to_take_back() if need not in needs]
-        needs, reason = needs + left, " ".join([reason] + [need["why"] for need in left]) if reason else reason
-        self._not_taken_back = [need for need in needs if need["why"].startswith(NOT_TAKEN_BACK)]
+        new = [need for need in needs if need["why"].startswith(NOT_TAKEN_BACK)]
+        if new:
+            self._not_taken_back, self._stuck_at = new, target
+        else:
+            # What he's to take back by hand he's told of until he has, whatever an update since came to.
+            left = self._not_taken_back = self._to_take_back()
+            needs, reason = needs + left, " ".join([reason] + [need["why"] for need in left]) if reason else reason
         first = needs[0] if needs else {}
         outcome = {"state": state, "at": _now_iso(), "from": source or self.version, "to": target,
                    "reason": reason or first.get("why"), "command": first.get("command"), "message": message,

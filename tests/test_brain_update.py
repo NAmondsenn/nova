@@ -650,6 +650,14 @@ def test_the_reset_note_stays_until_the_new_code_has_held(folder, monkeypatch):
     assert update.outcome()["needs_you"] == [NOT_TAKEN_BACK]
 
 
+def test_a_reset_note_about_code_she_doesnt_run_isnt_kept(folder):
+    # He has gone further back by hand than to where the update came from, and what the note names is newer than that.
+    refused_take_back(folder, [NOT_TAKEN_BACK, UNITS])
+    update = make(FakeBrain(), folder, version="c" * 40)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [UNITS]
+
+
 def test_root_having_done_the_work_clears_its_note_after_the_restart(folder):
     back_from(folder, needs=[UNITS, PACKAGES])
     update = make(FakeBrain(), folder, version=NEW)

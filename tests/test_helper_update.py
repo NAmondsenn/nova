@@ -182,6 +182,11 @@ class Life:
         if self.breaks(name):
             raise OSError("no space")
         write(path, text)
+        if name == "outcome.json" and self.disk != self.broken:
+            for need in json.loads(text)["needs_you"]:
+                # Already where it would go, as he was quicker than she, it takes out nothing.
+                if need["why"] == STUCK and need["command"].split()[-1] != self.commit(self.disk):
+                    raise Untrue("told to take out code which installed well")
         if name == "request":
             self.requests.append([job["id"] for job in self.kept() if job.get("update_run")
                                   and not job.get("update_end")])
@@ -1128,6 +1133,112 @@ def test_code_which_couldnt_be_taken_back_isnt_started_by_a_press(life, between)
     assert life.update.outcome()["needs_you"] == []
 
 
+def refused(life):
+    """An update of his own whose install failed, and which couldn't be taken back. Gives what he's to run."""
+    life.main.append(life.main[-1])
+    life.fails = "refused"
+    life.update.start("kitchen")
+    life.goes_on()
+    assert life.disk == 1 and life.runs == 0 and life.update.outcome()["command"] == life.reset()
+    return life.reset()
+
+
+def pages_while_busy(life, disk):
+    """She's busy for a quarter of an hour once that code is in place. Gives what the page has him run meanwhile."""
+    seen, began = [], []
+
+    def meanwhile():
+        if life.disk == disk != life.runs and life.stage is None:
+            began.append(life.clock.at)
+            life.busy = "a conversation" if life.clock.at - began[0] < 900 else None
+            seen.append([need["command"] for need in life.update.outcome()["needs_you"]])
+
+    life.meanwhile = meanwhile
+    return seen
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_once_it_has_installed_well_nothing_says_to_take_it_back(life, restarted):
+    refused(life)
+    life.takes_back_by_hand()
+    if restarted:
+        life.restarts()
+        life.goes_on(120)
+    seen = pages_while_busy(life, 1)
+    life.update.start("study")
+    life.goes_on(HOUR)
+    assert seen[-2] == ["systemctl restart nova-backend"]
+    assert life.runs == 1 and life.said[-1] == ("study", "I'm updated.") and life.update.outcome()["needs_you"] == []
+
+
+def test_once_it_has_installed_well_a_press_starts_it(life):
+    refused(life)
+    life.takes_back_by_hand()
+    life.restart_breaks = True
+    life.update.start("study")
+    life.goes_on()
+    assert [need["command"] for need in life.update.outcome()["needs_you"]] == ["systemctl restart nova-backend"]
+    life.restart_breaks = False
+    life.update.start("study")
+    life.goes_on()
+    assert life.runs == 1 and life.said[-1] == ("study", "I'm updated.")
+
+
+def test_what_he_was_to_take_back_isnt_asked_for_again_by_a_later_update(life):
+    refused(life)
+    # She starts on it all the same, and it holds.
+    life.restarts()
+    life.goes_on(300)
+    assert life.runs == 1 and life.update.outcome()["needs_you"] == []
+    life.main.append(life.main[-1])
+    seen = pages_while_busy(life, 2)
+    life.update.start("study")
+    life.goes_on(HOUR)
+    assert seen[-2] == ["systemctl restart nova-backend"] and life.runs == 2
+
+
+def test_what_hes_to_take_back_outlives_newer_code_which_fails_a_step(life):
+    command = refused(life)
+    life.main.append(life.main[-1])
+    life.fails = "step"
+    life.update.start("study")
+    life.goes_on()
+    kept = life.update.outcome()
+    assert life.disk == 1 and life.runs == 0
+    assert (kept["state"], kept["command"]) == ("failed", command)
+    assert kept["reason"] == f"The update failed at the packages. {STUCK}"
+    # And goes once she has started on what's there, as it would take out what she runs.
+    life.restarts()
+    life.goes_on(120)
+    kept = life.update.outcome()
+    assert life.runs == 1 and (kept["state"], kept["command"], kept["needs_you"]) == ("failed", None, [])
+    assert kept["reason"] == "The update failed at the packages."
+
+
+def test_what_he_has_taken_back_isnt_asked_for_after_the_next_start(life):
+    refused(life)
+    life.takes_back_by_hand()
+    life.restarts()
+    life.goes_on(120)
+    kept = life.update.outcome()
+    assert life.runs == 0 and (kept["state"], kept["command"], kept["needs_you"]) == ("failed", None, [])
+    assert kept["reason"] == "The new code was put in place, and has been taken back since."
+    assert kept["message"] == FAILED
+
+
+def test_an_update_which_needs_him_isnt_said_to_have_gone_in(life):
+    # She runs the newest there is, and the clone was moved elsewhere by hand, with changes of his own.
+    life.main.append(life.main[-1])
+    life.disk = 1
+    life.restarts()
+    life.disk, life.fails = 0, "changes"
+    life.update.start("study")
+    life.goes_on()
+    kept = life.update.outcome()
+    assert life.said[-1] == ("study", NEEDS_YOU)
+    assert (kept["state"], kept["command"], kept["message"]) == ("needs_you", "git status", NEEDS_YOU)
+
+
 @pytest.mark.parametrize("fails", ["fetch", "changes", "step", None])
 @pytest.mark.parametrize("to", [0, 3])
 def test_an_update_from_before_he_went_elsewhere_by_hand_is_only_passed_on(life, fails, to):
@@ -1178,6 +1289,21 @@ def test_the_music_plays_on_when_she_cant_go_back_to_the_old_code(life, breaks):
     assert life.said == [("kitchen", STARTING), ("kitchen", NEEDS_YOU)]
     life.service, life.restart_breaks = True, False
     held(life, id, False, 1, "The update failed at the packages.")
+
+
+def test_that_she_runs_code_which_is_gone_isnt_said_once_she_has_restarted(life):
+    on_code_taken_back(life)
+    life.breaks = lambda name: name == "run.json"
+    life.goes_on()
+    kept = life.update.outcome()
+    assert life.runs == 1 and life.disk == 0
+    assert (kept["state"], kept["command"]) == ("needs_you", "systemctl restart nova-backend")
+    life.breaks = lambda name: False
+    life.restarts()
+    life.goes_on(HOUR)
+    kept = life.update.outcome()
+    assert life.runs == 0 and (kept["state"], kept["command"], kept["needs_you"]) == ("failed", None, [])
+    assert kept["reason"] == "The update failed at the packages." and kept["message"] == FAILED
 
 
 def test_that_it_didnt_work_is_said_though_the_satellite_is_only_back_after_the_second_start(life):
@@ -1456,6 +1582,8 @@ class Story(Life):
         if not previous.exists():
             return
         self.disk, self.refuses = int(previous.read_text().strip(), 16) - 1, False
+        # What an update brought before that he has taken out again, so it isn't told of as there.
+        self.brought.clear()
         self.by_hand += 1
         if self.chance(0.5):
             self.stop()
