@@ -98,6 +98,7 @@ from voice_assistant import usage as usage_module
 from voice_assistant.usage import UsageLog
 from voice_assistant.vault import Vault
 from voice_assistant.usage_device import UsageDevice
+from voice_assistant.voice_settings import VoiceSettings
 from voice_assistant.weather import Weather
 from voice_assistant.wrapped import WrappedStore, WrappedWatcher
 
@@ -678,6 +679,8 @@ class Brain:
         # switched off - see settings_page.py. It looks each satellite's session up at
         # every request, so it never holds one which has gone.
         self.settings_page = SettingsPage.from_config(config, self)
+        # Its settings changed by saying so, which needs the page to save them.
+        self.voice_settings = VoiceSettings(self.settings_page) if self.settings_page else None
 
         # The clock displays, their page and what each shows - see docs/decisions/0013.
         # The clocks are always kept, so the settings page can add one before display.port

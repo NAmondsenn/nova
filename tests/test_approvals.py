@@ -308,6 +308,17 @@ def test_nothing_is_noted_when_the_trust_window_does_it_at_once(tmp_path, made):
     assert notes == []
 
 
+def test_what_needs_an_answer_of_its_own_is_asked_even_in_the_trust_window(tmp_path, made):
+    world = World(tmp_path, made)
+    world.service.gate("Remove 'Dentist'", Doing(), "kitchen")
+    world.approve(world.service.lookup(world.last_id()))
+    _until(lambda: world.said)
+    raising = Doing()
+    assert world.service.gate("Change 'Minutes one approval lasts' to 60", raising, "kitchen",
+                              fresh=True)["message"] == "That needs your OK. Check your phone."
+    assert world.service.lookup(world.last_id()).outcome is None and raising.runs == 0
+
+
 def test_a_bad_assertion_leaves_it_open(tmp_path, made):
     world = World(tmp_path, made)
     request = world.service.request("Remove 'Dentist'")

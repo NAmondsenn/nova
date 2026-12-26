@@ -434,7 +434,7 @@ class Approvals:
 
     def gate(self, description: str, do: Callable[[], Dict], satellite: Optional[str],
              done: Optional[Callable[[Dict], None]] = None,
-             ended: Optional[Callable[[str], None]] = None, undone: str = "done it") -> Dict:
+             ended: Optional[Callable[[str], None]] = None, undone: str = "done it", fresh: bool = False) -> Dict:
         """Runs a big action once it's approved, without holding up whoever asked.
 
         Args:
@@ -445,13 +445,14 @@ class Approvals:
             ended: Given what to tell Claude of how it ended, one of ENDED_NOTES, once it has after
                 waiting - before it's said, so the user's answer to it is sent with it.
             undone: What it wasn't, said when nobody answers: "removed Dentist".
+            fresh: Whether it needs an answer of its own, which the trust window never gives.
 
         Returns:
             do's reply at once when the trust window is open; a refusal when there's no
             way to approve; else the words saying where to look, while the wait goes on
             on a thread of its own and its outcome is said to the satellite.
         """
-        request = self.request(description)
+        request = self.request(description, fresh=fresh)
         if request.outcome == "approved":
             return do()
         if request.outcome == "no_way":

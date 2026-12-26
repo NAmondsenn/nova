@@ -2064,3 +2064,14 @@ def test_a_snooze_is_cancelled_without_claude_whatever_rings(said):
 ])
 def test_told_to_snooze_is_only_what_says_so(said, told):
     assert told_to_snooze(said) is told
+
+
+@pytest.mark.parametrize("said", [
+    "Change the snooze setting to 5 minutes.", "Set the snooze to ten minutes.", "Put the snooze to 5 minutes.",
+    "Put my snooze to ten.", "Make the snooze 15 minutes.", "Set quiet hours to start at ten.", "Turn off your chime.",
+    "Change your speaking speed to 1.2.",
+])
+def test_changing_a_setting_is_left_to_claude(said):
+    # "Put the snooze to 5 minutes" is nearly "put the milk on the shopping list".
+    intents = LocalIntents(home=HOME, can_snooze=lambda: True, names_satellite=SATELLITE_WORDS.__contains__)
+    assert intents.match(said) is None

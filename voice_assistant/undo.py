@@ -12,7 +12,7 @@ with something set since, can be tried again until its time is up. The page offe
 Undo for ten seconds (UNDO_SHOWN, in web/settings.js), and the brain keeps each for
 UNDO_KEPT.
 
-LastChange keeps the last playlist or calendar change Nova made by voice, for ten
+LastChange keeps the last playlist, calendar or settings change Nova made by voice, for ten
 minutes, so "undo that" can take it back - but only while it's still the last thing
 Nova did.
 """
@@ -28,11 +28,11 @@ UNDO_KEPT = 60.0
 # page can't grow it without end.
 MOST_KEPT = 50
 
-# How long the last playlist or calendar change can be taken back by "undo that", in seconds.
+# How long the last playlist, calendar or settings change can be taken back by "undo that", in seconds.
 UNDO_CHANGE_KEPT = 600.0
 # What's said when "undo that" can't, and why.
 NOTHING_TO_UNDO = "There's nothing to undo."
-SOMETHING_ELSE_SINCE = "The last thing I did wasn't a playlist or calendar change, so I've left it."
+SOMETHING_ELSE_SINCE = "The last thing I did isn't something I can undo, so I've left it."
 TOO_LATE = "That was too long ago to undo."
 
 
@@ -130,7 +130,7 @@ class UndoShelf:
 
 
 class LastChange:
-    """The last playlist or calendar change, as the way to take it back."""
+    """The last playlist, calendar or settings change, as the way to take it back."""
 
     def __init__(self, keep_for: float = UNDO_CHANGE_KEPT, clock: Callable[[], float] = time.monotonic):
         """

@@ -76,5 +76,5 @@ def test_a_change_after_something_else_is_the_last_thing_done_again():
 def test_the_sentences_are_the_ones_the_design_gives():
     assert UNDO_CHANGE_KEPT == 600.0
     assert NOTHING_TO_UNDO == "There's nothing to undo."
-    assert SOMETHING_ELSE_SINCE == "The last thing I did wasn't a playlist or calendar change, so I've left it."
+    assert SOMETHING_ELSE_SINCE == "The last thing I did isn't something I can undo, so I've left it."
     assert TOO_LATE == "That was too long ago to undo."

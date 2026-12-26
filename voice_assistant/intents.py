@@ -1134,12 +1134,15 @@ class LocalIntents:
     def _listed(self, found, tool: str, item: Optional[str] = None, **params) -> Optional[Dict]:
         """
         A list's action - None without Home Assistant, for a thing which only points back, or
-        for list words naming one of Nova's own things or a device, a day or a time, or
-        joining two requests.
+        for list words naming one of Nova's own things or a device, a day, a time or an
+        amount, or joining two requests.
         """
         said = found.groupdict().get("list")
         words = (said or "").split()
+        # "Put the snooze to 5 minutes" is a setting, not something for a list called "5 minutes".
+        amount = words[:-1] if words and re.sub(r"s$", "", words[-1]) in UNIT_SECONDS else words
         if (self.home is None or not_a_list(said) or names_a_day(said) or {"and", "then", "plus"} & set(words)
+                or _number(" ".join(amount)) is not None
                 or (item is not None and points_back(item))):
             return None
         if item is None:

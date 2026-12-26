@@ -23,11 +23,14 @@ class FakeApprovals:
         self.ended = []
         # What each says it hasn't done if nobody answers.
         self.undone = []
+        # Whether each needed an answer of its own, which the trust window never gives.
+        self.fresh = []
 
-    def gate(self, description, do, satellite, done=None, ended=None, undone="done it"):
+    def gate(self, description, do, satellite, done=None, ended=None, undone="done it", fresh=False):
         self.asked.append((description, satellite))
         self.ended.append(ended)
         self.undone.append(undone)
+        self.fresh.append(fresh)
         if self.answer == "approve":
             return do()
         if self.answer == "none":

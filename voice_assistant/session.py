@@ -614,7 +614,7 @@ class Session:
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
                                       no_music=lambda: why_no_music(config, machine), helper=brain.helper,
-                                      article=brain.article)
+                                      article=brain.article, settings=brain.voice_settings)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
