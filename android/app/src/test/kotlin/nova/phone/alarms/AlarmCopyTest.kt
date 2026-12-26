@@ -30,7 +30,7 @@ class AlarmCopyTest {
 
     private fun ids(alarms: List<Alarm>) = alarms.map { it.id }
 
-    private fun report(rang: List<String>, dismissed: List<String>) = mapOf("rang" to rang, "dismissed" to dismissed)
+    private fun report(rang: List<String>, dismissed: List<String>) = Report(rang.toSet(), dismissed.toSet())
 
     @Test fun `an entry is due from its time until ten minutes after, and once only`() {
         val copy = read()
@@ -143,7 +143,7 @@ class AlarmCopyTest {
         copy.rang(alarm("alarm-1@1"))
         val whole = file.readText()
         val nonsense = listOf("", "{", "[]", "null", "7", whole.dropLast(1), whole.take(whole.length / 2), "\u0000".repeat(200),
-            """{"entries": 7, "rung": {}, "report": [], "going": "x", "volume": "loud"}""",
+            """{"entries": 7, "rung": {}, "report": [], "going": "x", "volume": "loud", "snoozed": 7, "snooze_minutes": "x"}""",
             """{"entries": [null, 7, {}], "rung": null, "report": {"rang": 7}, "going": [{"since": 1}, 7], "volume": 1e999}""")
         for (text in nonsense) {
             file.writeText(text)
@@ -152,6 +152,7 @@ class AlarmCopyTest {
             assertEquals(text, 0, again.going().size)
             assertEquals(text, report(emptyList(), emptyList()), again.awayReport())
             assertEquals(text, 1f, again.volume)
+            assertEquals(text, 10, again.snoozeMinutes)
             again.replace(listOf(alarm("alarm-2@1")))
             assertEquals(text, listOf("alarm-2@1"), ids(read().due()))
         }
@@ -210,6 +211,97 @@ class AlarmCopyTest {
         assertEquals(listOf("alarm-1@1"), ids(copy.due()))
     }
 
+    @Test fun `one snoozed rings again at its new time, by the id it had, until the brain has it`() {
+        val copy = read()
+        val old = alarm("alarm-1@1")
+        copy.replace(listOf(old))
+        copy.rang(old)
+        val until = NOW + 10 * MINUTE
+        copy.snoozed(old, until)
+        // The brain may list it all the while, as one it has yet to hear of.
+        copy.replace(listOf(old))
+        for (each in listOf(copy, read())) {
+            assertEquals(emptyList<Alarm>(), each.due())
+            assertEquals(emptyList<Any>(), each.going())
+            assertEquals(until, each.next())
+            assertEquals(Report(rang = setOf(old.id), snoozed = mapOf(old.id to until)), each.awayReport())
+        }
+        now = until
+        assertEquals(listOf(old.copy(due = until)), read().due())
+        // It is still to be told as it rings again, and once it has rung out there is nothing left of it.
+        copy.rang(old.copy(due = until))
+        for (each in listOf(copy, read())) {
+            assertEquals(emptyList<Alarm>(), each.due())
+            assertNull(each.next())
+            assertEquals(listOf(until), each.going().map { it.alarm.due })
+            assertEquals(mapOf(old.id to until), each.awayReport().snoozed)
+        }
+        copy.ended(old.id)
+        for (each in listOf(copy, read())) {
+            assertNull(each.next())
+            assertEquals(report(listOf(old.id), emptyList()), each.awayReport())
+        }
+    }
+
+    @Test fun `the brain's own of one snoozed here rings instead only once the brain has said that it has it`() {
+        val copy = read()
+        val old = alarm("timer-1@1")
+        copy.replace(listOf(old))
+        val until = NOW + 10 * MINUTE
+        copy.snoozed(old, until)
+        val sent = copy.awayReport()
+        val brains = alarm("timer-2@1", until).copy(snoozedFrom = old.id)
+        copy.replace(listOf(brains))
+        now = until
+        for (each in listOf(copy, read())) assertEquals(listOf(old.copy(due = until)), each.due())
+        copy.settled(sent)
+        for (each in listOf(copy, read())) {
+            assertEquals(listOf(brains), each.due())
+            assertEquals(Report(), each.awayReport())
+        }
+    }
+
+    @Test fun `the brain's own of one snoozed here doesn't ring after that was stopped, or snoozed again`() {
+        val old = alarm("timer-1@1")
+        val until = NOW + 10 * MINUTE
+        val brains = alarm("timer-2@1", until).copy(snoozedFrom = old.id)
+        // The link died with the brain's copy here, but no word that it had it.
+        fun left() = read().apply {
+            replace(listOf(old))
+            snoozed(old, until)
+            replace(listOf(brains))
+            rang(old.copy(due = until))
+        }
+        now = until
+        left().dismissed(old.id)
+        assertNull(read().next())
+        assertEquals(setOf(old.id), read().awayReport().dismissed)
+        assertEquals(emptyMap<String, Long>(), read().awayReport().snoozed)
+        file.delete()
+        left().ended(old.id)
+        assertNull(read().next())
+        file.delete()
+        val copy = left()
+        val sent = copy.awayReport()
+        copy.snoozed(old.copy(due = until), until + 5 * MINUTE)
+        // Word of the first comes late, and the second is still to be told.
+        copy.settled(sent)
+        for (each in listOf(copy, read())) {
+            assertEquals(until + 5 * MINUTE, each.next())
+            assertEquals(mapOf(old.id to until + 5 * MINUTE), each.awayReport().snoozed)
+        }
+    }
+
+    @Test fun `a snooze lasts as long as the brain last said, within what its setting allows`() {
+        val copy = read()
+        assertEquals(10, copy.snoozeMinutes)
+        for ((said, taken) in listOf(5 to 5, null to 5, 0 to 1, 5000 to 60)) {
+            copy.replace(emptyList(), said)
+            assertEquals(taken, copy.snoozeMinutes)
+            assertEquals(taken, read().snoozeMinutes)
+        }
+    }
+
     @Test fun `a copy which can't be saved still rings this time`() {
         val copy = AlarmCopy(File(folder.root, "missing/alarms.json")) { now }
         copy.replace(listOf(alarm("alarm-1@1")))
@@ -223,7 +315,9 @@ class AlarmCopyTest {
         val examples = JSONObject(File(System.getProperty("protocol.examples")!!).readText()).getJSONArray("messages")
         val sent = (0 until examples.length()).map { examples.getJSONObject(it) }.first { it.getString("type") == "alarms" }
         assertEquals(listOf(alarm("timer-2@1798135200", 1_798_135_200_250, "timer", "timer_beep.b.wav"),
-            alarm("alarm-1@1798182000", 1_798_182_000_000, "alarm", "alarm_sound.wav")),
+            alarm("alarm-1@1798182000", 1_798_182_000_000, "alarm", "alarm_sound.wav"),
+            alarm("timer-5@1798135980", 1_798_135_980_500, "timer", "timer_beep.b.wav")
+                .copy(snoozedFrom = "timer-4@1798135380")),
             alarmsIn(sent.getJSONObject("fields").getJSONArray("entries")))
     }
 

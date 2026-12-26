@@ -1374,8 +1374,23 @@ def test_what_rang_while_away_is_passed_on(pair):
     fake.say("away", rang=["kitchen@1700000000"], dismissed=[])
     assert satellite.away_reports.get(timeout=2) == {"rang": ["kitchen@1700000000", "wake-up@1700003600"],
                                                      "dismissed": ["wake-up@1700003600"],
-                                                     "ringing": ["kitchen@1700000000"]}
-    assert satellite.away_reports.get(timeout=2) == {"rang": ["kitchen@1700000000"], "dismissed": [], "ringing": []}
+                                                     "ringing": ["kitchen@1700000000"], "snoozed": {}}
+    assert satellite.away_reports.get(timeout=2) == {"rang": ["kitchen@1700000000"], "dismissed": [], "ringing": [],
+                                                     "snoozed": {}}
+
+
+@pytest.mark.parametrize("said, taken", [
+    ({"timer-1@1700000000": 1700000600.5, "alarm-2@1700000000": 1700000600},
+     {"timer-1@1700000000": 1700000600.5, "alarm-2@1700000000": 1700000600}),
+    # What makes no sense is left out, and the rest is taken.
+    ({"timer-1@1": "soon", "timer-2@1": None, "timer-3@1": True, "timer-4@1": float("nan"), "timer-5@1": 1e300,
+      "timer-6@1": -1, "timer-7@1": 1700000600}, {"timer-7@1": 1700000600}),
+    (["timer-1@1"], {}), ("timer-1@1", {}), (None, {})])
+def test_what_was_snoozed_there_is_passed_on(pair, said, taken):
+    satellite, fake, serving = pair
+    fake.say("away", rang=[], dismissed=[], ringing=[], snoozed=said)
+    assert satellite.away_reports.get(timeout=2)["snoozed"] == taken
+    assert satellite.connected
 
 
 def test_pings_are_answered(pair):

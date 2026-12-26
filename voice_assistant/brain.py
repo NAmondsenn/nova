@@ -2194,7 +2194,7 @@ class Brain:
 
     def _take_away(self, satellite: RemoteSatellite, away: Dict):
         """
-        Has the clock deal with what a satellite says rang and was dismissed on it, then
+        Has the clock deal with what a satellite says rang, was dismissed or was snoozed on it, then
         tells the satellite that the brain has it.
 
         Args:
@@ -2204,7 +2204,7 @@ class Brain:
         Raises:
             OSError: It couldn't be saved, so the satellite wasn't told that it was.
         """
-        self.clock.apply_away(satellite.name, away["rang"], away["dismissed"], away["ringing"])
+        self.clock.apply_away(satellite.name, away["rang"], away["dismissed"], away["ringing"], away["snoozed"])
         # Its copy as that left it, before it's told it's settled - which has it stop
         # ringing what it was, and its copy ring that again if the brain is lost, as due
         # from when the brain began ringing it, as only this copy says. The thread
@@ -2441,7 +2441,7 @@ class Brain:
                 return
             # With the sounds as chosen in the settings, which only the brain has.
             satellite.send_alarms([{**entry, "sound": sounds.chosen(entry["sound"], self.config)}
-                                   for entry in self.clock.copy_for(satellite.name)])
+                                   for entry in self.clock.copy_for(satellite.name)], self.clock.snooze_minutes)
 
     def _send_alarms(self):
         """Sends each satellite connected its copy - see _send_alarm_copies."""

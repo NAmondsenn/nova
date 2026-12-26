@@ -30,8 +30,8 @@ Do these on the phone.
 | Installing apps from your browser | Nova is not in Google's Play Store. The file comes from Nova's own page on GitHub. | The app can't be installed. |
 | The microphone | To hear you, once you have tapped. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. |
-| Notifications | To show Stop while you talk and while something rings. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
-| Full screen notifications | To light the screen up with Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
+| Notifications | To show Stop while you talk, and Stop and Snooze while something rings. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
+| Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
 
 Android asks about Nearby devices and notifications only once, with the microphone. To allow them later, open the phone's Settings, Apps, Nova. Notifications is there, and Nearby devices is under Permissions.
 
@@ -80,14 +80,15 @@ Next: [What it can do](../what-it-can-do.md).
 **When it rings on the phone**
 
 - It rings with the app closed, with the phone locked and with no signal.
-- The screen lights up with "Timer" or "Alarm" and a big Stop, even when the phone is locked. Nothing else of Nova shows until you unlock.
-- If you are using the phone, a notification with Stop comes up over the screen instead. Or open Nova and tap: the orb says "Tap to stop".
+- The screen lights up with "Timer" or "Alarm", Snooze and Stop, even when the phone is locked. Nothing else of Nova shows until you unlock.
+- Snooze stops it, and it rings again on the phone ten minutes later. It works with no signal too. To change the ten minutes, say "change the snooze to 15 minutes", or use Timers and alarms on the settings page. The phone hears of the change the next time it connects to Nova.
+- If you are using the phone, a notification with Stop and Snooze comes up over the screen instead. Or open Nova and tap: the orb says "Tap to stop".
 - That is decided as it starts to ring. If you lock the phone during a ring, the screen doesn't light up for it: open Nova and tap.
 - If the screen never lights up, open the phone's Settings and search for "full screen". Nova has to be allowed there. Android switches it off each time you install an app from a file, a new version too.
 - It uses Android's alarm volume. It sounds from the phone's own speaker, even with headphones on.
 - While one is waiting on the phone, Android shows its alarm clock mark, as it does for its own.
 - With no signal it can be a few seconds late. The phone first tries to ask the brain whether you cancelled it.
-- After the phone restarts it rings too, even before you unlock it. Stop works on the lock screen then as well. Until you unlock it the phone can't ask the brain, so one you cancelled elsewhere may still ring.
+- After the phone restarts it rings too, even before you unlock it. Stop and Snooze work on the lock screen then as well. Until you unlock it the phone can't ask the brain, so one you cancelled elsewhere may still ring.
 
 **Know these before you rely on it to wake you**
 

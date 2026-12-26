@@ -116,7 +116,7 @@ class RingerTest {
     private var asked = 0
 
     // What the brain was told on the link there was, and whether that takes anything.
-    private val told = mutableListOf<Map<String, List<String>>>()
+    private val told = mutableListOf<Report>()
     private var takes = true
 
     // How often Talk was told to stop what the brain rings.
@@ -235,7 +235,7 @@ class RingerTest {
 
     private fun copy(vararg entries: Map<String, Any?>) = take("alarms", "entries" to entries.toList())
 
-    private fun connect(): Map<String, List<String>> {
+    private fun connect(): Report {
         linked = true
         return ringer.connected().also { pass() }
     }
@@ -269,8 +269,15 @@ class RingerTest {
         pass(500)
     }
 
-    private fun report(rang: List<String> = emptyList(), dismissed: List<String> = emptyList(), ringing: List<String> = emptyList()) =
-        mapOf("rang" to rang, "dismissed" to dismissed, "ringing" to ringing)
+    private fun snooze() {
+        ringer.snooze()
+        pass()
+    }
+
+    private fun report(
+        rang: List<String> = emptyList(), dismissed: List<String> = emptyList(), ringing: List<String> = emptyList(),
+        snoozed: Map<String, Long> = emptyMap(),
+    ) = Report(rang.toSet(), dismissed.toSet(), ringing.toSet(), snoozed)
 
     /** The brain sent these a while ago, and the app has been closed since. */
     private fun left(vararg entries: Map<String, Any?>) {
@@ -934,6 +941,205 @@ class RingerTest {
         assertFalse(service)
         assertEquals(1, asked)
         assertEquals(emptyList<Any>(), told)
+    }
+
+    // Snoozing
+
+    /** The brain's own of one snoozed here, which has an id of its own. */
+    private fun brains(of: Map<String, Any?>, due: Long, id: String = "alarm-9@1") =
+        of + mapOf("id" to id, "due" to due / 1000.0, "snoozed_from" to of["id"])
+
+    @Test fun `with no link one which is snoozed rings again by itself, as long after as the brain last said`() {
+        arrive()
+        take("alarms", "entries" to listOf(entry()), "snooze_minutes" to 3)
+        lose()
+        pass(MINUTE + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        snooze()
+        val until = now + 3 * MINUTE
+        assertEquals(emptyList<String>(), heard())
+        assertFalse(ringer.ringsHere)
+        // The brain is looked for to be told, and the app may go once that has been given up.
+        pass(MINUTE)
+        assertFalse(service)
+        assertEquals(until, alarm)
+        restart(after = 2 * MINUTE - 4000 - 1)
+        assertEquals(RingState.NOTHING, ringer.state)
+        pass(1 + 4000 + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        assertEquals(RingState.ALARM, ringer.state)
+        // Again, and then it is stopped for good, of which the brain hears no more than that.
+        snooze()
+        pass(3 * MINUTE + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        dismiss()
+        pass(20 * MINUTE)
+        assertNull(alarm)
+        assertFalse(service)
+        assertEquals(report(rang = listOf("alarm-1@1"), dismissed = listOf("alarm-1@1")), connect())
+    }
+
+    @Test fun `a ring of the brain's which is snoozed is told of on the link there is, and is the brain's again`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 300)
+        brainPlays()
+        copy(entry(due = NOW + 100))
+        snooze()
+        val until = now + 10 * MINUTE
+        assertEquals(1, hushed)
+        assertEquals(listOf(report(snoozed = mapOf("alarm-1@1" to until))), told)
+        assertEquals(RingState.TELLING, ringer.state)
+        assertFalse(ringer.ringsHere)
+        // As with a stop, the brain goes on until it has heard.
+        assertTrue(brainSays())
+        assertTrue(brainPlays())
+        copy(entry(due = NOW + 100))
+        assertEquals(RingState.TELLING, ringer.state)
+        val again = brains(entry(), until)
+        copy(again)
+        take("away_settled")
+        assertFalse(service)
+        assertEquals(until, alarm)
+        assertFalse(brainSays())
+        pass(10 * MINUTE)
+        assertEquals(RingState.WAITING, ringer.state)
+        assertFalse(brainPlays())
+        copy(again)
+        brainRings()
+        assertEquals(0, mouth.started)
+        assertEquals(report(ringing = listOf("alarm-9@1")), connect())
+    }
+
+    @Test fun `a link lost before the brain said that it had a snooze leaves one ring, and one stop to it`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 300)
+        brainPlays()
+        snooze()
+        val until = now + 10 * MINUTE
+        copy(brains(entry(), until))
+        lose()
+        pass(10 * MINUTE + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        dismiss()
+        pass(20 * MINUTE)
+        assertEquals(1, mouth.started)
+        assertNull(alarm)
+        assertFalse(service)
+        // The brain, which still has it, rings it as the phone comes back, and knows it by its first id.
+        assertEquals(report(rang = listOf("alarm-1@1"), dismissed = listOf("alarm-1@1")), connect())
+        assertTrue(brainPlays())
+        copy()
+        take("away_settled")
+        assertFalse(service)
+    }
+
+    @Test fun `a snooze which rings here as the brain is reached is the brain's from then on, without a break`() {
+        left(entry())
+        pass(MINUTE + 4000)
+        snooze()
+        val until = now + 10 * MINUTE
+        pass(10 * MINUTE + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        assertEquals(report(rang = listOf("alarm-1@1"), ringing = listOf("alarm-1@1"), snoozed = mapOf("alarm-1@1" to until)),
+            connect())
+        // The brain never lists it by the id it has here.
+        copy()
+        copy(brains(entry(), until))
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        val screens = mutableListOf<RingState>()
+        val before = ringer.onChanged
+        ringer.onChanged = {
+            before()
+            screens += ringer.state
+        }
+        take("away_settled")
+        brainRings()
+        assertEquals("What is on the screen never goes", emptyList<RingState>(), screens.filter { it.rings == null })
+        assertFalse(brainPlays())
+        copy()
+        assertFalse(service)
+        assertEquals(2, mouth.started)
+    }
+
+    @Test fun `a snooze the brain no longer has anything of doesn't ring again`() {
+        left(entry())
+        pass(MINUTE + 4000)
+        snooze()
+        connect()
+        // Cancelled at the PC, say.
+        copy()
+        take("away_settled")
+        assertFalse(service)
+        assertNull(alarm)
+        // Nor does it go on, if it had begun to.
+        copy(entry("alarm-2@1", now + MINUTE))
+        lose()
+        pass(MINUTE + 4000)
+        snooze()
+        pass(10 * MINUTE + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        connect()
+        copy()
+        take("away_settled")
+        assertEquals(emptyList<String>(), heard())
+        assertFalse(service)
+    }
+
+    @Test fun `one snoozed while the brain takes the report is told as soon as it has`() {
+        left(entry())
+        pass(MINUTE + 4000)
+        connect()
+        snooze()
+        val until = now + 10 * MINUTE
+        copy(entry(due = NOW + 100))
+        assertEquals(emptyList<Any>(), told)
+        take("away_settled")
+        assertEquals(listOf(report(snoozed = mapOf("alarm-1@1" to until))), told)
+        assertEquals(RingState.TELLING, ringer.state)
+        assertTrue(brainPlays())
+        copy(brains(entry(), until))
+        take("away_settled")
+        assertFalse(service)
+        assertEquals(until, alarm)
+    }
+
+    @Test fun `all that rings is snoozed, and nothing which doesn't`() {
+        left(entry(), timer(), timer("timer-3@1", NOW + 9000))
+        ringer.snooze()
+        assertEquals(RingState.NOTHING, ringer.state)
+        pass(MINUTE + 5000)
+        assertEquals(2, heard().size)
+        snooze()
+        val until = now + 10 * MINUTE
+        pass(9000)
+        assertEquals(listOf("timer_beep.wav"), heard())
+        dismiss()
+        pass(9 * MINUTE)
+        assertEquals(until, alarm)
+        pass(MINUTE)
+        assertEquals(listOf("alarm_sound.b.wav", "timer_beep.wav"), heard())
+    }
+
+    @Test fun `in a call a snooze buzzes once as it comes due again, whoever has it by then`() {
+        left(entry())
+        room.inCall = true
+        pass(MINUTE + 4000)
+        assertEquals(1, room.buzzes)
+        snooze()
+        val until = now + 10 * MINUTE
+        pass(10 * MINUTE + 4000)
+        assertEquals(2, room.buzzes)
+        assertEquals("Alarm", ringer.state.rings)
+        connect()
+        copy(brains(entry(), until))
+        take("away_settled")
+        pass(MINUTE)
+        assertEquals(2, room.buzzes)
+        assertEquals("Alarm", ringer.state.rings)
+        dismiss()
+        assertEquals(report(rang = listOf("alarm-9@1"), dismissed = listOf("alarm-9@1")), told.last())
     }
 
     @Test fun `with no word that the brain has it a fresh link is asked for, once`() {

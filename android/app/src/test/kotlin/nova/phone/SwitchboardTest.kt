@@ -711,6 +711,20 @@ class SwitchboardTest {
         assertEquals(0, bell.heard.size)
     }
 
+    @Test fun `the brain is told in seconds when one snoozed here is to ring again`() {
+        comeDue()
+        connect()
+        copy(alarm())
+        say("away_settled")
+        brainPlays()
+        val until = now + 10 * MINUTE
+        ringer.snooze()
+        pass()
+        assertEquals(0, voice.heard.size)
+        assertEquals(mapOf("alarm-1@1" to until / 1000.0), away()["snoozed"])
+        assertEquals(emptyList<String>(), away()["dismissed"])
+    }
+
     @Test fun `one the phone rings has the brain tried all the while, and until it has heard`() {
         comeDue()
         lose()

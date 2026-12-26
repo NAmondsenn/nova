@@ -3,6 +3,7 @@ package nova.phone.alarms
 import nova.phone.link.Message
 import nova.phone.talk.Mouth
 import nova.phone.talk.Room
+import nova.phone.talk.number
 import nova.phone.talk.text
 import nova.phone.talk.volume
 import org.json.JSONArray
@@ -25,6 +26,8 @@ private const val SLACK = 2000L
 /** How early Android's alarm can go off, as the phone's clock may be put right by less than this without it being set again. */
 internal const val EARLY = 1000L
 
+private const val MINUTE = 60_000L
+
 /** How far ahead the phone's alarm is while anything rings, and how often it is put off again. */
 private const val BACKSTOP = 60_000L
 private const val RENEW = 30_000L
@@ -39,7 +42,7 @@ private const val TICK = 500L
 enum class RingState(val rings: String? = null) {
     NOTHING,
 
-    /** One was dismissed here, and the brain is given a moment to hear of it. */
+    /** One was stopped here, and the brain is given a moment to hear of it. */
     TELLING,
 
     /** One has come due, and the brain is given a moment to ring it. */
@@ -89,7 +92,7 @@ class Ringer(
     private val later: (Long, () -> Unit) -> Unit,
     private val wakeAt: (Long?) -> Unit,
     private val linked: () -> Boolean,
-    private val tell: (Map<String, List<String>>) -> Boolean,
+    private val tell: (Report) -> Boolean,
     private val wantLink: () -> Unit,
     private val hushBrain: () -> Unit,
     private val onMissed: (Alarm) -> Unit,
@@ -116,7 +119,7 @@ class Ringer(
     private class Connection(val since: Long) {
         // What the brain has been told and has yet to say that it has saved. It is only told one thing
         // at a time, as its answer doesn't say what it is to.
-        var report: Map<String, List<String>>? = null
+        var report: Report? = null
 
         // Whether it has saved the first of them.
         var settled = false
@@ -138,7 +141,7 @@ class Ringer(
     private var connection: Connection? = null
     private var telling: Telling? = null
 
-    // What was stopped here since the brain last had it all, as its copy can be without one of them.
+    // What was stopped or snoozed here since the brain last had it all, as its copy can be without one of them.
     private var stopped = listOf<Alarm>()
 
     private var alarmSet = 0L
@@ -209,7 +212,15 @@ class Ringer(
     private fun cameDue(alarm: Alarm) = running() - max(0L, now() - alarm.due)
 
     /** The user has stopped what rings, whoever rings it. One nobody has heard yet still will. */
-    @Synchronized fun dismiss() {
+    @Synchronized fun dismiss() = stop { copy.dismissed(it.id) }
+
+    /** The user has put off what rings, whoever rings it, for as long as the brain last said a snooze lasts. */
+    @Synchronized fun snooze() {
+        val until = now() + copy.snoozeMinutes * MINUTE
+        stop { copy.snoozed(it, until) }
+    }
+
+    private fun stop(noted: (Alarm) -> Unit) {
         val rings = here.values.filter { it.by != By.NOBODY }
         if (rings.isEmpty()) return
         val link = connection
@@ -219,7 +230,7 @@ class Ringer(
         }
         for (each in rings) {
             drop(each)
-            copy.dismissed(each.alarm.id)
+            noted(each.alarm)
         }
         stopped += rings.map { it.alarm }
         if (link == null) {
@@ -232,7 +243,7 @@ class Ringer(
     }
 
     /**
-     * Says on the [link] there is what was dismissed. While the brain has yet to settle what it was told
+     * Says on the [link] there is what was stopped. While the brain has yet to settle what it was told
      * before, this waits for that, as [takeOver] comes back to it.
      */
     private fun tellBrain(link: Connection) {
@@ -251,16 +262,16 @@ class Ringer(
         askForLink()
     }
 
-    @Synchronized private fun awaited(which: Map<String, List<String>>) = connection?.report === which
+    @Synchronized private fun awaited(which: Report) = connection?.report === which
 
     /**
      * All the brain is to hear, as it stands. What is here is in it even if nobody rings it yet, as a
      * brain which was off as one came due only knows that it missed it.
      */
-    private fun newReport() = copy.awayReport() + ("ringing" to here.keys.toList())
+    private fun newReport() = copy.awayReport().copy(ringing = here.keys.toSet())
 
     /** The link is up. Returns what the brain is to be told in "away", the first thing on each connection. */
-    @Synchronized fun connected(): Map<String, List<String>> {
+    @Synchronized fun connected(): Report {
         forgetLink()
         val link = Connection(now())
         connection = link
@@ -297,7 +308,9 @@ class Ringer(
     @Synchronized fun take(message: Message): Boolean {
         val fields = message.fields
         when (message.type) {
-            "alarms" -> (fields.opt("entries") as? JSONArray)?.let { takeCopy(alarmsIn(it)) }
+            "alarms" -> (fields.opt("entries") as? JSONArray)?.let {
+                takeCopy(alarmsIn(it), fields.number("snooze_minutes")?.toInt())
+            }
             "away_settled" -> takeOver()
             "state" -> (fields.opt("volumes") as? JSONObject)?.volume("alarm")?.let { copy.volume = it }
             "play_sound" -> if (fields.text("kind") == "announcement") {
@@ -311,9 +324,9 @@ class Ringer(
         return false
     }
 
-    private fun takeCopy(entries: List<Alarm>) {
+    private fun takeCopy(entries: List<Alarm>, snooze: Int?) {
         val before = copy.listed.associate { it.id to it.due }
-        copy.replace(entries)
+        copy.replace(entries, snooze)
         // The brain lists what it rings as due from when it began, which is late for one it was off for.
         // Never earlier than it was, as the phone's clock may have been put forward since.
         for (alarm in copy.listed) here[alarm.id]?.let { it.since = max(it.since, cameDue(alarm)) }
@@ -322,7 +335,7 @@ class Ringer(
             // The brain was here as it came due and still lists it afterwards, so it rings it, if
             // perhaps not aloud yet: in a conversation it waits for a gap. A brain whose clock is
             // ahead says so before its time here, but by then it lists it as due from when it began.
-            for (alarm in copy.due(SLACK)) {
+            for (alarm in copy.due(SLACK).filter { it in copy.listed }) {
                 val began = alarm.due <= now() || before[alarm.id]?.let { it != alarm.due } == true
                 if (began && since <= alarm.due) leaveToBrain(alarm)
             }
@@ -339,20 +352,37 @@ class Ringer(
         link.report = null
         val first = !link.settled
         link.settled = true
-        if (copy.awayReport().getValue("dismissed").isEmpty()) {
+        if (stoppedHere().isEmpty()) {
             telling = null
             link.refusing = false
             stopped = emptyList()
         } else {
-            // One was dismissed since then.
+            // One was stopped since then.
             tellBrain(link)
         }
+        for (id in report.snoozed.keys - stoppedHere()) handOver(id)
         dropUnlisted()
         // In a call the brain's own ring wouldn't be heard, nor seen.
         if (first && !room.inCall) {
-            for (each in here.values.filter { it.alarm.id in report.getValue("ringing") }) leaveToBrain(each.alarm)
+            for (each in here.values.filter { it.alarm.id in report.ringing }) leaveToBrain(each.alarm)
         }
         update()
+    }
+
+    /** What the user stopped or snoozed here which the brain hasn't said that it has. */
+    private fun stoppedHere() = copy.awayReport().let { it.dismissed + it.snoozed.keys }
+
+    /**
+     * The brain has the one which was snoozed here as [id]. If it has come due again meanwhile, what is here
+     * of it goes on as the brain's own, which has another id and which it rings at once.
+     */
+    private fun handOver(id: String) {
+        val each = here[id] ?: return
+        drop(each)
+        copy.ended(id)
+        val brains = copy.listed.find { it.snoozedFrom == id } ?: return
+        leaveToBrain(brains)
+        here.getValue(brains.id).noticed = each.noticed
     }
 
     /**
@@ -362,10 +392,11 @@ class Ringer(
     private fun heardBrain(sound: String?): Boolean {
         // In a call it is refused, so nobody hears it.
         if (room.inCall) return false
-        val dismissed = copy.awayReport().getValue("dismissed")
+        val over = stoppedHere()
         // One which is here has come due, though the phone's clock may have been put back since.
-        val rings = copy.listed
-            .filter { it.sound == sound && it.id !in dismissed && (it.id in here || it.due - SLACK <= now()) }
+        val rings = copy.listed.filter {
+            it.sound == sound && it.id !in over && it.snoozedFrom !in over && (it.id in here || it.due - SLACK <= now())
+        }
         for (alarm in rings) {
             leaveToBrain(alarm)
             here.getValue(alarm.id).noticed = true
@@ -373,7 +404,7 @@ class Ringer(
         update()
         // One still to ring here has perhaps yet to be listed, by a brain which was off as it came due.
         val another = rings.isNotEmpty() || here.values.any { it.alarm.sound == sound }
-        return !another && (copy.listed + stopped).any { it.sound == sound && it.id in dismissed }
+        return !another && (copy.listed + stopped).any { it.sound == sound && it.id in over }
     }
 
     /** The brain rings this one, so it doesn't here. */
@@ -392,7 +423,9 @@ class Ringer(
      */
     private fun dropUnlisted() {
         if (connection?.settled != true) return
-        for (each in here.values.filter { each -> copy.listed.none { it.id == each.alarm.id } }) {
+        // One snoozed here is the phone's own until the brain has it, and never listed by the id it has here.
+        val own = copy.awayReport().snoozed.keys
+        for (each in here.values.filter { each -> each.alarm.id !in own && copy.listed.none { it.id == each.alarm.id } }) {
             drop(each)
             copy.ended(each.alarm.id)
             // It was dismissed elsewhere or it rang out, which can't be told apart, and nothing else says that it went off.

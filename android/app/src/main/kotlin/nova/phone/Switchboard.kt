@@ -166,7 +166,7 @@ class Switchboard(
     ) {
         this.room = room
         ringer = Ringer(alarms, bell, bellsRoom, now, running, ringerLater, wakeAt, linked = { linked },
-            tell = { report -> send(up, "away", report) }, wantLink = ::wantLink,
+            tell = { report -> send(up, "away", report.fields()) }, wantLink = ::wantLink,
             hushBrain = { onTalk { talk.stopRing() } }, onMissed = onMissed)
         ringer.onBusy = { on -> event { rings = on } }
         ringer.onChanged = {
@@ -372,7 +372,7 @@ class Switchboard(
             val new = Connection(from)
             up = new
             // The first thing on each connection, as the brain waits two seconds for it.
-            send(new, "away", ringer.connected())
+            send(new, "away", ringer.connected().fields())
             whereabouts.connected()
             onTalk {
                 // Gone already, it would have a tap which waits for the brain think that it can't be reached.

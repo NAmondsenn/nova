@@ -22,6 +22,7 @@ import java.util.Date
 
 private const val GONE_OFF = "nova.phone.GONE_OFF"
 private const val STOP = "nova.phone.STOP"
+private const val SNOOZE = "nova.phone.SNOOZE"
 
 private const val CHANNEL = "alarms"
 private const val LOOKING_CHANNEL = "looking"
@@ -128,20 +129,21 @@ class RingService : Service() {
             .setContentTitle(rings)
             .setContentIntent(showApp(this))
             .setCategory(Notification.CATEGORY_ALARM)
-            // All of it over the lock screen, with its button, where the phone shows more there than an icon.
+            // All of it over the lock screen, with its buttons, where the phone shows more there than an icon.
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             // The ring's own screen. While the phone is in use Android brings this up over the screen instead.
             .setFullScreenIntent(showRing(this), true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null as Icon?, "Stop", stop).build())
+            .addAction(Notification.Action.Builder(null as Icon?, "Snooze", broadcast(this, SNOOZE)).build())
             // It can be swiped away all the same, which would leave a ring with nothing to stop it.
             .setDeleteIntent(stop).build()
     }
 }
 
 /**
- * Hears that the phone's alarm has gone off, that "Stop" was pressed, and what loses the phone's alarm
+ * Hears that the phone's alarm has gone off, that "Stop" or "Snooze" was pressed, and what loses the phone's alarm
  * or changes which is next: the phone restarted, the app updated or the clock put right.
  *
  * Android tells of a restart twice: as the phone has started, so that it rings before anyone has unlocked it,
@@ -151,7 +153,11 @@ class RingReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val ringer = (context.applicationContext as NovaApp).ringer
         // What has come due starts the service, as setting the alarm for the past does.
-        if (intent.action == STOP) ringer.dismiss() else ringer.set()
+        when (intent.action) {
+            STOP -> ringer.dismiss()
+            SNOOZE -> ringer.snooze()
+            else -> ringer.set()
+        }
     }
 }
 

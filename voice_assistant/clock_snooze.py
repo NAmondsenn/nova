@@ -147,7 +147,8 @@ class Snoozing:
                 del store[item["id"]]
         if "hour" not in item:
             # As it was: a reminder says its label again, and a timer how long it was first set for.
-            timer = {**{key: value for key, value in item.items() if key not in ("missed_at", "passed_on")},
+            timer = {**{key: value for key, value in item.items()
+                        if key not in ("missed_at", "passed_on", "snoozed_from")},
                      "id": self._next_id, "due_at": due_at, "snoozed": True}
             self._timers[self._next_id] = timer
             self._next_id += 1

@@ -25,6 +25,8 @@
 
 **The designer's calls, not the user's.** 10 rather than 15; reminders and timers as well as alarms; two minutes after a stop; up to a day for a snooze of its own length; "undo that"; the limits of 7 to 10.
 
-**Not done.** A Snooze button on the phone's ring screen, whose look he is choosing. What isn't in the page's list of settings - volumes, battery marks, calendars, satellites - has its own ways.
+**Since, on 26 December.** The phone has a Snooze button on its ring's screen, above Stop, and on the notification, beside it. The user asked for both, and picked the look from pictures. It lasts as long as the setting says, which the phone is told with its copy of what is due. It works with the brain away: the phone sets its own ring by the id it knows, and tells the brain until when once it can. The brain then sets the same one, as 3 has it, and says in the phone's copy which it stands for. The phone lets go of its own only once the brain says that it has it, so a link lost at any moment leaves one ring, never two or none. A snooze which ran out with the phone off for more than ten minutes is kept for "what did I miss", and isn't rung late.
+
+**Not done.** What isn't in the page's list of settings - volumes, battery marks, calendars, satellites - has its own ways.
 
 **Hardware.** None shapes this.

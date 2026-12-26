@@ -12,7 +12,7 @@ An area which needs something of yours, such as Home Assistant or a Google accou
 
 A timer rings until you answer it, for up to ten minutes. A reminder comes back every half a minute for five minutes. An alarm rings in bursts that build from quiet. "Hey Nova, stop" stops whichever is ringing. Say where to have one go off on another satellite: "set a timer for ten minutes on the Pi".
 
-"Hey Nova, snooze" stops it for ten minutes, and then it rings again on the same satellite. "Snooze for five" is for that once, and it still works for two minutes after a "stop". "Cancel the snooze" lets go of it. To change the ten minutes, say "change the snooze to 15 minutes", or use [the settings page](settings-page.md), under Timers and alarms.
+"Hey Nova, snooze" stops it for ten minutes, and then it rings again on the same satellite. "Snooze for five" is for that once, and it still works for two minutes after a "stop". "Cancel the snooze" lets go of it. On an Android phone there is a Snooze button too, beside Stop. To change the ten minutes, say "change the snooze to 15 minutes", or use [the settings page](settings-page.md), under Timers and alarms.
 
 All three survive a restart, and a satellite keeps a copy, so they ring even when it cannot reach the brain. Needs nothing.
 

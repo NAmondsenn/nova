@@ -645,13 +645,13 @@ def test_an_alarm_said_to_a_brain_lost_before_it_has_it_rings_on_until_one_has(w
     told, again, looked = [], threading.Event(), threading.Event()
     apply_away = clock_module.Clock.apply_away
 
-    def failing_once(clock, name, rang, dismissed, ringing=()):
+    def failing_once(clock, name, rang, dismissed, ringing=(), snoozed=None):
         told.append(list(ringing))
         if len(told) == 1:
             raise RuntimeError("A fault in catching up")
         again.set()
         looked.wait(5)
-        return apply_away(clock, name, rang, dismissed, ringing)
+        return apply_away(clock, name, rang, dismissed, ringing, snoozed)
 
     monkeypatch.setattr(clock_module.Clock, "apply_away", failing_once)
     restarted = world.make_brain(port=first.port, clock=True)
@@ -696,7 +696,7 @@ def test_an_alarm_said_to_a_brain_stopped_before_it_has_it_rings_on_from_the_nex
     told, made, again, looked = [], [], threading.Event(), threading.Event()
     apply_away = clock_module.Clock.apply_away
 
-    def stopped_then_held(clock, name, rang, dismissed, ringing=()):
+    def stopped_then_held(clock, name, rang, dismissed, ringing=(), snoozed=None):
         told.append(list(ringing))
         if len(told) == 1:
             wait_for(lambda: made)
@@ -705,7 +705,7 @@ def test_an_alarm_said_to_a_brain_stopped_before_it_has_it_rings_on_from_the_nex
             raise RuntimeError("The brain has gone")
         again.set()
         looked.wait(5)
-        return apply_away(clock, name, rang, dismissed, ringing)
+        return apply_away(clock, name, rang, dismissed, ringing, snoozed)
 
     monkeypatch.setattr(clock_module.Clock, "apply_away", stopped_then_held)
     made.append(world.make_brain(port=first.port, clock=True))
@@ -763,9 +763,9 @@ def test_an_alarm_a_brain_is_lost_with_before_saying_it_has_it_rings_once_meanwh
     calls, made, listed_anew = [], [], []
     apply_away = clock_module.Clock.apply_away
 
-    def lost_once_its_saved(clock, name, rang, dismissed, ringing=()):
+    def lost_once_its_saved(clock, name, rang, dismissed, ringing=(), snoozed=None):
         calls.append(name)
-        apply_away(clock, name, rang, dismissed, ringing)
+        apply_away(clock, name, rang, dismissed, ringing, snoozed)
         if len(calls) > 1:
             return
         # Kept, to be asserted below - an assert here would be swallowed by

@@ -17,6 +17,10 @@ from voice_assistant.clock_ringing import ALARM_SOUND
 # So every line logged here keeps the name it had when this code was in clock.py.
 logger = logging.getLogger("voice_assistant.clock")
 
+# How late one snoozed on its satellite still rings here once that says so, in seconds, as
+# its copy would there (see fallback.GRACE). Any later and it was missed.
+SNOOZE_GRACE = 600
+
 
 class SatelliteCopies:
     """
@@ -183,16 +187,21 @@ class SatelliteCopies:
         Returns:
             A list, soonest first, of each occurrence's "id" - which apply_away is
             given back - when it's "due" in epoch seconds, its "kind", "timer" or
-            "alarm", and the "sound" it rings with.
+            "alarm", and the "sound" it rings with. One snoozed on the satellite has the
+            id it had there too, as "snoozed_from", so the satellite lets go of its own.
         """
+        def snoozed_from(item: Dict) -> Dict:
+            return {"snoozed_from": item["snoozed_from"]} if "snoozed_from" in item else {}
+
         with self._lock:
             until = time.time() + within
             copy = [{"id": self._occurrence(entry["timer"]), "due": entry["first_rung_at"],
                      "kind": "alarm" if entry["kind"] == "alarm" else "timer",
-                     "sound": ALARM_SOUND if entry["kind"] == "alarm" else self._timer_sound(entry["timer"])}
+                     "sound": ALARM_SOUND if entry["kind"] == "alarm" else self._timer_sound(entry["timer"]),
+                     **snoozed_from(entry["timer"])}
                     for entry in self._ringing if entry["timer"]["satellite"] == satellite]
             copy += [{"id": self._occurrence(timer), "due": timer["due_at"], "kind": "timer",
-                      "sound": self._timer_sound(timer)}
+                      "sound": self._timer_sound(timer), **snoozed_from(timer)}
                      for timer in self._timers.values()
                      if timer["satellite"] == satellite and timer["due_at"] <= until]
             for alarm in self._alarms.values():
@@ -201,13 +210,14 @@ class SatelliteCopies:
                 due = alarm["due_at"]
                 while due <= until:
                     copy.append({"id": self._occurrence(alarm, due), "due": due, "kind": "alarm",
-                                 "sound": ALARM_SOUND})
+                                 "sound": ALARM_SOUND, **snoozed_from(alarm)})
                     if not alarm["repeat"]:
                         break
                     due = self._following(alarm, due)
         return sorted(copy, key=lambda entry: entry["due"])
 
-    def apply_away(self, satellite: str, rang: List[str], dismissed: List[str], ringing: Iterable[str] = ()):
+    def apply_away(self, satellite: str, rang: List[str], dismissed: List[str], ringing: Iterable[str] = (),
+                   snoozed: Optional[Dict[str, float]] = None):
         """
         Catches up on what a satellite did while it couldn't reach the brain, which
         it reports by the ids copy_for gave it - or, while it can reach it, on a ring
@@ -227,25 +237,46 @@ class SatelliteCopies:
         so the same alarm, moved over later from another satellite, doesn't ring it
         again.
 
+        What was snoozed there is dealt with as dismissed, and set to ring again when
+        the satellite says, as Clock.snooze would - at once, if that has just been. The
+        satellite goes by the id it had until it's sent its copy with the new one, and
+        may be lost before it has that, so the old id is still known here as that one's.
+
         Args:
             satellite: The satellite reporting.
             rang: The occurrences which rang there.
             dismissed: The occurrences dismissed there.
             ringing: The occurrences still ringing there when it reached the brain.
+            snoozed: When each occurrence snoozed there is to ring again, in epoch seconds.
 
         Raises:
             OSError: What it was told couldn't be saved - so the satellite mustn't be
                 told it has been, and the brain restarted would have lost it. Raised
                 once all else is done, so what it took over still rings here.
         """
-        rang, dismissed = set(rang), set(dismissed)
+        snoozed = dict(snoozed or {})
+        rang, dismissed = set(rang), set(dismissed) | set(snoozed)
         ringing = set(ringing) - dismissed
+        # What each of those snoozed was, as found below, by the id the satellite has it by.
+        put_off = {}
 
         def reported(item, among):
-            return item["satellite"] == satellite and self._occurrence(item) in among
+            """The id among these which a timer or alarm is known by on the satellite, if any is - see copy_for."""
+            if item["satellite"] != satellite:
+                return None
+            return next((id for id in (self._occurrence(item), item.get("snoozed_from")) if id in among), None)
+
+        def note_snoozed(item):
+            id = reported(item, snoozed)
+            if id is not None:
+                # An alarm still in the store isn't marked as one yet - see _tick.
+                put_off.setdefault(id, {**item, "kind": "alarm"} if "hour" in item else dict(item))
 
         started = []
         with self._changing():
+            for item in [*self._timers.values(), *(entry["timer"] for entry in self._ringing),
+                         *self._missed, *self._unacknowledged]:
+                note_snoozed(item)
             timers = [timer for timer in self._timers.values() if reported(timer, dismissed)]
             for timer in timers:
                 del self._timers[timer["id"]]
@@ -254,6 +285,7 @@ class SatelliteCopies:
             for alarm in list(self._alarms.values()):
                 # Once for each occurrence dismissed in a row - two mornings away, say.
                 while reported(alarm, dismissed):
+                    note_snoozed(alarm)
                     moved += 1
                     if not alarm["repeat"]:
                         del self._alarms[alarm["id"]]
@@ -275,7 +307,8 @@ class SatelliteCopies:
             # Stopped before it rings out, so no reminder of it goes to the phone
             # either (see _end_ringing).
             still_ringing = [entry for entry in self._ringing if not reported(entry["timer"], dismissed)]
-            self._note_stopped([entry for entry in self._ringing if reported(entry["timer"], dismissed)])
+            self._note_stopped([entry for entry in self._ringing
+                                if reported(entry["timer"], dismissed) and not reported(entry["timer"], snoozed)])
             # What the brain missed while it was off, but the satellite was still
             # ringing, carries on ringing here - the brain restarted just as an alarm
             # came due, say. Left to be missed, it rang for the half a minute the
@@ -294,6 +327,15 @@ class SatelliteCopies:
                          + len(self._unacknowledged) - len(unacknowledged))
             self._ringing, self._missed, self._unacknowledged = still_ringing, missed, unacknowledged
 
+            for id, item in put_off.items():
+                if snoozed[id] < now - SNOOZE_GRACE:
+                    self._keep_unacknowledged([item], snoozed[id])
+                    continue
+                again = self._ring_again(item, snoozed[id])
+                again["snoozed_from"] = id
+                # For "snooze for 15" said straight after, as in Clock.snooze.
+                self._just_stopped.append((again, now))
+
             # A file an earlier save failed to write is written again too, or a report
             # told again once that changed nothing would be taken as saved. Only for a
             # report with something in it, though - one with nothing leaves the satellite
@@ -301,15 +343,17 @@ class SatelliteCopies:
             # satellite reaching the brain would otherwise be hung up on.
             needed = bool(rang or dismissed or ringing)
             saved = True
-            if timers or forgotten or (needed and self._timers_unsaved):
-                saved = self._save()
-            if moved or (needed and self._alarms_unsaved):
-                saved = self._save_alarms() and saved
+            # The alarms first, as in Clock.snooze: a brain lost between the two finds one snoozed there in
+            # both files, rather than in neither.
+            if moved or any("hour" in item for item in put_off.values()) or (needed and self._alarms_unsaved):
+                saved = self._save_alarms()
+            if timers or forgotten or put_off or (needed and self._timers_unsaved):
+                saved = self._save() and saved
 
         for entry in started:
             self._run_round(self._first_round, entry)
         if rang or dismissed or ringing:
-            logger.info(f"The {satellite} satellite rang {len(rang)} itself and had {len(dismissed)} dismissed there; "
-                        f"{len(started)} still ringing there ring on here")
+            logger.info(f"The {satellite} satellite rang {len(rang)} itself and had {len(dismissed)} dismissed there, "
+                        f"{len(snoozed)} of them snoozed; {len(started)} still ringing there ring on here")
         if not saved:
             raise OSError(f"Couldn't save what {satellite} said rang and was dismissed there")

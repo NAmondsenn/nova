@@ -706,8 +706,9 @@ class RemoteSatellite:
         self.wakes: "queue.Queue[Dict]" = queue.Queue()
         # What rang and what was dismissed on the satellite while it couldn't reach
         # the brain, and what was still ringing as it did, as {"rang": [ids],
-        # "dismissed": [ids], "ringing": [ids]} - which it says as it connects, and a
-        # phone again as its user stops a ring there.
+        # "dismissed": [ids], "ringing": [ids], "snoozed": {id: when to ring again}} -
+        # which it says as it connects, and a phone again as its user stops or snoozes
+        # a ring there.
         self.away_reports: "queue.Queue[Dict]" = queue.Queue()
         # How many rings were left off the last copy sent, as too many for one message
         # (see send_alarms).
@@ -955,7 +956,7 @@ class RemoteSatellite:
             fields["app"] = app
         return self.send("state", volumes=volumes, muted=muted, **fields)
 
-    def send_alarms(self, entries: List[Dict]) -> bool:
+    def send_alarms(self, entries: List[Dict], snooze_minutes: Optional[int] = None) -> bool:
         """
         Sends the satellite its copy of the timers and alarms which ring on it, to ring
         from while it can't reach the brain.
@@ -968,12 +969,16 @@ class RemoteSatellite:
 
         Args:
             entries: As clock.copy_for gives them, soonest first.
+            snooze_minutes: How long a snooze lasts, for a satellite with a button for it - or
+                None to say nothing of that.
 
         Returns:
             Whether it was sent.
         """
         fits = len(entries)
-        while fits and len(json.dumps({"type": "alarms", "entries": entries[:fits]}).encode()) + 1 > protocol.MAX_LINE:
+        also = {} if snooze_minutes is None else {"snooze_minutes": snooze_minutes}
+        while fits and (len(json.dumps({"type": "alarms", "entries": entries[:fits], **also}).encode()) + 1
+                        > protocol.MAX_LINE):
             fits -= 1
         left_off = len(entries) - fits
         # Said once for each change in how many are left off, not each time the copy is sent.
@@ -982,7 +987,7 @@ class RemoteSatellite:
             if left_off:
                 logger.info(f"The {self.name} satellite's copy of its timers and alarms is too long for one "
                             f"message, so {left_off} of its later rings are left off it until sooner ones ring")
-        return self.send("alarms", entries=entries[:fits])
+        return self.send("alarms", entries=entries[:fits], **also)
 
     def send_phrase(self, audio: bytes, rate: int) -> bool:
         """
@@ -1273,7 +1278,17 @@ class RemoteSatellite:
     def _away(self, message: Dict, payload: bytes):
         self.away_reports.put({"rang": list(message.get("rang") or []),
                                "dismissed": list(message.get("dismissed") or []),
-                               "ringing": list(message.get("ringing") or [])})
+                               "ringing": list(message.get("ringing") or []),
+                               "snoozed": self._snoozed(message.get("snoozed"))})
+
+    @staticmethod
+    def _snoozed(said) -> Dict[str, float]:
+        """When each one snoozed on the satellite is to ring again, without any which makes no sense."""
+        if not isinstance(said, dict):
+            return {}
+        # Up to a few thousand years from now, which a date can be made of.
+        return {id: due for id, due in said.items()
+                if type(due) in (int, float) and 0 <= due <= 1e11}
 
     def _note_saved(self, message: Dict, payload: bytes):
         file, error = message.get("file"), message.get("error")

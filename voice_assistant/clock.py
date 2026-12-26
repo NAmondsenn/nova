@@ -471,7 +471,8 @@ class Clock(ClockRequests, Ringing, Snoozing, SatelliteCopies, ClockWords):
 
             # None for one set before there were satellites - see move_satellite.
             satellite = alarm.get("satellite")
-            moved_on_from, snoozed, snooze_of = (alarm.get(key) for key in ("moved_on_from", "snoozed", "snooze_of"))
+            moved_on_from, snoozed, snooze_of, snoozed_from = (
+                alarm.get(key) for key in ("moved_on_from", "snoozed", "snooze_of", "snoozed_from"))
             alarm = {"id": alarm_id, "hour": hour, "minute": minute, "repeat": repeat, "due_at": due_at,
                      "satellite": str(satellite) if satellite else None}
             # The occurrence it last rang on its own satellite - see move_satellite. Left
@@ -485,6 +486,8 @@ class Clock(ClockRequests, Ringing, Snoozing, SatelliteCopies, ClockWords):
                 alarm["snoozed"] = True
                 if type(snooze_of) is int:
                     alarm["snooze_of"] = snooze_of
+                if isinstance(snoozed_from, str):
+                    alarm["snoozed_from"] = snoozed_from
 
             if due_at <= now:
                 overdue += 1

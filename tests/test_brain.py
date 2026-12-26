@@ -1585,7 +1585,7 @@ def test_removing_one_which_couldnt_be_sent_the_empty_copy_says_so(brain, connec
     serving(brain)
     connect(brain, "kitchen", KITCHEN)
     session = connected(brain, "kitchen")
-    monkeypatch.setattr(session.satellite, "send_alarms", lambda entries: False)
+    monkeypatch.setattr(session.satellite, "send_alarms", lambda *copy: False)
 
     with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
         assert brain.remove_satellite("kitchen") is False
@@ -1907,7 +1907,7 @@ class _HeldSatellite:
             self.letting_on.wait(5)
         return True
 
-    def send_alarms(self, entries):
+    def send_alarms(self, entries, snooze_minutes=10):
         self.sent.append(entries)
         return True
 
@@ -2064,7 +2064,7 @@ def test_a_removal_from_the_command_line_doesnt_stop_the_brain_letting_others_in
     session = connected(brain, "kitchen")
     sending, release = threading.Event(), threading.Event()
 
-    def send_slowly(entries):
+    def send_slowly(*copy):
         sending.set()
         release.wait(5)
         return True
@@ -2453,6 +2453,27 @@ def test_a_ring_stopped_on_a_connected_satellite_stops_here_too(brain, connect):
     assert brain.session_for("bedroom") is session and not satellite.gone.is_set()
 
 
+def test_a_ring_snoozed_on_a_connected_satellite_comes_back_to_it_before_its_settled(brain, connect):
+    # The phone keeps a ring of its own until the brain has it, so the copy with the brain's has to come first.
+    brain._send_alarms = lambda: None
+    serving(brain)
+    brain.config.data.setdefault("timers", {})["snooze_minutes"] = 7
+    brain.clock.set_timer(60, satellite="bedroom")
+    satellite = connect(brain)
+    connected(brain)
+    brain.clock._tick(time.time() + 61)
+    [ringing] = [entry["id"] for entry in brain.clock.copy_for("bedroom")]
+    until = time.time() + 420
+
+    satellite.say("away", rang=[], dismissed=[], ringing=[], snoozed={ringing: until})
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 2)
+    assert not brain.clock.is_ringing()
+    assert [message["type"] for message, _ in satellite.received][-2:] == ["alarms", "away_settled"]
+    copy = satellite.messages("alarms")[-1]
+    assert copy["snooze_minutes"] == 7
+    assert [(entry["snoozed_from"], entry["due"]) for entry in copy["entries"]] == [(ringing, until)]
+
+
 def test_a_dismissal_the_brain_has_already_or_knows_nothing_of_is_settled_all_the_same(brain, connect):
     # The phone waits to be told, and connects again if it isn't. The first comes before the
     # brain has caught the satellite up.
@@ -2474,7 +2495,7 @@ def test_dismissals_told_close_together_are_taken_in_order_and_hold_nothing_else
     connected(brain)
     taken, slow = [], threading.Event()
 
-    def applying(name, rang, dismissed, ringing=()):
+    def applying(name, rang, dismissed, ringing, snoozed):
         # Held up by the clock's lock or the disk.
         slow.wait(5)
         taken.append(dismissed)

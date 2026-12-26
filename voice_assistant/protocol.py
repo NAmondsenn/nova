@@ -23,10 +23,11 @@ After the handshake, what a satellite sends the brain:
         stops or its microphone gives nothing)
     played  {"id": ..., "stopped": ..., "position": ...}
     progress  {"id": ..., "position": ...}
-    away  {"rang": [ids], "dismissed": [ids], "ringing": [ids]}  (what rang and was dismissed on
-        the satellite and the brain hasn't said it has, and what rings there now, by the ids of the
-        alarms the brain sent. Said as it connects, before the brain counts it as there, and by a
-        phone at any time after, as its user stops a ring there, whoever rings it. Each is answered
+    away  {"rang": [ids], "dismissed": [ids], "ringing": [ids], "snoozed"?: {id: ...}}  (what rang
+        and was dismissed on the satellite and the brain hasn't said it has, and what rings there
+        now, by the ids of the alarms the brain sent. snoozed: when each one snoozed there is to ring
+        again, in epoch seconds. Said as it connects, before the brain counts it as there, and by a
+        phone at any time after, as its user stops or snoozes a ring there, whoever rings it. Each is answered
         by an away_settled, in order, once the brain has saved it. Until then the satellite keeps
         what it said, to say it again on its next connection)
     note_saved  {"id": ..., "file": ...} or {"id": ..., "error": ...}  (the answer to a
@@ -116,7 +117,9 @@ and what the brain sends a satellite:
             the newest app there is for a phone; and get, the https address that is fetched from. A
             computer is given all but the last two. A phone is given the page and the home network,
             with the last two or neither)}
-    alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ...}]}
+    alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ..., "snoozed_from"?: ...}],
+        "snooze_minutes"?: ...}  (snoozed_from: the id of the one which was snoozed on the satellite
+        itself, which this now stands for. snooze_minutes: how long a snooze there is to last)
     phrase  {"rate": ...}  (payload)
     away_settled  (once the brain has saved what an away said, one for each)
     save_note  {"id": ..., "title": ...}  (payload: the note's text, as UTF-8 - a line of

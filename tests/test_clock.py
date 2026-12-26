@@ -2582,3 +2582,141 @@ def test_snoozing_tells_the_satellites_once_its_saved(make_clock):
     told.clear()
     clock.snooze()
     assert told == [1]
+
+
+# Snoozed with the button on its own satellite, which says until when - see apply_away.
+
+def _snoozed_there(clock, minutes=10):
+    """Has the bedroom say that the one thing it has was snoozed there just now. Gives the report's part of it."""
+    [copied] = clock.copy_for("bedroom")
+    snoozed = {copied["id"]: time.time() + minutes * 60}
+    clock.apply_away("bedroom", rang=[], dismissed=[], snoozed=snoozed)
+    return snoozed
+
+
+@pytest.mark.parametrize("alarm", [True, False])
+def test_one_snoozed_on_its_satellite_stops_and_rings_again_when_that_says(make_clock, alarm):
+    clock = make_clock()
+    clock.set_alarm(7, 0, None, satellite="bedroom") if alarm else clock.set_timer(60, "pizza", satellite="bedroom")
+    _ring(clock)
+    [(was, until)] = _snoozed_there(clock, 3).items()
+
+    assert not clock.is_ringing()
+    # The satellite is told which this is, so it lets go of its own.
+    [copied] = clock.copy_for("bedroom")
+    assert copied["id"] != was and copied["snoozed_from"] == was
+    assert copied["due"] == until and copied["kind"] == ("alarm" if alarm else "timer")
+    # Through a restart, and as it rings, too.
+    clock = make_clock()
+    assert clock.copy_for("bedroom") == [copied]
+    clock.alarm_ring_duration = 0
+    clock._tick(until + 1)
+    assert clock.is_ringing("bedroom") and clock.copy_for("bedroom")[0]["snoozed_from"] == was
+    assert alarm or clock.announced[0]["message"] == "This is a reminder: pizza"
+
+
+def test_one_snoozed_on_its_satellite_is_put_off_again_by_voice(make_clock):
+    clock = make_clock()
+    clock.set_timer(60, satellite="bedroom")
+    clock.set_timer(60, label="pizza", satellite="kitchen")
+    _ring(clock)
+    _snoozed_there(clock)
+    assert clock.snooze(15, satellite="bedroom")["message"] == "Snoozed for 15 minutes."
+    [copied] = clock.copy_for("bedroom")
+    assert 899 < copied["due"] - time.time() <= 900
+    # An id of its own again, which the satellite has nothing of.
+    assert "snoozed_from" not in copied
+    assert clock.is_ringing("kitchen")
+
+
+def test_a_repeating_alarm_snoozed_on_its_satellite_keeps_its_next_day(make_clock):
+    clock = make_clock()
+    clock.set_alarm(7, 0, "daily", satellite="bedroom")
+    _ring(clock)
+    [daily] = [dict(alarm) for alarm in clock._alarms.values()]
+    clock.apply_away("bedroom", [], [], snoozed={clock._occurrence(clock._ringing[0]["timer"]): time.time() + 600})
+    assert clock._alarms[daily["id"]] == daily
+    assert [alarm.get("snooze_of") for alarm in clock._alarms.values()] == [None, daily["id"]]
+
+
+def test_one_snoozed_while_away_rings_again_whatever_the_brain_made_of_it(make_clock):
+    def rung_out(clock):
+        clock._tick(time.time())
+        clock._end_ringing(clock._ringing[0])
+        assert clock._unacknowledged
+
+    def off_as_it_came_due(clock):
+        clock._save(), clock._save_alarms()
+        restarted = make_clock()
+        assert len(restarted._missed) == 1
+        return restarted
+
+    for alarm in (True, False):
+        # Not due here yet, by a clock behind the satellite's, then rung out with nobody to hear, then missed.
+        for happened in (lambda clock: None, rung_out, off_as_it_came_due):
+            clock = make_clock()
+            clock.alarm_ring_duration = 0
+            clock.set_alarm(7, 0, None, satellite="bedroom") if alarm else clock.set_timer(60, satellite="bedroom")
+            [item] = [*clock._alarms.values(), *clock._timers.values()]
+            item["due_at"] = time.time() - 30
+            clock = happened(clock) or clock
+            was = clock._occurrence(item)
+            clock.apply_away("bedroom", rang=[was], dismissed=[], ringing=[was], snoozed={was: time.time() + 300})
+            assert [entry.get("snoozed_from") for entry in clock.copy_for("bedroom")] == [was]
+            assert not clock.is_ringing() and not clock._missed and not clock._unacknowledged
+            clock.cancel_snooze()
+
+
+def test_a_snooze_told_again_is_the_same_one_and_what_became_of_it_is_too(make_clock):
+    # The link died as the satellite told of it, so it never heard that the brain had it, or by which id.
+    clock = make_clock()
+    clock.set_timer(60, satellite="bedroom")
+    _ring(clock)
+    snoozed = _snoozed_there(clock)
+    [was] = snoozed
+    clock.apply_away("bedroom", rang=[], dismissed=[], snoozed=snoozed)
+    [copied] = clock.copy_for("bedroom")
+    assert copied["snoozed_from"] == was and copied["due"] == snoozed[was]
+    # It rang there again and was snoozed again.
+    later = snoozed[was] + 600
+    clock.apply_away("bedroom", rang=[], dismissed=[], snoozed={was: later})
+    [copied] = clock.copy_for("bedroom")
+    assert copied["snoozed_from"] == was and copied["due"] == later
+    # And stopped there in the end, as the brain rings it.
+    clock._tick(later + 1)
+    assert clock.is_ringing("bedroom")
+    clock.apply_away("bedroom", rang=[was], dismissed=[was])
+    assert not clock.is_ringing() and clock.copy_for("bedroom") == []
+
+
+def test_a_snooze_which_ran_out_while_away_rings_now_or_was_missed(make_clock):
+    # Still ringing there, or due as the satellite came back: the brain rings it from now on.
+    clock = make_clock()
+    clock.set_timer(60, satellite="bedroom")
+    _ring(clock)
+    _snoozed_there(clock, -1)
+    clock._tick(time.time())
+    assert clock.is_ringing("bedroom")
+    # A phone turned off for the night, with a snooze to come, doesn't ring it in the morning.
+    _snoozed_there(clock, -120)
+    clock._tick(time.time())
+    assert not clock.is_ringing() and clock.copy_for("bedroom") == []
+    assert clock.missed()["message"] == "You missed 1 minute timer, 2 hours ago."
+
+
+def test_a_snooze_of_something_cancelled_meanwhile_sets_nothing(make_clock):
+    clock = make_clock()
+    clock.set_timer(600, satellite="kitchen")
+    clock.apply_away("bedroom", [], [], snoozed={"timer-9@1700000000": time.time() + 600,
+                                                  clock.copy_for("kitchen")[0]["id"]: time.time() + 600})
+    assert clock.copy_for("bedroom") == [] and not any("snoozed" in timer for timer in clock._timers.values())
+
+
+def test_a_brain_lost_between_its_two_files_still_rings_an_alarm_snoozed_on_its_satellite(make_clock, monkeypatch):
+    clock = make_clock()
+    clock.set_alarm(7, 0, None, satellite="bedroom")
+    _ring(clock)
+    monkeypatch.setattr(clock, "_save", Mock(side_effect=OSError))
+    with pytest.raises(OSError):
+        _snoozed_there(clock)
+    assert [alarm["snoozed"] for alarm in make_clock()._alarms.values()] == [True]
