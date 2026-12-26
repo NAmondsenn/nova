@@ -2530,15 +2530,13 @@ class Brain:
             or the default satellite was away, is kept for "any notifications?".
         """
         session = self.session_for(None)
-        if session is None:
-            logger.warning(f"An alert from {alert.topic} wasn't said, as the default satellite isn't connected, "
-                           f"so it's kept for \"any notifications?\"")
-            return False
-        if not session.alert(alert):
-            logger.warning(f"An alert from {alert.topic} wasn't said, so it's kept for "
-                           f"\"any notifications?\"")
-            return False
-        return True
+        if session is not None and session.alert(alert):
+            return True
+        # Never by the topic's own name, which the log isn't to give away.
+        topic = self.ntfy.alerts_topic(alert.topic) if self.ntfy else "an alerts topic"
+        why = ", as the default satellite isn't connected" if session is None else ""
+        logger.warning(f"An alert from {topic} wasn't said{why}, so it's kept for \"any notifications?\"")
+        return False
 
     def _say_battery(self, message: str) -> bool:
         """

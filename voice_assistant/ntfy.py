@@ -271,6 +271,13 @@ class Ntfy:
                      self.phone: "the phone's topic"}
         return names.get(topic, "a topic")
 
+    def alerts_topic(self, topic: str) -> str:
+        """
+        An alert's topic as the log has it: by its place in the settings, e.g. "alerts topic 2", as whoever knows its
+        name can have Nova say what they send to it.
+        """
+        return f"alerts topic {self.alerts.index(topic) + 1}" if topic in self.alerts else "an alerts topic"
+
     def _try_send(self, topic: str, message: str, title: str, priority: int, click: str) -> Tuple[str, str]:
         """
         One try at sending, as send describes it, logging only what was sent.
@@ -442,7 +449,9 @@ class Ntfy:
                     return
                 # Said once each time it's lost, rather than at every try.
                 if wait == 1:
-                    logger.warning(f"Lost the connection to ntfy ({e}), so trying again")
+                    status = getattr(getattr(e, "response", None), "status_code", None)
+                    why = f"it answered with {status}" if status else type(e).__name__
+                    logger.warning(f"Lost the connection to ntfy ({why}), so trying again")
                 wait = min(wait * 2, MOST_WAIT)
             self._stopping.wait(wait)
 

@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -246,6 +247,35 @@ def test_listening_after_a_restart_carries_on_from_the_last_message_before_it(tm
     _ntfy(session=broken, path=path)[0]._listen_once()
     assert broken.listened[0]["params"] == {}
     assert any("Couldn't read where the alerts were listened to" in message for message in caplog.messages)
+
+
+@pytest.mark.parametrize("error,why", [
+    (requests.ConnectionError("Max retries exceeded with url: /SECRET-1,SECRET-2/json"), "ConnectionError"),
+    (requests.HTTPError("403 Client Error: Forbidden for url: https://ntfy.example.com/SECRET-1,SECRET-2/json",
+                        response=SimpleNamespace(status_code=403)), "it answered with 403")])
+def test_a_lost_connection_is_logged_without_the_alert_topics(monkeypatch, caplog, error, why):
+    # The address listened to is made of them, and is in the error's own words.
+    ntfy, _ = _ntfy()
+    ntfy.alerts = ["SECRET-1", "SECRET-2"]
+
+    def fails():
+        ntfy._stopping.set()
+        ntfy._stopping.is_set = lambda: len(tries) > 1
+        tries.append(1)
+        raise error
+
+    tries = []
+    monkeypatch.setattr(ntfy, "_listen_once", fails)
+    with caplog.at_level("DEBUG", logger=ntfy_module.__name__):
+        ntfy._listen()
+    assert "SECRET" not in caplog.text and f"Lost the connection to ntfy ({why})" in caplog.text
+
+
+def test_an_alert_topic_is_called_by_its_place_in_the_settings():
+    ntfy, _ = _ntfy()
+    ntfy.alerts = ["one", "two"]
+    assert [ntfy.alerts_topic(topic) for topic in ("one", "two", "three")] == [
+        "alerts topic 1", "alerts topic 2", "an alerts topic"]
 
 
 def test_listening_stops_when_asked():

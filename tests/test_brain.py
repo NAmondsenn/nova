@@ -69,7 +69,7 @@ from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.navidrome import NavidromeLibrary, normalise
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.helper import Helper
-from voice_assistant.ntfy import Alert
+from voice_assistant.ntfy import Alert, Ntfy
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.passkeys import Passkey, PasskeyStore
 from voice_assistant.playlist_changes import PlaylistChanges
@@ -2675,6 +2675,24 @@ def test_alerts_go_to_the_default_satellite(brain, connect):
     bedroom = connected(brain)
     assert brain._alert(Alert("homelab", "Disk nearly full", "")) is True
     assert bedroom.alerts == ["Disk nearly full"] and kitchen.alerts == []
+
+
+def test_an_alert_which_wasnt_said_is_logged_by_its_place_in_the_settings_and_not_its_topics_name(
+        brain, connect, monkeypatch, caplog):
+    # Who knows a topic on a server anyone can use can have Nova say what they like, and her log can leave the house.
+    brain.ntfy = Ntfy("https://ntfy.example.com", alerts=["SECRET-1", "SECRET-2"], phone="phone")
+    serving(brain)
+    with caplog.at_level(logging.DEBUG):
+        assert brain._alert(Alert("SECRET-2", "Backup failed", "")) is False
+        connect(brain)
+        bedroom = connected(brain)
+        monkeypatch.setattr(bedroom, "alert", lambda alert: False)
+        assert brain._alert(Alert("SECRET-1", "Backup failed", "")) is False
+        # One of a topic taken off the settings since.
+        assert brain._alert(Alert("SECRET-3", "Backup failed", "")) is False
+    assert "SECRET" not in caplog.text
+    for words in ("alerts topic 2 wasn't said, as", "alerts topic 1 wasn't said, so", "an alerts topic wasn't said"):
+        assert words in caplog.text, words
 
 
 def test_a_routine_runs_on_its_own_satellite_or_the_default(brain, connect):
