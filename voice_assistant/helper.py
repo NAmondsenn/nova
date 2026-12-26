@@ -25,7 +25,8 @@ How a job is followed, for the code below to be checked against:
 - A stop marks the job, then takes it and sends the stop. If somebody else has it, "Okay, I've stopped."
   is said at once and the watcher sends the stop once it's given back. The mark comes off again only when
   the stop never got there or the job had ended by itself, and only if nobody has been told "Okay, I've
-  stopped." (`promised`). Once somebody has, the stop is sent for 15 minutes from then, if it takes that long.
+  stopped." (`promised`). Once somebody has, the stop is sent for 15 minutes from then, if it takes that long -
+  and that of a change the helper has until it gets there, for as long as the change is kept.
 - Which job a voice stop or "tell me more" means is picked by the words it shares with what the user called it
   (`pick`): the one sharing most. A stop with no name takes the last handed over; one whose name fits none or two
   equally takes the only one open, or else asks which and stops nothing. "Tell me more" with no match takes the newest finished.
@@ -46,9 +47,11 @@ What's different about a change, which can take days and waits for its owner (se
 - What he does about one on the page is a fourth kind of request, made by the thread which serves the page
   (`_settle`). It waits its turn for the job as a request of the watcher's may be on its way, and one which left
   before his answer would bring back the question he has just answered. If its own answer is lost, the job is
-  read once, and what it says decides what the page is told. None is ever sent again blindly.
+  read once, and what it says decides what the page is told. None is ever sent again blindly: only what gives the
+  same when it's sent again, a job put back and the line of one taken over, is sent once more.
 - Dropping it or taking it over ends it by his own hand, so it's marked before that goes (`his_end`), and its end
-  is no news, whoever hears of it. The mark comes off if the helper clearly refused, or the job goes on after all.
+  is no news, whoever hears of it. The mark comes off if the helper clearly refused what put it on, or once the
+  job needs something new.
 - From the moment it goes live nothing stops it. A stop then says so, and one he was told is done already has its
   mark taken off, so that he hears how it went. So has one which had gone live by the time the stop got there.
 """
@@ -325,7 +328,8 @@ class _Job:
     # who pays goes with the job: settled as it's handed over, so that sending it again sends the same.
     quoted: str = ""
     coded: bool = False
-    # Of what a change came to need: the highest number seen, when that was, and the highest he was told of.
+    # Of what a change came to need: the highest number seen, when that was, the highest he was told of, and the
+    # highest which was only said aloud, as his phone couldn't be reached.
     seen: int = 0
     moved: float = 0
     told: int = 0
@@ -1186,7 +1190,8 @@ class Helper:
     def _promise(self, job: _Job) -> None:
         """
         Notes that "Okay, I've stopped." is said of a job, whose stop then has 15 minutes from now to be
-        delivered, however long the helper was out of reach before. Call with the lock held.
+        delivered, however long the helper was out of reach before. That of a change the helper has is sent for
+        as long as the change is kept. Call with the lock held.
         """
         job.promised, job.trouble_since, job.due = True, None, 0
 
@@ -1240,7 +1245,7 @@ class Helper:
         came, data = self._put(changes.PUT_BACK, id)
         if came is None:
             # Nothing can be read which would tell. Asked for again while the new job goes on, it's the same one.
-            return self._came(changes.TRY_AGAIN)
+            came, data = self._put_again(changes.PUT_BACK, id)
         new = changes.new_job(data) if came == changes.DONE else None
         if new is not None and new.get("status") in OPEN:
             self._follow(new)
@@ -1268,6 +1273,15 @@ class Helper:
         if came != changes.DONE:
             logger.info(f"The helper didn't do as asked on the page ({what}): {why}")
         return came, data
+
+    def _put_again(self, what: str, id: str, body: Optional[Dict] = None) -> Tuple[str, Any]:
+        """
+        Sends once more one of his answers which gives the same when it's sent again, as the first one's answer
+        was lost. As _put, but for a word always: that this one never got there says nothing of the first, which
+        may have.
+        """
+        came, data = self._put(what, id, body)
+        return changes.NO_ANSWER if came in (None, changes.UNREACHABLE) else came, data
 
     def _read(self, id: str) -> Tuple[Optional[str], Optional[Dict]]:
         """How a job stands, read once: NO_SUCH_JOB, or the helper's word for it with the job, or None if it's lost."""
@@ -1301,17 +1315,23 @@ class Helper:
                 job = None
             if job is not None:
                 job.taken = True
-                job.his_end = job.his_end or what in changes.HIS_END
+                # One which is there already is from an answer of his before this, which may have ended the job.
+                marked = what in changes.HIS_END and not job.his_end
+                job.his_end = job.his_end or marked
         try:
             if job is not None:
                 self._save()
-            return self._settled(what, id, body, job)
+            return self._settled(what, id, body, job, job is not None and marked)
         finally:
             if job is not None:
                 self._give_back(job)
 
-    def _settled(self, what: str, id: str, body: Optional[Dict], job: Optional[_Job]) -> Dict:
-        """Makes the requests _settle is for, with the job taken if it's one Nova follows, and says what to tell."""
+    def _settled(self, what: str, id: str, body: Optional[Dict], job: Optional[_Job], marked: bool) -> Dict:
+        """
+        Makes the requests _settle is for, with the job taken if it's one Nova follows, and says what to tell.
+        Marked is whether this one marked the job as ended by him.
+        """
+        seen = job.seen if job is not None else 0
         came, data = self._put(what, id, body)
         lost = came is None
         line = changes.line_of(data) if came == changes.DONE and what == changes.TAKE_OVER else ""
@@ -1324,11 +1344,11 @@ class Helper:
         # gives a 404 for all of these, whatever it has.
         if lost:
             came = changes.NO_ANSWER if brought is None else changes.NO_SUCH_JOB if brought == NO_SUCH_JOB else \
-                changes.came_of_lost(what, (body or {}).get("n"), found)
+                changes.came_of_lost(what, (body or {}).get("n"), found, seen)
             if came == changes.DONE and what == changes.TAKE_OVER:
                 # It was stopped, and the same again gives the line if that's how. It ends nothing twice.
-                came, data = self._put(what, id, body)
-                came, line = came or changes.NO_ANSWER, changes.line_of(data)
+                came, data = self._put_again(what, id, body)
+                line = changes.line_of(data)
         if job is None and came == changes.DONE and brought in OPEN:
             self._follow({**found, "id": id})
         elif job is not None:
@@ -1337,7 +1357,7 @@ class Helper:
                     self._let_go(job)
                 elif brought is not None:
                     self._heard(job, brought, 0, found)
-                if not lost:
+                if marked and not lost:
                     # A clear no. One whose answer was lost may still get there, and is then his end all the same.
                     job.his_end = False
         if came == changes.DONE and what == changes.TAKE_OVER:

@@ -902,13 +902,80 @@ def test_with_the_read_lost_too_he_is_told_so_and_the_watcher_finds_out(helper, 
     assert len(told) == before and len(helper._jobs) == (0 if what in ("drop", "take_over") else 1)
 
 
-def test_a_put_back_whose_answer_is_lost_can_be_asked_for_again(helper, server, told, clock):
+def test_a_put_back_whose_answer_is_lost_is_sent_once_more_and_the_new_jobs_card_told_of(helper, server, told, clock):
     id = waiting(helper, server, clock, "put_back")
     server.lost.add("put_back")
-    assert helper.put_back(id) == {"success": False, "came": "try_again", "job": None}
-    assert len(sent(server, "put_back")) == 1
     result = helper.put_back(id)
-    assert result["success"] and server.made == 1 and len(helper._jobs) == 1
+    assert result["success"] and result["came"] == "done" and server.made == 1
+    assert len(sent(server, "put_back")) == 2 and [job.id for job in helper._jobs] == [result["job"]["id"]]
+    server.needs(result["job"]["id"], "card", 1)
+    look_again(helper, clock)
+    assert told[-1][4] == "Ready: the clock's light, put back"
+
+
+@pytest.mark.parametrize("again,came", [
+    # The first may have got there, which that the second didn't says nothing of.
+    (requests.ReadTimeout(), "no_answer"), (500, "no_answer"), (Answer(200, ["?"]), "no_answer"),
+    (NO_CONNECTION, "no_answer"), (401, "no_answer"),
+    # Each of these the helper says only with no such job under way.
+    (Answer(429, {"error": "busy"}), "busy"), (Answer(409, {"error": "nothing_live"}), "nothing_live"),
+    (Answer(503, {"error": "not_now"}), "try_again")])
+def test_what_a_put_back_sent_once_more_gives(helper, server, clock, again, came):
+    id = waiting(helper, server, clock, "put_back")
+    does, answers = server.does, [requests.ReadTimeout(), again]
+
+    def two(*what):
+        outcome = answers.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return server.fresh(outcome)
+
+    server.does = two
+    assert helper.put_back(id) == {"success": False, "came": came, "job": None}
+    assert len(sent(server, "put_back")) == 2 and answers == []
+    server.does = does
+    assert helper.put_back(id)["success"]
+
+
+def test_the_line_which_couldnt_be_had_again_is_no_answer_and_not_out_of_reach(helper, server, told, clock):
+    id = waiting(helper, server, clock, "take_over")
+    before = len(told)
+    server.lost.add("take_over")
+    server.in_get = lambda which: server.on.update(take_over=NO_CONNECTION)
+    result = helper.take_over(id)
+    assert (result["success"], result["came"]) == (False, "no_answer") and "line" not in result
+    look_again(helper, clock)
+    assert len(told) == before and helper._jobs == []
+
+
+@pytest.mark.parametrize("what", ["drop", "take_over"])
+@pytest.mark.parametrize("second", [NO_CONNECTION, Answer(503, {"error": "not_now"}), Answer(400, {"error": "x"})])
+def test_a_second_press_which_is_refused_leaves_the_mark_of_the_first(helper, server, told, clock, what, second):
+    # The first ended it, though nobody heard so, and that isn't news to him.
+    id = waiting(helper, server, clock, what)
+    before = len(told)
+    server.lost.add(what)
+    server.get_for[id] = Answer(500, {})
+    assert five(helper, what, id)["came"] == "no_answer"
+    server.on[what] = second
+    assert not five(helper, what, id)["success"] and helper._jobs[0].his_end
+    del server.get_for[id]
+    look_again(helper, clock)
+    assert len(told) == before and helper._jobs == []
+
+
+@pytest.mark.parametrize("what,kind", [("answer", "question"), ("again", "card")])
+@pytest.mark.parametrize("knew", [True, False])
+def test_an_answer_to_an_old_one_which_got_lost_is_answered_and_not_done(helper, server, clock, what, kind, knew):
+    # From a page which still showed the last one. What Nova knew before she sent it tells the two apart.
+    id = waiting(helper, server, clock, what)
+    server.needs(id, kind, 2)
+    if knew:
+        look_again(helper, clock)
+    server.on[what] = requests.ReadTimeout()
+    result = five(helper, what, id)
+    assert (result["success"], result["came"]) == (not knew, "answered" if knew else "done")
+    assert result["job"]["needs"]["n"] == 2
 
 
 @pytest.mark.parametrize("what,stands,came", [

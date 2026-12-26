@@ -205,7 +205,7 @@ def came_of(what: str, status: int, data: Any, known: Any) -> Optional[str]:
     return {400: REFUSED, 413: REFUSED, 404: NO_SUCH_JOB, 429: BUSY}.get(status, UNREACHABLE)
 
 
-def came_of_lost(what: str, n: Optional[int], found: Dict) -> str:
+def came_of_lost(what: str, n: Optional[int], found: Dict, seen: int = 0) -> str:
     """
     What became of one of his answers whose own answer was lost, by how the job stands now.
 
@@ -213,6 +213,7 @@ def came_of_lost(what: str, n: Optional[int], found: Dict) -> str:
         what: Which it was: ANSWER, AGAIN, DROP or TAKE_OVER.
         n: The number of the question or card it was for, for the first two.
         found: The job as the helper gave it afterwards, with a status it has a word for.
+        seen: The highest number Nova knew of before she sent it.
     """
     status, need = found.get("status"), need_of(found)
     is_open = status in ("queued", "running", WAITING)
@@ -222,6 +223,9 @@ def came_of_lost(what: str, n: Optional[int], found: Dict) -> str:
             DONE if status == "stopped" else ENDED
     if what == DROP:
         return DONE if status == "stopped" else TRY_AGAIN if need and need.kind == CARD else ANSWERED
+    if n < seen:
+        # For an older one than what waited already, from a page which hadn't seen that yet: it did nothing.
+        return ANSWERED
     if need == Need(QUESTION if what == ANSWER else CARD, n):
         return TRY_AGAIN
     # It has gone on, which only an answer makes it do - but a card which goes live was approved instead.
