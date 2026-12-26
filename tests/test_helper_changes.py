@@ -420,6 +420,57 @@ def test_what_couldnt_be_told_is_tried_again_in_a_while_and_what_comes_next_at_o
     assert tried[2:] == ["Ready: the clock's light"]
 
 
+def test_what_only_the_room_heard_goes_to_his_phone_alone_until_that_has_it(start, server, clock):
+    tried, phone = [], [False]
+
+    def tell(satellite, message, about, id, notice):
+        tried.append((message, notice))
+        if message:
+            helper.said_aloud()
+        return phone[0]
+
+    helper = start(tell=tell)
+    id = change(helper)
+    server.needs(id, "question", 1)
+    look_again(helper, clock)
+    question = "A question about the clock's light"
+    assert tried == [("I've a question about the clock's light.", question)] and kept(helper)[0]["spoken"] == 1
+    # Not said again, over a restart too, and not given up on.
+    look_again(helper, clock, helper_changes.TELL_AGAIN)
+    helper = start(tell=tell)
+    look_again(helper, clock)
+    assert tried[1:] == [("", question)] * 2
+    # The next thing it needs is said as well.
+    server.needs(id, "card", 2)
+    look_again(helper, clock)
+    assert tried[3:] == [("The fix for the clock's light is ready.", "Ready: the clock's light")]
+    phone[0] = True
+    for _ in range(3):
+        look_again(helper, clock, helper_changes.TELL_AGAIN)
+    assert tried[4:] == [("", "Ready: the clock's light")] and kept(helper)[0]["told"] == 2
+
+
+@pytest.mark.parametrize("then", ["he answers", "it goes on", "it ends", "he stops it"])
+def test_his_phone_isnt_tried_again_once_it_isnt_wanted(start, server, clock, then):
+    tried = []
+
+    def tell(satellite, message, about, id, notice):
+        tried.append(notice)
+        if message and notice:
+            helper.said_aloud()
+        return not notice
+
+    helper = start(tell=tell)
+    id = change(helper)
+    server.needs(id, "question", 1)
+    look_again(helper, clock)
+    {"he answers": lambda: helper.answer(id, 1, "This"), "it goes on": lambda: server.goes_on(id),
+     "it ends": lambda: server.ends(id), "he stops it": lambda: helper.stop_job(id)}[then]()
+    for _ in range(3):
+        look_again(helper, clock, helper_changes.TELL_AGAIN)
+    assert tried == ["A question about the clock's light"] + ([""] if then == "it ends" else [])
+
+
 def test_a_job_with_nothing_it_is_about_is_told_of_all_the_same(helper, server, told, clock):
     id = change(helper, about="")
     server.needs(id, "question", 1)
@@ -1069,8 +1120,10 @@ class Story:
         self.settings = {"url": "http://helper.test", "job_limit": 1, "day_limit": 5}
         self.file = []
         self.told = []           # (id, number of the need, or "end")
+        self.aloud = []          # What was said aloud of a need which his phone couldn't be given: (id, number)
         self.followed = set()    # The jobs Nova is to know of
         self.promised = set()    # Those he was told are stopped
+        self.pressed = set()     # Those he pressed Stop for as Nova was killed, whose end he may hear again
         self.calm = False
         self.busy = False        # In a request, so nothing which would wait for its end happens
         self.begin()
@@ -1093,9 +1146,18 @@ class Story:
     def tell(self, satellite, message, about, id, notice):
         if self.chance(0.02):
             raise Killed
-        if self.chance(0.2) or not self.helper.still_wanted():
+        if not self.helper.still_wanted():
             return False
-        self.told.append((id, self.helper._saying[2].n if notice else "end"))
+        need = (id, self.helper._saying[2].n if notice else "end")
+        assert bool(message) == (need not in self.aloud), "said aloud twice, or not at all"
+        if self.chance(0.2):
+            if notice and message and self.random.random() < 0.7:
+                self.aloud.append(need)
+                self.helper.said_aloud()
+            return False
+        if need[1] == "end" and id in self.pressed:
+            self.told = [what for what in self.told if what != need]
+        self.told.append(need)
         return True
 
     def ask(self, method, url, **more):
@@ -1160,7 +1222,11 @@ class Story:
 
     def page_stops(self):
         id = self.random.choice(list(self.server.jobs) or ["a" * 32])
-        self.stop_told(id, self.helper.stop_job(id))
+        try:
+            self.stop_told(id, self.helper.stop_job(id))
+        except Killed:
+            self.pressed.add(id)
+            raise
 
     def stop_told(self, id, result):
         if result["success"]:
@@ -1246,13 +1312,14 @@ def run_story(seed, monkeypatch, steps=60):
 
 
 def test_whatever_happens_he_is_told_once_what_needs_him_and_how_it_ended(monkeypatch):
-    told, ended = 0, set()
+    told, aloud, ended = 0, 0, set()
     for seed in range(400):
         try:
             story = run_story(seed, monkeypatch)
         except Exception as error:
             raise AssertionError(f"story {seed}: {type(error).__name__}: {error}") from error
         told += len(story.told)
+        aloud += len(story.aloud)
         ended |= {job["status"] for job in story.server.jobs.values()}
     # The stories do tell of something, and end in every way.
-    assert told > 500 and ended >= {"done", "failed", "stopped", "waiting"}
+    assert told > 500 and aloud > 30 and ended >= {"done", "failed", "stopped", "waiting"}

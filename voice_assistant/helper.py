@@ -39,8 +39,10 @@ What's different about a change, which can take days and waits for its owner (se
 - It's kept until eight days after it was asked for or last came to need something, and isn't given up on when
   the helper, which has it, is out of reach for a while. Nor is it said to be still looked into.
 - Everything it needs has a number, which counts up. He's told of each question and card once: the highest told
-  of is in the file (`told`) as soon as it's on his phone or has been said, and what he can't be told is tried
-  again later. What was to be said is dropped if the job goes on before it has been.
+  of is in the file (`told`) as soon as it's on his phone, or has been said if he has no phone to tell. One which
+  was said while his phone couldn't be reached may have been said to an empty room, so that's kept apart (`spoken`),
+  and it's tried again until his phone has it, without a word. What was to be told is dropped if the job goes on
+  before it has been.
 - What he does about one on the page is a fourth kind of request, made by the thread which serves the page
   (`_settle`). It waits its turn for the job as a request of the watcher's may be on its way, and one which left
   before his answer would bring back the question he has just answered. If its own answer is lost, the job is
@@ -327,6 +329,7 @@ class _Job:
     seen: int = 0
     moved: float = 0
     told: int = 0
+    spoken: int = 0
     # Whether he has dropped it or taken it over, or tried to.
     his_end: bool = False
 
@@ -344,7 +347,7 @@ class _Job:
 
 _KEPT = ("id", "asked", "job", "about", "background", "kind", "satellite", "stands", "to_stop", "still_said", "say",
          "answered")
-_KEPT_IF_ANY = ("quoted", "coded", "seen", "moved", "told", "his_end")
+_KEPT_IF_ANY = ("quoted", "coded", "seen", "moved", "told", "spoken", "his_end")
 
 
 class Helper:
@@ -378,9 +381,11 @@ class Helper:
                 was down isn't lost to a satellite which hasn't connected yet.
             tell: Tells him something of a change, which `say` is for a look: (satellite, message, about,
                 id, notice). Notice is what the phone shows of a question or a card which waits for him, and
-                "" for how the change ended. Returns whether he was told, on a satellite or his phone: what he
-                wasn't is told later, if it still stands. Calls told_him as soon as it's on his phone, if there
-                is more to do. Never raises.
+                "" for how the change ended. Message is "" for a question or a card which was said aloud before,
+                and is only to go to his phone. Returns whether he was told - which something that needs him
+                isn't by being said while his phone can't be reached: it calls said_aloud then. What he wasn't
+                told is given again later, if it still stands. Calls told_him as soon as it's on his phone, if
+                there is more to do. Never raises.
             running: Gives the commit Nova runs, or None if it isn't known.
         """
         self._settings = settings
@@ -850,7 +855,8 @@ class Helper:
                     # Whoever asked for the stop may have been told it's done.
                     promised=to_stop, quoted=_text(entry.get("quoted"))[-MOST_QUOTED:],
                     coded=entry.get("coded") is True, seen=int(_num(entry.get("seen"))), moved=moved,
-                    told=int(_num(entry.get("told"))), his_end=entry.get("his_end") is True)
+                    told=int(_num(entry.get("told"))), spoken=int(_num(entry.get("spoken"))),
+                    his_end=entry.get("his_end") is True)
 
     @staticmethod
     def _kept_for(kind: str) -> float:
@@ -984,6 +990,9 @@ class Helper:
                 if telling is None or job.need.n <= job.told:
                     return
                 (message, notice), about = telling, None
+                if job.need.n <= job.spoken:
+                    # Only his phone hasn't had it yet.
+                    message = ""
             elif job.stands == SENT and job.trouble_since is None and not job.still_said \
                     and self._now() - job.asked >= STILL_LOOKING_AFTER:
                 job.still_said = True
@@ -1035,6 +1044,17 @@ class Helper:
             if self._saying is not None and self._saying[2] is not None:
                 job, _, need = self._saying
                 job.told = max(job.told, need.n)
+        self._save()
+
+    def said_aloud(self) -> None:
+        """
+        Notes that what a change needs, which `tell` was last given, was said aloud while his phone couldn't be
+        reached, so that only his phone is tried from then on. For it to call once that has been said.
+        """
+        with self._lock:
+            if self._saying is not None and self._saying[2] is not None:
+                job, _, need = self._saying
+                job.spoken = max(job.spoken, need.n)
         self._save()
 
     def still_wanted(self) -> bool:
