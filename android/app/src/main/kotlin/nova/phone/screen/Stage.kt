@@ -1,13 +1,13 @@
 package nova.phone.screen
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Insets
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -39,23 +39,23 @@ private const val FIRST_EDGE = 32f
 private const val FIRST_WIDEST = 348f
 
 /**
- * How much of the corner takes a touch meant for the gear, which is also the least for what is under it, and
- * how far that is from the top and the side.
+ * How much of the corner takes a touch meant for the gear, which is also the least for the button of a newer
+ * app, and how far that is from the top and the side.
  */
 private const val TOUCH = 48f
 private const val GEAR_TOP = 44f
 private const val GEAR_SIDE = 10f
 
-/** How far in from the side of that the gear as drawn ends, and with it the words under it. */
-private const val GEAR_IN = 13f
+/** The edge of the button for a newer app: far quieter than those of what rings. */
+private const val NEWER_EDGE = 0x47FFFFFF
 
 /** Where the orb's [middle] and the top of its [words] are, in dp from the top, and the orb's [scale], 1 for its full size. */
 class Places(val middle: Float, val scale: Float, val words: Float)
 
 /**
  * The places in a window [width] by [height], with the system's [bar] so tall at its bottom and [words]
- * so tall themselves, all in dp. For the [first] opening the words are all of what it asks, and the bar
- * may be the keyboard.
+ * so tall themselves, all in dp. What stands on the bar counts as some of it. For the [first] opening the
+ * words are all of what it asks, and the bar may be the keyboard.
  *
  * They are as far down as in the picture. Words which have no room there, as when they are large and
  * the window is low, stand as much higher as they need, and the orb with them. The orb is smaller than
@@ -73,8 +73,8 @@ fun placesFor(width: Float, height: Float, bar: Float, words: Float, first: Bool
 }
 
 /**
- * All of the screen: the orb, its words under it, and the gear in the corner with word of a newer app under
- * it, on the window's black. Until the phone has been added there is only the orb, and the [welcome] under it.
+ * All of the screen: the orb, its words under it, the gear in the corner and word of a newer app at the
+ * bottom, on the window's black. Until the phone has been added there is only the orb, and the [welcome] under it.
  */
 class Stage(context: Context) : ViewGroup(context) {
     /** TalkBack says its new words without being asked, but for while the microphone is open. */
@@ -100,18 +100,7 @@ class Stage(context: Context) : ViewGroup(context) {
     }
 
     /** Only there while there is a newer app. It is quiet, as nothing depends on it, and stays while Nova talks. */
-    val newer = Button(context, null, 0).apply {
-        text = "New version"
-        typeface = resources.getFont(R.font.outfit)
-        textSize = 14f
-        includeFontPadding = false
-        setTextColor(FAINT)
-        // Close under the gear, with the rest of what takes its touch below.
-        gravity = Gravity.TOP or Gravity.END
-        setPadding(px(GEAR_IN), 0, px(GEAR_IN), 0)
-        minWidth = px(TOUCH)
-        minHeight = px(TOUCH)
-    }
+    val newer = pill(context, "New version", Color.TRANSPARENT, PLAIN, NEWER_EDGE).apply { minHeight = px(TOUCH) }
 
     /** The first opening. It is over the orb, whose square is wider and higher than the orb itself. */
     val welcome = Welcome(context)
@@ -169,7 +158,9 @@ class Stage(context: Context) : ViewGroup(context) {
             welcome.measure(exactly(min(px(FIRST_WIDEST), max(0, width - sides))),
                 MeasureSpec.makeMeasureSpec(max(0, height - bars.top - bars.bottom - px(EDGE)), MeasureSpec.AT_MOST))
         }
-        places = placesFor(dp(width), dp(height), dp(bars.bottom), dp((if (first) welcome else words).measuredHeight), first)
+        // Upright there is room for it as it is. In a low window the words and the orb make some.
+        val bar = bars.bottom + if (newer.visibility == VISIBLE) newer.measuredHeight + px(EDGE) else 0
+        places = placesFor(dp(width), dp(height), dp(bar), dp((if (first) welcome else words).measuredHeight), first)
         orb.measure(exactly(px(ORB * places.scale)), exactly(px(ORB * places.scale)))
     }
 
@@ -178,9 +169,8 @@ class Stage(context: Context) : ViewGroup(context) {
         put(words, (width - words.measuredWidth) / 2, px(places.words))
         put(welcome, (width - welcome.measuredWidth) / 2, px(places.words))
         val side = width - max(px(GEAR_SIDE), bars.right)
-        val under = max(px(GEAR_TOP), bars.top) + gear.measuredHeight
-        put(gear, side - gear.measuredWidth, under - gear.measuredHeight)
-        put(newer, side - newer.measuredWidth, under)
+        put(gear, side - gear.measuredWidth, max(px(GEAR_TOP), bars.top))
+        put(newer, (width - newer.measuredWidth) / 2, height - bars.bottom - px(EDGE) - newer.measuredHeight)
     }
 
     private fun put(view: View, x: Int, y: Int) = view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)

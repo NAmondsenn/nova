@@ -126,7 +126,7 @@ Why the first has to be open: the page only knows that a phone is in use while i
 
 ## Updating
 
-Update Nova does not install a new app: Android asks you about every app itself. When there is a new one, the app shows "New version" under the gear.
+Update Nova does not install a new app: Android asks you about every app itself. When there is a new one, the app shows "New version" at the bottom of its screen.
 
 1. On a Samsung phone, switch Auto Blocker off, as you did the first time.
 2. Press "New version". The phone's browser downloads the file.

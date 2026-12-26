@@ -35,6 +35,17 @@ class StageTest {
         }
     }
 
+    @Test fun `word of a newer app moves nothing upright, and on its side the words stand above it`() {
+        // It takes 72 dp on top of the bar.
+        val upright = placesFor(412f, 860f, bar = 24f + 72f, words = 30f)
+        assertEquals(387f, upright.middle, 0.1f)
+        assertEquals(613f, upright.words, 0.1f)
+        assertEquals(1f, upright.scale)
+        val side = placesFor(915f, 412f, bar = 24f + 72f, words = 30f)
+        assertTrue("${side.words}", side.words + 30 <= 412 - 96 - 23.99f)
+        assertTrue("${side.scale}", side.scale > 0.5f)
+    }
+
     @Test fun `the first opening is where its picture has it, and rises above the keyboard whole`() {
         // The orb is higher than when it is to be talked to, and still at its full size.
         val places = placesFor(412f, 860f, bar = 24f, words = 215f, first = true)
