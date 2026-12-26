@@ -5204,7 +5204,7 @@ def test_a_helper_which_makes_changes_is_described_as_one_and_only_then():
     tool = _hand_over_tool(helper)
     for words in ("looked into, fixed, made or changed, whatever it is", "What it can do now: Look into the lab and "
                   "change any of its projects.", "ask them 'What's wrong with it?'", "the helper says so itself",
-                  "on the Jobs page", "just reply 'Okay.'"):
+                  "on the Jobs page", "just reply 'Okay.'", "or finding it out takes several steps, "):
         assert words in tool["description"]
     assert "{can}" not in tool["description"]
     properties = tool["input_schema"]["properties"]
