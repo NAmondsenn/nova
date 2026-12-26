@@ -36,7 +36,7 @@ from voice_assistant.clock import Clock
 from voice_assistant.config import Config
 from voice_assistant.computers import ComputerControl, Computers
 from voice_assistant.conversation import NOT_CAUGHT, Reply
-from voice_assistant.conversation import ARTICLE_OFFER_NOTE
+from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOTHING_RINGING
 from voice_assistant.session import ARTICLE_OFFER
 from voice_assistant.devices import RangLately
 from voice_assistant.feishin import FeishinPlayer
@@ -8666,3 +8666,130 @@ def test_given_back_only_when_woken_before_any_of_it_was_heard(brain, connect, m
         assert wait_for(lambda: len(brain.tts.said) == 5 and session._idle.is_set())
         assert brain.tts.said[1] == brain.tts.said[3] == FakeArticle.OFFER and brain.article.given_back == 1
 
+
+
+# Listened after what Nova says by itself which invites an answer
+
+def _said_by_itself(brain, connect, make_session, texts, **satellite):
+    brain.article = FakeArticle()
+    brain.article.offer = False
+    sat, pi = connect(**satellite) if satellite else connect()
+    session = make_session(sat)
+    brain.stt.texts = list(texts)
+    pi.answers = [said() for _ in texts]
+    running(session)
+    return session, pi
+
+
+def test_the_article_said_when_ready_is_listened_after_for_tell_me_more(brain, connect, make_session):
+    # Brought up to date and said when ready, it ended "Say tell me more for the rest." with the microphone shut.
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    assert session.announce(FakeArticle.SPOKEN) is True
+    session.conversation.intents.article_given()
+    assert session.listen_after("article") is True
+    assert wait_for(lambda: brain.article.rested == 1 and session._idle.is_set())
+    assert brain.tts.said[-1] == "The lab is fine."
+    assert len(pi.messages("listen")) == 1
+    # Counted as a follow-up, so a television can't keep the microphone open.
+    assert session.conversation.follow_ups == 1
+
+
+def test_nothing_said_after_what_nova_said_by_itself_is_only_the_falling_sound(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, [""])
+    assert session.announce("About the backup: it failed because the PC was off.") is True
+    said_before = list(brain.tts.said)
+    assert session.listen_after("more") is True
+    assert wait_for(lambda: len(brain.stt.made) == 1 and session._idle.is_set())
+    assert brain.tts.said == said_before
+    assert _sounds(pi)[-1] == "not_heard.wav"
+
+
+def test_what_is_said_after_what_nova_said_by_itself_is_a_fresh_request(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["What time is it?"])
+    session.announce("Your download of Gooba is ready. Want me to play it?")
+    assert session.listen_after("more") is True
+    assert wait_for(lambda: len(brain.stt.made) == 1 and session._idle.is_set())
+    assert brain.tts.said[-1].startswith("It's ")
+
+
+def test_nothing_is_listened_after_at_a_muted_satellite(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    session.set_muted(True)
+    assert session.listen_after("article") is False
+    assert pi.messages("listen") == []
+
+
+def test_a_computer_which_listens_on_a_press_is_listened_after_whatever_the_mute(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."], name="mac", hostname="mac.local",
+                                  push_to_talk=True)
+    session.set_muted(True)
+    assert session.listen_after("article") is True
+    assert wait_for(lambda: pi.messages("listen"))
+
+
+def test_nothing_is_listened_after_once_he_has_woken_nova_again(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["What time is it?"])
+    session._idle.clear()
+    assert session.listen_after("more") is False
+    session._idle.set()
+    session.satellite.wakes.put({"talked_over": False, "pre_roll": 0, "feed": session.satellite.listen()})
+    assert session.listen_after("more") is False
+
+
+def test_listen_after_knows_only_its_own_kinds(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, [])
+    with pytest.raises(ValueError):
+        session.listen_after("news")
+
+
+def test_nothing_is_listened_after_an_announcement_stopped_with_stop(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    assert session.announce(FakeArticle.SPOKEN) is True
+    # Stop pressed in Home Assistant or on the page as it was said: he wanted quiet.
+    session.stop_what_rings_and_speaks()
+    assert session.listen_after("article") is False
+    assert pi.messages("listen") == []
+    # The next one, not stopped, is.
+    assert session.announce(FakeArticle.SPOKEN) is True
+    assert session.listen_after("article") is True
+
+
+def test_nothing_is_listened_after_while_another_announcement_or_a_ring_or_something_typed_waits(
+        brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    session.announce(FakeArticle.SPOKEN)
+    # Another announcement going: the listen would silence it part way.
+    with session._announcing:
+        assert session.listen_after("more") is False
+    # A timer or an alarm ringing: what the microphone heard could stop it.
+    real = brain.clock.ringing_state
+    brain.clock.ringing_state = lambda satellite=None: dict(NOTHING_RINGING, insistent=True)
+    assert session.listen_after("more") is False
+    brain.clock.ringing_state = real
+    # Something typed waiting: it's answered first.
+    session._typed.put(("What time is it?", time.monotonic()))
+    assert session.listen_after("more") is False
+    assert pi.messages("listen") == []
+
+
+def test_listening_after_marks_the_session_busy_so_an_announcement_waits_for_it(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, [""])
+    session.announce(FakeArticle.SPOKEN)
+    session._idle.set()
+    real_put = session.satellite.wakes.put
+    seen = []
+    session.satellite.wakes.put = lambda wake: seen.append(session._idle.is_set()) or real_put(wake)
+    assert session.listen_after("more") is True
+    assert seen == [False]
+
+
+def test_something_typed_while_it_listens_after_ends_the_listen_and_is_answered(brain, connect, make_session):
+    session, pi = _said_by_itself(brain, connect, make_session, ["Tell me more."])
+    pi.held = set()
+    session.announce(FakeArticle.SPOKEN)
+    session.conversation.intents.article_given()
+    pi.answers = []
+    assert session.listen_after("article") is True
+    assert wait_for(lambda: session._answer_feed is not None)
+    session.ask("What time is it?")
+    assert wait_for(lambda: session._idle.is_set() and brain.tts.said[-1].startswith("It's "))
