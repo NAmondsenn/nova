@@ -1042,6 +1042,29 @@ class Session:
             self.satellite.wakes.put({"talked_over": False, "pre_roll": 0, "feed": self._held})
         return True
 
+    def listen_after(self, after: str) -> bool:
+        """
+        Listens, with no wake word, once something Nova said by itself invites an answer: "article" for the day's
+        article said when it was ready, for "tell me more", and "more" for the helper's findings or a question. As
+        after the news, what he says is a fresh request, nothing said ends it quietly, and it counts as a follow-up.
+        Not in an open conversation, which listens anyway; not at a muted satellite, bar one which listens on a press;
+        nor once he has woken Nova again, a hold is open, or the satellite has gone.
+
+        Returns:
+            True once the satellite has been asked to listen.
+        """
+        if after not in ("article", "more"):
+            raise ValueError(f"Not something listened after: {after}")
+        with self._held_lock:
+            if (self._held is not None or not self._idle.is_set() or self._closed.is_set()
+                    or not self.satellite.connected or not self.satellite.wakes.empty()
+                    or self._conversation_here() or (self.muted and not self.satellite.push_to_talk)):
+                return False
+            self.satellite.wakes.put({"after": after, "talked_over": False, "pre_roll": 0,
+                                      "feed": self.satellite.listen()})
+        logger.info("Said by itself and inviting an answer, so listening for one")
+        return True
+
     def stop_held(self):
         """
         Ends the recording a hold started, as the finger is lifted - what was said so far
@@ -1973,10 +1996,21 @@ class Session:
                 # (see run_routine). What was ringing is still as the question's turn
                 # found it, which matters only to a "stop" said over something ringing.
                 return self._handle_typed(typed, follow_up=True, timeline=timeline)
+            after = wake.get("after")
             with self._conversation_lock:
-                self.conversation.start(ringing, talked_over=talked_over, pressed=wake.get("pressed", False))
+                # Heard with no wake word or press after something said by itself, a lone word is most likely a
+                # mishearing, as in an open conversation.
+                lone = {"ignore_lone_word": self._lone_words_ignored()} if after is not None else {}
+                self.conversation.start(ringing, talked_over=talked_over, pressed=wake.get("pressed", False), **lone)
+                if after is not None:
+                    # Listened after, as after the news or the article given as a reply (see listen_after).
+                    self.conversation.after_article = after == "article"
+                    self.conversation.after_news = after != "article"
+                    self.conversation.follow_ups += 1
             if typed is not None:
                 return self._handle_typed(typed, timeline=timeline)
+            if after is not None:
+                return self._handle_interaction(wake["feed"], follow_up=True, timeline=timeline)
             unheard = SATELLITE_SAYS.get(wake.get("unheard"))
             if unheard is not None:
                 # A press the satellite couldn't listen to - macOS isn't letting it use the

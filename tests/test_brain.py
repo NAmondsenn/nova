@@ -215,6 +215,10 @@ class FakeSession:
         self.sounds = getattr(self, "sounds", []) + [sound]
         return self.said
 
+    def listen_after(self, after):
+        self.listened = getattr(self, "listened", []) + [after]
+        return True
+
     def alert(self, alert):
         self.alerts.append(alert.headline)
         return self.said
@@ -5297,6 +5301,51 @@ def test_an_article_said_late_lets_tell_me_more_read_the_rest(brain, monkeypatch
     assert brain.article._announce("bedroom", "Rain at four.") is False
     assert brain.article._announce(None, "Rain at four.") is False
     assert given == ["kitchen"]
+
+
+def test_an_article_said_late_is_listened_after_once_tell_me_more_is_about_it(brain, monkeypatch):
+    # Brought up to date and said when ready, it ended "Say tell me more for the rest." with the microphone shut.
+    put_in_session(brain, "kitchen")
+    kitchen = brain.sessions["kitchen"]
+    order = []
+    monkeypatch.setattr(kitchen.conversation.intents, "article_given", lambda: order.append("given"))
+    monkeypatch.setattr(kitchen, "listen_after", lambda after: order.append(after) or True)
+    assert brain.article._announce("kitchen", "Rain at four. Say tell me more for the rest.") is True
+    assert order == ["given", "article"]
+    kitchen.said = False
+    assert brain.article._announce("kitchen", "Rain at four.") is False
+    assert order == ["given", "article"]
+
+
+def test_a_helper_answer_is_listened_after_once_claude_is_told_of_it(brain, connect):
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    seen = []
+    kitchen.listen_after = lambda after: seen.append((after, len(kitchen.llm._notes))) or True
+    brain._say_helper("kitchen", "About the backup sync: It failed because the PC was off.", "the backup sync")
+    assert seen == [("more", 1)]
+    # One which isn't an answer and asks nothing isn't; one which asks something is, once.
+    brain._say_helper("kitchen", "I'm still looking into the disk.", None)
+    assert seen == [("more", 1)]
+    brain._say_helper("kitchen", "Two jobs are running: the disk and the backup. Which one should I stop?", None)
+    assert seen == [("more", 1), ("more", 1)]
+
+
+def test_a_message_said_later_which_asks_something_is_listened_after(brain, connect):
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    brain._say_late("kitchen", "Gooba is ready. Want me to play it?", "A download message", "Music download")
+    assert kitchen.listened == ["more"]
+    brain._say_late("kitchen", "Gooba is ready.", "A download message", "Music download")
+    assert kitchen.listened == ["more"]
+    # Not said, so not listened after.
+    kitchen.said = False
+    brain._say_late("kitchen", "Gooba is ready. Want me to play it?", "A download message", "Music download")
+    assert kitchen.listened == ["more"]
 
 
 def test_with_its_satellite_away_a_download_message_goes_to_the_phone(brain, connect):

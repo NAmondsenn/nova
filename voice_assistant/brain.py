@@ -2514,6 +2514,8 @@ class Brain:
             session.conversation.intents.article_given()
         except Exception as error:
             logger.warning(f"The daily article couldn't be noted for tell me more ({type(error).__name__})")
+        # It ends "Say tell me more for the rest.", so he isn't made to say the wake word for it.
+        self._listen_after(session, "article")
         return True
 
     def _tell_plans(self, message: str) -> None:
@@ -2655,7 +2657,17 @@ class Brain:
         if about is not None:
             told = f"You have just told them how your helper got on with {about or 'a job'}. "
             self._note_answer(session, message, about, told)
+            # Once Claude knows of it, so what he asks about it next is answered.
+            self._listen_after(session, "more")
         return True
+
+    @staticmethod
+    def _listen_after(session: Session, after: str) -> None:
+        """Has a satellite listen after what it said by itself, as Session.listen_after. Never raises."""
+        try:
+            session.listen_after(after)
+        except Exception:
+            logger.exception("Nova couldn't listen after what it said by itself")
 
     @staticmethod
     def _note_answer(session: Session, message: str, about: str, told: str) -> None:
@@ -2797,6 +2809,10 @@ class Brain:
             if session is None:
                 logger.log(level, f"{what} wasn't said, as {where} isn't connected")
             elif session.announce(message, still_wanted=still_wanted):
+                if message.rstrip().endswith("?"):
+                    # It asks something, so his answer needs no wake word. A caller whose question needs more than
+                    # its words for Claude to take the answer tells it so, as the helper's and the changes' do.
+                    self._listen_after(session, "more")
                 return session
             elif still_wanted is None or still_wanted():
                 logger.log(level, f"{what} wasn't said on {where}")

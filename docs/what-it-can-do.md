@@ -60,7 +60,7 @@ For the news in general, Nova reads the BBC's, Sky News's and the Guardian's own
 
 For news on a topic, Nova says "Let me check." and searches the web, but only on the sites you have listed. Those sites are a list of well-known outlets to begin with, and you can change it. The BBC, Sky News and the Guardian do not allow Anthropic's search to read them, so they are not on that list: a topic is not searched there.
 
-After the news, Nova listens once more without the wake word, so you can ask for more about a headline, such as "tell me more about the first one". A Pi whose microphone has been muted meanwhile does not.
+After the news, Nova listens once more without the wake word, so you can ask for more about a headline, such as "tell me more about the first one". A Pi whose microphone has been muted meanwhile does not. It listens the same way after the daily article, even when it is read out a minute after you asked for it, so "tell me more" needs no wake word; after your helper's findings when they come back; and after anything Nova says by itself which ends in a question.
 
 If you switch the web search off, under Claude, Nova can still read the headlines, but it can no longer give the news on a topic or tell you more about a headline. Asked for either, it says that the search is off and where to switch it on.
 
