@@ -24,22 +24,23 @@ import kotlin.math.roundToInt
 // The gaps above what rings, between it and Stop, and below that, in dp in the picture this screen was made
 // from, which is 860 dp tall. A lower window gives each as much less for its size.
 private const val ABOVE = 270f
-private const val BETWEEN = 290f
-private const val BELOW = 124f
+private const val BETWEEN = 301f
+private const val BELOW = 136f
 
 // The same picture's glow, for its height: how wide it is, and how far down its middle is.
 private const val GLOW = 1.285f
 private const val GLOW_MIDDLE = 1.01f
 
-/** Stop's letters, on its white. */
-private const val ON_WHITE = 0xFF1A1030.toInt()
+/** Stop, which has the glow behind it: a little darker than that, for its white letters, with an edge nearly as white. */
+private const val STOP = 0x57000000
+private const val STOP_EDGE = 0xD9FFFFFF.toInt()
 
 /** The glow's place: how far it is [across], which is as far as it is down, and how far its [top] is under the window's. */
 class Glow(val across: Float, val top: Float)
 
 /**
  * The glow in a window [width] by [height]. It is as wide as the window at least, or on its side the phone
- * would have all of it behind Stop.
+ * would have little of it beside Stop.
  */
 fun glowFor(width: Float, height: Float): Glow {
     val across = max(height * GLOW, width)
@@ -64,10 +65,10 @@ class RingActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         what = letters(this, "", 64f, PLAIN).apply { typeface = Typeface.create(resources.getFont(R.font.outfit), 300, false) }
-        val stop = pill(this, "Stop", Color.WHITE, ON_WHITE).apply {
-            textSize = 32f
-            minWidth = px(300f)
-            minHeight = px(96f)
+        val stop = pill(this, "Stop", STOP, Color.WHITE, STOP_EDGE).apply {
+            textSize = 26f
+            minWidth = px(196f)
+            minHeight = px(72f)
             setOnClickListener { nova.ringer.dismiss() }
         }
         setContentView(FrameLayout(this).apply {

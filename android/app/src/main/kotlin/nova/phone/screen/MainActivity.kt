@@ -11,11 +11,24 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import nova.phone.Added
 import nova.phone.NovaApp
 import nova.phone.link.fullName
 import nova.phone.onGitHub
+import nova.phone.talk.Face
 import kotlin.concurrent.thread
+
+/** Under which the app keeps the install it last led to Android's switch after. */
+private const val LED = "led"
+
+/**
+ * Whether to open Android's page with the switch which lets what rings light the screen up, unless it is [on].
+ * Android turns it off with each install from a file, an update too, so the user is taken there once after
+ * each: [installed] is when the last was, and [led] the one after which that was last done. It waits for a
+ * time when the app is [quiet].
+ */
+fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on && quiet && installed != led
 
 /**
  * The app's first screen, which shows what the switchboard says and passes on the taps. [Stage] has its look.
@@ -23,7 +36,8 @@ import kotlin.concurrent.thread
  * add it.
  */
 class MainActivity : Activity() {
-    private val switchboard get() = (application as NovaApp).switchboard
+    private val nova get() = application as NovaApp
+    private val switchboard get() = nova.switchboard
     private lateinit var stage: Stage
 
     // One of its own, so that it can tell whether the switchboard still has it.
@@ -49,6 +63,7 @@ class MainActivity : Activity() {
         switchboard.onLook = redraw
         asking = false
         draw()
+        leadToLight()
     }
 
     override fun onStop() {
@@ -114,19 +129,26 @@ class MainActivity : Activity() {
         // another tap as well: the three questions take a while, and nobody expects to be heard by then.
         val answer = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
         if (answer < 0) return
-        if (grantResults[answer] == PackageManager.PERMISSION_GRANTED) askForLight() else switchboard.refused()
+        if (grantResults[answer] == PackageManager.PERMISSION_GRANTED) leadToLight() else switchboard.refused()
     }
 
-    /**
-     * Opens Android's page with the switch which lets what rings light the screen up, if that is off. Android
-     * says that an app which rings alarms has it from the start, but on a Samsung one installed from a file hasn't.
-     */
-    private fun askForLight() {
+    /** Opens Android's page with the switch for a ring's screen, if [leadsToLight]. */
+    private fun leadToLight() {
         val notifications = getSystemService(NotificationManager::class.java)
-        // With no notifications the switch does nothing, as it is one of them which lights the screen up.
-        if (!notifications.areNotificationsEnabled() || notifications.canUseFullScreenIntent()) return
+        // Until the microphone is allowed, that is all there is to ask for. With no notifications the switch does
+        // nothing, as it is one of them which lights the screen up.
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        if (!notifications.areNotificationsEnabled()) return
+        // Whoever opens the app to stop a ring, or in the middle of a talk, is taken there another time.
+        val quiet = nova.ringer.state.rings == null && switchboard.look.face in setOf(Face.IDLE, Face.NO_LINK)
+        val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+        val kept = getPreferences(MODE_PRIVATE)
+        if (!leadsToLight(notifications.canUseFullScreenIntent(), quiet, installed, kept.getLong(LED, 0))) return
+        kept.edit().putLong(LED, installed).apply()
         try {
             startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", packageName, null)))
+            // Over that page, which doesn't say why it is there.
+            Toast.makeText(this, "Switch this on, or a timer can’t light up the locked screen", Toast.LENGTH_LONG).show()
         } catch (e: ActivityNotFoundException) {
             // A phone needn't have the page. What rings has its notification all the same.
         } catch (e: SecurityException) {

@@ -15,8 +15,8 @@ class RingActivityTest {
     @Test fun `on its side the glow is as wide as the window, and shows round Stop`() {
         val glow = glowFor(860f, 412f)
         assertEquals(860f, glow.across, 0.1f)
-        // The orb's body reaches 150 of its 526 dp from its middle, and Stop is 300 dp wide.
-        assertTrue("${glow.across}", 2 * 150 * glow.across / ORB > 300)
+        // The orb's body reaches 150 of its 526 dp from its middle, and Stop is 196 dp wide.
+        assertTrue("${glow.across}", 2 * 150 * glow.across / ORB > 2 * 196)
     }
 
     @Test fun `in any window it rises from the bottom, whole across`() {

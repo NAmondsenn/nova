@@ -2,6 +2,7 @@ package nova.phone.screen
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -26,8 +27,8 @@ internal const val FAINT = 0xFFA3A3A8.toInt()
 private const val GOLD = 0xFFF3D6A0.toInt()
 private const val ON_GOLD = 0xFF21180A.toInt()
 
-/** What a finger adds to a button, which is a little darkness. */
-private const val PRESSED = 0x3321180A
+/** What a finger adds to a button, which is a little of its letters' colour. */
+private const val PRESSED = 0x33000000
 
 /** A box to type in: white, nearly see-through, with an edge a little less so. */
 private const val BOX = 0x0BFFFFFF
@@ -131,14 +132,17 @@ internal fun letters(context: Context, text: String, size: Float, colour: Int) =
 /** The button there is one of on a screen. */
 internal fun goldButton(context: Context, text: String) = pill(context, text, GOLD, ON_GOLD)
 
-/** A button round at its ends, however tall its text makes it, with [letters] for that text's colour. */
-internal fun pill(context: Context, text: String, colour: Int, letters: Int) = Button(context, null, 0).apply {
+/** A button round at its ends, however tall its text makes it, with [letters] for that text's colour, and maybe an [edge]. */
+internal fun pill(context: Context, text: String, colour: Int, letters: Int, edge: Int? = null) = Button(context, null, 0).apply {
     this.text = text
     typeface = Typeface.create(resources.getFont(R.font.outfit), 500, false)
     textSize = 17f
     setTextColor(letters)
     gravity = Gravity.CENTER
-    background = RippleDrawable(ColorStateList.valueOf(PRESSED), rounded(colour, px(100f).toFloat()), null)
+    val shape = rounded(colour, px(100f).toFloat()).apply { if (edge != null) setStroke(px(2f), edge) }
+    // The last is where a finger's mark goes, which without it is as see-through as the colour.
+    background = RippleDrawable(ColorStateList.valueOf(PRESSED or (letters and 0xFFFFFF)), shape,
+        rounded(Color.WHITE, px(100f).toFloat()))
     setPadding(px(24f), px(15f), px(24f), px(15f))
 }
 
