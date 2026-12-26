@@ -404,7 +404,7 @@ class Ringer(
         update()
         // One still to ring here has perhaps yet to be listed, by a brain which was off as it came due.
         val another = rings.isNotEmpty() || here.values.any { it.alarm.sound == sound }
-        return !another && (copy.listed + stopped).any { it.sound == sound && it.id in over }
+        return !another && (copy.listed + stopped).any { it.sound == sound && (it.id in over || it.snoozedFrom in over) }
     }
 
     /** The brain rings this one, so it doesn't here. */

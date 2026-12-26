@@ -2704,12 +2704,44 @@ def test_a_snooze_which_ran_out_while_away_rings_now_or_was_missed(make_clock):
     assert clock.missed()["message"] == "You missed 1 minute timer, 2 hours ago."
 
 
-def test_a_snooze_of_something_cancelled_meanwhile_sets_nothing(make_clock):
+@pytest.mark.parametrize("alarm", [True, False])
+@pytest.mark.parametrize("restarted", [True, False])
+def test_a_snooze_of_one_the_brain_has_forgotten_still_rings(make_clock, alarm, restarted):
+    # Snoozed with no signal. The brain gave its own ring up meanwhile, which it only remembers until it is
+    # restarted or asked what was missed. It said that it had the snooze all the same, so the phone let go of it.
+    clock = make_clock()
+    clock.alarm_ring_duration = 0
+    clock.set_alarm(7, 0, None, satellite="bedroom") if alarm else clock.set_timer(60, "pizza", satellite="bedroom")
+    [item] = [*clock._alarms.values(), *clock._timers.values()]
+    item["due_at"] = time.time() - 400
+    was = clock._occurrence(item)
+    clock._tick(time.time())
+    clock._end_ringing(clock._ringing[0])
+    if restarted:
+        clock = make_clock()
+        clock.alarm_ring_duration = 0
+    else:
+        clock.missed()
+    until = time.time() + 200
+    clock.apply_away("bedroom", rang=[was], dismissed=[], snoozed={was: until})
+    [copied] = clock.copy_for("bedroom")
+    assert copied["snoozed_from"] == was and copied["due"] == until and copied["kind"] == ("alarm" if alarm else "timer")
+    # Its name went with it, so it says what it can.
+    clock.announced.clear()
+    clock._tick(until + 1)
+    assert clock.is_ringing("bedroom")
+    assert alarm or clock.announced[0]["message"] == "This is a reminder: what you snoozed on this phone"
+
+
+def test_a_snooze_of_something_the_brain_knows_is_elsewhere_or_over_sets_nothing(make_clock):
     clock = make_clock()
     clock.set_timer(600, satellite="kitchen")
-    clock.apply_away("bedroom", [], [], snoozed={"timer-9@1700000000": time.time() + 600,
-                                                  clock.copy_for("kitchen")[0]["id"]: time.time() + 600})
+    soon = time.time() + 600
+    clock.apply_away("bedroom", [], [], snoozed={
+        # Another satellite's by now, one which ran out long ago, and none of the clock's.
+        clock.copy_for("kitchen")[0]["id"]: soon, "timer-9@1700000000": time.time() - 3600, "nonsense": soon})
     assert clock.copy_for("bedroom") == [] and not any("snoozed" in timer for timer in clock._timers.values())
+    assert clock.missed()["message"] == "You haven't missed anything."
 
 
 def test_a_brain_lost_between_its_two_files_still_rings_an_alarm_snoozed_on_its_satellite(make_clock, monkeypatch):

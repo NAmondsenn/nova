@@ -1035,6 +1035,44 @@ class RingerTest {
         assertFalse(service)
     }
 
+    @Test fun `a snooze the brain has, stopped here before it said so, is refused by an app started since, too`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 300)
+        brainPlays()
+        snooze()
+        copy(brains(entry(), now + 10 * MINUTE))
+        lose()
+        pass(10 * MINUTE + 4000)
+        dismiss()
+        restart()
+        connect()
+        // The brain plays its own of it until it has read the report.
+        assertTrue(brainPlays())
+        assertEquals(RingState.NOTHING, ringer.state)
+    }
+
+    @Test fun `a repeating alarm which is snoozed rings its next day all the same`() {
+        val day = 24 * 60 * MINUTE
+        val tomorrow = entry("alarm-1@2", NOW + day)
+        left(entry(), tomorrow)
+        pass(MINUTE + 4000)
+        snooze()
+        val until = now + 10 * MINUTE
+        connect()
+        copy(brains(entry(), until), tomorrow)
+        take("away_settled")
+        lose()
+        assertEquals(until, alarm)
+        pass(10 * MINUTE + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        dismiss()
+        pass(MINUTE)
+        assertEquals(NOW + day, alarm)
+        pass(NOW + day - now + 4000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+    }
+
     @Test fun `a snooze which rings here as the brain is reached is the brain's from then on, without a break`() {
         left(entry())
         pass(MINUTE + 4000)

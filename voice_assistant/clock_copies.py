@@ -20,6 +20,8 @@ logger = logging.getLogger("voice_assistant.clock")
 # How late one snoozed on its satellite still rings here once that says so, in seconds, as
 # its copy would there (see fallback.GRACE). Any later and it was missed.
 SNOOZE_GRACE = 600
+# What a timer or a reminder snoozed there is called once the brain has forgotten its name.
+FORGOTTEN = "what you snoozed on this phone"
 
 
 class SatelliteCopies:
@@ -241,6 +243,9 @@ class SatelliteCopies:
         the satellite says, as Clock.snooze would - at once, if that has just been. The
         satellite goes by the id it had until it's sent its copy with the new one, and
         may be lost before it has that, so the old id is still known here as that one's.
+        One this no longer knows - rung out here, then the brain restarted, say - is set
+        by what its id tells: one ring too many is better than one the user counts on
+        and never hears.
 
         Args:
             satellite: The satellite reporting.
@@ -274,9 +279,18 @@ class SatelliteCopies:
 
         started = []
         with self._changing():
-            for item in [*self._timers.values(), *(entry["timer"] for entry in self._ringing),
+            known = set()
+            for item in [*self._timers.values(), *self._alarms.values(), *(entry["timer"] for entry in self._ringing),
                          *self._missed, *self._unacknowledged]:
+                known |= {self._occurrence(item), item.get("snoozed_from")}
                 note_snoozed(item)
+            for id in set(snoozed) - known:
+                if snoozed[id] >= time.time() - SNOOZE_GRACE:
+                    # All that _ring_again needs of one.
+                    if id.startswith("alarm-"):
+                        put_off[id] = {"hour": 0, "repeat": None, "satellite": satellite}
+                    elif id.startswith("timer-"):
+                        put_off[id] = {"label": FORGOTTEN, "duration": 0, "satellite": satellite}
             timers = [timer for timer in self._timers.values() if reported(timer, dismissed)]
             for timer in timers:
                 del self._timers[timer["id"]]
