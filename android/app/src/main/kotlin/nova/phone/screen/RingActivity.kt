@@ -8,7 +8,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -27,15 +27,24 @@ private const val ABOVE = 270f
 private const val BETWEEN = 290f
 private const val BELOW = 124f
 
-/**
- * The glow is Nova's orb, so large that no more than its upper half is in the window: how wide it is and how
- * far down its middle is, both for the window's height.
- */
+// The same picture's glow, for its height: how wide it is, and how far down its middle is.
 private const val GLOW = 1.285f
 private const val GLOW_MIDDLE = 1.01f
 
 /** Stop's letters, on its white. */
 private const val ON_WHITE = 0xFF1A1030.toInt()
+
+/** The glow's place: how far it is [across], which is as far as it is down, and how far its [top] is under the window's. */
+class Glow(val across: Float, val top: Float)
+
+/**
+ * The glow in a window [width] by [height]. It is as wide as the window at least, or on its side the phone
+ * would have all of it behind Stop.
+ */
+fun glowFor(width: Float, height: Float): Glow {
+    val across = max(height * GLOW, width)
+    return Glow(across, height * GLOW_MIDDLE - across / 2)
+}
 
 /**
  * Lights the screen up while something rings, over the lock too, with what it is and a Stop which is easy
@@ -61,21 +70,10 @@ class RingActivity : Activity() {
             minHeight = px(96f)
             setOnClickListener { nova.ringer.dismiss() }
         }
-        val glow = OrbView(this, core = false).apply {
-            // Its calmest at its full size.
-            face = Face.LISTENING
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        // Turned or resized, the screen is made anew.
-        val bounds = windowManager.currentWindowMetrics.bounds
-        // As wide as the window at least, or on its side the phone would have all of it behind Stop.
-        val across = max(bounds.height() * GLOW, bounds.width().toFloat()).roundToInt()
         setContentView(FrameLayout(this).apply {
             // As an alarm clock's does, for whoever is still asleep as it opens.
             keepScreenOn = true
-            addView(glow, FrameLayout.LayoutParams(across, across, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = (bounds.height() * GLOW_MIDDLE - across / 2f).roundToInt()
-            })
+            addView(Rising(context))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -109,6 +107,29 @@ class RingActivity : Activity() {
         what.text = rings
         // Which TalkBack says as it opens.
         title = rings
+    }
+}
+
+/** The glow behind it all: Nova's orb without its core, so large that no more than its upper half is in the window. */
+private class Rising(context: Context) : ViewGroup(context) {
+    private val orb = OrbView(context, core = false).apply {
+        // Its calmest at its full size.
+        face = Face.LISTENING
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    init {
+        addView(orb)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val glow = glowFor(width.toFloat(), height.toFloat())
+        val across = glow.across.roundToInt()
+        val side = MeasureSpec.makeMeasureSpec(across, MeasureSpec.EXACTLY)
+        orb.measure(side, side)
+        val from = (width - across) / 2
+        val down = glow.top.roundToInt()
+        orb.layout(from, down, from + across, down + across)
     }
 }
 

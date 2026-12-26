@@ -31,7 +31,7 @@ private const val GREYS = 20
  * and with no link nothing moves.
  *
  * Each frame asks for the next, and Android draws none while the orb can't be seen, so with the app away
- * or the phone locked it stops by itself.
+ * or the phone dark it stops by itself.
  */
 class OrbView(context: Context, private val core: Boolean = true) : View(context) {
     private val orb = OrbMath()

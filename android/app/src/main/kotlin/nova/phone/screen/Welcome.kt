@@ -131,7 +131,7 @@ internal fun letters(context: Context, text: String, size: Float, colour: Int) =
 /** The button there is one of on a screen. */
 internal fun goldButton(context: Context, text: String) = pill(context, text, GOLD, ON_GOLD)
 
-/** A button which is round at its ends, however tall its [letters] make it. */
+/** A button round at its ends, however tall its text makes it, with [letters] for that text's colour. */
 internal fun pill(context: Context, text: String, colour: Int, letters: Int) = Button(context, null, 0).apply {
     this.text = text
     typeface = Typeface.create(resources.getFont(R.font.outfit), 500, false)

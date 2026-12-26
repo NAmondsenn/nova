@@ -129,6 +129,8 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", packageName, null)))
         } catch (e: ActivityNotFoundException) {
             // A phone needn't have the page. What rings has its notification all the same.
+        } catch (e: SecurityException) {
+            // Or its maker may keep the page to its own settings.
         }
     }
 }
