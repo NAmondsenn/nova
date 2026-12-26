@@ -157,6 +157,17 @@ STOP_CONVERSATION = rf"(?:(?:okay|ok|alright|no|just|nova) )*{_STOP}(?: (?:{_STO
 TELL_MORE = r"tell me more|what was that(?: about)?"
 # The music paused or stopped, as each is heard - see the rule which takes it.
 PAUSE_MUSIC = r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spotify)?"
+# Snoozing what rings, or was just stopped, and how long for - see clock_snooze.py. A length with no unit is in
+# minutes, and one the rules can't read ("until eight", "for a bit") is Claude's. The "no" and "yes" in front are
+# those of "No, snooze it.", said to being asked whether to turn a reminder off.
+SNOOZE = (r"(?:(?:no|nah|yes|yeah|okay|ok|just|please) )*(?:hit )?snooze"
+          r"(?: (?:it|this|that|(?:the|my|this|that) (?:alarm|timer|reminder)))?"
+          r"(?:(?: for)?(?: another)? (?P<amount>[a-z0-9 ]+?)(?: more)?(?: (?P<unit>minute|hour)s?)?)?")
+# The same without the word, which only means it with something to snooze.
+MORE_MINUTES = (r"(?:just )?(?:give me )?(?:another(?: (?P<amount>[a-z0-9 ]+?))?|(?P<amount2>[a-z0-9 ]+?) more) "
+                r"(?P<unit>minute|hour)s?")
+CANCEL_SNOOZE = (r"(?:cancel|stop|delete|turn off) (?:all )?(?:the |my )?snoozes?|turn (?:the |my )?snooze off|"
+                 r"stop snoozing")
 # Asking for the plan being talked through to be written up, only in a conversation, and for the latest plans
 # to be read out.
 WRITE_UP_PLAN = r"(?:write (?:that|it|this) up|save (?:this|that|it) as a plan|make a note of this plan)"
@@ -423,6 +434,19 @@ def told_to_pause(text: str) -> bool:
     return re.fullmatch(PAUSE_MUSIC, request) is not None
 
 
+def told_to_snooze(text: str) -> bool:
+    """
+    Args:
+        text: What the user said.
+
+    Returns:
+        Whether it is only a snooze, or cancelling one, said as such - SNOOZE or CANCEL_SNOOZE, as the rules
+        see it - which is no answer to a question Nova asked, whatever "yes" or "no" comes with it.
+    """
+    request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
+    return re.fullmatch(f"{SNOOZE}|{CANCEL_SNOOZE}", request) is not None
+
+
 def told_to_end(text: str) -> bool:
     """
     Args:
@@ -480,7 +504,7 @@ class LocalIntents:
                  rang_lately: Optional[Callable[[], bool]] = None,
                  conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
                  music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None,
-                 article=None):
+                 article=None, can_snooze: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -526,6 +550,9 @@ class LocalIntents:
             plans_ready: Says whether plans are set up - Plans.ready - so the plans phrases are only
                 taken then, and otherwise left to Claude, as the calendar's. Without it, never.
             article: The brain's daily Article - see article.py. Without it, asking for it is left to Claude.
+            can_snooze: Says whether anything rings where the user is, or was stopped there a moment ago -
+                ActionExecutor.can_snooze - so "snooze" and "five more minutes" are only taken then, and
+                otherwise left to Claude. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -544,6 +571,7 @@ class LocalIntents:
         self.music_playing = music_playing
         self.plans_ready = plans_ready
         self.article = article
+        self.can_snooze = can_snooze
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
         # When the day's article was last said here, by time.monotonic - see article_given. None once anything
@@ -587,6 +615,10 @@ class LocalIntents:
              self._timer),
             (r"(?:(?:set|start) (?:me )?(?:a |an |of )?)?(?P<amount>[a-z0-9 ]+?) (?P<unit>second|minute|hour) timer",
              self._timer),
+            # Before the rules which would take "stop" and "turn off" for a thing's or a device's.
+            (SNOOZE, self._snooze),
+            (MORE_MINUTES, self._snooze),
+            (CANCEL_SNOOZE, lambda match: self._result("Okay.", [Action("cancel_snooze")])),
             # "Soap" or "so", "scap" and "quiter" are how Moonshine heard "stop", "skip"
             # and "quieter" said on their own - see speech_to_text.py. "Cause" and
             # "paws" are how Nemotron, hearing it again said twice, heard "pause".
@@ -911,17 +943,33 @@ class LocalIntents:
     def _result(response: str, actions: Optional[List[Action]] = None) -> Dict:
         return {"response": response, "actions": actions or [], "success": True}
 
-    def _timer(self, found) -> Optional[Dict]:
-        amount = found["amount"]
+    @staticmethod
+    def _seconds(amount: str, unit: str) -> Optional[int]:
+        """How long an amount of a unit is, e.g. "ten" and "minute", or None if the amount isn't a number."""
         # "Half an hour" is the one fraction said often enough to be worth knowing.
-        if amount in ("half an", "half a") and found["unit"] == "hour":
-            seconds = 1800
-        else:
-            number = _number(amount)
-            if number is None:
-                return None
-            seconds = number * UNIT_SECONDS[found["unit"]]
+        if amount in ("half an", "half a") and unit == "hour":
+            return 1800
+        number = _number(amount)
+        return None if number is None else number * UNIT_SECONDS[unit]
+
+    def _timer(self, found) -> Optional[Dict]:
+        seconds = self._seconds(found["amount"], found["unit"])
+        if seconds is None:
+            return None
         return self._result("Okay.", [Action("set_timer", {"duration_seconds": seconds})])
+
+    def _snooze(self, found) -> Optional[Dict]:
+        groups = found.groupdict()
+        amount, unit = groups["amount"] or groups.get("amount2"), groups["unit"]
+        # "Another minute" is one of them. "Snooze for a" was cut off, so how long it's for isn't known.
+        if amount is None and unit:
+            amount = "a"
+        elif amount in ("a", "an") and not unit:
+            return None
+        seconds = self._seconds(amount, unit or "minute") if amount else None
+        if (amount and seconds is None) or self.can_snooze is None or not self.can_snooze():
+            return None
+        return self._result("Okay.", [Action("snooze", {"minutes": seconds // 60} if amount else {})])
 
     def _playback(self, command: str):
         return lambda found: self._result("Okay.", [Action("control_playback", {"action": command})])

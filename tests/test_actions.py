@@ -991,6 +991,38 @@ def test_a_dismissal_reaches_the_room_when_the_satellites_cant_be_read(caplog):
     assert "Couldn't read the satellites" in caplog.text
 
 
+class _SnoozingClock:
+    """A clock which notes what it was asked to snooze, and where."""
+
+    def __init__(self):
+        self.asked = []
+
+    def snooze(self, minutes=None, satellite=None):
+        self.asked.append(("snooze", minutes, satellite))
+        return {"success": True, "message": "Snoozed for 10 minutes."}
+
+    def cancel_snooze(self):
+        self.asked.append(("cancel",))
+        return {"success": True, "message": "Snooze cancelled."}
+
+    def can_snooze(self, satellite=None):
+        self.asked.append(("can", satellite))
+        return True
+
+
+def test_a_snooze_reaches_what_a_stop_said_there_would():
+    clock = _SnoozingClock()
+    pc = ActionExecutor(clock=clock, satellite="pc", ring_on=lambda name: "bedroom")
+    assert pc.can_snooze()
+    result = pc.execute(Action("snooze", {}))
+    assert (result.ok, result.say) == (True, "Snoozed for 10 minutes.")
+    pc.execute(Action("snooze", {"minutes": 5}))
+    assert pc.execute(Action("cancel_snooze", {})).say == "Snooze cancelled."
+    here = ["pc", "bedroom"]
+    assert clock.asked == [("can", here), ("snooze", None, here), ("snooze", 5, here), ("cancel",)]
+    assert not ActionExecutor().can_snooze()
+
+
 # Confirming what was done
 
 def test_a_controllers_flags_are_read_into_one_way_of_confirming():

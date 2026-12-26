@@ -633,7 +633,7 @@ class Session:
                                     conversation=brain.open_conversation, satellite=satellite.name,
                                     music_playing=lambda: self.actions.music_playing(),
                                     plans_ready=lambda: bool(brain.plans and brain.plans.ready),
-                                    article=brain.article)
+                                    article=brain.article, can_snooze=lambda: self.actions.can_snooze())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's

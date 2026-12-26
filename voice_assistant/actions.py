@@ -1821,6 +1821,30 @@ class ActionExecutor:
         return self.clock.dismiss(satellite=heard_in(self.stop_reaches()))
 
     @tool(
+        "Snooze an alarm, timer or reminder which is ringing, or was stopped a moment ago: "
+        "it stops now and rings again later. For 'snooze', 'snooze for 5', 'ten more "
+        "minutes' or 'wake me again in a bit' as one sounds. It works out for itself "
+        "what is ringing. To change how long a snooze lasts from now on, change the "
+        "setting instead.",
+        needs="clock",
+        minutes={
+            "type": "integer",
+            "description": "For how long, in minutes. Leave out unless the user said, for their usual length.",
+        },
+    )
+    def snooze(self, minutes: Optional[int] = None):
+        # What a "stop" said here would reach - see dismiss_timer.
+        return self.clock.snooze(minutes, satellite=heard_in(self.stop_reaches()))
+
+    @tool("Cancel a snooze, so what was snoozed doesn't ring again.", needs="clock")
+    def cancel_snooze(self):
+        return self.clock.cancel_snooze()
+
+    def can_snooze(self) -> bool:
+        """Whether a "snooze" said here has anything to be about - see Clock.can_snooze."""
+        return self.clock is not None and self.clock.can_snooze(satellite=heard_in(self.stop_reaches()))
+
+    @tool(
         "Report timers and reminders which went off without being acknowledged, for "
         "'did I miss anything?' or 'what did I miss?'.",
         needs="clock",
