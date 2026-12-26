@@ -438,6 +438,19 @@ def test_a_server_error_is_tried_again(quick_tries):
     assert _sent_soon(ntfy) is True and len(session.posted) == 2
 
 
+def test_send_trying_waits_and_tells_whether_it_got_there(quick_tries):
+    # For who has a thread of its own already, and has to know.
+    session = AnsweringSession(RESET, 200)
+    ntfy, _ = _ntfy(session=session)
+    assert ntfy.send_trying("phone", "Ready: the light", title="Helper", priority=ntfy_module.SILENT,
+                            click="https://nova.example.com/jobs#1") is True
+    assert len(session.posted) == 2
+    session = AnsweringSession(503)
+    ntfy, _ = _ntfy(session=session)
+    assert ntfy.send_trying("phone", "Hello") is False and len(session.posted) == 3
+    assert ntfy.send_trying("", "Hello") is False and len(session.posted) == 3
+
+
 def test_send_itself_tries_once(quick_tries):
     # Its callers wait on it, so it never waits to try again.
     session = AnsweringSession(RESET, 200)

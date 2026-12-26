@@ -74,7 +74,7 @@ from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.helper import Helper
 from voice_assistant.news import News
 from voice_assistant.notes import NO_NOTES
-from voice_assistant.ntfy import RETOPIC, Ntfy
+from voice_assistant.ntfy import RETOPIC, SILENT, Ntfy
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.passkeys import PasskeyStore
 from voice_assistant.pc import PCPower
@@ -515,7 +515,8 @@ class Brain:
         # asked for. Its settings and key are read as they are now. Started by run().
         self.helper = Helper(self._helper_settings, lambda: os.getenv("HELPER_KEY"),
                              self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"),
-                             ready=self._satellite_caught_up)
+                             ready=self._satellite_caught_up, tell=self._tell_change,
+                             running=lambda: self.updates.version)
         # What it says by itself of a followed team's match, from that same reading. Started by run().
         self.football_watcher = self._make_football_watcher() if self.home else None
         # What SoulSync knows of what the user has listened to, kept as one snapshot which the voice tool
@@ -2646,15 +2647,86 @@ class Brain:
         if session is None:
             return wanted()
         if about is not None:
+            self._note_answer(session, message, about)
+        return True
+
+    @staticmethod
+    def _note_answer(session: Session, message: str, about: str) -> None:
+        """Tells a satellite's Claude that how one of the helper's jobs ended was just said there. Never raises."""
+        try:
+            session.llm.note(f"You have just told them how your helper got on with {about or 'a job'}. "
+                             "helper_jobs has what it found, word for word.")
+            session.intents.news_given()
+            # "Send that to my phone" straight afterwards sends the answer, as it does an alert's.
+            session.actions.last_answer = (about or "Your helper", message)
+        except Exception:
+            logger.exception("A helper message couldn't be noted for Claude")
+
+    def _tell_change(self, satellite: Optional[str], message: str, about: Optional[str], id: str,
+                     notice: str) -> bool:
+        """
+        Tells him something of a change the helper makes. Nobody is waiting to hear it, as it can be days after he
+        asked, so nothing is said in the quiet hours, when the phone has it without a sound. What needs him goes
+        to his phone always, as that's where he answers it, and is said on the satellite he asked at as well. How
+        it ended is said there, and goes to his phone only if it can't be. A tap on either opens the job on the
+        Jobs page. Never raises, and never logs the words.
+
+        Args:
+            satellite: The satellite he asked at, None for the default one, or PHONE for the phone alone.
+            message: What to say, e.g. "The fix for the clock's light is ready."
+            about: What the job was about, for one which has ended; None for any other message.
+            id: The job's.
+            notice: What the phone shows of a job which needs him, e.g. "Ready: the clock's light", or "" for
+                how one ended, when it shows the message.
+
+        Returns:
+            Whether he was told, on the satellite or his phone. The helper tells him later otherwise.
+        """
+        def wanted() -> bool:
+            return not self._stopped.is_set() and self.helper.still_wanted()
+
+        def may_say() -> bool:
+            # It may wait for a conversation to end, and the quiet hours begin meanwhile.
+            return wanted() and not (self.ntfy or self._night).quiet()
+
+        what = "A message of a change"
+        if not wanted():
+            return False
+        on_phone = False
+        if notice:
+            on_phone = self._send_change(notice, id, what)
+            if on_phone:
+                # Before anything is said, as that can wait for a conversation, and a restart would tell him again.
+                self.helper.told_him()
+            message += " It's on your phone." if on_phone else " It's on the Jobs page."
+        session = self._announce_late(satellite, message, what, still_wanted=may_say) if may_say() else None
+        if session is None:
+            return on_phone or not notice and wanted() and self._send_change(message, id, what)
+        if notice:
             try:
-                session.llm.note(f"You have just told them how your helper got on with {about or 'a job'}. "
-                                 "helper_jobs has what it found, word for word.")
-                session.intents.news_given()
-                # "Send that to my phone" straight afterwards sends the answer, as it does an alert's.
-                session.actions.last_answer = (about or "Your helper", message)
+                session.llm.note(f'You have just told them: "{message}" It\'s about a change your helper is making. '
+                                 "They read it and answer it on the Jobs page, never by voice.")
             except Exception:
                 logger.exception("A helper message couldn't be noted for Claude")
+        elif about is not None:
+            self._note_answer(session, message, about)
         return True
+
+    def _send_change(self, message: str, id: str, what: str) -> bool:
+        """Sends something of a change to his phone, with no sound in the quiet hours. Returns whether it got there."""
+        # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
+        phone = self.ntfy.phone if self.ntfy else ""
+        if not phone:
+            logger.warning(f"{what} couldn't go to the phone, with no phone topic for ntfy")
+            return False
+        try:
+            link = (self.page_address() or "").strip().rstrip("/")
+            return bool(self.ntfy.send_trying(phone, message, title="Helper",
+                                              priority=SILENT if self.ntfy.quiet() else 0,
+                                              click=f"{link}/jobs#{id}" if link else ""))
+        except Exception as error:
+            logger.error(f"{what} couldn't be sent to the phone: {type(error).__name__}")
+            return False
 
     def _satellite_caught_up(self, satellite: Optional[str]) -> bool:
         """Whether a satellite can be spoken on - connected and caught up - or needs no waiting for (the phone)."""
@@ -2663,6 +2735,34 @@ class Brain:
         name = satellite or self.default_satellite()
         with self._lock:
             return name in self._caught_up
+
+    def _announce_late(self, satellite: Optional[str], message: str, what: str,
+                       still_wanted: Optional[Callable[[], bool]] = None) -> Optional[Session]:
+        """
+        Says what a job which took a while came to on the satellite which asked, if it's there, with the
+        announcement's sound. Never raises: why it wasn't said is only logged.
+
+        Args:
+            satellite, message, what, still_wanted: As _say_late has them.
+
+        Returns:
+            The session it was said on, or None if it wasn't.
+        """
+        if satellite == PHONE:
+            return None
+        where = f"the {satellite} satellite" if satellite else "the default satellite"
+        try:
+            session = self.session_for(satellite)
+            if session is None:
+                logger.warning(f"{what} wasn't said, as {where} isn't connected")
+            elif session.announce(message, still_wanted=still_wanted):
+                return session
+            elif still_wanted is None or still_wanted():
+                logger.warning(f"{what} wasn't said on {where}")
+        except Exception:
+            # The satellite going away mid-sentence, most likely.
+            logger.exception(f"{what} couldn't be said on {where}")
+        return None
 
     def _say_late(self, satellite: Optional[str], message: str, what: str, title: str,
                   log_message: bool = True, still_wanted: Optional[Callable[[], bool]] = None) -> Optional[Session]:
@@ -2682,19 +2782,9 @@ class Brain:
         Returns:
             The session it was said on, or None if it went to the phone, or nowhere.
         """
-        where = f"the {satellite} satellite" if satellite else "the default satellite"
-        if satellite != PHONE:
-            try:
-                session = self.session_for(satellite)
-                if session is None:
-                    logger.warning(f"{what} wasn't said, as {where} isn't connected")
-                elif session.announce(message, still_wanted=still_wanted):
-                    return session
-                elif still_wanted is None or still_wanted():
-                    logger.warning(f"{what} wasn't said on {where}")
-            except Exception:
-                # The satellite going away mid-sentence, most likely.
-                logger.exception(f"{what} couldn't be said on {where}")
+        session = self._announce_late(satellite, message, what, still_wanted)
+        if session is not None:
+            return session
         if still_wanted is not None and not still_wanted():
             logger.info(f"{what} isn't to be said any more, so it isn't")
             return None

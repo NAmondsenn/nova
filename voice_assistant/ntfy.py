@@ -65,6 +65,8 @@ STALE_SECONDS = 600
 # priority of its own is ntfy's default, 3.
 URGENT = 5
 DEFAULT_PRIORITY = 3
+# The priority of what's to be on the phone without a sound or a buzz.
+SILENT = 2
 
 # The tag on everything Nova sends.
 OWN_TAG = "nova"
@@ -311,6 +313,13 @@ class Ntfy:
         threading.Thread(target=self._send_trying,
                          args=(topic, message, title, priority, click, tuple(waits), failed),
                          name="ntfy-send", daemon=True).start()
+
+    def send_trying(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "") -> bool:
+        """
+        Sends a message as send_soon does, trying again as it does, and waits for it: for who is on a
+        thread of its own already, and has to know. Returns whether the server took it.
+        """
+        return self._send_trying(topic, message, title, priority, click, RETRY_WAITS)
 
     def _send_trying(self, topic: str, message: str, title: str, priority: int, click: str,
                      waits: Sequence[float], failed: Optional[Callable[[], None]] = None) -> bool:

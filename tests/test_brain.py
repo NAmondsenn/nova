@@ -4824,6 +4824,172 @@ def test_a_job_stopped_while_still_looking_waited_to_be_said_isnt_spoken_of(brai
     assert brain.ntfy.sent == [("phone", "Helper", "I'm still looking into the disk.")]
 
 
+# A change of the helper's, which needs him or has ended
+
+JOB = "c" * 32
+CARD = ("The fix for the clock's light is ready.", None, JOB, "Ready: the clock's light")
+QUESTION = ("I've a question about the clock's light.", None, JOB, "A question about the clock's light")
+MADE = ("About the clock's light: It stays lit until ten.", "the clock's light", JOB, "")
+
+
+class HisPhone(FakeNtfy):
+    """ntfy with a night which the test sets, and a phone which takes a message or doesn't."""
+
+    def __init__(self, night=False, takes=True):
+        super().__init__()
+        self.night, self.takes, self.given = night, takes, []
+
+    def quiet(self):
+        return self.night
+
+    def send_trying(self, topic, message, title="", priority=0, click=""):
+        self.given.append({"topic": topic, "message": message, "title": title, "priority": priority, "click": click})
+        return self.takes
+
+
+@pytest.fixture
+def his_kitchen(brain, connect, monkeypatch):
+    """A brain with its kitchen satellite connected, and his phone."""
+    brain.ntfy = HisPhone()
+    monkeypatch.setattr(brain, "page_address", lambda: "https://nova.example.com/")
+    monkeypatch.setattr(brain.helper, "still_wanted", lambda: True)
+    serving(brain)
+    connect(brain)
+    connect(brain, "kitchen", KITCHEN)
+    connected(brain)
+    return connected(brain, "kitchen")
+
+
+def test_the_brains_helper_tells_of_changes_through_it_and_knows_what_she_runs(brain, monkeypatch):
+    assert brain.helper._tell_of_change == brain._tell_change
+    monkeypatch.setattr(brain.updates, "version", "a" * 40)
+    assert brain.helper._running() == "a" * 40
+
+
+@pytest.mark.parametrize("what", [CARD, QUESTION])
+def test_what_needs_him_goes_to_his_phone_and_is_said_where_he_asked(brain, his_kitchen, what):
+    assert brain._tell_change("kitchen", *what) is True
+    assert brain.ntfy.given == [{"topic": "phone", "message": what[3], "title": "Helper", "priority": 0,
+                                 "click": f"https://nova.example.com/jobs#{JOB}"}]
+    assert his_kitchen.announced == [f"{what[0]} It's on your phone."]
+    assert connected(brain).announced == [] and brain.ntfy.sent == []
+    # Claude knows what was just said, and that it isn't to be answered by voice.
+    (note,) = his_kitchen.llm._notes
+    assert what[0] in note and "Jobs page" in note
+
+
+@pytest.mark.parametrize("what", [CARD, QUESTION, MADE])
+def test_quiet_hours_send_it_to_the_phone_without_a_sound(brain, his_kitchen, what):
+    brain.ntfy.night = True
+    assert brain._tell_change("kitchen", *what) is True
+    assert [(sent["message"], sent["priority"]) for sent in brain.ntfy.given] == [(what[3] or what[0], ntfy_module.SILENT)]
+    assert his_kitchen.announced == [] and his_kitchen.llm._notes == []
+
+
+def test_how_a_change_ended_is_said_where_he_asked_and_only_there(brain, his_kitchen, monkeypatch):
+    given = []
+    monkeypatch.setattr(his_kitchen.intents, "news_given", lambda: given.append(True))
+    assert brain._tell_change("kitchen", *MADE) is True
+    assert his_kitchen.announced == [MADE[0]] and brain.ntfy.given == [] and given == [True]
+    # As for a look: what it found is for Claude to fetch, and to send to the phone if he asks for that.
+    assert his_kitchen.llm._notes == ["You have just told them how your helper got on with the clock's light. "
+                                      "helper_jobs has what it found, word for word."]
+    assert his_kitchen.actions.last_answer == ("the clock's light", MADE[0])
+
+
+@pytest.mark.parametrize("what", [CARD, MADE])
+def test_with_his_satellite_away_or_none_to_say_it_on_its_the_phones_with_its_usual_sound(brain, his_kitchen, what):
+    for satellite in ("attic", brain_module.PHONE):
+        brain.ntfy.given.clear()
+        assert brain._tell_change(satellite, *what) is True
+        assert [(sent["message"], sent["priority"], sent["click"]) for sent in brain.ntfy.given] == [
+            (what[3] or what[0], 0, f"https://nova.example.com/jobs#{JOB}")]
+    assert his_kitchen.announced == [] and connected(brain).announced == []
+
+
+def test_a_phone_which_cant_be_told_leaves_it_to_the_satellite_and_with_neither_he_wasnt_told(brain, his_kitchen):
+    for phone, takes in (("phone", False), ("", True)):
+        brain.ntfy.phone, brain.ntfy.takes = phone, takes
+        his_kitchen.announced.clear()
+        assert brain._tell_change("kitchen", *CARD) is True
+        assert his_kitchen.announced == ["The fix for the clock's light is ready. It's on the Jobs page."]
+        # With neither, or at night when nothing is said, it's to be told later.
+        assert brain._tell_change("attic", *CARD) is False and brain._tell_change("attic", *MADE) is False
+        brain.ntfy.night = True
+        assert brain._tell_change("kitchen", *CARD) is False and brain._tell_change("kitchen", *MADE) is False
+        brain.ntfy.night = False
+    brain.ntfy = None
+    assert brain._tell_change("attic", *CARD) is False
+
+
+def test_its_noted_as_told_once_its_on_his_phone_and_before_its_said(brain, his_kitchen, monkeypatch):
+    # What's said may wait for a conversation to end, and a restart in that time mustn't tell him again.
+    order = []
+    monkeypatch.setattr(brain.helper, "told_him", lambda: order.append("noted"))
+    monkeypatch.setattr(his_kitchen, "announce", lambda *what, **more: order.append("said") or True)
+    assert brain._tell_change("kitchen", *CARD) is True and order == ["noted", "said"]
+    brain.ntfy.takes = False
+    order.clear()
+    assert brain._tell_change("kitchen", *CARD) is True and order == ["said"]
+
+
+def test_what_waits_to_be_said_isnt_once_he_has_answered_it_or_the_quiet_hours_begin(brain, his_kitchen, monkeypatch):
+    wanted = [True]
+    monkeypatch.setattr(brain.helper, "still_wanted", lambda: wanted[0])
+
+    def answered(message, still_wanted=None, **more):
+        wanted[0] = False
+        return still_wanted()
+
+    monkeypatch.setattr(his_kitchen, "announce", answered)
+    # It's on his phone, where he answered it, so he was told.
+    assert brain._tell_change("kitchen", *CARD) is True and len(brain.ntfy.given) == 1
+    assert brain._tell_change("kitchen", *CARD) is False and len(brain.ntfy.given) == 1
+    wanted[0] = True
+
+    def night_falls(message, still_wanted=None, **more):
+        brain.ntfy.night = True
+        return still_wanted()
+
+    monkeypatch.setattr(his_kitchen, "announce", night_falls)
+    assert brain._tell_change("kitchen", *MADE) is True
+    assert [(sent["message"], sent["priority"]) for sent in brain.ntfy.given[1:]] == [(MADE[0], ntfy_module.SILENT)]
+    assert his_kitchen.llm._notes == []
+
+
+def test_nothing_is_told_of_a_change_as_the_brain_stops(brain, his_kitchen):
+    brain._stopped.set()
+    assert brain._tell_change("kitchen", *CARD) is False and brain._tell_change("kitchen", *MADE) is False
+    assert brain.ntfy.given == [] and his_kitchen.announced == []
+
+
+def test_with_no_address_known_the_notification_opens_nothing(brain, his_kitchen, monkeypatch):
+    monkeypatch.setattr(brain, "page_address", lambda: "")
+    assert brain._tell_change("kitchen", *CARD) is True and brain.ntfy.given[0]["click"] == ""
+
+
+def test_telling_of_a_change_never_raises_nor_logs_its_words(brain, his_kitchen, monkeypatch, caplog):
+    what = ("The fix for SECRET-WORDS is ready.", None, JOB, "Ready: SECRET-WORDS")
+    made = ("About SECRET-WORDS: SECRET-WORDS", "SECRET-WORDS", JOB, "")
+
+    def fails(*args, **more):
+        raise RuntimeError("x")
+
+    with caplog.at_level(logging.DEBUG):
+        for satellite in ("kitchen", "attic"):
+            for each in (what, made):
+                brain._tell_change(satellite, *each)
+                brain.ntfy.takes = False
+                brain._tell_change(satellite, *each)
+                brain.ntfy.takes = True
+        monkeypatch.setattr(brain.ntfy, "send_trying", fails)
+        monkeypatch.setattr(his_kitchen, "announce", fails)
+        assert brain._tell_change("kitchen", *what) is False and brain._tell_change("kitchen", *made) is False
+        monkeypatch.setattr(brain, "page_address", fails)
+        assert brain._tell_change("kitchen", *what) is False
+    assert "SECRET-WORDS" not in caplog.text
+
+
 # The daily article, from the brain's own parts
 
 def test_brain_makes_article_and_starts_it(stopping, monkeypatch, tmp_path):
