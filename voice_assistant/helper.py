@@ -54,6 +54,18 @@ What's different about a change, which can take days and waits for its owner (se
   job needs something new.
 - From the moment it goes live nothing stops it. A stop then says so, and one he was told is done already has its
   mark taken off, so that he hears how it went. So has one which had gone live by the time the stop got there.
+
+What's different about a change to Nova herself, which needs her to update before it's there (see brain_update.py):
+
+- The helper says so of a job (`update`) once the change is on GitHub. That's asked of the brain's own updater
+  (`_see_to_update`) for a job she handed over, put back or answered for him, and for no other: one she only came to
+  follow because he stopped it on the page is `foreign`.
+- One update is started for a job, ever. Which jobs an update is for is noted with them (`update_run`) and in the
+  file before the updater is asked, and those which are ready by then share it. One noted already has no other: how
+  its update went is waited for, over a restart as well, for as long as the updater still knows of it.
+- How it went is noted once (`update_end`), and in the file before the helper is told, which it is until it has
+  answered: any word of its that it has it is enough (`update_told`). From then on, whatever the helper goes on
+  saying, there is nothing more to do but to look at how the job ends.
 """
 
 import json
@@ -339,11 +351,22 @@ class _Job:
     spoken: int = 0
     # Whether he has dropped it or taken it over, or tried to.
     his_end: bool = False
+    # Whether it's nothing of Nova's: he stopped it on the page, and that came too late.
+    foreign: bool = False
+    # Of a change to Nova herself: the update it waits for or had, how that went and why, and whether the helper has
+    # been told. When it was known how it went is `moved`.
+    update_run: str = ""
+    update_end: str = ""
+    update_why: str = ""
+    update_told: bool = False
 
     # What a change waits for as last heard, and by the clock when he may next be told of something.
     waiting: bool = False
     need: Optional[changes.Need] = None
     tell_after: float = 0
+    # Whether the helper last said that Nova is to update for it, and whether it has been tried to be told how.
+    wants_update: bool = False
+    update_tried: bool = False
     # Whether a request for it is on its way, and whether "Okay, I've stopped." was said of it.
     taken: bool = False
     promised: bool = False
@@ -354,7 +377,8 @@ class _Job:
 
 _KEPT = ("id", "asked", "job", "about", "background", "kind", "satellite", "stands", "to_stop", "still_said", "say",
          "answered")
-_KEPT_IF_ANY = ("quoted", "coded", "seen", "moved", "told", "spoken", "his_end")
+_KEPT_IF_ANY = ("quoted", "coded", "seen", "moved", "told", "spoken", "his_end", "foreign", "update_run",
+                "update_end", "update_why", "update_told")
 
 
 class Helper:
@@ -368,7 +392,7 @@ class Helper:
                  ask=requests.request, now=time.time, clock=time.monotonic,
                  ready: Callable[[Optional[str]], bool] = lambda satellite: True,
                  tell: Callable[[Optional[str], str, Optional[str], str, str], bool] = lambda *what: True,
-                 running: Callable[[], Optional[str]] = lambda: None):
+                 running: Callable[[], Optional[str]] = lambda: None, update=None):
         """
         Args:
             settings: Returns the helper's settings as they are now: url, code_pays, and job_limit and
@@ -394,6 +418,8 @@ class Helper:
                 told is given again later, if it still stands. Calls told_him as soon as it's on his phone, if
                 there is more to do. Never raises.
             running: Gives the commit Nova runs, or None if it isn't known.
+            update: Nova's own update (see BrainUpdate), for start_for_change and knows, or None to start none. It
+                calls update_begins and update_ended.
         """
         self._settings = settings
         self._key = key
@@ -405,6 +431,7 @@ class Helper:
         self._ready = ready
         self._tell_of_change = tell
         self._running = running
+        self._update = update
         self._lock = threading.RLock()
         # Told each time a job is given back, for who waits to make a request for it.
         self._free = threading.Condition(self._lock)
@@ -593,12 +620,14 @@ class Helper:
     def _exchange(self, what: str, job: _Job) -> Tuple[str, int, Dict]:
         """
         Makes one request for a job its caller has taken: to "send" it, again if need be, as the
-        same id never makes a second; to "look" at it; or to "stop" it. Never raises.
+        same id never makes a second; to "look" at it; to "stop" it; or to say how the update for it went, which
+        is "updated". Never raises.
 
         Returns:
             What it brought: how the job is there, in the helper's word for it (see STATUS_WORDS), or
-            NOT_SENT, NO_ANSWER, NO_SUCH_JOB, REFUSED or GOES_LIVE; the answer's status, 0 for none; and the
-            job as the helper gave it, with how many are "ahead" of one sent - {} if it gave none.
+            NOT_SENT, NO_ANSWER, NO_SUCH_JOB, REFUSED or GOES_LIVE - or ANSWERED for an update it has been told of;
+            the answer's status, 0 for none; and the job as the helper gave it, with how many are "ahead" of one
+            sent - {} if it gave none.
         """
         sending = what == "send"
         method, path, body = "GET" if what == "look" else "POST", f"/v1/jobs/{job.id}", None
@@ -607,6 +636,8 @@ class Helper:
             path += "/stop"
             if job.kind == changes.CHANGE:
                 wait = changes.LONG_WAIT
+        elif what == changes.UPDATED:
+            path, body = f"{path}/{what}", {"ok": job.update_end == changes.WENT_IN, "why": job.update_why}
         elif sending:
             path, body = "/v1/jobs", {
                 "id": job.id, "job": job.job, "about": job.about, "background": job.background, "kind": job.kind,
@@ -630,12 +661,16 @@ class Helper:
                 return word, status, found
             if what == "stop" and status == 409 and found.get("error") == changes.ANSWERED:
                 return GOES_LIVE, status, {}
+            if what == changes.UPDATED and status == 409 and found.get("error") == changes.ANSWERED:
+                return changes.ANSWERED, status, {}
             brought = REFUSED if sending and status in (400, 409, 413) else \
                 NO_SUCH_JOB if not sending and status == 404 else NO_ANSWER
             why = "it refused the key" if status == 401 else f"it answered with {status}"
         # Warned of as a job's trouble begins, and not again every few seconds for as long as the helper is away.
-        logger.log(logging.WARNING if job.trouble_since is None else logging.DEBUG,
-                   f"The helper couldn't be asked to {what}{' at' if what == 'look' else ''} a job: {why}")
+        begins = job.trouble_since is None and not (what == changes.UPDATED and job.update_tried)
+        asked = "told how Nova's update for a job went" if what == changes.UPDATED else \
+            f"asked to {what}{' at' if what == 'look' else ''} a job"
+        logger.log(logging.WARNING if begins else logging.DEBUG, f"The helper couldn't be {asked}: {why}")
         return brought, status, {}
 
     def _heard(self, job: _Job, brought: str, status: int = 0, found: Optional[Dict] = None) -> None:
@@ -652,6 +687,7 @@ class Helper:
             job.stands, job.trouble_since, job.quoted = SENT, None, ""
             if job.kind == changes.CHANGE:
                 job.waiting, job.need = brought == changes.WAITING, changes.need_of(found)
+                job.wants_update = (found or {}).get("update") is True
             if job.need is not None and job.need.n > job.seen:
                 # It has gone on to something new, so what he did to the last one didn't end it.
                 job.seen, job.moved, job.tell_after, job.his_end = job.need.n, self._now(), 0, False
@@ -866,6 +902,7 @@ class Helper:
         if stands != ENDED or not say or to_stop:
             stands = SENT if stands in (SENT, ENDED) else UNSURE
         satellite = entry.get("satellite")
+        update_run, update_end = _text(entry.get("update_run")), _text(entry.get("update_end"))
         return _Job(id=entry["id"], asked=min(asked, now), job=_text(entry.get("job"))[:MOST_JOB],
                     about=one_line(entry.get("about"), MOST_ABOUT),
                     background=_text(entry.get("background"))[:MOST_JOB], kind=kind,
@@ -875,7 +912,10 @@ class Helper:
                     promised=to_stop, quoted=_text(entry.get("quoted"))[-MOST_QUOTED:],
                     coded=entry.get("coded") is True, seen=int(_num(entry.get("seen"))), moved=moved,
                     told=int(_num(entry.get("told"))), spoken=int(_num(entry.get("spoken"))),
-                    his_end=entry.get("his_end") is True)
+                    his_end=entry.get("his_end") is True, foreign=entry.get("foreign") is True,
+                    update_run=update_run if _ID.fullmatch(update_run) else "",
+                    update_end=update_end if update_end in (changes.WENT_IN, changes.NOT_IN) else "",
+                    update_why=one_line(entry.get("update_why")), update_told=entry.get("update_told") is True)
 
     @staticmethod
     def _kept_for(kind: str) -> float:
@@ -889,22 +929,24 @@ class Helper:
             if thread is not None and thread is not threading.current_thread():
                 thread.join(timeout=1)
 
-    def _save(self) -> None:
+    def _save(self) -> bool:
         """
-        Writes the jobs to the file, if they aren't there as they are now. Never called with the lock
-        held, as a write can be slow: what's written is a copy taken under it.
+        Writes the jobs to the file, if they aren't there as they are now, and returns whether they are. Never
+        called with the lock held, as a write can be slow: what's written is a copy taken under it.
         """
         with self._file_lock:
             with self._lock:
                 copy = [{name: getattr(job, name) for name in _KEPT + _KEPT_IF_ANY
                          if name in _KEPT or getattr(job, name)} for job in self._jobs]
             if copy == self._written:
-                return
+                return True
             try:
                 storage.save_json(self._path, copy)
                 self._written = copy
+                return True
             except Exception as error:
                 logger.error(f"The helper's jobs couldn't be saved: {type(error).__name__}")
+                return False
 
     # Watching
 
@@ -944,6 +986,8 @@ class Helper:
         if job.kind == changes.CHANGE:
             if job.trouble_since is not None and self._clock() - job.trouble_since >= LOST_TOUCH_AFTER:
                 return changes.WAITING_EVERY
+            if self._owes(job) and self._now() - job.moved >= LOST_TOUCH_AFTER:
+                return changes.WAITING_EVERY
             if job.stands != UNSURE and not job.to_stop:
                 return changes.WAITING_EVERY if job.waiting else changes.WORKING_EVERY
         return QUICK_EVERY if self._now() - job.asked < FIRST_MINUTE else SLOW_EVERY
@@ -977,15 +1021,24 @@ class Helper:
             if job.taken or job not in self._jobs or self._clock() < job.due:
                 return
             job.due = self._clock() + self._every(job) - 0.5
-            what = "stop" if job.to_stop else {UNSURE: "send", SENT: "look"}.get(job.stands)
+            what = "stop" if job.to_stop else changes.UPDATED if self._owes(job) else \
+                {UNSURE: "send", SENT: "look"}.get(job.stands)
             job.taken = what is not None
         if what is not None:
             try:
                 brought, status, found = self._exchange(what, job)
+                told = what == changes.UPDATED and (brought in STATUS_WORDS or brought == changes.ANSWERED)
+                if what == changes.UPDATED and status and brought not in STATUS_WORDS:
+                    # The helper is there. A 404 can be that it makes no changes just now, or that it has no such
+                    # job, so how the job is there is only taken from a look.
+                    job.update_tried = True
+                    brought, status, found = self._exchange("look", job)
                 with self._lock:
+                    job.update_told = job.update_told or told
                     self._heard(job, brought, status, found)
             finally:
                 self._give_back(job)
+        self._see_to_update(job)
         self._tell(job)
 
     def _tell(self, job: _Job) -> None:
@@ -1102,6 +1155,83 @@ class Helper:
         except Exception:
             return True
 
+    # Nova's own update, for a change to her
+
+    def _owes(self, job: _Job) -> bool:
+        """Whether the helper is still to be told how Nova's update for a job went."""
+        return job.stands == SENT and bool(job.update_end) and not job.update_told \
+            and self._now() - job.moved < changes.UPDATE_TOLD_FOR
+
+    def _see_to_update(self, job: _Job) -> None:
+        """
+        Has Nova update herself for a change of hers which is on GitHub, if no update has been for it yet, or finds
+        that how the one it had went can't be told any more.
+        """
+        with self._lock:
+            if self._update is None or job not in self._jobs or not self._may_update(job):
+                return
+            run, wanted, satellite = job.update_run, job.wants_update, job.satellite
+        if run:
+            if not self._update.knows(run):
+                self.update_ended(run, False, changes.STOPPED_PART_WAY)
+        elif wanted:
+            why = self._update.start_for_change(satellite)
+            if why is not None:
+                with self._lock:
+                    self._update_over(job, False, why)
+                self._save()
+
+    @staticmethod
+    def _may_update(job: _Job) -> bool:
+        """Whether a job may be one an update is for, whose end isn't known yet. Call with the lock held."""
+        return job.stands == SENT and not job.to_stop and not job.foreign and not job.update_end
+
+    def update_begins(self, run: str) -> int:
+        """
+        Notes, in the file as well, which jobs an update that's about to be started is for: every one a change to
+        Nova is ready of, and any whose own update was neither done nor failed. For the update to call.
+
+        Args:
+            run: The update's id.
+
+        Returns:
+            How many it's for. None if they can't be noted, as after a restart another would be started for them.
+        """
+        with self._lock:
+            jobs = [job for job in self._jobs if self._may_update(job) and (job.wants_update or job.update_run)]
+            for job in jobs:
+                job.update_run = run
+        if not jobs or self._save():
+            return len(jobs)
+        self.update_ended(run, False, changes.CANT_KEEP)
+        return 0
+
+    def update_ended(self, run: str, ok: bool, why: str) -> bool:
+        """
+        Notes how an update went for the jobs it was for, for the helper to be told. Only the first word on it
+        counts. For the update to call.
+
+        Args:
+            run: The update's id, as update_begins was given it.
+            ok: Whether Nova runs a version with everything in it which was on GitHub.
+            why: Why not, in a sentence.
+
+        Returns:
+            Whether that's in the file.
+        """
+        with self._lock:
+            for job in self._jobs:
+                if job.update_run == run and not job.update_end:
+                    self._update_over(job, ok, why)
+        saved = self._save()
+        self._watch_soon()
+        return saved
+
+    def _update_over(self, job: _Job, ok: bool, why: str) -> None:
+        """Notes how the update for a job went, which the helper is told at the next look. Call with the lock held."""
+        job.update_end, job.update_why = changes.WENT_IN if ok else changes.NOT_IN, "" if ok else one_line(why)
+        job.moved, job.due = self._now(), 0
+
     # Stopping
 
     def stop_latest(self, about: Optional[str] = None) -> Dict:
@@ -1158,7 +1288,7 @@ class Helper:
             if not waited_for:
                 # Kept from now, so its stop is sent again if the helper doesn't answer. It may be a change, which
                 # can take longer to stop.
-                job = _Job(id=id, asked=self._now(), stands=SENT,
+                job = _Job(id=id, asked=self._now(), stands=SENT, foreign=True,
                            kind=changes.CHANGE if changes.CHANGE in self._may else "look")
                 self._jobs.append(job)
             if job.stands == ENDED:

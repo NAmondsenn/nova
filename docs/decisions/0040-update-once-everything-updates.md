@@ -1,6 +1,6 @@
 # 0040: Update once, everything updates
 
-26 November 2026 · Status: In use (changed by [0043](0043-the-mac-updates-itself.md), [0054](0054-nova-on-the-phone.md)) · Asked for by the user in chat (the brain, the Pi and the PC each had their own update step, and he wanted one press)
+26 November 2026 · Status: In use (changed by [0043](0043-the-mac-updates-itself.md), [0054](0054-nova-on-the-phone.md), [0055](0055-the-helper-makes-changes.md)) · Asked for by the user in chat (the brain, the Pi and the PC each had their own update step, and he wanted one press)
 
 **Context.** Updating Nova meant running `update.sh` on the brain, then on the Pi, then `scripts/deploy_pc.sh` from CT 109, in that order, each by hand. The three could drift apart, and a satellite on different code from its brain can speak a different protocol. He wanted to press one button, or say one sentence, and have every machine end on the same commit, with nothing left dead if the new code won't start.
 
@@ -83,6 +83,8 @@
 - *What the page says.* A failed update names the step it failed at.
 
 **Since** (25 December 2026). [0054](0054-nova-on-the-phone.md): an Android phone's app is the one thing the press doesn't update, as Android asks the phone's owner about every app. Nova says when there is a new one, and the page links to it.
+
+**Since** (26 December 2026). [0055](0055-the-helper-makes-changes.md): there is a third start, for a change to Nova which the helper made: his yes at the helper's own page, once the change is on GitHub's `main` (choice 1). It's still he who starts it, as nothing gets there without that yes, and it takes what the other two take, from the same place. It differs in what is said, as nobody waits for it: it waits for Nova to be free with no limit, as he isn't there to ask again, and says nothing in the quiet hours. With it, every update is noted in the update folder (`run.json`) from just before the updater is asked until how it went is known, and a brain which is stopped in between takes it up when it starts: before, one stopped while the updater ran came back on the old code and stayed on it, with the new in place for a later start. And a press which finds nothing newer, while an update before it is in place and was never restarted into, restarts into that.
 
 ## Hand checks
 

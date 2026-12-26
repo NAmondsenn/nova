@@ -8,13 +8,15 @@ how it went where he asked - with the waits shortened, and the updater played by
 import datetime
 import json
 import os
+import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from voice_assistant import brain_update as brain_update_module
-from voice_assistant.brain_update import BrainUpdate
+from voice_assistant.brain_update import BrainUpdate, updater_runs
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -82,6 +84,8 @@ def quick(monkeypatch):
     monkeypatch.setattr(brain_update_module, "IDLE_LOOK", 0.01)
     monkeypatch.setattr(brain_update_module, "STATUS_LOOK", 0.01)
     monkeypatch.setattr(brain_update_module, "MINUTE", 0.2)
+    # Never this machine's own systemd.
+    monkeypatch.setattr(brain_update_module, "updater_runs", lambda: False)
 
 
 @pytest.fixture
@@ -374,6 +378,23 @@ def test_a_second_start_while_updating_doesnt_start_another(folder):
     # One run, said where the first start asked (the page: nowhere).
     assert brain.offers == 1 and brain.said == [(None, "Already up to date.")]
     assert update.outcome()["message"] == "Already up to date." and update.outcome()["updating"] == []
+
+
+@pytest.mark.parametrize("said, runs", [
+    ("activating", True), ("active", True), ("deactivating", True), ("inactive", False), ("failed", False),
+    ("unknown", None), ("", None), (OSError("no systemctl"), None), (subprocess.TimeoutExpired("systemctl", 5), None)])
+def test_whether_the_updater_runs_is_asked_of_systemd(monkeypatch, said, runs):
+    asked = []
+
+    def run(command, **more):
+        asked.append(command)
+        if isinstance(said, Exception):
+            raise said
+        return SimpleNamespace(stdout=f"{said}\n", returncode=0 if said == "active" else 3)
+
+    monkeypatch.setattr(brain_update_module.subprocess, "run", run)
+    assert updater_runs() is runs
+    assert asked == [["systemctl", "is-active", "nova-update.service"]]
 
 
 def back_from(folder, needs=None, satellite="kitchen"):

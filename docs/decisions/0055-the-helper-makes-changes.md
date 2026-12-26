@@ -16,6 +16,9 @@
 8. **An answer whose own answer is lost is never sent again blindly.** The job is read once, and he's told what that says. Only what gives the same when it's sent again is sent once more: putting a change back, and the line of a job taken over. So the job which puts one back is followed, and its card told, though its first answer was lost.
 9. **His Claude plan pays for the code work**, unless he picks his key: then up to £3 a change and £10 a day. Picking the key, or raising either, needs a fresh approval, as the limits in 0052 do.
 10. **What he says of a change he says on the Jobs page**, and at the page's public address only if he has let that do everything, as approving is. Put it live is a link away from Nova there, and never something Nova sends. The page says what became of each thing he does in words of its own, and that it can't tell when no answer came: never that it didn't work.
+11. **His yes to a change to Nova is also the start of her update** ([0040](0040-update-once-everything-updates.md)), so that a change he has put live is there without his pressing anything more. It takes only what GitHub's `main` has. It's started only for a change she handed over, put back herself or answered for him.
+12. **One update for a change, ever.** That one is for it is in the jobs file before the updater is asked. Changes which are ready together share one, and one which gets ready during another's waits for its own. If it fails, the helper is told why and takes the change off GitHub again.
+13. **The helper is told that it went in only once she runs it**, and has for the minute in which it could still be taken back. Stopped anywhere on the way, she takes the update up as she starts, or says that it isn't known. What she says of the update is what any update says, and then how the change went.
 
 **Turned down.**
 
@@ -24,14 +27,18 @@
 - *Giving a change up after a day*, as a look is. He may be away for a weekend.
 - *Sending her log with every job.* It holds what was said in the house, and is of no use to a job which isn't about her.
 - *A list of the projects it may work on, in Nova.* It would be out of date, and the helper's own sentence says it.
+- *Trying an update again for a change it failed for.* What wouldn't start once won't start again, and each try has her down for some minutes.
 
-**The builder's calls, not the user's.** The words Nova uses, looking at a change every 10 seconds and every 30 while it waits, waiting ten minutes before trying again to tell him, the ranges of the two limits (£0.50 to £20 and £1 to £50), and a stop which says "It's too late to stop that one" once a change is going live. On the Jobs page: its words, that a yes or an answer counts only once it has been there for six tenths of a second, as a second tap can land on it, and that Continue in Claude is there only while a change goes on.
+**The builder's calls, not the user's.** The words Nova uses, looking at a change every 10 seconds and every 30 while it waits, waiting ten minutes before trying again to tell him, the ranges of the two limits (£0.50 to £20 and £1 to £50), and a stop which says "It's too late to stop that one" once a change is going live. On the Jobs page: its words, that a yes or an answer counts only once it has been there for six tenths of a second, as a second tap can land on it, and that Continue in Claude is there only while a change goes on. Of her own update for a change: that an install which follows releases has none, as no release has the change yet, that it waits until she's free with no limit, that in the quiet hours only what needs him goes to his phone, and that the helper is told how it went for two days at most, by when it has ended the job by itself.
 
 **Known and left.**
 
 - Told "I've stopped" while the helper is out of reach, he may still have said yes at its page a moment before. The change is then live, and he's told so.
 - Nova killed in the same moment as his phone took a notification may tell him a second time.
 - With both answers to putting a change back lost, he's told that it may have got there. If it did, the new job is on the Jobs page, but Nova doesn't follow it, so its card isn't told.
+- Killed in the instant between noting that an update is for a change and asking the updater, she says that it didn't go in, though none was tried. The change is taken off GitHub and has to be asked for again.
+- New code which is in place, but which she couldn't restart into, is told to nobody but him until she has restarted. If that takes more than a day the helper ends the job saying that it can't tell.
+- Two changes which share an update share how it went: if one of them stops her starting, both are taken off GitHub.
 - The helper masks what it's sent. Nova sends her log as it is, to the one address he gave.
 
 **Hardware.** None shapes this: the helper runs on a machine of its own.

@@ -23,6 +23,8 @@ It can be any job. Nova has no list of what it may be about: the helper says in 
 4. **It's ready.** Your phone gets "Ready: the clock's light", and the satellite says "The fix for the clock's light is ready. It's on your phone." On the Jobs page is a card: what there was and what there will be, how it was tested, what else changes, and pictures if there are any. **Nothing is live yet.** The card leads to the helper's own page, where you put it live. You can also say what isn't right, and it's built again with another card, or drop it.
 5. **It goes live, and Nova says how that went**, once.
 
+**A change to Nova herself** needs one more step, which she takes by herself: once you have put it live and it's on GitHub, she updates as [Update Nova](updating-and-removing.md#updating) would. She waits until she's free, however long that takes, says "Updating. I'll be back in a minute." where you asked, restarts, and says "I'm updated." The satellites follow as ever. Once the new code has run for a minute she tells the helper, and says how the change went as for any other. If the update fails, or the new code doesn't start, she is back on the code she had, and the helper takes the change off GitHub again. No second update is tried for the same change. In the quiet hours she updates all the same and says nothing of it, but what needs you goes to your phone, without a sound. Following "Releases", she doesn't update for a change, as no release has it yet, and tells the helper so. She does this only for a change she handed over, put back, or answered for you.
+
 Each question and each card is told once, whatever restarts, and has been told only once your phone has it: what's said may be said to an empty room. If your phone can't be reached, the satellite says it all the same, ending with "It's on the Jobs page.", and Nova goes on trying your phone every ten minutes, without saying it again, for as long as the job waits for that. A tap on the notification opens the job. In the quiet hours (the ones under Notifications) nothing is said, and the notification makes no sound. How a change ended is said at the satellite, or goes to your phone in the quiet hours or if the satellite isn't connected. If how it ended can't be told either way, that is tried again every ten minutes too. With no phone topic set, a question or a card is only said, and that is enough.
 
 If your Claude plan's limit is reached, the change waits for it to reset and goes on by itself. That is only said on the Jobs page.
@@ -52,7 +54,7 @@ With a job about Nova herself, to a helper which makes changes: **the last ten m
 
 Nothing else: not your memory, your lights, your calendar or the last few exchanges. Nova's key for the helper is sent as a bearer token to the one address you set, and never anywhere else. A redirect is never followed, so the key can't be sent on.
 
-What you do on the Jobs page is sent as well: your answer to a question, or what you say isn't right with a card.
+What you do on the Jobs page is sent as well: your answer to a question, or what you say isn't right with a card. So is how Nova's update for a change to her went, and if it didn't, why, in the sentence the settings page has under Updates.
 
 **For the daily article**, once a day while it is on (decision [0053](decisions/0053-the-daily-article.md)), Nova sends one job of its own: what went wrong in the lab since the last article, whether anything is still wrong, and up to two ideas, with the alerts ntfy received since then as quoted text. It is a quiet job: nothing of it is said, nothing goes to your phone as the helper's, and "stop that job", "how's that job going?" and "tell me more" never pick it. Its `from` is `article`, and the Jobs page lists it with the others. Nova waits up to 8 minutes for it, then sends one stop and writes the article with the alerts alone. A helper which doesn't list `quoted` in `takes` (below) is never sent it.
 
@@ -118,7 +120,7 @@ Under Helper on the settings page, used straight away:
 
 A notification opens the Jobs page at the settings page's own address: the one set there, or the one Nova worked out itself. With neither, it opens nothing.
 
-The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, with what each was asked and about and what you have been told of it, so a restart loses none and tells you nothing twice. A look still unanswered after a day is dropped, unsaid, and a change after eight days with nothing new.
+The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, with what each was asked and about, what you have been told of it, and whether Nova has updated for it and how that went, so a restart loses none, tells you nothing twice and starts no second update. A look still unanswered after a day is dropped, unsaid, and a change after eight days with nothing new.
 
 ## The contract
 
@@ -180,12 +182,14 @@ A question or a card left for a week ends the job as `stopped`, with a `say` whi
 | `POST /v1/jobs/{id}/take_over` | `{"line": str}`, what to say to Claude to carry the job on, a look's too; it has ended as `stopped`. `409 ended` if it had ended in another way | `200` and the same line |
 | `POST /v1/jobs/{id}/put_back` | `201 {"job": Summary, "ahead": int}`: a new job, whose `id` the helper makes, which takes back what this one put live. `409 nothing_live` if there's nothing to put back; `429 busy` | `200` and the same new job while it goes on |
 | `GET /v1/jobs/{id}/pictures/{name}` | A PNG of up to 5 MB, which Nova passes on to the page after checking that it is one; `404` if the job has none by that name | How it stands then |
-| `POST /v1/jobs/{id}/updated` `{"ok", "why"}` | Summary: how Nova's update went, for a job whose `update` is `true`. Nova doesn't send this yet | `409 answered` |
+| `POST /v1/jobs/{id}/updated` `{"ok", "why"}` | Summary: how Nova's update went, for a job whose `update` is `true` | `409 answered` |
 
-`answer` and `why` are 1 to 2,000 characters.
+`answer` and `why` are 1 to 2,000 characters. The `why` of `updated` is empty when `ok` is `true`.
 
 - **`409 answered`** means that what it was for doesn't wait any more: it was answered before, or the change is going live. From the moment it's put live none of `stop`, `again`, `drop` and `take_over` stops it.
 - **`503 no_door`** means the page where a change is put live couldn't be asked, which those four do first, as you may have said yes there a moment before. **`503 not_now`** means what was said couldn't be kept safely. After either the job is as it was, and the same can be sent again. A card's `link` may lead nowhere until then, or until the next card.
 - A helper which isn't set up to make changes answers `404` to all seven.
 
 **How Nova uses it.** It asks after a change every 10 seconds, and every 30 while it waits or once the helper has been out of reach for fifteen minutes, which it doesn't tell you of. It tells you of each new `n` once, for a question and a card. An answer of yours is sent once. If its own answer is lost, Nova reads the job once: still waiting with the same `n`, it can be sent again; gone on, it got there, unless Nova knew of a higher `n` before it was sent. Two are sent once more instead, as the table says they give the same again: `put_back`, and `take_over` once the job is read as stopped. A stop is sent until it's delivered, and one which finds the change going live is taken back, and you hear how it went. A job from `put_back` is followed like one you asked for by voice. What you dropped, took over or stopped yourself isn't told to you again.
+
+`update` starts one update of Nova, ever, for that job. Jobs which have it by the time she asks her updater share that one, and one which gets it later waits for the next. She sends `updated` once she knows how it went: `ok` is `true` only if she runs a version which has everything that was on `main` as she updated, and has for a minute. After a `false` the helper should take the change off `main` again, or the next update brings it. What `update` says after that changes nothing. If she was stopped on the way she takes the update up where it was, and if she can't tell how it went she says so, as `false`. New code which is in place, but which she couldn't restart into, is neither: she sends nothing until she has restarted. `updated` is sent until the helper has answered it, with the same waits as a look, for two days at most. Any answer but `200` and `409 answered` is followed by a look, so a `404` for it alone isn't taken for a lost job. A helper should end the job by itself if nothing comes, and say that it can't tell.

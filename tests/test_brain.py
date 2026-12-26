@@ -6375,6 +6375,28 @@ def test_an_updates_outcome_is_said_where_he_asked_and_nowhere_for_the_page(brai
     assert brain.ntfy.sent == [("phone", "Update", "I'm updated.")]
 
 
+@pytest.mark.parametrize("quiet", [False, True])
+def test_an_update_for_a_change_he_put_live_isnt_talked_about_in_the_quiet_hours(brain, quiet):
+    # Nobody waits to hear it. What's for him to do is on his phone whatever the hour, and only that: how the change
+    # went is told by itself.
+    put_in_session(brain, "kitchen")
+    brain.ntfy, sent = FakeNtfy(), []
+    brain.ntfy.quiet = lambda: quiet
+    brain.ntfy.send_soon = lambda topic, message, title="", priority=0: sent.append((topic, title, message, priority))
+    brain._say_change_update("kitchen", "I'm updated.", False)
+    assert brain.sessions["kitchen"].announced == ([] if quiet else ["I'm updated."])
+    brain._say_change_update("study", "I'm updated.", False)
+    assert sent == []
+    brain._say_change_update("kitchen", "The update needs you.", True)
+    assert brain.sessions["kitchen"].announced == ([] if quiet else ["I'm updated.", "The update needs you."])
+    assert sent == [("phone", "Update", "The update needs you.", ntfy_module.SILENT if quiet else 0)]
+
+
+def test_the_brains_update_and_its_helper_know_of_each_other(brain):
+    assert brain.helper._update is brain.update
+    assert brain.update.begins == brain.helper.update_begins and brain.update.ended == brain.helper.update_ended
+
+
 def test_a_restart_for_an_update_waits_for_a_wake_in_its_moment(brain, monkeypatch):
     # Woken in the moment before it stops: it waits for that to be over.
     monkeypatch.setenv("INVOCATION_ID", "abc")

@@ -13,6 +13,8 @@ This page is for after the first day: updating Nova, what to do when an update g
 2. Wait. Nova waits until it is free, so it never cuts in on you, then updates the brain, restarts it, and updates every satellite. Nothing is run on a satellite by hand. An Android phone's app is the one exception: see [The phone's app](#the-phones-app).
 3. Read the rows under Updates. Each machine has one, with its version and a state: "Up to date", "Behind", "Updating", "Failed", "Didn't start" or "Needs you", or that it is too old to update itself.
 
+If you have [a helper which makes changes](helper.md#how-a-change-goes), putting a change to Nova live on its page starts an update as well.
+
 **How to tell it worked:** every row says "Up to date". A satellite that was asleep or switched off says "Behind" with "Not connected", and updates itself when it next connects.
 
 An update changes the code, its Python packages and any new models. It never touches your settings, keys or saved data. If the new code will not start on the brain, or a satellite's new code does not reach the brain within three minutes, that machine is taken back to the code it had.

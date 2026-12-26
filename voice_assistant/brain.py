@@ -517,7 +517,9 @@ class Brain:
         self.helper = Helper(self._helper_settings, lambda: os.getenv("HELPER_KEY"),
                              self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"),
                              ready=self._satellite_caught_up, tell=self._tell_change,
-                             running=lambda: self.updates.version)
+                             running=lambda: self.updates.version, update=self.update)
+        # A change to Nova which has gone live waits for her own update, and each tells the other how far it is.
+        self.update.begins, self.update.ended = self.helper.update_begins, self.helper.update_ended
         # When he last couldn't be told something of a change, by the clock, or None since he could - see _tell_change.
         self._change_untold: Optional[float] = None
         # What it says by itself of a followed team's match, from that same reading. Started by run().
@@ -2873,6 +2875,29 @@ class Brain:
             self.ntfy.send_soon(phone, message, title="Update")
         except Exception:
             logger.exception(f"An update's message couldn't be sent to the phone: {message}")
+
+    def _say_change_update(self, satellite: Optional[str], message: str, needs_him: bool) -> None:
+        """
+        Says what the brain's update says, for one which a change to Nova he put live started. As with anything of a
+        change nobody waits to hear it, so nothing is said in the quiet hours. What needs him goes to his phone
+        always, without a sound in those. The rest never does: how the change went is told by itself, see
+        _tell_change. Never raises.
+
+        Args:
+            satellite: The satellite he asked for the change at, None for the default one, or PHONE.
+            message: What to say, e.g. "I'm updated."
+            needs_him: Whether there's something for him to do.
+        """
+        quiet = (self.ntfy or self._night).quiet
+        # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
+        phone = self.ntfy.phone if self.ntfy else ""
+        if needs_him and phone:
+            try:
+                self.ntfy.send_soon(phone, message, title="Update", priority=SILENT if quiet() else 0)
+            except Exception:
+                logger.exception(f"An update's message couldn't be sent to the phone: {message}")
+        if not quiet():
+            self._announce_late(satellite, message, "An update's message", lambda: not quiet())
 
     def busy_reason(self) -> Optional[str]:
         """

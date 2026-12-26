@@ -19,6 +19,8 @@ WAITING_EVERY = 30
 # Seconds a change is kept after it was asked for or last went on. The helper ends one its owner has left for a
 # week, and says so, which this leaves a day for.
 KEPT_FOR = 8 * 24 * 3600
+# Seconds the helper is tried to be told how Nova's update went. It ends the job by itself before that.
+UPDATE_TOLD_FOR = 2 * 24 * 3600
 # Seconds before he's told again of what neither his satellite nor his phone could be given.
 TELL_AGAIN = 600
 
@@ -47,6 +49,13 @@ WAITING_WORDS = {QUESTION: "waiting for them to answer a question, which is on t
 ANSWER, AGAIN, DROP, TAKE_OVER, PUT_BACK = "answer", "again", "drop", "take_over", "put_back"
 # Those which end the job, so that it's no news to him when it has.
 HIS_END = (DROP, TAKE_OVER)
+
+# How Nova's own update for a change went is told in the same way, by her and not by him.
+UPDATED = "updated"
+# How it went, as the jobs file has it, and why where nothing else says so.
+WENT_IN, NOT_IN = "in", "not in"
+STOPPED_PART_WAY = "Nova was stopped before she could tell how the update went."
+CANT_KEEP = "Nova couldn't keep a note that she was updating, so she didn't start."
 
 # What became of one of those, in a word the page makes a sentence of.
 DONE = "done"
