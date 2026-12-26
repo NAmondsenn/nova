@@ -413,14 +413,14 @@ class ClockWords:
         """
         Describes one timer or reminder for the "list timers" response: its name
         (its label for a reminder, its length for a plain timer), followed by the
-        clock time it's due - e.g. "10 minute timer for 5:40 PM" or "pizza for
-        5:40 PM". For Claude, a private one is its name alone, "Leave for Work
+        clock time it's due - e.g. "10 minute timer for 5:40 PM", "pizza for
+        5:40 PM" or, snoozed, "pizza snoozed to 5:40 PM". For Claude, a private one is its name alone, "Leave for Work
         reminder" - see ClockRequests.set_timer.
         """
         if for_claude and timer.get("private"):
             return self._describe(timer)
         name = timer["label"] if timer["label"] else self._describe(timer)
-        return f"{name} for {self._spoken_due(timer['due_at'])}"
+        return f"{name} {'snoozed to' if timer.get('snoozed') else 'for'} {self._spoken_due(timer['due_at'])}"
 
     def _deleted_message(self, timer: Dict) -> str:
         """Spoken confirmation that a timer or reminder has been cancelled."""
@@ -480,7 +480,9 @@ class ClockWords:
         return spoken_clock_time(hour, minute)
 
     def _describe_alarm(self, alarm: Dict) -> str:
-        """Names an alarm for speech, e.g. "7:00 AM alarm, every weekday"."""
+        """Names an alarm for speech, e.g. "7:00 AM alarm, every weekday" or "snoozed 7:10 AM alarm"."""
         base = f"{self._spoken_time_of_day(alarm['hour'], alarm['minute'])} alarm"
+        if alarm.get("snoozed"):
+            base = f"snoozed {base}"
         repeat_desc = self._repeat_description(alarm["repeat"])
         return f"{base}, {repeat_desc}" if repeat_desc else base

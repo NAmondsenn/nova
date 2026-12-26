@@ -24,7 +24,8 @@ happened meanwhile - is in clock_copies.py (SatelliteCopies), again built on by 
 
 Setting, listing and cancelling them - what is said to set one, the clashes it is checked
 for, how they are described and counted, and removing one or putting it back - is in
-clock_requests.py (ClockRequests), the last part Clock builds on.
+clock_requests.py (ClockRequests), and snoozing what rings in clock_snooze.py (Snoozing),
+the last parts Clock builds on.
 """
 
 import os
@@ -34,13 +35,14 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from voice_assistant import paths, storage
 from voice_assistant.clock_words import WEEKDAY_NAMES, ClockWords, format_duration, parse_repeat
 from voice_assistant.clock_copies import SatelliteCopies
 from voice_assistant.clock_requests import ClockRequests
 from voice_assistant.clock_ringing import Ringing
+from voice_assistant.clock_snooze import Snoozing
 # Where these now live; named here too so the tests, and anything else which reached
 # for them on the clock, still find them.
 from voice_assistant.clock_ringing import ALARM_SOUND, ALARM_START_LEVEL  # noqa: F401
@@ -65,7 +67,7 @@ PLAUSIBLE_TIME_AFTER = 1735689600
 FAILED_TICK_LOG_GAP = 60
 
 
-class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
+class Clock(ClockRequests, Ringing, Snoozing, SatelliteCopies, ClockWords):
     """
     Runs countdown timers and reminders.
 
@@ -149,6 +151,8 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
         # exists because the user will be doing something else. An alarm rings in
         # a few long cycles, since it has to assume you're asleep rather than busy.
         timers_config = config.section("timers") if config else {}
+        # Kept for the one of them which can change as Nova runs - see snooze_minutes.
+        self._config = config
         # Each time something goes off it announces itself twice in a row - sound,
         # message, brief pause, then the same again.
         self.announcements = max(1, int(timers_config.get("announcements", 2)))
@@ -192,6 +196,8 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
         self._ringing: List[Dict] = []
         # Timers which were never acknowledged, so the user can ask what they missed.
         self._unacknowledged: List[Dict] = []
+        # What was stopped a moment ago, each with when, for a "snooze" said just after - see clock_snooze.py.
+        self._just_stopped: List[Tuple[Dict, float]] = []
 
         # What came due while the brain was off, until it's announced once its satellite
         # can hear it - kept in the timers file meanwhile, see _save.
@@ -465,7 +471,7 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
 
             # None for one set before there were satellites - see move_satellite.
             satellite = alarm.get("satellite")
-            moved_on_from = alarm.get("moved_on_from")
+            moved_on_from, snoozed = alarm.get("moved_on_from"), alarm.get("snoozed")
             alarm = {"id": alarm_id, "hour": hour, "minute": minute, "repeat": repeat, "due_at": due_at,
                      "satellite": str(satellite) if satellite else None}
             # The occurrence it last rang on its own satellite - see move_satellite. Left
@@ -475,6 +481,8 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
             if (isinstance(moved_on_from, (int, float)) and not isinstance(moved_on_from, bool)
                     and math.isfinite(moved_on_from)):
                 alarm["moved_on_from"] = moved_on_from
+            if snoozed is True:
+                alarm["snoozed"] = True
 
             if due_at <= now:
                 overdue += 1

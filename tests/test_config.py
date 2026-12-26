@@ -403,6 +403,7 @@ IN_AND_OUT = {
     ("ntfy", "restarts"): (["home-lab_1", ""], ["home lab", "a/b"]),
     ("ntfy", "alerts"): ([["home-lab_1", "b"], []], [["home lab"], ["a/b"], [""], "homelab"]),
     ("news", "stories"): ([1, 4, 8], [0, 9, 2.5, True]),
+    ("timers", "snooze_minutes"): ([1, 10, 60], [0, 61, 7.5, True]),
     ("helper", "url"): (["http://helper.local:8780", ""], ["helper.local", "ftp://helper.local"]),
     ("helper", "job_limit"): ([0.2, 0.8, 3.5], [0, 0.05, 0.1, 0.19, 4, True, "1"]),
     ("helper", "day_limit"): ([0.4, 4, 14], [0, 0.3, 15, True, "4"]),

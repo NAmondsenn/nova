@@ -458,6 +458,9 @@ timers:
   alarm_burst: 3
   alarm_burst_gap: 1
   alarm_ramp: 30
+  # How many minutes "snooze" puts off whatever is ringing, from 1 to 60. "Snooze for 5" is for
+  # that once. Read at each snooze.
+  snooze_minutes: 10
 
 sounds:
   # The chime which says something was done, in place of words. With it off, what was done

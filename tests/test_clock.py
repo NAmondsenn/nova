@@ -2330,3 +2330,190 @@ def test_due_by(make_clock):
         alarm["due_at"] = time.time() + 86400 + 3600
     assert clock.due_by(time.time() + 3600) == [line for line in clock.describe_all() if line.startswith("pizza")]
     assert len(clock.due_by(time.time() + 3 * 86400)) == 2
+
+
+# Snoozing - see clock_snooze.py and docs/decisions/0056.
+
+def _ring(clock, now=None):
+    """Has whatever is set on a clock come due and start ringing."""
+    _make_due(clock)
+    for timer in clock._timers.values():
+        timer["due_at"] = time.time() - 1
+    clock.alarm_ring_duration = 0
+    clock._tick(time.time())
+    assert clock.is_ringing()
+
+
+def test_a_snoozed_alarm_stops_and_rings_again_in_ten_minutes_where_it_rang(make_clock):
+    clock = make_clock()
+    clock.set_alarm(7, 0, None, satellite="bedroom")
+    _ring(clock)
+
+    before = time.time()
+    assert clock.snooze(satellite="bedroom") == {"success": True, "message": "Snoozed for 10 minutes."}
+
+    assert not clock.is_ringing()
+    [alarm] = clock._alarms.values()
+    assert 600 <= alarm["due_at"] - before < 602 and alarm["repeat"] is None and alarm["satellite"] == "bedroom"
+    clock._tick(alarm["due_at"] - 1)
+    assert not clock.is_ringing()
+    clock._tick(alarm["due_at"] + 1)
+    assert clock.is_ringing(satellite="bedroom") and clock._ringing[0]["kind"] == "alarm" and not clock._alarms
+
+
+def test_a_snooze_lasts_as_long_as_the_setting_says_when_its_asked(make_clock):
+    clock = make_clock()
+    clock.set_timer(60)
+    _ring(clock)
+    # As the settings page changes it, with the clock already running.
+    clock._config.data["timers"] = {**clock._config.data["timers"], "snooze_minutes": 5}
+    assert clock.snooze()["message"] == "Snoozed for 5 minutes."
+    [timer] = clock._timers.values()
+    assert 299 < timer["due_at"] - time.time() <= 300
+
+
+def test_a_snooze_can_be_given_its_own_length_and_snoozed_again(make_clock):
+    clock = make_clock()
+    clock.set_alarm(7, 0, None)
+    for minutes, said in ((1, "1 minute"), (90, "1 hour and 30 minutes")):
+        _ring(clock)
+        assert clock.snooze(minutes)["message"] == f"Snoozed for {said}."
+    assert len(clock._alarms) == 1 and not clock._ringing
+
+
+@pytest.mark.parametrize("minutes", [0, -5, 1441, "a while", float("nan"), float("inf")])
+def test_a_snooze_which_makes_no_sense_leaves_it_ringing(make_clock, minutes):
+    clock = make_clock()
+    clock.set_timer(60)
+    _ring(clock)
+    reply = clock.snooze(minutes)
+    assert reply["success"] is False and reply["message"]
+    assert clock.is_ringing() and not clock._timers
+
+
+def test_snoozing_a_repeating_alarm_leaves_its_next_day_alone(make_clock):
+    clock = make_clock()
+    clock.set_alarm(7, 0, "daily")
+    _ring(clock)
+    [daily] = [dict(alarm) for alarm in clock._alarms.values()]
+
+    clock.snooze()
+
+    assert clock._alarms[daily["id"]] == daily
+    [snoozed] = [alarm for alarm in clock._alarms.values() if alarm["id"] != daily["id"]]
+    assert snoozed["repeat"] is None and snoozed["snoozed"] is True
+    assert clock.cancel_snooze() == {"success": True, "message": "Snooze cancelled."}
+    assert list(clock._alarms.values()) == [daily]
+
+
+def test_a_snoozed_reminder_and_timer_say_what_they_said_before(make_clock):
+    clock = make_clock()
+    clock.set_timer(480)
+    clock.set_timer(60, label="pizza", private=True)
+    _ring(clock)
+    first = [announced["message"] for announced in clock.announced]
+    clock.snooze()
+    assert [timer.get("private") for timer in clock._timers.values()] == [None, True]
+    clock.announced.clear()
+    _ring(clock)
+    assert [announced["message"] for announced in clock.announced] == first == [
+        "Timer for 8 minutes.", "This is a reminder: pizza"]
+
+
+def test_only_what_rings_where_the_user_is_is_snoozed(make_clock):
+    clock = make_clock()
+    clock.set_alarm(7, 0, None, satellite="bedroom")
+    clock.set_alarm(7, 1, None, satellite="kitchen")
+    _ring(clock)
+    assert clock.snooze(satellite=["pc", "kitchen"])["success"]
+    assert clock.is_ringing(satellite="bedroom") and not clock.is_ringing(satellite="kitchen")
+    assert [alarm["satellite"] for alarm in clock._alarms.values()] == ["kitchen"]
+
+
+def test_what_was_just_stopped_can_still_be_snoozed(make_clock, monkeypatch):
+    # "Snooze" heard as something else is answered as that, which silences the alarm: said again, it has to work.
+    clock = make_clock()
+    for stop in (clock.dismiss, clock.silence_insistent,
+                 lambda: clock.apply_away("bedroom", [], [clock._occurrence(clock._ringing[0]["timer"])])):
+        clock.set_alarm(7, 0, None, satellite="bedroom")
+        _ring(clock)
+        stop()
+        assert not clock.is_ringing()
+        assert clock.can_snooze("bedroom") and not clock.can_snooze("kitchen")
+        assert clock.snooze(satellite="bedroom")["success"] and len(clock._alarms) == 1
+        # Only once: said again, there's nothing left to snooze.
+        assert not clock.can_snooze("bedroom")
+        assert clock.snooze(satellite="bedroom") == {"success": False, "message": "There's nothing to snooze."}
+        clock.cancel_snooze()
+
+    clock.set_alarm(7, 0, None, satellite="bedroom")
+    _ring(clock)
+    clock.dismiss()
+    later = time.time() + 121
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert not clock.can_snooze("bedroom") and not clock.snooze(satellite="bedroom")["success"]
+
+
+def test_what_was_stopped_earlier_isnt_snoozed_with_what_rings_now(make_clock):
+    clock = make_clock()
+    clock.set_timer(60, label="pizza")
+    _ring(clock)
+    clock.dismiss()
+    clock.set_timer(60, label="washing")
+    _ring(clock)
+    clock.snooze()
+    assert [timer["label"] for timer in clock._timers.values()] == ["washing"]
+
+
+@pytest.mark.parametrize("alarm", [True, False])
+def test_a_snooze_survives_a_restart_and_rings_once(make_clock, alarm):
+    clock = make_clock()
+    clock.set_alarm(7, 0, None, satellite="bedroom") if alarm else clock.set_timer(60, satellite="bedroom")
+    _ring(clock)
+    clock.snooze()
+
+    again = make_clock()
+    assert again._missed == [] and not again.is_ringing()
+    # And its satellite has it, to ring with the brain away.
+    [copied] = again.copy_for("bedroom")
+    assert 598 < copied["due"] - time.time() <= 600 and copied["kind"] == ("alarm" if alarm else "timer")
+    again.alarm_ring_duration = 0
+    again._tick(time.time() + 601)
+    assert len(again._ringing) == 1
+    assert again.cancel_snooze()["success"] and not again.is_ringing(), "ringing again, it can still be let go of"
+
+
+def test_a_brain_lost_between_its_two_files_still_rings_a_snoozed_alarm(make_clock, monkeypatch):
+    clock = make_clock()
+    clock.set_alarm(7, 0, None)
+    _ring(clock)
+    monkeypatch.setattr(clock, "_save", lambda: True)
+    clock.snooze()
+    assert [alarm["snoozed"] for alarm in make_clock()._alarms.values()] == [True]
+
+
+def test_a_snoozed_one_is_told_apart_in_the_lists(make_clock):
+    clock = make_clock()
+    assert clock.cancel_snooze() == {"success": False, "message": "Nothing's snoozed."}
+    clock.set_alarm(7, 0, None)
+    clock.set_timer(480)
+    clock.set_timer(60, label="pizza")
+    _ring(clock)
+    clock.snooze()
+    due = datetime.fromtimestamp(next(iter(clock._alarms.values()))["due_at"])
+    at = spoken_clock_time(due.hour, due.minute)
+    assert clock.list_alarms()["message"] == f"One alarm: snoozed {at} alarm."
+    assert " snoozed to " in clock.list_timers()["message"].split(", ")[0]
+    assert sorted(line.split(" snoozed to ")[0] for line in clock.describe_all()[:2]) == ["8 minute timer", "pizza"]
+    assert clock.cancel_snooze()["message"] == "All 3 snoozes cancelled."
+    assert not clock._timers and not clock._alarms
+
+
+def test_snoozing_tells_the_satellites_once_its_saved(make_clock):
+    told = []
+    clock = make_clock(on_change=lambda: told.append(len(clock._timers)))
+    clock.set_timer(60)
+    _ring(clock)
+    told.clear()
+    clock.snooze()
+    assert told == [1]

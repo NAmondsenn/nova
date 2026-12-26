@@ -275,6 +275,7 @@ class SatelliteCopies:
             # Stopped before it rings out, so no reminder of it goes to the phone
             # either (see _end_ringing).
             still_ringing = [entry for entry in self._ringing if not reported(entry["timer"], dismissed)]
+            self._note_stopped([entry for entry in self._ringing if reported(entry["timer"], dismissed)])
             # What the brain missed while it was off, but the satellite was still
             # ringing, carries on ringing here - the brain restarted just as an alarm
             # came due, say. Left to be missed, it rang for the half a minute the

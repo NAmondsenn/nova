@@ -1,0 +1,29 @@
+# 0056: Snooze, and changing settings by voice
+
+26 December 2026 · Status: In use · Agreed with the user in chat
+
+**Context.** The user asked for a snooze whose length he can change, "on like 10 or 15 minutes", and to change that setting, "and the same for other settings", by saying so. Nova had no snooze: anything said over a ringing alarm silences it, so "snooze" turned the alarm off for good. Settings could only be changed on the settings page.
+
+**Decision.**
+
+1. **"Snooze" puts off what's ringing.** An alarm, a timer or a reminder which can be heard where he's speaking stops, and rings again in full 10 minutes later, on the satellite it rang on. "Snooze for 5" is for that once. It can be snoozed as often as he likes. Nova says "Snoozed for 10 minutes.", so a mishearing is heard.
+2. **It's one of Nova's own commands**, with no request to Claude, so it's quick and works with the internet down. "Five more minutes" is one too, while something rings. Anything worded differently is Claude's, with the same tool.
+3. **A snoozed one is an ordinary timer or alarm**, with an id of its own: saved, in the satellite's copy, so it still rings with the brain away, on the settings page and in "what alarms do I have". A repeating alarm's next day is untouched. "Cancel the snooze" lets go of it.
+4. **Just stopped counts as ringing**, for two minutes, so "snooze" still works after a "stop" or a mishearing silenced it.
+5. **The length is a setting**, `timers.snooze_minutes`, 10 by default and from 1 to 60, on the settings page under Timers and alarms. It's read at each snooze.
+6. **Any switch, number, choice, time or day on the settings page can be changed by voice.** Claude reads the list of settings, with what each is now, only when he asks about one (`read_settings`), then changes it by its key (`change_setting`). The change is saved by the page's own save, with the same limits and the same checks. Nova says the new value and the old, and "undo that" puts it back.
+7. **What has to be typed isn't changed by voice:** addresses, ports, names, topics, folders, lists of sites and keys. Nova says it's on the settings page.
+8. **What the page asks approval for, voice asks approval for**: raising an approval setting or one of the helper's limits, and letting the password address do everything. Unlike the page, it is refused when no way to approve is set up, as anybody in the room can speak.
+9. **After a look on the web, or reading the news or a helper's answer, a change is asked first** ("Change the minutes a snooze lasts to 5?"), so text from outside can't change a setting.
+
+**Approaches.**
+
+- *Claude reads the list when asked, then changes one.* Chosen: any wording works, and nothing is added to what other requests cost but two short tool descriptions. A change takes one more round with Claude, about a second.
+- *Every setting in the tool's description.* No extra round, but about 3,000 tokens with every request, whatever it was for.
+- *Fixed phrases matched by Nova's own rules.* Works offline, but only for the wordings thought of beforehand.
+
+**The designer's calls, not the user's.** 10 rather than 15; reminders and timers as well as alarms; two minutes after a stop; up to a day for a snooze of its own length; "undo that"; the limits of 7 to 9.
+
+**Not done.** A Snooze button on the phone's ring screen, whose look he is choosing. What isn't in the page's list of settings - volumes, battery marks, calendars, satellites - has its own ways.
+
+**Hardware.** None shapes this.
