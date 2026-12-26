@@ -1162,11 +1162,12 @@ class Helper:
     def _owes(self, job: _Job) -> bool:
         """
         Whether the helper is still to be told how Nova's update for a job went. That it didn't go in waits for as
-        long as another update is under way, which may bring it.
+        long as another update is under way, which may bring it, or has it in place for her next start.
         """
         return job.stands == SENT and bool(job.update_end) and not job.update_told \
             and self._now() - job.moved < changes.UPDATE_TOLD_FOR \
-            and not (job.update_end == changes.NOT_IN and self._update is not None and self._update.under_way)
+            and not (job.update_end == changes.NOT_IN and self._update is not None
+                     and (self._update.under_way or self._update.waits_for_start(job.update_run)))
 
     def _see_to_update(self, job: _Job) -> None:
         """
@@ -1196,7 +1197,8 @@ class Helper:
         """
         Notes, in the file as well, which jobs an update that's about to be started is for: every one a change to
         Nova is ready of, and any whose own update was neither done nor failed. One whose own hadn't brought it, which
-        the helper hasn't been told yet, goes along with it. For the update to call.
+        the helper hasn't been told yet, goes along with it. One whose own is in place, and was only not started on,
+        stays with that. For the update to call.
 
         Args:
             run: The update's id.
@@ -1205,8 +1207,9 @@ class Helper:
             How many it's for. None if they can't be noted, as after a restart another would be started for them.
         """
         with self._lock:
-            jobs = [job for job in self._jobs if self._may_update(job) and (job.wants_update or job.update_run)]
-            for job in jobs + [job for job in self._jobs if self._untold(job)]:
+            waiting = [job for job in self._jobs if not self._update.waits_for_start(job.update_run)]
+            jobs = [job for job in waiting if self._may_update(job) and (job.wants_update or job.update_run)]
+            for job in jobs + [job for job in waiting if self._untold(job)]:
                 job.update_run = run
         # Saved with none as well: how the one before went may be in there only, and its own note goes with this one.
         saved = self._save()

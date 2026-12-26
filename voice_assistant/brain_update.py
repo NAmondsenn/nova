@@ -32,7 +32,8 @@ been passed on and kept (`ended`), and one found as the brain starts is for an u
 hears the updater to the end if it's still at it, and otherwise tells from what's there how it went. It is passed on as
 done only once the brain runs the code and that has held its first minute, so nothing is said to be there which can
 still be taken back. An update asked for within that minute waits it out. New code which is in place, and which nothing
-could restart into, is neither: that is passed on after the next start.
+could restart into, is neither: that is passed on after the next start. Until then it is kept in `in_place.json`, as
+another update he asks for meanwhile takes over `run.json`, and may fail.
 
 The brain restarts for one update MOST_RESTARTS times at most, as exiting 75 clears systemd's own count of its starts.
 How often it has is in `run.json` before each restart, so nothing that is read wrongly after one, and no file which
@@ -148,6 +149,8 @@ ASKED_KEPT = 3600
 MOST_RESTARTS = 2
 # The note of an update which is under way, or whose end hasn't been passed on yet.
 RUN = "run.json"
+# The notes of those before it whose code is in place, and which the brain hasn't restarted into.
+IN_PLACE = "in_place.json"
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 # How long systemd gets to say whether it runs the updater, in seconds.
 SYSTEMD_WAIT = 5
@@ -272,6 +275,10 @@ class BrainUpdate:
         # The updater's note that it couldn't take its new code back, and which commit that is, see _to_take_back.
         self._not_taken_back: List[Dict] = []
         self._stuck_at: Optional[str] = None
+        # The commits put in place by updates which the brain couldn't restart into, by the ids of those. How they went
+        # isn't known before it has started again, whatever an update since comes to. Read before the page is there, as
+        # a press writes it anew.
+        self._in_place: Dict[str, str] = self._read_in_place()
         # What is said, and where, once the satellite he asked at is caught up after a
         # restart, and whether it's a change's - see after_start and caught_up.
         self._to_say: Optional[Tuple[str, str, bool]] = None
@@ -374,7 +381,12 @@ class BrainUpdate:
     def knows(self, run: str) -> bool:
         """Whether how an update went, by the id begins was given, may still be passed on to `ended`."""
         with self._lock:
-            return not self._ready or self._running or self._current == run
+            return not self._ready or self._running or self._current == run or run in self._in_place
+
+    def waits_for_start(self, run: str) -> bool:
+        """Whether an update, by the id begins was given, put its code in place and the brain has yet to start on it."""
+        with self._lock:
+            return run in self._in_place
 
     def _set_off(self, run: _Run, hear: Callable[[], Optional[Dict]]) -> None:
         """Sees an update to its end on a thread of its own, with _running set. Hear is as _run_and_end has it."""
@@ -519,7 +531,8 @@ class BrainUpdate:
         run.before, run.source, run.noted = self._status()[0], self.version, True
         with self._lock:
             self._current = run.id
-        if not self._note(run):
+        # Those before it first, as its own note may take the place of theirs.
+        if not self._note_in_place() or not self._note(run):
             # Stopped in it, the brain couldn't tell how it went.
             return {"state": "failed", "error": NOT_ASKED, "from": self.version}
         return self._ask_updater()
@@ -536,6 +549,27 @@ class BrainUpdate:
             return False
         return True
 
+    def _note_in_place(self) -> bool:
+        """Keeps which updates' code waits for a restart in in_place.json, or removes that. Returns whether it's so."""
+        if not self._in_place:
+            self._remove(IN_PLACE)
+            return True
+        try:
+            storage.save_json(self._path(IN_PLACE), self._in_place)
+        except (OSError, TypeError) as e:
+            logger.warning(f"Couldn't note the brain's updates which are in place: {e}")
+            return False
+        return True
+
+    def _read_in_place(self) -> Dict[str, str]:
+        """What in_place.json holds, leaving out anything else."""
+        try:
+            loaded = storage.load_json(self._path(IN_PLACE), {})
+        except (OSError, ValueError):
+            return {}
+        return {run: commit for run, commit in (loaded.items() if isinstance(loaded, dict) else ())
+                if _RUN_ID.fullmatch(run) and _commit(commit)}
+
     def _finish(self, run: _Run, status: Dict) -> bool:
         """
         Deals with what the updater said: keeps how the update went, passes it on and says it - or, with new code in
@@ -550,7 +584,8 @@ class BrainUpdate:
         if state == "ready":
             # What's in place has installed well, also where that was refused a take-back before.
             self._not_taken_back = []
-        if state == "current" and target != self.version and self._read("previous") == self.version \
+        if state == "current" and target != self.version \
+                and (self._read("previous") == self.version or target in self._in_place.values()) \
                 and code_version.running_version(self.project) == target:
             # An update before this one put it in place, and she was never restarted into it.
             source, left = self.version, self._to_take_back()
@@ -642,9 +677,12 @@ class BrainUpdate:
         self._remove("asked.json")
         # Not "still on the old version": the new code is on disk, and starts at the next restart.
         self._keep("needs_you", why, [{"why": why, "command": RESTART_COMMAND}], source, target, NEEDS_YOU)
-        if why == RESTARTED_ENOUGH or target == self.version:
+        if why == RESTARTED_ENOUGH or target == self.version or status.get("follow") == "releases":
             self._end(run, status)
-        # Else not passed on: it has neither failed nor been done until she starts again.
+        elif target is not None:
+            # Not passed on: it has neither failed nor been done until she starts again.
+            with self._lock:
+                self._in_place[run.id] = target
         self._tell(run, NEEDS_YOU)
         return False
 
@@ -755,8 +793,10 @@ class BrainUpdate:
     def _pass_on(self, run: Optional[_Run], ok: bool, why: str = "") -> None:
         """
         Passes on how an update went to who waits for it, and forgets the update once that's kept. Not kept, that's
-        tried again every now and then, and if she's stopped first it's told from what's there. Never raises.
+        tried again every now and then, and if she's stopped first it's told from what's there. Those whose code was
+        in place before it are passed on as well, if they can be by now. Never raises.
         """
+        self._pass_on_in_place()
         if run is None or not run.noted:
             return
         try:
@@ -777,6 +817,28 @@ class BrainUpdate:
             timer = threading.Timer(STARTED_AFTER, self._pass_on, args=(run, ok, why))
             timer.daemon = True
             timer.start()
+
+    def _pass_on_in_place(self) -> None:
+        """
+        Passes on how the updates went whose code the brain couldn't restart into: done if it runs it by now, and not
+        if it's gone. Still in place and not started, they go on waiting. Not for the first minute of new code.
+        """
+        with self._lock:
+            waiting = dict(self._in_place)
+        for run, commit in waiting.items():
+            gone = self._there(commit) is False
+            if not gone and not code_version.holds(self.project, self.version, commit):
+                continue
+            try:
+                kept = self.ended(run, not gone, WENT_BACK if gone else "")
+            except Exception:
+                logger.exception("Couldn't pass on how the brain's update went")
+                kept = False
+            if kept:
+                with self._lock:
+                    self._in_place.pop(run, None)
+        if len(self._in_place) != len(waiting):
+            self._note_in_place()
 
     def _keep_music(self) -> None:
         """Keeps the music playing for after the restart, never raising."""
@@ -972,10 +1034,9 @@ class BrainUpdate:
                 self._settle_done(kept)
             self._settle_started(status)
             self._remove("asked.json")
-            if run is not None:
-                # The new code had held its first minute, and that was still to be passed on. Or he has gone elsewhere
-                # by hand since, and it's no news any more.
-                self._pass_on(run, *self._brought(run, word))
+            # The new code had held its first minute, and that was still to be passed on. Or he has gone elsewhere by
+            # hand since, and it's no news any more.
+            self._pass_on(run, *(self._brought(run, word) if run is not None else (False,)))
             return
         if previous is not None and previous == self.version:
             # Nothing is left to take back.
@@ -1184,8 +1245,7 @@ class BrainUpdate:
             self._remove("asked.json")
             logger.info(f"The brain's new code has run for {STARTED_AFTER} seconds, so it is no longer taken "
                         f"back if it stops")
-        if run is not None:
-            self._pass_on(run, *self._brought(run, status))
+        self._pass_on(run, *(self._brought(run, status) if run is not None else (False,)))
 
     def _asked(self) -> Tuple[Optional[str], bool, bool]:
         """

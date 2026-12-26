@@ -387,6 +387,9 @@ class Life:
             self.unknown += 1
             if id in self.brought.get(self.runs, ()) and self.runs != self.broken and self.follow != "releases":
                 raise Untrue("told that it isn't done, and she runs it")
+        if not ok and self.disk != self.runs and id in self.main[self.disk] and self.disk != self.broken \
+                and id in self.brought.get(self.disk, ()) and self.follow != "releases":
+            raise Untrue("told that it isn't done, and she starts on it next")
         if not ok and not why:
             raise Untrue("told that it isn't done without a word of why")
 
@@ -1509,6 +1512,73 @@ def test_a_jobs_file_with_anything_in_it_is_read(life):
     assert life.server.heard == [(id, True, "")]
 
 
+# How it went when she couldn't restart into it, and he pressed again
+
+@pytest.mark.parametrize("again", ["fetch", "step", "refused", "request", "run.json", "in_place.json", None])
+def test_code_in_place_isnt_said_to_be_missing_as_a_later_update_fails(life, again):
+    light, door = life.goes_live(), change(life.helper, DOOR)
+    life.breaks = lambda name: life.disk == 1 and name == "run.json"
+    life.goes_on()
+    assert life.runs == 0 and life.disk == 1 and life.said[-1] == ("kitchen", NEEDS_YOU)
+    # The next one is for another change as well, which its own code brings. It fails, or can't be noted or asked for.
+    life.breaks = lambda name: name == again
+    life.fails = again if again in ("fetch", "step", "refused") else None
+    life.service = False
+    life.on_github(door)
+    life.update.start("study")
+    # The helper is looked at before she's free, so his update is for that change as well.
+    life.clock.at += 60
+    life.goes_on()
+    assert not any(told == light for told, *_ in life.server.heard)
+    life.breaks, life.service = lambda name: False, True
+    if again == "refused":
+        life.takes_back_by_hand()
+    life.restarts()
+    life.goes_on(HOUR)
+    assert sorted(heard[:2] for heard in life.server.heard) == sorted([(light, True), (door, life.runs == 2)])
+    assert life.runs == (2 if again is None else 1)
+    assert not (life.folder / "in_place.json").exists() and not (life.folder / "run.json").exists()
+
+
+def test_an_update_put_in_place_over_another_is_started_on(life):
+    # Where the code came from is then the one before, which she never ran either.
+    light, door = life.goes_live(), change(life.helper, DOOR)
+    life.service = False
+    life.goes_on()
+    life.on_github(door)
+    life.server.jobs[door]["update"] = False
+    life.update.start("study")
+    life.goes_on()
+    assert life.runs == 0 and life.disk == 2 and life.server.sent == 0
+    life.server.jobs[door]["update"], life.service = True, True
+    life.goes_on(HOUR)
+    assert life.runs == 2 and life.said[-1] == ("kitchen", "I'm updated.")
+    assert sorted(heard[:2] for heard in life.server.heard) == sorted([(light, True), (door, True)])
+
+
+def test_code_in_place_which_he_takes_back_is_told_as_gone(life):
+    id = life.goes_live()
+    life.service = False
+    life.goes_on()
+    life.fails = "fetch"
+    life.update.start("study")
+    life.goes_on()
+    assert life.server.sent == 0
+    life.takes_back_by_hand()
+    life.service = True
+    life.restarts()
+    life.goes_on(HOUR)
+    assert life.server.heard == [(id, False, "The new code was put in place, and has been taken back since.")]
+    assert life.runs == 0 and not (life.folder / "in_place.json").exists()
+
+
+@pytest.mark.parametrize("kept", ["", "[]", '{"x": "y"}', '{"' + "a" * 32 + '": 5}'])
+def test_a_note_of_code_in_place_with_anything_in_it_is_read(life, kept):
+    (life.folder / "in_place.json").write_text(kept)
+    life.restarts()
+    held(life, life.goes_live(), True, 1)
+
+
 @pytest.mark.parametrize("run", ["", "{", "[]", '{"id": 5}',
                                  '{"id": "' + "a" * 32 + '", "satellite": 5, "before": "x"}'])
 def test_a_note_of_a_run_with_anything_in_it_is_read(life, run):
@@ -1529,7 +1599,7 @@ class Story(Life):
     helper was told is held against what she runs as it's told, and her restarts against how many there may be.
     """
 
-    FILES = ("helper_jobs.json", "run.json", "outcome.json", "asked.json", "request")
+    FILES = ("helper_jobs.json", "run.json", "in_place.json", "outcome.json", "asked.json", "request")
 
     def __init__(self, folder, monkeypatch, seed):
         super().__init__(folder, monkeypatch)
@@ -1624,6 +1694,11 @@ class Story(Life):
         self.server.down = self.server.cant_change = False
         self.server.lost.clear()
         self.goes_on(4 * HOUR, every=40, once_killed=self.begins_again)
+        # What's in place, and she couldn't restart into, is told of only once he has restarted her.
+        waits = [job["id"] for job in self.kept() if self.update.waits_for_start(job.get("update_run"))]
+        assert sorted([id for id, _, _ in self.server.heard] + waits) == sorted(self.changes), "a change is waited for"
+        self.restarts()
+        self.goes_on(HOUR, every=40)
         heard = [id for id, _, _ in self.server.heard]
         assert sorted(heard) == sorted(self.changes), "not every change was told of once"
         had = set()
