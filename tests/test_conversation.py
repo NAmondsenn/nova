@@ -2575,6 +2575,19 @@ def test_think_harder_alone_answers_the_last_turn_again():
                             "plain": True}]
 
 
+def test_think_harder_heard_with_no_wake_word_asks_again_as_meant_for_nova():
+    # His own words asked for it, so the remark asked again isn't the room's talk - told so, without the reply
+    # it had, it was let go in silence after "Let me think about that.".
+    llm = FakeLLM(_answer("Monday, the gym."), _answer("Okay."))
+    llm.history = [dict(EARLIER)]
+    conversation = _conversation(intents=FakeIntents({"think harder": _bigger()}), llm=llm)
+    conversation.start(unwoken=True)
+    conversation.handle("think harder")
+    # The next turn heard so is told so again.
+    conversation.handle("and on Friday?")
+    assert llm.unwoken == [False, True]
+
+
 def test_think_harder_said_over_a_reply_isnt_noted_as_talked_over(tmp_path):
     # The reply talked over is the one the answer replaces, so noted it would head the request asked again,
     # telling Claude the reply before that was talked over. Real notes, from the handler itself.

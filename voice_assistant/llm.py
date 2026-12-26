@@ -114,6 +114,9 @@ NOT_FOR_ME = {
     "input_schema": {"type": "object", "properties": {}},
 }
 
+# not_for_me as Claude's words rather than called - see LLMHandler.process_query.
+NOT_FOR_ME_WRITTEN = re.compile(r"\W*not[\s_-]*for[\s_-]*me\W*", re.IGNORECASE)
+
 # What the message says of a turn heard with no wake word - see LLMHandler._situation.
 UNWOKEN = "Heard with no wake word."
 
@@ -249,7 +252,8 @@ CONVERSATION_PROMPT = (
     "The 1-2 sentence limit above is lifted: answer in a few short sentences, and go longer only if they ask "
     "for more. Ask one thing at a time. Don't end every reply with a question - a question mark means you're "
     "waiting for an answer, so keep it for when you need one. The microphone stays open between turns, so "
-    "speech from something playing is still not_for_me, exactly as above. "
+    "for speech from something playing, and for talk not meant for you, call the not_for_me tool exactly as "
+    "above, and never write its name. The user's own remarks and new topics are for you, as in any conversation. "
     "If the write_up_plan tool is offered and a plan has taken shape in the talk, offer once to write it up; "
     "if they say no, don't offer again."
 )
@@ -918,9 +922,10 @@ class LLMHandler:
         # something played: it let more film lines through (6 of 15 ignored, against 8 of 15 without it).
         system_prompt += (
             "When the message says it was heard with no wake word, the microphone was only left open after you "
-            "spoke, so it may be people talking to each other, a voice in the background or a video. Treat it as "
-            "for you only if it answers what you just said or plainly asks you for something. Otherwise call "
-            "not_for_me and nothing else - and so for anything that isn't a clear answer to a question you asked. "
+            "spoke, so it may be people talking to each other, someone on the phone, a voice in the background "
+            "or a video. Treat it as for you if it answers or follows on from what you just said, or asks you for "
+            "something, or is the user telling you something. Otherwise call not_for_me and nothing else: words "
+            "said to someone else, one side of a phone call, or words which make no sense here. "
         )
 
         # What's known about the user. It only changes when something new is learnt, so
@@ -1216,6 +1221,13 @@ class LLMHandler:
             # success, so an exchange taken back to be asked again of the bigger model is put back.
             if stop_reason == "refusal":
                 return {"response": REFUSED, "actions": [], "success": False}
+
+            # Nor is not_for_me written as Claude's words rather than called - "[not_for_me]", seen in a trial of an
+            # open conversation's turns - where it could have been called: said aloud, it would answer the very talk
+            # it was to let go.
+            if (playing or unwoken) and NOT_FOR_ME_WRITTEN.fullmatch(self._words(response) or ""):
+                logger.debug("Claude wrote not_for_me rather than calling it")
+                return {"response": "", "actions": [], "success": True, "not_for_me": True}
 
             # Picks up every tool the model called, in order - "pause the music and set a
             # ten minute timer" comes back as two, and only running the first did half of

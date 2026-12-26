@@ -6142,7 +6142,8 @@ def test_only_a_turn_heard_with_no_wake_word_press_or_typing_has_a_lone_word_ign
     assert session.conversation.lone[0] is False and session.conversation.lone[2:] == [True, False]
     # Begun on an open listen: the open turns, the one typed into included - which Conversation tells apart by
     # its being typed, as it does a follow-up by its being one.
-    assert session.conversation.unwoken == [False, True, True]
+    # The next open turn may have begun already.
+    assert session.conversation.unwoken[:3] == [False, True, True]
     _ended(session)
 
 

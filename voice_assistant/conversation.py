@@ -496,6 +496,9 @@ class Conversation:
                 return Reply(say="Okay.")
             text, earlier = asked
             local, claude_answered = False, True
+            # Asked for in the user's own words, so what's asked again is plainly meant for Nova - told it was heard
+            # with no wake word, the remark it was, without the reply it had, was let go.
+            self.unwoken_turn = False
             # The wait for the slower model isn't silence, as when Claude moves up by itself.
             if self.say_first is not None and not in_routine:
                 try:

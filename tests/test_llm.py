@@ -773,7 +773,7 @@ def test_claude_is_told_what_to_do_with_talk_heard_with_no_wake_word(llm):
     assert first["system"] == second["system"] and first["tools"] == second["tools"]
     text = first["system"][0]["text"]
     assert "heard with no wake word" in text and "people talking to each other" in text
-    assert "anything that isn't a clear answer to a question you asked" in text
+    assert "follows on from what you just said" in text and "one side of a phone call" in text
     not_for_me = next(tool for tool in first["tools"] if tool["name"] == "not_for_me")
     assert "heard with no wake word" in not_for_me["description"]
 
@@ -783,6 +783,19 @@ def test_a_refusal_of_a_turn_heard_with_no_wake_word_isnt_answered(llm):
     assert llm.process_query("they're going to kill him", unwoken=True) == {
         "response": "", "actions": [], "success": True, "not_for_me": True}
     assert llm.history == []
+
+
+@pytest.mark.parametrize("words", ["not_for_me", "[not_for_me]", "Not for me.", "(not_for_me)"])
+def test_not_for_me_written_rather_than_called_is_never_said(llm, words):
+    # Seen in a trial of an open conversation's turns: said aloud, it answered the room's talk.
+    llm.client = FakeClient(_reply(words))
+    assert llm.process_query("Mum, where are my keys", unwoken=True) == {
+        "response": "", "actions": [], "success": True, "not_for_me": True}
+    llm.client = FakeClient(_reply(words))
+    assert llm.process_query("I'll never let go, Jack", playing=["Bedroom TV"])["not_for_me"] is True
+    # Where it couldn't have been called, the words are Claude's answer.
+    llm.client = FakeClient(_reply("Not for me."))
+    assert llm.process_query("do you want some cake")["response"] == "Not for me."
 
 
 def test_with_no_name_set_claude_is_told_it_is_nova(llm, make_config):
