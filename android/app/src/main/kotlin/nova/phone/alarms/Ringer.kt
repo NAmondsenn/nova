@@ -147,6 +147,9 @@ class Ringer(
     private var alarmSet = 0L
     private var ticking = false
     private var quieting = false
+
+    // Whether the phone has buzzed for what rings, the last of which may be yet to come.
+    private var buzzed = false
     private var sounds = 0
 
     /** Called when [state] has changed, from any thread. It mustn't wait for anything. */
@@ -490,6 +493,7 @@ class Ringer(
         quietOthers(volume != null && rings.isNotEmpty())
         // One buzz does for all of them. One which couldn't be felt is tried again.
         val felt = volume == null && rings.any { !it.noticed } && room.buzz()
+        if (felt) buzzed = true
         for (ring in rings) {
             if (volume != null || felt) ring.noticed = true
             val playing = ring.playing
@@ -540,7 +544,12 @@ class Ringer(
     private fun follow(wait: Long) {
         val rings = here.values.filter { it.by == By.PHONE }
         val brains = here.values.filter { it.by == By.BRAIN }
-        if (rings.isEmpty()) quietOthers(false)
+        if (rings.isEmpty()) {
+            quietOthers(false)
+            // Or it would come after Stop, as if that had done nothing.
+            if (buzzed) room.endBuzz()
+            buzzed = false
+        }
         val new = when {
             rings.any { it.alarm.kind == "alarm" } -> RingState.ALARM
             rings.isNotEmpty() -> RingState.TIMER

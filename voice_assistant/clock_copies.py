@@ -21,7 +21,7 @@ logger = logging.getLogger("voice_assistant.clock")
 # its copy would there (see fallback.GRACE). Any later and it was missed.
 SNOOZE_GRACE = 600
 # What a timer or a reminder snoozed there is called once the brain has forgotten its name.
-FORGOTTEN = "what you snoozed on this phone"
+FORGOTTEN = "what you snoozed on your phone"
 
 
 class SatelliteCopies:
@@ -279,13 +279,15 @@ class SatelliteCopies:
 
         started = []
         with self._changing():
+            # Read once, so that a snooze found in time below isn't too late further down.
+            now = time.time()
             known = set()
             for item in [*self._timers.values(), *self._alarms.values(), *(entry["timer"] for entry in self._ringing),
                          *self._missed, *self._unacknowledged]:
                 known |= {self._occurrence(item), item.get("snoozed_from")}
                 note_snoozed(item)
             for id in set(snoozed) - known:
-                if snoozed[id] >= time.time() - SNOOZE_GRACE:
+                if snoozed[id] >= now - SNOOZE_GRACE:
                     # All that _ring_again needs of one.
                     if id.startswith("alarm-"):
                         put_off[id] = {"hour": 0, "repeat": None, "satellite": satellite}
@@ -327,7 +329,6 @@ class SatelliteCopies:
             # ringing, carries on ringing here - the brain restarted just as an alarm
             # came due, say. Left to be missed, it rang for the half a minute the
             # satellite took to reach the brain again, and was never even mentioned.
-            now = time.time()
             for item in self._missed:
                 if reported(item, ringing):
                     started.append(self._ringing_entry(item, "alarm" if item.get("kind") == "alarm" else "clock", now))

@@ -44,6 +44,9 @@ interface Room {
      */
     fun buzz(): Boolean
 
+    /** Ends what is left of it, as whatever it was for has been stopped. */
+    fun endBuzz()
+
     /** Called when [inCall] or [headphones] may have changed. */
     var onChanged: () -> Unit
 
@@ -137,6 +140,8 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
             VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
         return true
     }
+
+    override fun endBuzz() = buzzer.cancel()
 
     private fun changed(request: AudioFocusRequest, change: Int) {
         // Word of one which has been let go of since says nothing about the map.

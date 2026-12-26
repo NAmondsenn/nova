@@ -2730,7 +2730,7 @@ def test_a_snooze_of_one_the_brain_has_forgotten_still_rings(make_clock, alarm, 
     clock.announced.clear()
     clock._tick(until + 1)
     assert clock.is_ringing("bedroom")
-    assert alarm or clock.announced[0]["message"] == "This is a reminder: what you snoozed on this phone"
+    assert alarm or clock.announced[0]["message"] == "This is a reminder: what you snoozed on your phone"
 
 
 def test_a_snooze_of_something_the_brain_knows_is_elsewhere_or_over_sets_nothing(make_clock):

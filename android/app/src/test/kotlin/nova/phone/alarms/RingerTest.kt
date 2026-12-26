@@ -85,6 +85,7 @@ class RingerTest {
         var quiet = false
         var asked = 0
         var buzzes = 0
+        var buzzing = false
         var rings = false
 
         override fun quietOthers() {
@@ -98,7 +99,13 @@ class RingerTest {
 
         override fun buzz(): Boolean {
             if (!rings) buzzes++
+            buzzing = !rings
             return !rings
+        }
+
+        override fun endBuzz() {
+            assertTrue("There is one to end", buzzing)
+            buzzing = false
         }
     }
 
@@ -1106,7 +1113,7 @@ class RingerTest {
         pass(MINUTE + 4000)
         snooze()
         connect()
-        // Cancelled at the PC, say.
+        // Too late for the brain to ring it, say.
         copy()
         take("away_settled")
         assertFalse(service)
@@ -1438,6 +1445,20 @@ class RingerTest {
         dismiss()
         pass(MINUTE)
         assertEquals(2, room.buzzes)
+    }
+
+    @Test fun `in a call Stop ends what is left of the buzz`() = endsTheBuzz { dismiss() }
+
+    @Test fun `in a call Snooze ends what is left of the buzz`() = endsTheBuzz { snooze() }
+
+    private fun endsTheBuzz(press: () -> Unit) {
+        room.inCall = true
+        left(entry())
+        pass(MINUTE + 4000)
+        pass(1000)
+        assertTrue("It goes on until then", room.buzzing)
+        press()
+        assertFalse(room.buzzing)
     }
 
     @Test fun `what was heard before a call doesn't buzz as that begins, and nothing does out of one`() {

@@ -75,6 +75,7 @@ internal class PretendRoom : Room {
     override fun quietOthers() {}
     override fun letOthersPlay() {}
     override fun buzz() = true
+    override fun endBuzz() {}
 }
 
 /**
