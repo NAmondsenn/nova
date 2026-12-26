@@ -240,6 +240,12 @@ def test_a_change_is_said_back_and_sent(helper, server):
     ("It goes dark at 6 p.m. instead of 10 p.m. each day! Odd.",
      "It goes dark at 6 p.m. instead of 10 p.m. each day! I'll work on it."),
     ("Light No. 2 stays at 3.5 lux, e.g. at night", "Light No. 2 stays at 3.5 lux, e.g. at night. I'll work on it."),
+    # A title or an initial before a name ends no sentence.
+    ("You want Dr. Who put back. It went at six.", "You want Dr. Who put back. I'll work on it."),
+    ("Mr. Fox, Mrs. Fox and Ms. Hen are gone from St. John's list. Odd.",
+     "Mr. Fox, Mrs. Fox and Ms. Hen are gone from St. John's list. I'll work on it."),
+    ("J. R. R. Tolkien's albums play twice! Odd.", "J. R. R. Tolkien's albums play twice! I'll work on it."),
+    ("The clock's ID. It's wrong", "The clock's ID. I'll work on it."),
     ("dark " * 60, "dark " * 39 + "dark. I'll work on it."),
 ])
 def test_what_was_understood_is_said_as_one_plain_line(helper, understood, said_back):

@@ -73,8 +73,9 @@ PICTURE_NAME = r"[a-z0-9-]{1,40}\.png"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _JOB_ID = re.compile(r"[0-9a-f]{32}")
 _PICTURE = re.compile(PICTURE_NAME)
-# Where one sentence ends and the next begins, and not the stop of "6 p.m. instead" or "No. 2".
-_NEXT_SENTENCE = re.compile(r"(?<=[.!?])\s+(?![a-z\d])")
+# Where one sentence ends and the next begins, and not the stop of "6 p.m. instead" or "No. 2", nor that of a title
+# or an initial before a name.
+_NEXT_SENTENCE = re.compile(r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\b(?:Mr|Ms|Dr|St)\.)(?<!\bMrs\.)\s+(?![a-z\d])")
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Higher than any job counts to, and a number the jobs file can always be read back with.
 _MOST_N = 10 ** 9
