@@ -74,7 +74,9 @@ It is off on a new install. Switch it on, and change the times, the parts and th
 
 Ask for something none of Nova's tools does, such as "is anything wrong with my server?" or "why did last night's backup fail?", and Nova hands the job to a helper if you have one set up. Nova says "I'll look into it." and carries on. The helper looks, and a few minutes later Nova says what it found, at the satellite you asked at. "How's that job going?" says how it stands, "stop that job" stops it, and "what did you find?" says it again for a day afterwards.
 
-The helper only looks: it changes nothing. Asked to change something, Nova says "I can look but not change that yet." It takes one job at a time and five waiting, and is held to a limit of what one job and a day's may cost, which you set on [the settings page](settings-page.md), under Helper. Every job, step by step, and what it cost, is on the Jobs page beside it. [The helper](helper.md) says what it is and how to set one up. Needs a helper of your own, and its key.
+A helper which makes changes can also be asked to fix, make or change something, Nova herself included: "the clock goes dark at six, it should be ten", or "you just said that twice". Nova says back what it understood and "I'll work on it." It can take hours. When the helper has a question, or the change is ready, your phone says so, and outside your quiet hours the satellite you asked at does too. Nothing goes live before you have seen what changes and said yes, on your phone or a computer and never by voice. With a helper which only looks, Nova says "I can look but not change that yet."
+
+The helper takes one job of each kind at a time and five waiting, and is held to limits of what its jobs may cost, which you set on [the settings page](settings-page.md), under Helper. Every job, step by step, and what it cost, is on the Jobs page beside it. [The helper](helper.md) says what it is and how to set one up. Needs a helper of your own, and its key.
 
 ## Routines
 

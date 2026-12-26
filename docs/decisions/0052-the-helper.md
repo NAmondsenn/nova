@@ -1,6 +1,6 @@
 # 0052: Nova hands jobs it has no tool for to a helper
 
-23 December 2026 · Status: In use · Agreed with the user in chat
+23 December 2026 · Status: In use (changed by [0055](0055-the-helper-makes-changes.md)) · Agreed with the user in chat
 
 **Context.** The user said Nova "doesn't feel that smart": it can only do what somebody built a tool for. He wants to ask for anything and have it looked into, "within some reason". Asked something none of its tools does, it said it couldn't. This is the first of several phases; this one only looks.
 
@@ -33,3 +33,5 @@
 - A stop reaches a job when the helper next answers, so one can run a moment past it.
 
 **Hardware.** None shapes this: the model is Anthropic's, and the helper runs on a machine of its own.
+
+**Since.** 26 December 2026: a helper may make changes as well, by [0055](0055-the-helper-makes-changes.md). What is above still holds for a job which only looks.
