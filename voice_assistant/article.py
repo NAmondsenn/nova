@@ -45,6 +45,7 @@ GIVE_ME_A_MINUTE = "I'll put it together, give me a minute."
 SENDING_SOON = "I'll put it together and send it to your phone."
 AGAIN = "I'll write it again, give me a minute."
 UP_TO_DATE = "I'll bring it up to date, give me a minute."
+NOT_UP_TO_DATE = "I couldn't bring it up to date, so here's the earlier one."
 ON_ITS_WAY = "It's on its way."
 TELL_ME_MORE = "Say tell me more for the rest."
 SENT = "I've sent it to your phone."
@@ -409,7 +410,7 @@ class Article:
             if earlier is not None:
                 # Written again for a later read, and failed: the one written before, rather than nothing.
                 logger.warning("So the article written before is said instead")
-                self._tell(earlier, [entry for entry in then if entry[0] == "say"])
+                self._tell(earlier, [entry for entry in then if entry[0] == "say"], opening=NOT_UP_TO_DATE)
                 return
         if article is None:
             if any(kind == "first" for kind, _ in then) and not self._stopping.is_set():
@@ -513,9 +514,10 @@ class Article:
         facts = [fact for fact in lab.facts if fact != NO_ALERTS] + list(later)
         return Part("lab", facts, failed=lab.failed, quoted=True, jobs=list(lab.jobs), needs_look=True)
 
-    def _tell(self, article: Dict, then: List[Tuple[str, Optional[str]]]) -> None:
+    def _tell(self, article: Dict, then: List[Tuple[str, Optional[str]]], opening: str = "") -> None:
         """
-        Says the article at each satellite which asked, and sends it to the phone if asked or one couldn't say it.
+        Says the article at each satellite which asked, after opening if any, and sends it to the phone if asked or
+        one couldn't say it.
         At his first talk only its notification goes (he is asked if he wants to hear it, see first_talk), and one
         not said where he asked for it isn't sent to the phone as well.
         """
@@ -531,7 +533,7 @@ class Article:
             self._mark_spoken(article["day"])
         for satellite in satellites:
             try:
-                said = self._announce(satellite, self._spoken(article))
+                said = self._announce(satellite, f"{opening} {self._spoken(article)}".strip())
             except Exception as error:
                 logger.warning(f"Saying the daily article failed: {type(error).__name__}")
                 said = False
@@ -731,10 +733,14 @@ class Article:
             self.store.spoken_on = before
 
     def rest(self) -> str:
-        """Every section's said, in order: what "tell me more" reads. Today's only, so never yesterday's."""
+        """
+        Every section's said, in order: what "tell me more" reads. Today's only, so never yesterday's, and not one
+        the spoken version said word for word (the football is put there), as it was just heard.
+        """
         article = self.today()
         if article is None:
             return ""
+        spoken = article.get("spoken") if isinstance(article.get("spoken"), str) else ""
         return " ".join(section["said"].strip() for section in article["sections"]
                         if isinstance(section, dict) and isinstance(section.get("said"), str)
-                        and section["said"].strip())
+                        and section["said"].strip() and section["said"].strip() not in spoken)

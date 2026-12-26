@@ -478,6 +478,25 @@ def test_coming_up_counts_what_began_before_today_as_today():
     assert part.facts == ["Today: Night shift, until 10:00.", "Still on: Christmas break."]
 
 
+def test_coming_up_leaves_out_what_has_ended_today_and_says_what_is_on_now():
+    # An article written again later in the day still gave a shift that had passed as coming.
+    events = [{"summary": "Early shift", "start": datetime(2026, 12, 24, 5, 0), "end": datetime(2026, 12, 24, 7, 30),
+               "all_day": False},
+              {"summary": "Breakfast", "start": datetime(2026, 12, 24, 7, 0), "end": datetime(2026, 12, 24, 8, 0),
+               "all_day": False},
+              {"summary": "Uni", "start": datetime(2026, 12, 24, 7, 0), "end": datetime(2026, 12, 24, 9, 0),
+               "all_day": False},
+              {"summary": "Overnight", "start": datetime(2026, 12, 24, 6, 0), "end": datetime(2026, 12, 25, 6, 0),
+               "all_day": False},
+              {"summary": "Dentist", "start": datetime(2026, 12, 24, 9, 30), "end": datetime(2026, 12, 24, 10, 0),
+               "all_day": False},
+              {"summary": "Christmas Eve", "start": date(2026, 12, 24), "end": date(2026, 12, 25), "all_day": True}]
+    calendar = SimpleNamespace(events=lambda first, days, leave_out=frozenset(): events, left_out=lambda: set())
+    part, _ = make(calendar=calendar).coming_up()
+    assert part.facts == ["Today: Uni, on now until 09:00.", "Today: Overnight, on now until Friday 06:00.",
+                          "Today at 09:30: Dentist.", "Today: Christmas Eve."]
+
+
 def test_coming_up_names_the_day_a_timed_event_ends_on_when_it_isnt_today():
     events = [{"summary": "Trip", "start": datetime(2026, 12, 23, 22, 0),
                "end": datetime(2026, 12, 26, 10, 0), "all_day": False}]

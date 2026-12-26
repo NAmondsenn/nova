@@ -974,8 +974,21 @@ def test_a_later_read_whose_write_fails_says_the_one_written_before(tmp_path):
     made.clock.now = at(15, 7)
     assert made.article.ask("pi", "say") == article.UP_TO_DATE
     settle(made.article)
-    assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+    assert made.announce.calls == [("pi", f"{article.NOT_UP_TO_DATE} Spoken 1. {TELL_ME_MORE}")]
+    assert article.NOT_UP_TO_DATE == "I couldn't bring it up to date, so here's the earlier one."
     assert made.article.store.spoken_on == "2026-07-15"
+
+
+def test_tell_me_more_doesnt_read_again_what_the_spoken_version_said_word_for_word(tmp_path):
+    made = Made(tmp_path)
+    made.clock.now = at(9, 0)
+    made.article.store.keep({
+        "day": "2026-07-15", "written_at": at(9, 0).timestamp(), "version": "0.9.33", "plain": False, "lab": None,
+        "spoken": "It's sunny. Liverpool play at 17:30.",
+        "sections": [{"key": "weather", "title": TITLES["weather"], "text": "Sunny.", "said": "Sunny all day."},
+                     {"key": "football", "title": TITLES["football"], "text": "Liverpool.",
+                      "said": "Liverpool play at 17:30."}]})
+    assert made.article.rest() == "Sunny all day."
 
 
 def test_a_later_read_while_one_is_being_written_is_on_its_way(tmp_path):

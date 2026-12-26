@@ -317,6 +317,16 @@ class Parts:
                     else:
                         facts.append(f"Still on: {event['summary']}.")
                     continue
+                until = event.get("end")
+                if timed and day == today and until is not None:
+                    now = self._now().astimezone()
+                    if until.astimezone() <= now:
+                        # Over: an article written again later in the day doesn't give it as coming.
+                        continue
+                    if start.astimezone() <= now:
+                        ends = (f"{until.astimezone().strftime('%A')} " if until.astimezone().date() > today else "")
+                        facts.append(f"Today: {event['summary']}, on now until {ends}{_clock_time(until)}.")
+                        continue
                 word = "Today" if day == today else "Tomorrow"
                 when = f" at {_clock_time(start)}" if timed else ""
                 facts.append(f"{word}{when}: {event['summary']}.")
