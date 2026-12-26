@@ -29,7 +29,7 @@
 - *A list of the projects it may work on, in Nova.* It would be out of date, and the helper's own sentence says it.
 - *Trying an update again for a change it failed for.* What wouldn't start once won't start again, and each try has her down for some minutes.
 
-**The builder's calls, not the user's.** The words Nova uses, looking at a change every 10 seconds and every 30 while it waits, waiting ten minutes before trying again to tell him, the ranges of the two limits (£0.50 to £20 and £1 to £50), and a stop which says "It's too late to stop that one" once a change is going live. On the Jobs page: its words, that a yes or an answer counts only once it has been there for six tenths of a second, as a second tap can land on it, and that Continue in Claude is there only while a change goes on. Of her own update for a change: that an install which follows releases has none, as no release has the change yet, that it waits until she's free with no limit, that in the quiet hours only what needs him goes to his phone, and that the helper is told how it went for two days at most, by when it has ended the job by itself.
+**The builder's calls, not the user's.** The words Nova uses, looking at a change every 10 seconds and every 30 while it waits, waiting ten minutes before trying again to tell him, the ranges of the two limits (£0.50 to £20 and £1 to £50), and a stop which says "It's too late to stop that one" once a change is going live. On the Jobs page: its words, that a yes or an answer counts only once it has been there for six tenths of a second, as a second tap can land on it, and that Continue in Claude is there only while a change goes on. Of her own update for a change: that an install which follows releases has none, as no release has the change yet, that it waits until she's free with no limit, that in the quiet hours only what needs him goes to his phone, and that the helper is told how it went for two days at most, by when it has ended the job by itself. Also that one update restarts her twice at most, and that a change which didn't go in isn't told of while another update is under way, as that may bring it.
 
 **Known and left.**
 
@@ -39,6 +39,8 @@
 - Killed in the instant between noting that an update is for a change and asking the updater, she says that it didn't go in, though none was tried. The change is taken off GitHub and has to be asked for again.
 - New code which is in place, but which she couldn't restart into, is told to nobody but him until she has restarted. If that takes more than a day the helper ends the job saying that it can't tell.
 - Two changes which share an update share how it went: if one of them stops her starting, both are taken off GitHub.
+- The helper doesn't say which commit a change is. So one which came in with an update made for something else, before its own had begun, and whose own then can't reach GitHub, is said not to be in though she runs it. The helper takes it off GitHub, and the next update takes it out of her.
+- Code whose install failed, and which couldn't be taken back, is said not to be in. If she's restarted before he has run the page's command she starts on it all the same.
 - The helper masks what it's sent. Nova sends her log as it is, to the one address he gave.
 
 **Hardware.** None shapes this: the helper runs on a machine of its own.
