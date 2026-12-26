@@ -1488,6 +1488,11 @@ class Helper:
             return False
         return None if found.get("success") is False else changes.is_change(found)
 
+    def being_stopped(self, id: Any) -> bool:
+        """Whether a job has been told to stop, for the page: Nova goes on telling it to until it has, or can't be."""
+        with self._lock:
+            return any(job.id == id and job.to_stop for job in self._jobs)
+
     def picture(self, id: Any, name: Any) -> Optional[bytes]:
         """
         One of the pictures a card names, for the page, or None if it can't be had. It is a PNG by its own first

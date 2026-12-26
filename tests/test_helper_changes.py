@@ -1153,6 +1153,18 @@ def test_a_drop_which_got_lost_as_another_card_came_isnt_to_be_sent_again(helper
     assert result["came"] == "answered" and result["job"]["needs"]["n"] == 2
 
 
+def test_whether_a_job_is_being_stopped_is_known_until_it_has_or_cant_be(helper, server, clock):
+    id = waiting(helper, server, clock, "drop")
+    assert helper.being_stopped(id) is False and helper.being_stopped("c3" * 16) is False
+    assert helper.being_stopped(None) is False
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_job(id)["success"] and helper.being_stopped(id) is True
+    # It went live before the stop got there.
+    server.goes_on(id, "going_live")
+    look_again(helper, clock)
+    assert helper.being_stopped(id) is False and len(helper._jobs) == 1
+
+
 def page_limits():
     """The most seconds the Jobs page gives each thing he does about a change, from its own script."""
     script = (Path(helper_module.__file__).parent / "web" / "jobs.js").read_text(encoding="utf-8")

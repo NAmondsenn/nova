@@ -1744,7 +1744,7 @@ class SettingsPage:
     def job_detail(self, id: Optional[str], everything: bool = True) -> Tuple[int, Dict]:
         """
         One job in full for the Jobs page: its answer and each step it took, and for a change its plan, its code
-        change and what it waits for.
+        change, what it waits for and whether it's being stopped.
 
         Args:
             id: The job's.
@@ -1758,6 +1758,9 @@ class SettingsPage:
         if helper is None or not isinstance(id, str) or not JOB_ID.fullmatch(id):
             return 404, {"success": False, "message": NO_SUCH_JOB}
         try:
+            # Asked before the job is read: after it, the stop could have got there, and the job read before that would
+            # seem to go on.
+            stopping = helper.being_stopped(id)
             found = helper.job(id)
         except Exception as e:
             logger.warning(f"Settings page: a job couldn't be read from the helper: {type(e).__name__}")
@@ -1769,7 +1772,8 @@ class SettingsPage:
             return 200, {"success": False, "message": HELPER_UNREACHABLE}
         steps = [step for step in (found.get("steps") if isinstance(found.get("steps"), list) else [])
                  if isinstance(step, dict)]
-        more = {"needs": _job_needs(found), "acts": everything, **_job_long("plan", found.get("plan"), MOST_JOB_TEXT),
+        more = {"needs": _job_needs(found), "acts": everything, "stopping": stopping,
+                **_job_long("plan", found.get("plan"), MOST_JOB_TEXT),
                 **_job_long("diff", found.get("diff"), MOST_DIFF)} if "change" in summary else {}
         return 200, {**summary, **more, **_job_long("full", found.get("full"), MOST_JOB_TEXT),
                      "steps_total": len(steps),

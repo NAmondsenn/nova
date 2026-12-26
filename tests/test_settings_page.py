@@ -8285,7 +8285,7 @@ def test_only_the_fields_the_page_draws_are_passed_on(changing):
     assert _json(_ask(changing, "/api/jobs"))[1]["jobs"] == [row]
     status, found = _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))
     assert status == 200 and found == {
-        **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "full": "", "full_cut": False,
+        **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "stopping": False, "full": "", "full_cut": False,
         "plan": "1. Look", "plan_cut": False, "diff": "-a\n+b", "diff_cut": False, "steps": [], "steps_total": 0}
 
 
@@ -8434,6 +8434,30 @@ def test_what_cant_be_said_of_a_change_comes_back_as_a_word_too(changing):
     changing.brain.helper = helper
     helper.drop = lambda id, n: 1 / 0
     assert _say(changing, "/api/jobs/drop", n=3) == {"success": False, "came": "no_answer"}
+
+
+def test_the_page_is_told_whether_a_change_is_being_stopped(changing):
+    changer, helper = changing.answers, changing.brain.helper
+    helper._watch_soon = lambda: None
+    _add_change(changer, JOB_ID)
+
+    def stopping():
+        return _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]["stopping"]
+
+    assert stopping() is False
+    changer.stop_for[JOB_ID] = 503
+    assert _say(changing, "/api/jobs/stop")["success"] and stopping() is True
+    # The stop gets there as the job is read, and what was read is from just before: it isn't said to go on.
+    changer.in_get = lambda id: helper._jobs.clear()
+    assert stopping() is True
+    changer.in_get = None
+    assert _say(changing, "/api/jobs/stop")["success"] and stopping() is True
+    # It went live first, so no stop reaches it, and the next try hears so.
+    del changer.stop_for[JOB_ID]
+    changer.goes_on(JOB_ID, "going_live")
+    helper._jobs[0].due = 0
+    helper._look()
+    assert stopping() is False
 
 
 def test_only_the_page_itself_may_say_something_of_a_change(changing):

@@ -104,7 +104,7 @@ With a helper which makes changes there is more. Jobs which wait for you stand a
 - **Put it back** is on a change which is done, and asks once. It changes nothing by itself: you see a card first.
 - What was asked, the plan, what changed in the code and the steps it took are folded at the bottom.
 
-After each of them the page says what became of it. If no answer came back it says that it can't tell, and not that it didn't work: the job itself shows a moment later.
+After each of them the page says what became of it, for as long as the job stands as it did then. If no answer came back it says that it can't tell, and not that it didn't work: the job itself shows a moment later. After Stop it says "Stopping..." until the job has ended, or until Nova knows that the stop came too late.
 
 At the page's public address (through a reverse proxy) a change can be read, with its card and its pictures, but not answered, stopped or put back, unless you let that address do everything: see [The settings page](settings-page.md). A look can be stopped there.
 
