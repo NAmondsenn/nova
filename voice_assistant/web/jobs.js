@@ -76,6 +76,8 @@
     looking: "Looking into it", planning: "Planning", building: "Building", checking: "Checking", going_live: "Going live",
   };
   const GOING_LIVE = "going_live";
+  // Whose steps are the work on a change, and not what was read to look into it.
+  const WORKED = "workshop";
   // What a job at the top of the list waits for him with.
   const NEED_WORDS = { question: "A question", card: "Ready" };
 
@@ -87,10 +89,13 @@
   const NO_OTHER_JOBS = "No other jobs in the last week.";
   const NO_SUCH_JOB = "There's no such job.";
   const OPENING = "Opening...";
+  const LOOKED_INTO = "Looking into what you said";
+  const IN_TRAIL = 8;  // the newest steps, which fit a phone
   const STILL_LOOKING = "It's still looking. Nothing to show yet.";
   const NOTHING_FOUND = "It said nothing.";
   const STILL_RUNNING = "Still running.";
   const NOTHING_BACK = "It sent nothing back.";
+  const NOTHING_MORE = "There's no more to it.";
   const ANSWER_CUT = `The answer was longer than the page shows: this is its first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
   const OUTPUT_CUT = `It sent more than the page shows: this is the first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
   const STOP_UNHEARD = "Didn't hear back, so it may or may not have stopped.";
@@ -342,6 +347,7 @@
   // When what he can say yes to, or answer with, was last put there.
   let putAt = 0;
   let drawnPlan = null;
+  let drawnTrail = null;
   // What he is being asked before it is done, or what isn't right: {id, what, at}, with `at` the wait it is about.
   let asking = null;
   // What he last did about each change, by the job's id: {what, came, at, of, text}. `came` is "sending" until an
@@ -628,7 +634,8 @@
   function outputOf(one) {
     const output = String(one.step.output || "");
     if (output.length) return output;
-    return one.running ? STILL_RUNNING : NOTHING_BACK;
+    if (one.running) return STILL_RUNNING;
+    return one.step.source === WORKED ? NOTHING_MORE : NOTHING_BACK;
   }
 
   // Whether what a step sent back was cut to the size the page is sent.
@@ -668,10 +675,12 @@
 
   // A step as it is now: the helper lists a call while it is still running, and fills it in later at the same
   // place, so what's drawn is brought up to date without being closed or moved. Only the last step of a job which
-  // is still going can be the one running: an empty one before it was left with nothing.
+  // is still going can be the one running: an empty one before it was left with nothing. A step of the work on a
+  // change says so itself.
   function fillStep(one, step, going, last) {
     one.step = step;
-    const running = going && last && step.ok !== false && !String(step.output || "").length;
+    const running = typeof step.going === "boolean" ? going && step.going
+      : going && last && step.ok !== false && !String(step.output || "").length;
     one.running = running;
     one.what.className = step.ok === false ? "what failed" : "what";
     setText(one.what, String(step.what || "A step"));
@@ -749,6 +758,7 @@
     changed = null;
     drawnNeed = null;
     drawnPlan = null;
+    drawnTrail = null;
     for (const name of ["ending-text", "plan-text", "code-text"]) byId(name).replaceChildren();
     for (const name of ["asked-fold", "plan-fold", "code-fold", "steps-fold"]) byId(name).open = false;
     byId("claude-copy").textContent = "Copy";
@@ -850,6 +860,52 @@
     return job.needs ? `${FOR_THE_PLAN} ${carriesOn(job.needs.until)}` : FOR_SOMETHING;
   }
 
+  // How long something has gone on, to say behind its time: "" in its first minute.
+  function soFar(at) {
+    const minutes = Math.floor((Date.now() / 1000 - at) / 60);
+    if (!Number.isFinite(minutes) || minutes < 1) return "";
+    if (minutes < 100) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} so far`;
+    return `${Math.round(minutes / 60)} hours so far`;
+  }
+
+  // What is done for a change while it's worked on, one after another: the newest few, as the fold has them all. Under
+  // the one which is under way is how long that has taken, and the newest thing Claude Code did in it.
+  function trailOf(job) {
+    if (job.status !== "running") return [];
+    const steps = (Array.isArray(job.steps) ? job.steps : []).filter((step) => step.source === WORKED);
+    // A helper which says nothing of its work has only the look, which is known by the job's stage.
+    if (!steps.length && job.stage === "looking") steps.push({ at: job.started_at, what: LOOKED_INTO, going: true });
+    const left = steps.length > IN_TRAIL ? steps.length - IN_TRAIL : 0;
+    const parts = steps.slice(left).map((step) => {
+      const going = step.going === true;
+      const newest = going ? String(step.output || "").trim().split("\n").pop() : "";
+      const [, clock, words] = /^(\d\d:\d\d) (.+)$/.exec(newest) || [null, "", newest];
+      return {
+        at: Number.isFinite(step.at) ? clockOf(new Date(step.at * 1000)) : "", what: String(step.what || "A step"), going, failed: step.ok === false,
+        under: going ? soFar(step.at) : "", newest: words && clock ? `${clock}: ${words}` : words,
+      };
+    });
+    if (left) parts.unshift({ at: "", what: `${left} earlier ${left === 1 ? "step" : "steps"}, listed further down` });
+    return parts;
+  }
+
+  function drawTrail(job) {
+    const parts = trailOf(job);
+    hide("trail-part", !parts.length);
+    const key = JSON.stringify(parts);
+    if (key === drawnTrail) return;
+    drawnTrail = key;
+    byId("trail").replaceChildren(...parts.map((part) => {
+      const item = make("li", [part.going ? "now" : "", part.failed ? "failed" : ""].filter(Boolean).join(" "));
+      if (part.going) item.setAttribute("aria-current", "step");
+      const words = make("div", "words");
+      words.append(make("p", "what", part.what));
+      for (const line of [part.under, part.newest]) if (line) words.append(make("p", "more", line));
+      item.append(make("span", "when", part.at), words);
+      return item;
+    }));
+  }
+
   // Draws the job which is open again, from what is known: after each answer from Nova, and each press.
   function drawChange() {
     const job = changed;
@@ -886,6 +942,7 @@
     // That it's being built again says it already.
     const again = said && said.what === "again" && said.came === "done";
     notice(byId("waiting"), need || line || again ? "" : doing(job));
+    drawTrail(job);
 
     const ended = !open && Boolean(String(job.full || job.say || "").trim());
     hide("ending", !ended);

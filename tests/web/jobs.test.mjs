@@ -1183,7 +1183,7 @@ function shownIds(nodes) {
 }
 const sees = (page, id) => shownIds(page.nodes).has(id);
 
-const OF_A_CHANGE = ["needs-part", "others-title", "change", "question", "card", "why-box", "sure", "put-back-part", "claude-part",
+const OF_A_CHANGE = ["needs-part", "others-title", "change", "trail-part", "question", "card", "why-box", "sure", "put-back-part", "claude-part",
   "asked-fold", "plan-fold", "code-fold", "steps-fold", "told", "elsewhere"];
 
 test("with a helper which only looks nothing on the page is different", async () => {
@@ -1250,6 +1250,65 @@ test("a running change says its stage in plain words, and one which waits what f
   assert.equal(words({ status: "waiting", needs: null }), "Waiting");
   assert.deepEqual(["done", "failed", "limit", "stopped"].map((status) => words({ status })),
     ["Done", "Couldn't finish", "Reached its limit", "Stopped"]);
+});
+
+const WORK = (what, more = {}) => ({ at: AT, what, source: "workshop", ok: true, output: "", going: false, ...more });
+const trailOf = (page) => page.nodes.trail.children.map((item) => [item.className,
+  item.children[0].textContent, ...item.children[1].children.map((line) => line.textContent)]);
+
+test("a change which is worked on shows each step with its time, and what is done in the one under way", async () => {
+  const steps = [
+    { at: AT, what: "Read a note", source: "vault", ok: true, output: "a note" },
+    WORK("Making the change", { at: AT + 60, output: "14:51 Reading app.js" }),
+    WORK("The tests of notes failed", { at: AT + 120, ok: false, output: "red" }),
+    WORK("Putting it right", { at: AT + 180, going: true, output: "14:53 Reading app.js\n14:58 Changing app.js" }),
+  ];
+  const page = await opened(change(ID, { started_at: AT - 60 }), { steps: { [ID]: steps } });
+  assert.equal(sees(page, "trail"), true);
+  assert.deepEqual(trailOf(page), [
+    ["", "14:51", "Making the change"],
+    ["failed", "14:52", "The tests of notes failed"],
+    ["now", "14:53", "Putting it right", "7 minutes so far", "14:58: Changing app.js"],
+  ]);
+  assert.equal(page.nodes.trail.children[2].getAttribute("aria-current"), "step");
+  // A refresh with nothing new leaves it alone, and a new step is there at once.
+  const first = page.nodes.trail.children[0];
+  await page.polls()[0].run();
+  assert.equal(page.nodes.trail.children[0], first);
+  page.state.steps[ID] = [...steps.slice(0, 3), { ...steps[3], going: false }, WORK("Running the tests", { at: AT + 595, going: true })];
+  await page.polls()[0].run();
+  assert.deepEqual(trailOf(page).slice(2), [["", "14:53", "Putting it right"], ["now", "14:59", "Running the tests"]]);
+  // In the list of all the steps it is the one which runs, though the one before sent nothing back either.
+  const came = page.nodes.steps.children.map((item) => item.children[0].children[0].children[1].textContent);
+  assert.deepEqual(came.slice(2), ["Failed, 14:52", "14:53", "Running, 14:59"]);
+});
+
+test("of a change with many steps the newest are shown, each with the clock alone", async () => {
+  const many = Array.from({ length: 10 }, (_, n) => WORK(`Step ${n}`, { at: AT - 86400 + n * 60 }));
+  const page = await opened(change(ID), { steps: { [ID]: many } });
+  const trail = trailOf(page);
+  assert.deepEqual(trail.slice(0, 2), [["", "", "2 earlier steps, listed further down"], ["", "14:52", "Step 2"]]);
+  assert.equal(trail.length, 9);
+  page.state.steps[ID] = many.slice(0, 9);
+  await page.polls()[0].run();
+  assert.equal(trailOf(page)[0][2], "1 earlier step, listed further down");
+});
+
+test("where a change is shows only while it is worked on, and not from a helper which says nothing of it", async () => {
+  const steps = { [ID]: [WORK("Making the change", { going: true })] };
+  const page = await opened(change(ID, { stage: "looking", started_at: AT }));
+  assert.deepEqual(trailOf(page), [["now", "14:50", "Looking into what you said", "10 minutes so far"]]);
+  for (const job of [change(ID), waits(QUESTION), waits(CARD), isLive(ID), change(ID, { status: "queued", stage: "" })]) {
+    const other = await opened(job, { steps: job.status === "running" ? {} : steps });
+    assert.equal(sees(other, "trail"), false, job.status);
+  }
+  // Looked into once more, it is the step which says so, and since when.
+  const again = [WORK("Making the change"), WORK("Looking into what you said", { at: AT + 300, going: true })];
+  const twice = await opened(change(ID, { stage: "looking", started_at: AT }), { steps: { [ID]: again } });
+  assert.deepEqual(trailOf(twice), [["", "14:50", "Making the change"],
+    ["now", "14:55", "Looking into what you said", "5 minutes so far"]]);
+  const goes = await opened(change(ID, { stage: "going_live" }), { steps });
+  assert.equal(sees(goes, "trail"), true);
 });
 
 test("a change which goes on says that nothing goes live until he says yes, and one going live that it can't be stopped", async () => {
