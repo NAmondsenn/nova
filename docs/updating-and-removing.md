@@ -15,7 +15,7 @@ This page is for after the first day: updating Nova, what to do when an update g
 
 If you have [a helper which makes changes](helper.md#how-a-change-goes), putting a change to Nova live on its page starts an update as well.
 
-New code can still be taken back in its first minute. Pressed or asked again in that minute, Nova says "I've only just updated, so I'll look for anything newer in a minute.", and does.
+New code can still be taken back in its first minute. Pressed or asked again in that minute, Nova says "I've only just updated, so I'll look for anything newer in a minute.", and does. That isn't kept if Nova is stopped before the minute is over, so press again. After a power cut in the middle of an update it can take up to 30 minutes and not one, but only if systemd doesn't tell Nova whether the updater still runs.
 
 **How to tell it worked:** every row says "Up to date". A satellite that was asleep or switched off says "Behind" with "Not connected", and updates itself when it next connects.
 

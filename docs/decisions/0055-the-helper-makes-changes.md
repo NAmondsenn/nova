@@ -37,9 +37,9 @@
 - Nova killed in the same moment as his phone took a notification may tell him a second time.
 - With both answers to putting a change back lost, he's told that it may have got there. If it did, the new job is on the Jobs page, but Nova doesn't follow it, so its card isn't told.
 - Killed in the instant between noting that an update is for a change and asking the updater, she says that it didn't go in, though none was tried. The change is taken off GitHub and has to be asked for again.
-- New code which is in place, but which she couldn't restart into, is told to nobody but him until she has restarted. If that takes more than a day the helper ends the job saying that it can't tell.
+- New code which is in place, but which she couldn't restart into, is told to nobody but him until she has restarted, whatever an update he asks for meanwhile comes to. If that takes more than a day the helper ends the job saying that it can't tell.
 - Two changes which share an update share how it went: if one of them stops her starting, both are taken off GitHub.
-- The helper doesn't say which commit a change is. So one which came in with an update made for something else, before its own had begun, and whose own then can't reach GitHub, is said not to be in though she runs it. The helper takes it off GitHub, and the next update takes it out of her.
+- The helper doesn't say which commit a change is. So one which came in with an update made for something else, before its own had begun, is said not to be in if its own then fails, in whatever way, though she runs it. So is one which he has taken back by hand without restarting her, and which a later update that fails had put there again. The helper takes it off GitHub, and the next update takes it out of her.
 - Code whose install failed, and which couldn't be taken back, is said not to be in. If she's restarted before he has run the page's command she starts on it all the same.
 - The helper masks what it's sent. Nova sends her log as it is, to the one address he gave.
 
