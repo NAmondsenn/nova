@@ -59,7 +59,7 @@ At a Pi, or any satellite that listens for its wake word. The examples say "Hey 
 - **S9.** "Hey Nova" is heard over music Nova plays (M2). Over Nova's own voice it is heard only with a microphone whose clock keeps time with the speaker's: one device that is both, or a microphone with its own echo cancelling. `scripts/manual/measure_cut_in.py` tells you which you have (see "The manual scripts"). With a separate USB microphone and speaker it may not be heard over a reply: that is known, not a fault of the release.
 - **S10.** **Sound** **Restarts** the Pi's satellite. Give a Pi a wake word it has no model for, as [the wake word](wake-word.md#changing-the-wake-word-later) says: its row under Satellites says "Hey Jarvis" is standing in, and "Hey Jarvis" wakes it. Put your own back afterwards.
 - **S11.** **Sound** "Hey Nova, what's in the news?": the biggest stories, a line each. Straight after, with no wake word, "tell me more about the first one": "Let me check.", then more of it. Then "Hey Nova, set a timer for two minutes and tell me the news about" anything in them: "Let me check.", the timer is set, and the news about it is told.
-- **S12.** "Hey Nova, change the snooze to 5 minutes": "Snooze time has been updated to 5 minutes. It was 10.", and the settings page shows 5 under Timers and alarms. "Undo that" puts it back to 10.
+- **S12.** "Hey Nova, change the snooze to 5 minutes": "Snooze time has been updated to 5 minutes. It was previously 10.", and the settings page shows 5 under Timers and alarms. "Undo that" puts it back to 10.
 
 ## Music
 

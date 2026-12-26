@@ -62,7 +62,7 @@ def make(tmp_path, monkeypatch):
 def test_the_snooze_is_changed_by_saying_so_and_the_old_length_is_said_too(make):
     world = make()
     result = world.change("timers.snooze_minutes", "5")
-    assert (result.ok, result.say) == (True, "Snooze time has been updated to 5 minutes. It was 10.")
+    assert (result.ok, result.say) == (True, "Snooze time has been updated to 5 minutes. It was previously 10.")
     assert world.now("timers.snooze_minutes") == 5 and world.saved() == {"timers": {"snooze_minutes": 5}}
     assert world.change("timers.snooze_minutes", "5").say == "Snooze time is 5 minutes already."
 
@@ -71,19 +71,19 @@ def test_the_snooze_is_changed_by_saying_so_and_the_old_length_is_said_too(make)
     ("sounds.chime_enabled", "off", False, "The chime when I'm done has been turned off."),
     ("sounds.chime_enabled", False, False, "The chime when I'm done has been turned off."),
     ("article.enabled", "On", True, "The daily article has been turned on."),
-    ("voice.speed", "1.25", 1.25, "My speaking speed has been updated to 1.25. It was 1."),
-    ("voice.speed", 1.25, 1.25, "My speaking speed has been updated to 1.25. It was 1."),
-    ("ntfy.quiet_from", "22:00", "22:00", "The start of quiet hours has been updated to 10:00 PM. It was 11:00 PM."),
-    ("ntfy.quiet_until", "6:30", "06:30", "The end of quiet hours has been updated to 6:30 AM. It was 7:00 AM."),
-    ("clean_check.weekly_day", "friday", "Friday", "The day of the weekly note has been updated to Friday. It was Monday."),
-    ("journeys.distance_unit", "KM", "km", "The unit for distances has been updated to km. It was miles."),
+    ("voice.speed", "1.25", 1.25, "My speaking speed has been updated to 1.25. It was previously 1."),
+    ("voice.speed", 1.25, 1.25, "My speaking speed has been updated to 1.25. It was previously 1."),
+    ("ntfy.quiet_from", "22:00", "22:00", "The start of quiet hours has been updated to 10:00 PM. It was previously 11:00 PM."),
+    ("ntfy.quiet_until", "6:30", "06:30", "The end of quiet hours has been updated to 6:30 AM. It was previously 7:00 AM."),
+    ("clean_check.weekly_day", "friday", "Friday", "The day of the weekly note has been updated to Friday. It was previously Monday."),
+    ("journeys.distance_unit", "KM", "km", "The unit for distances has been updated to km. It was previously miles."),
     ("computer.screen_orb_place", "top left", "top left",
-     "The orb's place on the screen has been updated to top left. It was bottom centre."),
+     "The orb's place on the screen has been updated to top left. It was previously bottom centre."),
     ("conversation.talk_over", "wake word or press", "wake_word_or_press",
-     "What cuts in on my reply has been updated to wake word or press. It was voice at computers."),
+     "What cuts in on my reply has been updated to wake word or press. It was previously voice at computers."),
     # One of something isn't several.
-    ("timers.snooze_minutes", "1", 1, "Snooze time has been updated to 1 minute. It was 10."),
-    ("usage.daily_limit", "10 pounds", 10.0, "The daily spending alert has been updated to 10 pounds. It was 0.25."),
+    ("timers.snooze_minutes", "1", 1, "Snooze time has been updated to 1 minute. It was previously 10."),
+    ("usage.daily_limit", "10 pounds", 10.0, "The daily spending alert has been updated to 10 pounds. It was previously 0.25."),
 ])
 def test_every_kind_of_setting_there_is_a_word_for_is_changed(make, key, said, value, spoken):
     world = make()
@@ -124,7 +124,7 @@ def test_a_value_it_cant_be_is_refused_with_what_it_can(make, key, said, answer)
 def test_a_setting_is_found_by_its_words_when_only_one_has_them(make):
     world = make()
     assert world.change("snooze", "5").ok and world.change("Speaking speed", "1.1").ok
-    assert world.change("the snooze setting", "15").say == "Snooze time has been updated to 15 minutes. It was 5."
+    assert world.change("the snooze setting", "15").say == "Snooze time has been updated to 15 minutes. It was previously 5."
     for unknown in ("minutes", "the setting", "", None, "the moon"):
         result = world.change(unknown, "5")
         assert not result.ok and result.say == "I couldn't find that setting."
@@ -174,7 +174,7 @@ def test_a_setting_which_waits_for_a_restart_says_so(make):
 def test_undo_that_puts_a_setting_back(make):
     world = make()
     world.change("timers.snooze_minutes", "5")
-    assert world.undo().say == "Snooze time has been updated to 10 minutes. It was 5."
+    assert world.undo().say == "Snooze time has been updated to 10 minutes. It was previously 5."
     assert world.now("timers.snooze_minutes") == 10
     assert world.undo().say == "There's nothing to undo."
 
@@ -287,7 +287,7 @@ def test_a_change_offered_is_only_made_on_a_yes(make):
     world = make()
     asked = world.actions.execute(Action("offer_setting", {"setting": "timers.snooze_minutes", "value": "5"}))
     assert asked.say == "Change snooze time from 10 to 5 minutes?" and world.saved() == {}
-    assert world.actions.execute(asked.ask_first).say == "Snooze time has been updated to 5 minutes. It was 10."
+    assert world.actions.execute(asked.ask_first).say == "Snooze time has been updated to 5 minutes. It was previously 10."
 
 
 def test_a_switch_is_asked_about_as_one_is_said(make):

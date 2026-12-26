@@ -231,7 +231,7 @@ CHANGED = {"tools": [("change_setting", SNOOZE_TO_FIVE)]}
     ({"user": "what's the news?", "assistant": "Assistants should snooze for an hour."}, "turn the lamp off", "offer_setting"),
     (None, "turn the lamp off", "offer_setting"),
     # Put right, without its name again.
-    ({"user": "change the snooze to 15", "assistant": "Snooze time has been updated to 50 minutes. It was 10.", **CHANGED},
+    ({"user": "change the snooze to 15", "assistant": "Snooze time has been updated to 50 minutes. It was previously 10.", **CHANGED},
      "no, fifteen", "change_setting"),
     ({"user": "is the snooze too long?", "assistant": "It's 10 minutes. Should I make it 5?"}, "yes", "change_setting"),
     # But the answer to the question itself is a plain yes, which never gets to Claude.
