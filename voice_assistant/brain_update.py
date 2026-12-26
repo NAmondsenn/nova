@@ -769,14 +769,19 @@ class BrainUpdate:
     def _hold(self, previous: str, run: Optional[_Run], status: Dict) -> None:
         """
         Has _started called once the new code has run STARTED_AFTER seconds, with what's given. Not while the updater
-        may still be at it, which is waited for as long as ever, as it can take back what the brain runs.
+        may still be at it, which is waited for as long as ever, as it can take back what the brain runs. If that can't
+        be timed no update is held back for it, and what's left to do is done after the next start.
         """
         began = time.monotonic()
 
         def wait():
             timer = threading.Timer(STARTED_AFTER, over)
             timer.daemon = True
-            timer.start()
+            try:
+                timer.start()
+            except Exception as e:
+                logger.error(f"Couldn't time the first minute of the brain's new code: {type(e).__name__}")
+                self._holding = False
 
         def over():
             now = status

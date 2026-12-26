@@ -909,6 +909,26 @@ def test_an_update_of_his_own_in_the_first_minute_of_the_last_changes_nothing_fo
     assert life.requests == [[id], []]
 
 
+def test_a_first_minute_which_cant_be_timed_holds_no_update_back(life, monkeypatch):
+    light, door = life.goes_live(), change(life.helper, DOOR)
+
+    def no_thread():
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(brain_update_module.threading, "Timer", lambda *given: SimpleNamespace(start=no_thread))
+    life.goes_on(120)
+    assert life.starts_made == 2 and life.runs == 1 and life.said[-1] == ("kitchen", "I'm updated.")
+    # It can be again, and he presses for what is newer.
+    monkeypatch.setattr(brain_update_module.threading, "Timer", life.timer)
+    life.on_github(door)
+    assert life.update.start("study") != JUST_UPDATED
+    # The helper is looked at before she's free, so his update is for that change as well.
+    life.clock.at += 60
+    life.goes_on(HOUR)
+    assert life.runs == 2 and life.said[-1] == ("study", "I'm updated.")
+    assert sorted(heard[:2] for heard in life.server.heard) == sorted([(light, True), (door, True)])
+
+
 def test_an_update_of_his_own_in_the_first_minute_brings_what_is_newer(life):
     light, door = life.goes_live(), change(life.helper, DOOR)
     life.goes_on(40)
