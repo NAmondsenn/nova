@@ -72,10 +72,10 @@ Next: [What it can do](../what-it-can-do.md).
 
 - **At home**, on the home's Wi-Fi, Nova sets it and asks "Should it go off on the Pi or your phone?" Just answer. The time runs from when you first asked. If you say nothing, it goes off on the phone.
 - **Away from home**, or with the phone's Wi-Fi off, it goes off on the phone, and Nova doesn't ask.
-- **To choose without being asked**, say where: "set a timer for ten minutes on the Pi". That works anywhere, and at your other satellites too: "set an alarm for seven on my phone". The one you name has to be connected to Nova at that moment, so for the phone, have the app open.
-- Nova asks about each satellite which is always on and connected. With none, it goes off on the phone.
-- To change your mind right after, say "actually, put that on the Pi".
-- The reminder to leave for a journey isn't asked about. At home it rings on a satellite that is always on, and away on the phone.
+- **To choose without being asked**, say where: "set a timer for ten minutes on the Pi". That works anywhere, and at your other satellites too: "set an alarm for seven on my phone". If the one you name isn't connected to Nova at that moment, as a phone with the app closed isn't, Nova says so and it goes off where it would have without a name.
+- Nova asks about each satellite which is always on and connected, by what you call it on the settings page. With none, it goes off on the phone.
+- To change your mind within five minutes, say "actually, put that on the Pi". It moves all that you set in that one request.
+- The reminder to leave for a journey isn't asked about, and can't be moved. At home it rings on a satellite that is always on, and away on the phone.
 
 **When it rings on the phone**
 

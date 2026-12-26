@@ -286,6 +286,10 @@ class Choice:
         """
         return next((action for pattern, action in self.answers if re.fullmatch(pattern, said)), None)
 
+    def along_with(self, other: Union[Action, "Choice", None]) -> Optional["Choice"]:
+        """Returns the one question to ask for this and another of the same turn's, or None if they're two."""
+        return self if self == other else None
+
 
 @dataclass(frozen=True)
 class WhereItGoesOff(Choice):
@@ -296,10 +300,12 @@ class WhereItGoesOff(Choice):
     Attributes:
         places: Each place, by the satellite's name, as satellite_names matches words against them.
         here: The one the user is talking to, which "here" means.
+        items: What's asked about, as (kind, id) pairs for Clock.ring_on - and all an answer moves.
     """
     answers: Tuple[Tuple[str, Action], ...] = ()
     places: Dict[str, Tuple[Optional[str], List[str]]] = field(default_factory=dict)
     here: str = ""
+    items: Tuple[Tuple[str, int], ...] = ()
 
     def chosen(self, said: str) -> Optional[Action]:
         """As Choice's: the Action which has it go off on the place said, or None."""
@@ -307,7 +313,13 @@ class WhereItGoesOff(Choice):
         found = matching(said, self.places)
         if not found and means_here(said):
             found = [self.here]
-        return Action("ring_elsewhere", {"where": found[0]}) if len(found) == 1 else None
+        return Action("ring_where_asked", {"where": found[0], "items": self.items}) if len(found) == 1 else None
+
+    def along_with(self, other: Union[Action, Choice, None]) -> Optional[Choice]:
+        """As Choice's: asked of the same places, one question about what both are about."""
+        if not isinstance(other, WhereItGoesOff) or (other.places, other.here) != (self.places, self.here):
+            return None
+        return replace(self, items=self.items + other.items)
 
 
 @dataclass(frozen=True)
@@ -318,10 +330,12 @@ class RingPlace:
     Attributes:
         satellite: The satellite's name, or None if the user isn't at one in particular.
         said: True if the user said to have it go off there.
+        because: Why it isn't where they said, e.g. "Nova isn't running on your phone" - or "".
         choices: The places to ask about once it's set, as WhereItGoesOff has them - none for no question.
     """
     satellite: Optional[str]
     said: bool = False
+    because: str = ""
     choices: Dict[str, Tuple[Optional[str], List[str]]] = field(default_factory=dict)
 
 
@@ -340,6 +354,9 @@ WHERE_TO_RING = {
         "'the Pi', 'my phone', 'here'. Leave out otherwise - they're asked if it matters."
     ),
 }
+# How long after something is set "put that on the Pi" may still mean it, in seconds: about as long as
+# Claude remembers setting it.
+JUST_SET_FOR = 300
 
 # Asked at the PC of a plain "mute" or "unmute", which could be either (his ruling, 20 Nov).
 MIC_OR_AUDIO = "The microphone or the sound?"
@@ -465,6 +482,7 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: O
         empty when every action confirmed itself.
     """
     sounds, messages, asked = [], [], []
+    questions = list(dict.fromkeys(result.question for result in results if result.question))
     notes = [result.say for result in results if result.confirm == "note" and result.say]
     others = [result for result in results if result.confirm != "note"]
     # Only notes - something remembered while answering a question - so the model's
@@ -489,19 +507,18 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: O
             continue
 
         message = result.say or fallback
-        questions = [result.question] if result.question and result.question not in asked else []
         # The model may have put what an action says in its answer, which then says it.
         if not message or message in messages + asked or answer and said_in(message, answer):
-            asked += questions
             continue
         whole = result.ask_first and not result.question or message.rstrip().endswith("?")
         (asked if whole else messages).append(message)
-        asked += questions
     messages += ([answer] if answer else []) + asked
     # Not said twice when the model has already said it - "Congratulations on the new
     # job! I'll remember that." was followed by another "I'll remember that."
     said = " ".join(messages).lower()
-    return sounds, messages + [note for note in dict.fromkeys(notes) if note.lower() not in said]
+    # What's asked after something was done comes after even those, as only a reply which ends with its
+    # question is listened to for the answer.
+    return sounds, messages + [note for note in dict.fromkeys(notes) if note.lower() not in said] + questions
 
 
 # What the model says alongside a tool call when it has nothing else to say.
@@ -703,7 +720,7 @@ class ActionExecutor:
                 in which case it goes off there - or None if where is ring_on's to say (see
                 Brain.ring_choices).
             ring_place: Given the user's words for where something should go off, and the satellite
-                they're talking to, the satellite's name and None, or None and what to say instead.
+                they're talking to, the satellite's name and None, or why not (see Brain.ring_place).
             room_of: Given a satellite, every one in its room, itself first - so a timer
                 handed to another room is said to be, and what rings anywhere in the
                 room is dismissed.
@@ -789,9 +806,11 @@ class ActionExecutor:
         self.ring_on = ring_on
         self.ring_choices = ring_choices
         self.ring_place = ring_place
-        # What the last turn to set any timer or alarm set, as (kind, id) pairs for Clock.ring_on, for the
-        # answer to where they go off - and whether the next one set is a new turn's.
+        # What the last turn to set any timer or alarm set, as (kind, id) pairs for Clock.ring_on, for "put
+        # that on the Pi" - with when, as "that" isn't one set long ago, and whether the next one set
+        # is a new turn's.
         self.just_set: List[Tuple[str, int]] = []
+        self._just_set_at = 0.0
         self._set_in_new_turn = False
         # Where the reminder waiting to be named goes off - see name_reminder.
         self._unnamed_place: Optional[RingPlace] = None
@@ -852,19 +871,23 @@ class ActionExecutor:
             where: The user's words for it, or None if they didn't say.
 
         Returns:
-            The RingPlace and None - or None and the refusal, when the words are for nowhere it could.
+            The RingPlace and None - or None and the refusal, when the words name none or more than one.
         """
+        because = ""
         if where:
             name, problem = self.ring_place(where, self.satellite)
             if name is None:
                 # A question stays the last thing said, so its answer is listened for.
                 asks = problem.rstrip().endswith("?")
                 return None, {"success": False, "message": problem if asks else f"{problem} I haven't set it."}
-            return RingPlace(name, said=True), None
+            if not problem:
+                return RingPlace(name, said=True), None
+            # Set where it would have been, and they're told: refused, a reminder would be lost.
+            because = problem
         choices = self.ring_choices(self.satellite) if self.satellite else None
         if choices is None:
-            return RingPlace(self._ring_on_satellite()), None
-        return RingPlace(self.satellite, choices=choices), None
+            return RingPlace(self._ring_on_satellite(), because=because), None
+        return RingPlace(self.satellite, because=because, choices={} if because else choices), None
 
     def _placed(self, kind: str, result: Dict, place: RingPlace) -> Dict:
         """
@@ -881,14 +904,18 @@ class ActionExecutor:
         """
         if not result.get("success"):
             return result
-        if result.get("id") is not None:
-            if self._set_in_new_turn:
-                self.just_set, self._set_in_new_turn = [], False
-            self.just_set.append((kind, result["id"]))
+        item = (kind, result.get("id"))
+        if self._set_in_new_turn:
+            self.just_set, self._set_in_new_turn = [], False
+        self.just_set.append(item)
+        self._just_set_at = time.monotonic()
         if place.choices:
             places = listed([self.spoken_name(name) for name in place.choices], "or")
             return {**result, "question": f"Should it go off on {places}?",
-                    "ask_first": WhereItGoesOff(places=place.choices, here=self.satellite)}
+                    "ask_first": WhereItGoesOff(places=place.choices, here=self.satellite, items=(item,))}
+        if place.because:
+            there = "here" if place.satellite == self.satellite else f"on {self.spoken_name(place.satellite)}"
+            return {**result, "message": f"{result['message']} {place.because}, so it'll go off {there}."}
         if place.said and place.satellite != self.satellite:
             # Said back even of one in the room, as they chose it.
             return {**result, "message": f"{result['message']} It'll ring on {self.spoken_name(place.satellite)}."}
@@ -2042,7 +2069,11 @@ class ActionExecutor:
     )
     def name_reminder(self, label: Optional[str] = None):
         result = self.clock.name_pending_reminder(label)
-        return self._placed("timer", result, self._unnamed_place) if self._unnamed_place else result
+        place = self._unnamed_place
+        # The one waiting may be another satellite's, asked for since: then its place is that one's business.
+        if place is None or result.get("satellite") != place.satellite:
+            return result
+        return self._placed("timer", result, place)
 
     @tool(
         "Have the timer, reminder or alarm which was just set go off on another device, at the "
@@ -2053,16 +2084,38 @@ class ActionExecutor:
         where={"type": "string", "description": "The user's words for the device, e.g. 'the Pi', 'my phone', 'here'."},
     )
     def ring_elsewhere(self, where: Optional[str] = None):
-        if not self.just_set:
-            return {"success": False, "message": "I haven't just set anything."}
+        if not self.just_set or time.monotonic() - self._just_set_at > JUST_SET_FOR:
+            return {"success": False, "message": "I can't change where that goes off now."}
         name, problem = self.ring_place(where or "", self.satellite)
-        if name is None:
-            return {"success": False, "message": problem}
-        # Every one is moved, though one may have rung by now.
-        moved = [self.clock.ring_on(kind, item_id, name) for kind, item_id in self.just_set]
-        if not any(moved):
+        if problem:
+            return {"success": False, "message": problem if name is None else f"{problem}, so it can't go off there."}
+        moved = self._move(self.just_set, name)
+        if not moved:
+            return {"success": False, "message": "That isn't set any more."}
+        return {"success": True, "message": f"Okay, your {listed(moved, 'and')} will ring on {self.spoken_name(name)}."}
+
+    # Only ever run by the conversation, on the answer to the question - which says what it was about, so
+    # nothing set before or since is moved with it.
+    @tool(
+        "Have what was asked about go off where the user answered.",
+        needs="clock",
+        required=["where", "items"],
+        for_model=False,
+        where={"type": "string", "description": "The satellite's name."},
+        items={"type": "array", "description": "What was asked about, as (kind, id) pairs."},
+    )
+    def ring_where_asked(self, where: str, items: Sequence[Tuple[str, int]]):
+        name, problem = self.ring_place(where, self.satellite)
+        if problem:
+            return {"success": False, "message": f"{problem.rstrip('.')}, so it'll go off on "
+                                                 f"{self.spoken_name(self.satellite)}."}
+        if not self._move(items, name):
             return {"success": False, "message": "That isn't set any more."}
         return {"success": True, "message": f"Okay, on {self.spoken_name(name)}."}
+
+    def _move(self, items: Sequence[Tuple[str, int]], satellite: str) -> List[str]:
+        """Has each of items, as (kind, id) pairs, ring on satellite, and returns what each still set is called."""
+        return [called for called in [self.clock.ring_on(kind, item_id, satellite) for kind, item_id in items] if called]
 
     @tool("Report which timers are running and how long is left on each.", needs="clock", changes=False)
     def list_timers(self):
@@ -3854,6 +3907,8 @@ class ActionExecutor:
         # A reminder like any other, so one set at a push-to-talk satellite rings, and the traffic's changes are
         # said, on the always-on one it's handed to.
         ring = self._ring_on_satellite()
+        # It stays there, so "put that on the Pi" said next mustn't move what was set before it.
+        self.just_set = []
         return self._say_where_it_rings(
             self.journeys.remind(place or "", destination or "", origin or "zone.home", mode or "driving",
                                  float(arrive or 0), float(leave_by or 0), bool(watch), satellite=ring), ring)

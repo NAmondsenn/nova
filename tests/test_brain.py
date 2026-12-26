@@ -6366,9 +6366,21 @@ def test_a_place_to_go_off_is_one_which_is_connected(named, connect):
     connect(named, "bedroom", BEDROOM, machine="pi")
     connected(named, "bedroom")
     assert named.ring_place("the Pi", "bedroom") == named.ring_place("here", "bedroom") == ("bedroom", None)
-    assert named.ring_place("the Mac", "bedroom") == (None, "Nova isn't running on the Mac, so it can't go off there.")
+    assert named.ring_place("the Mac", "bedroom") == ("mac", "Nova isn't running on the Mac")
     assert named.ring_place("the oven", "bedroom")[1].startswith("You don't have a satellite called the oven.")
     assert named.ring_place("the computer", "bedroom") == (None, "Which one: the PC or the Mac?")
+
+
+def test_my_phone_said_at_a_phone_is_that_one_though_there_are_two(named, connect, passwords):
+    for name in ("phone", "phone-2"):
+        passwords.add(name, f"password-of-{name}")
+    serving(named)
+    for name in ("phone", "phone-2"):
+        connect(named, name, f"password-of-{name}", push_to_talk=True, machine="phone")
+        connected(named, name)
+    assert named.ring_place("my phone", "phone-2") == named.ring_place("this phone", "phone-2") == ("phone-2", None)
+    assert named.ring_place("my phone", "phone") == ("phone", None)
+    assert named.ring_place("phone 2", "phone") == ("phone-2", None)
 
 
 def test_a_satellite_not_connected_or_put_in_by_hand_is_at_home(named):

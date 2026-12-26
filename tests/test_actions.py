@@ -959,7 +959,7 @@ class PlacingClock(RecordingClock):
 
     def ring_on(self, kind, item_id, satellite):
         self.moved.append((kind, item_id, satellite))
-        return True
+        return f"{kind} {item_id}"
 
 
 AT_HOME = {"bedroom": ("pi", []), "phone": ("phone", [])}
@@ -991,7 +991,7 @@ def test_what_is_set_at_a_phone_at_home_is_set_there_and_asked_about(tool, param
 ])
 def test_the_answer_to_where_it_goes_off_is_the_words_for_one_of_the_places(answer, chosen):
     asked = a_phone(PlacingClock()).execute(Action("set_timer", {"duration_seconds": 600})).ask_first
-    assert asked.chosen(answer) == (chosen and Action("ring_elsewhere", {"where": chosen}))
+    assert asked.chosen(answer) == (chosen and Action("ring_where_asked", {"where": chosen, "items": (("timer", 1),)}))
 
 
 def test_every_always_on_satellite_is_asked_about():
@@ -1017,20 +1017,55 @@ def test_a_place_which_was_said_is_where_it_goes_off_and_nothing_is_asked():
     assert clock.set == [("timer", "bedroom"), ("alarm", "phone")]
 
 
+def test_a_place_which_isnt_connected_loses_nothing_it_goes_off_where_it_would_have():
+    # "Remind me to ring the dentist on my phone at four" is taken for the place, and said at the Pi with
+    # the app closed it would have set nothing.
+    def place(said, here):
+        return "phone", "Nova isn't running on your phone"
+
+    pi = ActionExecutor(clock=PlacingClock(), satellite="bedroom", ring_place=place, room_of=lambda name: [name])
+    result = pi.execute(Action("set_timer", {"duration_seconds": 600, "where": "my phone"}))
+    assert (result.ok, result.say) == (
+        True, "Timer set for 10 minutes. Nova isn't running on your phone, so it'll go off here.")
+    pc = ActionExecutor(clock=PlacingClock(), satellite="pc", ring_place=place, ring_on=lambda name: "bedroom",
+                        room_of=lambda name: [name, "bedroom"], spoken_name=lambda name: "the Pi")
+    assert pc.execute(Action("set_alarm", {"hour": 7, "minute": 0, "where": "my phone"})).say == \
+        "7:00 AM. Nova isn't running on your phone, so it'll go off on the Pi."
+    # A phone's stays on it, with nothing asked: he has said where he'd rather.
+    phone = a_phone(PlacingClock(), place=lambda said, here: ("pc", "Your PC's off"))
+    result = phone.execute(Action("set_timer", {"duration_seconds": 600, "where": "the PC"}))
+    assert (result.say, result.question) == ("Timer set for 10 minutes. Your PC's off, so it'll go off here.", "")
+    assert [where for clock in (pi.clock, pc.clock, phone.clock) for _, where in clock.set] == ["bedroom", "bedroom", "phone"]
+
+
 @pytest.mark.parametrize("problem, said", [
-    ("Nova isn't running on the PC, so it can't go off there.",
-     "Nova isn't running on the PC, so it can't go off there. I haven't set it."),
+    ("You don't have a satellite called the oven.", "You don't have a satellite called the oven. I haven't set it."),
     # A question is left as the last thing said, so it's listened for an answer to.
     ("Which one: the PC or the Mac?", "Which one: the PC or the Mac?"),
 ])
-def test_a_place_which_cant_ring_sets_nothing(problem, said):
+def test_a_place_which_is_none_or_more_than_one_sets_nothing(problem, said):
     clock = PlacingClock()
     result = a_phone(clock, place=lambda said, here: (None, problem)).execute(
         Action("set_timer", {"duration_seconds": 600, "where": "the computer"}))
     assert (result.ok, result.say, clock.set) == (False, said, [])
 
 
-def test_the_answer_moves_everything_set_in_that_turn_and_nothing_set_before():
+def test_the_answer_moves_what_was_asked_about_and_never_one_whose_place_was_said():
+    clock = PlacingClock()
+    phone = a_phone(clock)
+    phone.new_turn()
+    phone.execute(Action("set_timer", {"duration_seconds": 600, "where": "bedroom"}))
+    alarm = phone.execute(Action("set_alarm", {"hour": 7, "minute": 0})).ask_first
+    timer = phone.execute(Action("set_timer", {"duration_seconds": 300})).ask_first
+    phone.new_turn()
+    # Something set in between - by a routine running itself - is none of the question's business either.
+    phone.execute(Action("set_timer", {"duration_seconds": 60, "where": "here"}))
+    phone.new_turn()
+    assert phone.execute(alarm.along_with(timer).chosen("the pi")).say == "Okay, on the Pi."
+    assert clock.moved == [("alarm", 2, "bedroom"), ("timer", 3, "bedroom")]
+
+
+def test_put_that_on_the_pi_moves_everything_the_last_turn_set_and_says_what():
     clock = PlacingClock()
     phone = a_phone(clock)
     phone.new_turn()
@@ -1039,8 +1074,50 @@ def test_the_answer_moves_everything_set_in_that_turn_and_nothing_set_before():
     phone.execute(Action("set_timer", {"duration_seconds": 600}))
     phone.execute(Action("set_alarm", {"hour": 7, "minute": 0}))
     phone.new_turn()
-    assert phone.execute(Action("ring_elsewhere", {"where": "bedroom"})).say == "Okay, on the Pi."
+    # Which ones is never Claude's to say.
+    assert not phone.execute(Action("ring_where_asked", {"where": "bedroom", "items": [["timer", 1]]}, from_model=True)).ok
+    moved = phone.execute(Action("ring_elsewhere", {"where": "bedroom"}, from_model=True))
+    assert moved.say == "Okay, your timer 2 and alarm 3 will ring on the Pi."
     assert clock.moved == [("timer", 2, "bedroom"), ("alarm", 3, "bedroom")]
+
+
+CANT_MOVE = "I can't change where that goes off now."
+
+
+def test_put_that_on_the_pi_never_moves_one_set_a_while_ago(monkeypatch):
+    clock = PlacingClock()
+    phone = a_phone(clock)
+    phone.execute(Action("set_alarm", {"hour": 7, "minute": 0, "where": "here"}))
+    later = time.monotonic() + 301
+    monkeypatch.setattr(actions_module.time, "monotonic", lambda: later)
+    result = phone.execute(Action("ring_elsewhere", {"where": "bedroom"}, from_model=True))
+    assert (result.ok, result.say, clock.moved) == (False, CANT_MOVE, [])
+
+
+def test_put_that_on_the_pi_after_a_reminder_to_leave_moves_no_older_timer():
+    # Its traffic is spoken where it rings, so it stays there - and "that" isn't the timer set before it.
+    clock = PlacingClock()
+    phone = a_phone(clock)
+    phone.journeys = SimpleNamespace(remind=lambda *args, satellite: {"success": True, "message": "I'll remind you at 8:15."})
+    phone.execute(Action("set_timer", {"duration_seconds": 600, "where": "here"}))
+    assert phone.execute(Action("set_leave_reminder", {"place": "Work"})).ok
+    assert phone.execute(Action("ring_elsewhere", {"where": "bedroom"}, from_model=True)).say == CANT_MOVE
+    assert clock.moved == []
+
+
+def test_a_reminder_named_at_the_pc_says_where_it_rings_as_any_other_does():
+    class NamingClock(PlacingClock):
+        def name_pending_reminder(self, label):
+            return {"success": True, "message": "I'll remind you in 10 minutes.", "id": 1, "satellite": "kitchen"}
+
+        def set_timer(self, *args, **kwargs):
+            return {"success": False, "message": "What would you like to name this reminder?"}
+
+    pc = ActionExecutor(clock=NamingClock(), satellite="pc", ring_on=lambda name: "kitchen", room_of=lambda name: [name],
+                        spoken_name=lambda name: "the kitchen Pi")
+    pc.execute(Action("set_timer", {"duration_seconds": 600, "is_reminder": True}))
+    assert pc.execute(Action("name_reminder", {"label": "Pizza"})).say == \
+        "I'll remind you in 10 minutes. It'll ring on the kitchen Pi."
 
 
 def test_stop_at_a_phone_at_home_reaches_every_place_a_timer_set_there_may_go_off():
@@ -1053,14 +1130,17 @@ def test_stop_at_a_phone_at_home_reaches_every_place_a_timer_set_there_may_go_of
 
 def test_moving_what_was_set_says_so_when_it_cant():
     phone = a_phone(PlacingClock())
-    assert phone.execute(Action("ring_elsewhere", {"where": "bedroom"})).say == "I haven't just set anything."
-    phone.execute(Action("set_timer", {"duration_seconds": 5}))
+    assert phone.execute(Action("ring_elsewhere", {"where": "bedroom"}, from_model=True)).say == CANT_MOVE
+    answer = phone.execute(Action("set_timer", {"duration_seconds": 5})).ask_first.chosen("the pi")
     # It rang, or was cancelled, before the answer came.
-    phone.clock.ring_on = lambda *item: False
-    result = phone.execute(Action("ring_elsewhere", {"where": "bedroom"}))
+    phone.clock.ring_on = lambda *item: None
+    result = phone.execute(answer)
     assert (result.ok, result.say) == (False, "That isn't set any more.")
-    phone.ring_place = lambda said, here: (None, "Nova isn't running on the Pi, so it can't go off there.")
-    assert phone.execute(Action("ring_elsewhere", {"where": "bedroom"})).say == \
+    # The Pi went before it did.
+    phone.ring_place = lambda said, here: ("bedroom", "Nova isn't running on the Pi")
+    assert phone.execute(answer).say == "Nova isn't running on the Pi, so it'll go off on your phone."
+    phone.execute(Action("set_timer", {"duration_seconds": 600}))
+    assert phone.execute(Action("ring_elsewhere", {"where": "the Pi"}, from_model=True)).say == \
         "Nova isn't running on the Pi, so it can't go off there."
 
 
@@ -1072,7 +1152,7 @@ def test_a_reminder_named_afterwards_is_asked_about_then_or_goes_where_was_said(
 
         def name_pending_reminder(self, label):
             self.set.append((label, self.waiting))
-            return {"success": True, "message": "I'll remind you in 10 minutes.", "id": 1}
+            return {"success": True, "message": "I'll remind you in 10 minutes.", "id": 1, "satellite": self.waiting}
 
     clock = NamingClock()
     phone = a_phone(clock)
@@ -1084,6 +1164,11 @@ def test_a_reminder_named_afterwards_is_asked_about_then_or_goes_where_was_said(
     named = phone.execute(Action("name_reminder", {"label": "Bins"}))
     assert (named.say, named.question) == ("I'll remind you in 10 minutes. It'll ring on the Pi.", "")
     assert clock.set == [("Pizza", "phone"), ("Bins", "bedroom")]
+    # One which another satellite asked to be named meanwhile isn't this one's to ask about.
+    phone.execute(Action("set_timer", unnamed))
+    clock.waiting = "study"
+    named = phone.execute(Action("name_reminder", {"label": "Tea"}))
+    assert (named.say, named.question) == ("I'll remind you in 10 minutes.", "")
 
 
 def test_only_what_rings_on_the_satellite_asked_is_dismissed():

@@ -988,14 +988,18 @@ def _only_question(reply: str, results: List[ActionResult]) -> Union[Action, Cho
     """
     asking = [result for result in results if result.ok and result.ask_first]
     reply = reply.rstrip()
-    if not asking or len(asking) > 1 and not all(
-            result.question and (result.question, result.ask_first) == (asking[0].question, asking[0].ask_first)
-            for result in asking):
+    if not asking:
         return None
-    question = asking[0].question or asking[0].say
+    first, *others = asking
+    asked = first.ask_first
+    for other in others:
+        if not first.question or other.question != first.question or not isinstance(asked, Choice):
+            return None
+        asked = asked.along_with(other.ask_first)
+    question = first.question or first.say
     if not question or not reply.endswith(question):
         return None
-    return None if "?" in reply[:-len(question)] else asking[0].ask_first
+    return None if "?" in reply[:-len(question)] else asked
 
 
 def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, str]:

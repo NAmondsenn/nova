@@ -366,14 +366,14 @@ def test_what_each_action_said_is_kept_for_the_model():
 
 def _set_and_asked(say):
     return ActionResult(True, say, question="Should it go off on the Pi or your phone?",
-                        ask_first=Choice((("the pi", Action("ring_elsewhere", {"where": "bedroom"})),)))
+                        ask_first=Choice((("the pi", Action("ring_where_asked", {"where": "bedroom"})),)))
 
 
 def test_the_question_about_two_things_set_at_once_is_asked_once_after_both_and_answered_for_both():
     llm = FakeLLM(_answer("Okay.", Action("set_timer", {"duration_seconds": 600}), Action("set_alarm", {"hour": 7})))
     actions = FakeActions({"set_timer": _set_and_asked("Timer set for 10 minutes."),
                            "set_alarm": _set_and_asked("7:00 AM alarm."),
-                           "ring_elsewhere": ActionResult(True, "Okay, on the Pi.")})
+                           "ring_where_asked": ActionResult(True, "Okay, on the Pi.")})
     conversation = _conversation(llm=llm, actions=actions)
     reply = conversation.handle("set a ten minute timer and an alarm for seven")
     assert reply.say == "Timer set for 10 minutes. 7:00 AM alarm. Should it go off on the Pi or your phone?"
@@ -382,7 +382,17 @@ def test_the_question_about_two_things_set_at_once_is_asked_once_after_both_and_
     assert llm.tool_answers == [["Timer set for 10 minutes. Should it go off on the Pi or your phone?",
                                  "7:00 AM alarm. Should it go off on the Pi or your phone?"]]
     assert conversation.handle("The Pi.", follow_up=True).say == "Okay, on the Pi."
-    assert actions.run == ["set_timer", "set_alarm", "ring_elsewhere"]
+    assert actions.run == ["set_timer", "set_alarm", "ring_where_asked"]
+
+
+def test_a_question_is_still_the_last_thing_said_when_something_is_remembered_too():
+    # "I'll remember that." after it left the question with nobody listening for its answer.
+    llm = FakeLLM(_answer("Okay.", Action("set_timer", {"duration_seconds": 600}), Action("remember", {"fact": "Tea."})))
+    actions = FakeActions({"set_timer": _set_and_asked("Timer set for 10 minutes."),
+                           "remember": ActionResult(True, "I'll remember that.", confirm="note")})
+    reply = _conversation(llm=llm, actions=actions).handle("set a ten minute timer and remember I like tea")
+    assert reply.say == "Timer set for 10 minutes. I'll remember that. Should it go off on the Pi or your phone?"
+    assert reply.listen_again
 
 
 def test_a_routine_isnt_asked_where_its_timer_goes_off():
