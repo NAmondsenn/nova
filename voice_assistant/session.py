@@ -656,6 +656,7 @@ class Session:
                               usage=brain.usage, open_conversation=brain.open_conversation,
                               satellite=satellite.name, say_first=self._say_first, news=brain.news,
                               helper_set_up=lambda: bool(brain.helper and brain.helper.set_up),
+                              helper_changes=lambda: getattr(brain.helper, "may_change", False) is True,
                               writing_plan=lambda number: bool(brain.plans and brain.plans.writing(number)))
 
         # How each thing the user says is answered - everything between hearing it and

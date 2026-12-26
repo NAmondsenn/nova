@@ -3097,6 +3097,26 @@ def test_claude_is_told_to_hand_a_job_over_only_while_the_helper_is_set_up():
     assert llm._system_prompt() == without
 
 
+def test_claude_is_told_of_changes_only_while_the_helper_makes_them():
+    on = {"set_up": True, "changes": False}
+    llm = LLMHandler(api_key=None, helper_set_up=lambda: on["set_up"], helper_changes=lambda: on["changes"])
+    only_looks = llm._system_prompt()
+    assert only_looks.endswith(LOOK_UP_LINES + " " + HAND_OVER_LINE)
+    on["changes"] = True
+    told = llm._system_prompt()
+    assert told[len(only_looks) - len(HAND_OVER_LINE):] == (
+        "When the user wants something looked into, fixed, made or changed, and none of your tools does it, call "
+        "hand_over rather than saying you can't. That goes for you as well: for what you got wrong, or can't do and "
+        "they say you should.")
+    on["set_up"] = False
+    assert llm._system_prompt().endswith(LOOK_UP_LINES)
+
+    def broken():
+        raise RuntimeError("settings unreadable")
+
+    assert LLMHandler(api_key=None, helper_set_up=lambda: True, helper_changes=broken)._system_prompt() == only_looks
+
+
 def test_without_a_helper_given_the_prompt_is_the_old_one():
     assert LLMHandler(api_key=None)._system_prompt().endswith(LOOK_UP_LINES)
     assert "hand_over" not in LLMHandler(api_key=None)._system_prompt()

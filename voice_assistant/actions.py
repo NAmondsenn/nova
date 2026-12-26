@@ -16,6 +16,7 @@ both a description and the code to run it.
 
 import inspect
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -24,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import requests
 
-from voice_assistant import network
+from voice_assistant import network, paths
 from voice_assistant.approvals import NO_WAY
 from voice_assistant.batteries import HOME_FAILURES, find, said, said_all
 from voice_assistant.clock_ringing import heard_in
@@ -36,8 +37,10 @@ from voice_assistant.listening_words import describe as describe_listening
 from voice_assistant.wrapped import describe as describe_wrapped
 from voice_assistant.google_calendar import named_by_address
 from voice_assistant.helper import MOST_ABOUT, MOST_JOB, one_line
+from voice_assistant.helper_changes import CODE
 from voice_assistant.home_assistant import CANT_REACH, SET_UP as SET_UP_HOME, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER, names_list
+from voice_assistant.logging_setup import last_minutes
 from voice_assistant.music import NOT_CHOSEN, SET_UP_NAVIDROME
 from voice_assistant.navidrome import NavidromeChooser, NavidromeError, NavidromeLibrary
 from voice_assistant.satellite_names import listed
@@ -102,6 +105,33 @@ UNAVAILABLE = {
 
 # What a job handed to the helper may be: the kinds it is told of, in this order.
 JOB_KINDS = ("look", "change", "other")
+
+# What's told differently of hand_over while the helper makes changes and doesn't only look, and what it's only then
+# offered to be given.
+CHANGING_ONLY = ("understood", "about_nova")
+CHANGING_HAND_OVER = {
+    "description": (
+        "Hand a job to your helper: anything the user wants looked into, fixed, made or changed, whatever it is. A look "
+        "takes it a minute or more and a change up to some hours, and a change goes live only once the user has said "
+        "yes to it on the Jobs page. How it went is said to them for you. Use it whenever none of your other tools can "
+        "find something out or do it, or it takes several steps, and for what you yourself got wrong or can't do and "
+        "they say you should. What it can do now: {can} Before you tell the user you can't find something out, do it "
+        "or change it, call this, unless another tool's answer says what to tell them: if the helper can't, the helper "
+        "says so itself. For a change you have to know what's wrong or what they want. If they only say 'fix that', "
+        "and nothing said before tells you, ask them 'What's wrong with it?' and don't call this yet. Call it once, "
+        "with everything they want in one job. Not for what another tool does, for facts or news on the web, which are "
+        "look_up's, or for chat - nor to answer the helper's questions, say yes to a change or drop one, which only "
+        "the user does, on the Jobs page. What happens next is said for you, so just reply 'Okay.'"),
+    "parameters": {
+        "job": {"type": "string", "description": "What they want, in the user's own words, 2,000 characters at most. "
+                                                 "Never your guess at the cause, or at how to do it."},
+        "kind": {"type": "string", "enum": ["look", "change"],
+                 "description": "look if it only needs finding out, change if anything would be fixed, made, changed, "
+                                "restarted, installed, deleted or sent."}}}
+# What's asked of a change which says nothing of what to change, and the jobs which don't, though Claude was told to ask.
+WHATS_WRONG = "What's wrong with it?"
+_NAMES_NOTHING = re.compile(r"(?:(?:please|can you|could you)\s+)*(?:fix|change|repair|sort|mend)\s+(?:that|this|it)"
+                            r"(?:\s+(?:out|please|for me|now))*[\s.!?]*", re.IGNORECASE)
 
 # What's said of plans while the vault is set up but they're switched off - see _plans_unready.
 PLANS_OFF = "Writing up plans is switched off on the settings page, under Plans."
@@ -194,7 +224,7 @@ NOT_A_COMMAND = "\u200b"
 # what was asked for are kept with the transcripts: without this every note would be in backend.log.
 # What's searched for on a computer is his own, too.
 NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_over", "job"), ("hand_over", "about"),
-              ("hand_over", "background"), ("stop_job", "about"), ("helper_jobs", "about")}
+              ("hand_over", "background"), ("hand_over", "understood"), ("stop_job", "about"), ("helper_jobs", "about")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 
@@ -788,12 +818,14 @@ class ActionExecutor:
         # A full memory would only refuse it - Claude is told so instead (see LLMHandler._system_prompt).
         if self.memory is not None and self.memory.full():
             done = done + ["remember"]
+        told = {name: method.tool for name, method in self.tools().items()}
+        told["hand_over"] = self._hand_over_told()
         return [{"name": name,
-                 "description": (self._described(method)
+                 "description": (self._described(told[name]["description"])
                                  + (self._activities_told() if name == "get_activity" else "")
                                  + (self._teams_told() if name == "get_football" else "")
                                  + (self._find_my_told() if name == "find_device" else "")),
-                 "input_schema": {"type": "object", "properties": method.tool["parameters"],
+                 "input_schema": {"type": "object", "properties": told[name]["parameters"],
                                   "required": method.tool["required"]}}
                 for name, method in self.tools().items()
                 if method.tool["for_model"] and self._available(method) and name not in done]
@@ -840,15 +872,31 @@ class ActionExecutor:
             return ""
         return f" The user follows: {names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]}."
 
-    def _described(self, method: Callable) -> str:
+    def _helper_changes(self) -> bool:
+        """Whether there's a helper which makes changes now, and doesn't only look. Never raises, as _helper_can_told."""
+        try:
+            return getattr(self.helper, "may_change", False) is True
+        except Exception:
+            logger.exception("Whether the helper makes changes couldn't be read for Claude")
+            return False
+
+    def _hand_over_told(self) -> Dict:
+        """What Claude is told of hand_over, which goes by whether the helper only looks or makes changes as well."""
+        declared = type(self).hand_over.tool
+        if self._helper_changes():
+            return {**declared, "description": CHANGING_HAND_OVER["description"],
+                    "parameters": {**declared["parameters"], **CHANGING_HAND_OVER["parameters"]}}
+        return {**declared, "parameters": {name: schema for name, schema in declared["parameters"].items()
+                                           if name not in CHANGING_ONLY}}
+
+    def _described(self, description: str) -> str:
         """A tool's description, with what the helper can do put where hand_over has room for it."""
-        description = method.tool["description"]
         return description.replace("{can}", self._helper_can_told()) if "{can}" in description else description
 
     def _helper_can_told(self) -> str:
         """
         What the helper can do now, for hand_over's description, as it last said - or, before it has answered,
-        that it can look into things and nothing else. The helper's text is kept as it is while it doesn't
+        that it can look into things and nothing else, or into things and change them. The helper's text is kept as it is while it doesn't
         change, so the tools, and the API's cache of them, don't change from one request to the next. Never
         raises, as it's read with every request to Claude.
         """
@@ -859,7 +907,7 @@ class ActionExecutor:
             can = ""
         can = can.strip() if isinstance(can, str) else ""
         if not can:
-            return "look into things, and nothing else."
+            return "look into things and change them." if self._helper_changes() else "look into things, and nothing else."
         return can if can[-1] in ".!?" else can + "."
 
     def _find_my_told(self) -> str:
@@ -3695,7 +3743,8 @@ class ActionExecutor:
 
     # The helper
 
-    # What's said is the helper's own words - see Helper.hand_over - so Claude is only to say 'Okay.'.
+    # What's said is the helper's own words - see Helper.hand_over - so Claude is only to say 'Okay.'. This is what
+    # Claude is told while the helper only looks: see _hand_over_told for while it makes changes as well.
     @tool(
         "Hand a job to your helper, who looks into it for a minute or more. Its answer is said to the user for you "
         "when it comes. Use it whenever none of your other tools can find something out, or it takes several steps, "
@@ -3712,8 +3761,15 @@ class ActionExecutor:
                              "installed, deleted or sent, other if it isn't something the helper can do now."},
         about={"type": "string", "description": "What it's about in a few words, as you'd say it: 'the backup sync'."},
         background={"type": "string", "description": "Anything said just before which the helper needs, or nothing."},
+        understood={"type": "string",
+                    "description": "For a change: what you understood they want, said back to them in one short "
+                                   "sentence. It's said for you, before 'I'll work on it.'"},
+        about_nova={"type": "boolean",
+                    "description": "true if it's about you, Nova: something you just got wrong, said twice or didn't "
+                                   "hear, or can't do and they say you should. The last minutes of your log go with "
+                                   "it."},
     )
-    def hand_over(self, job=None, kind=None, about=None, background=None):
+    def hand_over(self, job=None, kind=None, about=None, background=None, understood=None, about_nova=None):
         # Claude's own arguments, whatever their type: each is checked, as the helper's own limits are the contract's.
         if not isinstance(job, str) or not job.strip():
             return {"success": False, "message": "I didn't catch what to look into."}
@@ -3728,7 +3784,25 @@ class ActionExecutor:
         about = one_line(about, MOST_ABOUT)
         if len(background) > MOST_JOB:
             background = (background[:MOST_JOB].rsplit(None, 1) or [""])[0]
-        return self.helper.hand_over(job, about, kind, background, self.satellite)
+        if kind == "change" and not background.strip() and _NAMES_NOTHING.fullmatch(job.strip()) \
+                and self._helper_changes():
+            return {"success": False, "message": WHATS_WRONG}
+        return self.helper.hand_over(job, about, kind, background, self.satellite,
+                                     understood=understood if isinstance(understood, str) else "",
+                                     quoted=self._her_log() if about_nova is True else "")
+
+    def _her_log(self) -> str:
+        """
+        The last minutes of Nova's own log, for the helper to see what went wrong - or "" for one which only
+        looks, as only one which makes changes is given it, or if it can't be read. The helper masks it.
+        """
+        try:
+            if CODE not in self.helper.takes():
+                return ""
+            return last_minutes(os.path.join(paths.LOGS_DIR, "backend.log"))
+        except Exception as error:
+            logger.error(f"The log couldn't be read for the helper: {type(error).__name__}")
+            return ""
 
     # Only ever read, by Claude, to answer from - Helper.describe quotes what the helper wrote, which isn't the
     # user's, and says so at its head.
