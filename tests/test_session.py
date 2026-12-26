@@ -318,6 +318,7 @@ def brain(tmp_path, monkeypatch, make_config):
     return SimpleNamespace(config=config, clock=Clock(config=config, start=False), memory=None,
                            rooms=SatelliteRooms(str(tmp_path / "satellite_rooms.json")), computers=Computers(),
                            ring_on=lambda name: name, room_of=lambda name: [name], room_sessions=lambda name: [],
+                           ring_choices=lambda name: None, ring_place=lambda said, here: (here, None),
                            spoken_name=lambda name: name, notes_saved_on=lambda: [],
                            names_satellite=lambda said: False,
                            session_for=lambda name: None, connected_sessions=lambda: [],
@@ -2078,6 +2079,64 @@ def pi_and_pc(brain, connect, make_session):
     brain.sessions = sessions
     brain.away = MethodType(Brain.away, brain)
     return SimpleNamespace(pi=pi, pc=pc, sessions=sessions)
+
+
+# Where a timer set at a phone goes off (26 Dec)
+
+@pytest.fixture
+def pi_and_phone(brain, connect, make_session):
+    """The Pi ("bedroom", listening for its wake word) and the phone, both connected and at home."""
+    sessions = {}
+    brain.rooms.seen("bedroom", False, "pi")
+    brain.rooms.seen("phone", True, "phone")
+    brain.satellites = lambda: ["bedroom", "phone"]
+    brain.default_satellite = lambda: "bedroom"
+    brain.sessions, brain.session_for = sessions, sessions.get
+    for method in ("_named_satellites", "find_satellite", "spoken_name", "not_connected", "away", "ring_on",
+                   "ring_choices", "ring_place"):
+        setattr(brain, method, MethodType(getattr(Brain, method), brain))
+    # Made last, as each is given the brain's own ways of finding a place.
+    sessions["bedroom"] = make_session(connect("bedroom")[0])
+    sessions["phone"] = make_session(connect("phone", push_to_talk=True)[0])
+    return SimpleNamespace(pi=sessions["bedroom"], phone=sessions["phone"], clock=brain.clock)
+
+
+def _rings_on(clock):
+    return {name: len(clock.overview(satellite=name)["timers"]) for name in ("bedroom", "phone")}
+
+
+def test_a_timer_set_at_a_phone_at_home_goes_off_where_the_answer_says(pi_and_phone):
+    talk, clock = pi_and_phone.phone.conversation, pi_and_phone.clock
+    asked = talk.handle("Set a timer for ten minutes.")
+    assert asked.say == "Timer set for 10 minutes. Should it go off on the Pi or your phone?" and asked.listen_again
+    # Until it's answered, and if it never is.
+    assert _rings_on(clock) == {"bedroom": 0, "phone": 1}
+    assert talk.handle("On the Pi.", follow_up=True).say == "Okay, on the Pi."
+    assert _rings_on(clock) == {"bedroom": 1, "phone": 0}
+
+
+def test_a_timer_set_at_a_phone_away_from_home_goes_off_there_unasked_or_where_it_was_told_to(pi_and_phone):
+    phone, clock = pi_and_phone.phone, pi_and_phone.clock
+    phone.satellite.away = True
+    reply = phone.conversation.handle("Set a timer for ten minutes.")
+    assert (reply.say, reply.listen_again) == ("Timer set for 10 minutes.", False)
+    result = phone.actions.execute(Action("set_timer", {"duration_seconds": 1200, "where": "the Pi"}, from_model=True))
+    assert (result.say, result.question) == ("Timer set for 20 minutes. It'll ring on the Pi.", "")
+    assert _rings_on(clock) == {"bedroom": 1, "phone": 1}
+
+
+def test_a_timer_told_to_go_off_elsewhere_isnt_the_local_rules(pi_and_phone):
+    # They'd set it and leave the place out.
+    assert pi_and_phone.phone.intents.match("Set a timer for ten minutes on the Pi.") is None
+
+
+def test_a_timer_set_at_the_pi_is_asked_nothing_and_may_be_told_to_go_off_on_the_phone(pi_and_phone):
+    pi, clock = pi_and_phone.pi, pi_and_phone.clock
+    reply = pi.conversation.handle("Set a timer for ten minutes.")
+    assert (reply.say, reply.listen_again) == ("Timer set for 10 minutes.", False)
+    result = pi.actions.execute(Action("set_timer", {"duration_seconds": 1200, "where": "my phone"}, from_model=True))
+    assert result.say == "Timer set for 20 minutes. It'll ring on your phone."
+    assert _rings_on(clock) == {"bedroom": 1, "phone": 1}
 
 
 def test_mute_at_the_pi_mutes_the_pi(pi_and_pc):

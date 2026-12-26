@@ -18,7 +18,7 @@ here, in plain Python: text in, Reply out.
 import logging
 import re
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from voice_assistant.actions import (CONVERSATION_ENDED, LET_ME_THINK, Action, ActionExecutor, ActionResult, Choice,
@@ -815,12 +815,16 @@ class Conversation:
         # Music and volume actions talk to the music player too, so the pause has
         # to have landed first.
         self.music.wait()
+        self.actions.new_turn()
         refused = ActionExecutor.routine_refusals() if in_routine else {}
-        return [ActionResult(False, refused[action.tool]) if action.tool in refused
-                else ActionResult(False, POWER_NOT_IN_A_ROUTINE) if in_routine and _power(action)
-                else ActionResult(False, OFFER_NOT_IN_A_ROUTINE) if in_routine and action.tool == "offer_pc_power"
-                else self._execute(action)
-                for action in actions]
+        results = [ActionResult(False, refused[action.tool]) if action.tool in refused
+                   else ActionResult(False, POWER_NOT_IN_A_ROUTINE) if in_routine and _power(action)
+                   else ActionResult(False, OFFER_NOT_IN_A_ROUTINE) if in_routine and action.tool == "offer_pc_power"
+                   else self._execute(action)
+                   for action in actions]
+        # Done as it is without an answer, and there may be nobody to give one.
+        return [replace(result, question="", ask_first=None) if in_routine and result.question else result
+                for result in results]
 
     def _execute(self, action: Action) -> ActionResult:
         """
@@ -972,7 +976,8 @@ def _only_question(reply: str, results: List[ActionResult]) -> Union[Action, Cho
     """
     What a yes (or, for a Choice, each answer) to the reply would do - only when exactly one result asks first and its
     question is the whole of what's asked: the reply's last sentence, with no other ending
-    "?". "Want me to download it? Which light?" asks two things, so a yes does neither.
+    "?". "Want me to download it? Which light?" asks two things, so a yes does neither. Several which
+    ask the same after what they did (see ActionResult.question) ask it once, and count as one.
 
     Args:
         reply: The whole reply, as it's said.
@@ -983,9 +988,14 @@ def _only_question(reply: str, results: List[ActionResult]) -> Union[Action, Cho
     """
     asking = [result for result in results if result.ok and result.ask_first]
     reply = reply.rstrip()
-    if len(asking) != 1 or not asking[0].say or not reply.endswith(asking[0].say):
+    if not asking or len(asking) > 1 and not all(
+            result.question and (result.question, result.ask_first) == (asking[0].question, asking[0].ask_first)
+            for result in asking):
         return None
-    return None if "?" in reply[:-len(asking[0].say)] else asking[0].ask_first
+    question = asking[0].question or asking[0].say
+    if not question or not reply.endswith(question):
+        return None
+    return None if "?" in reply[:-len(question)] else asking[0].ask_first
 
 
 def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, str]:
@@ -1023,4 +1033,4 @@ def _tool_answers(actions: List[Action], results: List[ActionResult]) -> List[st
         results: What each said, in the same order.
     """
     stand_ins = _stand_ins(actions, results)
-    return [stand_ins.get(index, result.say) for index, result in enumerate(results)]
+    return [stand_ins.get(index, f"{result.say} {result.question}".strip()) for index, result in enumerate(results)]

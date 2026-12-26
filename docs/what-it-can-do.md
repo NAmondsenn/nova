@@ -10,7 +10,7 @@ An area which needs something of yours, such as Home Assistant or a Google accou
 
 "Hey Nova, set a timer for ten minutes", "remind me at 4pm to ring the dentist", "wake me up at 7 on weekdays", "cancel my 7am alarm", "did I miss anything?"
 
-A timer rings until you answer it, for up to ten minutes. A reminder comes back every half a minute for five minutes. An alarm rings in bursts that build from quiet. "Hey Nova, stop" stops whichever is ringing.
+A timer rings until you answer it, for up to ten minutes. A reminder comes back every half a minute for five minutes. An alarm rings in bursts that build from quiet. "Hey Nova, stop" stops whichever is ringing. Say where to have one go off on another satellite: "set a timer for ten minutes on the Pi".
 
 "Hey Nova, snooze" stops it for ten minutes, and then it rings again on the same satellite. "Snooze for five" is for that once, and it still works for two minutes after a "stop". "Cancel the snooze" lets go of it. To change the ten minutes, say "change the snooze to 15 minutes", or use [the settings page](settings-page.md), under Timers and alarms.
 
@@ -142,7 +142,7 @@ See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the 
 
 ## On an Android phone
 
-With Nova's app on the phone, tap the orb and ask, at home or away: "set a timer for ten minutes", "what have I got on tomorrow?", "turn off the kitchen lights", "let's talk". Nova answers through the phone or its headphones, and music on the phone pauses meanwhile. A timer set at the phone rings at home on a satellite that is always on. Away from home it rings on the phone, with the app closed and with no signal too.
+With Nova's app on the phone, tap the orb and ask, at home or away: "set a timer for ten minutes", "what have I got on tomorrow?", "turn off the kitchen lights", "let's talk". Nova answers through the phone or its headphones, and music on the phone pauses meanwhile. For a timer set at the phone, at home Nova asks whether it should go off on the Pi or the phone. Away from home it goes off on the phone, with the app closed and with no signal too.
 
 There is no "Hey Nova" there, and Nova plays no music on the phone, opens no apps on it and saves no notes to it. See [An Android phone](install/phone.md).
 

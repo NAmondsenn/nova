@@ -6341,6 +6341,36 @@ def test_a_timer_set_at_a_phone_at_home_rings_on_the_pi_and_away_on_the_phone(na
     assert named.ring_on("phone") == "phone"
 
 
+def test_a_phone_at_home_may_ring_on_any_always_on_satellite_there_is(named, connect, passwords):
+    passwords.add("phone", "the-phones-password")
+    serving(named)
+    phone = connect(named, "phone", "the-phones-password", push_to_talk=True, machine="phone")
+    session = connected(named, "phone")
+    phone.say("at_home", home=True)
+    assert wait_for(lambda: session.satellite.away is False)
+    # The Pi isn't connected, so a timer sent there now would never reach it.
+    assert named.ring_choices("phone") == {}
+    connect(named, "bedroom", BEDROOM, machine="pi")
+    connected(named, "bedroom")
+    named.rooms.set_called("bedroom", ["Desk"])
+    # The phone last, as it's said.
+    assert list(named.ring_choices("phone").items()) == [("bedroom", ("pi", ["Desk"])), ("phone", ("phone", []))]
+    session.satellite.away = True
+    assert named.ring_choices("phone") == {}
+    # A computer's go to the Pi with no question, and a Pi's ring on it.
+    assert named.ring_choices("pc") is None and named.ring_choices("bedroom") is None
+
+
+def test_a_place_to_go_off_is_one_which_is_connected(named, connect):
+    serving(named)
+    connect(named, "bedroom", BEDROOM, machine="pi")
+    connected(named, "bedroom")
+    assert named.ring_place("the Pi", "bedroom") == named.ring_place("here", "bedroom") == ("bedroom", None)
+    assert named.ring_place("the Mac", "bedroom") == (None, "Nova isn't running on the Mac, so it can't go off there.")
+    assert named.ring_place("the oven", "bedroom")[1].startswith("You don't have a satellite called the oven.")
+    assert named.ring_place("the computer", "bedroom") == (None, "Which one: the PC or the Mac?")
+
+
 def test_a_satellite_not_connected_or_put_in_by_hand_is_at_home(named):
     assert named.away("mac") is False
     put_in_session(named, "pc")

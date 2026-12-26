@@ -14,7 +14,7 @@ import pytest
 
 from tests.fake_approvals import FakeApprovals
 from voice_assistant import network
-from voice_assistant.actions import Action, ActionExecutor, ActionResult
+from voice_assistant.actions import Action, ActionExecutor, ActionResult, Choice
 from voice_assistant.approvals import pending_said
 from voice_assistant.article import GIVE_ME_A_MINUTE, ON_ITS_WAY as ARTICLE_ON_ITS_WAY, TELL_ME_MORE
 from voice_assistant.choices import ChoiceStore
@@ -160,6 +160,9 @@ class FakeActions:
         self.home = home
         self.run = []
         self.params = []
+
+    def new_turn(self):
+        pass
 
     def execute(self, action):
         self.run.append(action.tool)
@@ -359,6 +362,35 @@ def test_what_each_action_said_is_kept_for_the_model():
                            "set_timer": ActionResult(True, "Timer set for 10 minutes.")})
     _conversation(llm=llm, actions=actions).handle("what's the weather, and set a ten minute timer")
     assert llm.tool_answers == [["It's 10 degrees.", "Timer set for 10 minutes."]]
+
+
+def _set_and_asked(say):
+    return ActionResult(True, say, question="Should it go off on the Pi or your phone?",
+                        ask_first=Choice((("the pi", Action("ring_elsewhere", {"where": "bedroom"})),)))
+
+
+def test_the_question_about_two_things_set_at_once_is_asked_once_after_both_and_answered_for_both():
+    llm = FakeLLM(_answer("Okay.", Action("set_timer", {"duration_seconds": 600}), Action("set_alarm", {"hour": 7})))
+    actions = FakeActions({"set_timer": _set_and_asked("Timer set for 10 minutes."),
+                           "set_alarm": _set_and_asked("7:00 AM alarm."),
+                           "ring_elsewhere": ActionResult(True, "Okay, on the Pi.")})
+    conversation = _conversation(llm=llm, actions=actions)
+    reply = conversation.handle("set a ten minute timer and an alarm for seven")
+    assert reply.say == "Timer set for 10 minutes. 7:00 AM alarm. Should it go off on the Pi or your phone?"
+    assert reply.listen_again
+    # Claude is told what was asked with what each did, for an answer only it can read.
+    assert llm.tool_answers == [["Timer set for 10 minutes. Should it go off on the Pi or your phone?",
+                                 "7:00 AM alarm. Should it go off on the Pi or your phone?"]]
+    assert conversation.handle("The Pi.", follow_up=True).say == "Okay, on the Pi."
+    assert actions.run == ["set_timer", "set_alarm", "ring_elsewhere"]
+
+
+def test_a_routine_isnt_asked_where_its_timer_goes_off():
+    intents = FakeIntents({"set a timer": {"response": "Okay.", "actions": [Action("set_timer", {"duration_seconds": 600})],
+                                           "success": True}})
+    actions = FakeActions({"set_timer": _set_and_asked("Timer set for 10 minutes.")})
+    reply = _conversation(intents=intents, actions=actions).handle("set a timer", in_routine=True)
+    assert reply.say == "Timer set for 10 minutes." and not reply.listen_again
 
 
 def test_a_question_is_listened_for_but_only_so_many_times_in_a_row():

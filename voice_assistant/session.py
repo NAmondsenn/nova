@@ -586,6 +586,7 @@ class Session:
                                       listening=brain.listening, wrapped=brain.wrapped_store, config=config,
                                       new_music=brain.new_music_playlist, journeys=brain.journeys,
                                       playlist_changes=brain.playlist_changes, ring_on=brain.ring_on,
+                                      ring_choices=brain.ring_choices, ring_place=brain.ring_place,
                                       room_of=brain.room_of, room_players=self._room_players,
                                       last_change=brain.last_change,
                                       mover=lambda said: brain.move_music(self.satellite.name, said),

@@ -225,6 +225,35 @@ def test_a_reminder_which_has_rung_is_not_moved(make_clock):
     assert clock.move_timer(timer_id, time.time() + 600) is False
 
 
+def test_a_timer_or_an_alarm_is_moved_to_another_satellite_with_its_time_kept(make_clock):
+    told = []
+    clock = make_clock(on_change=lambda: told.append(True))
+    timer_id = clock.set_timer(600, satellite="phone")["id"]
+    alarm_id = clock.set_alarm(7, 0, satellite="phone")["id"]
+    due = clock.timer_due(timer_id)
+    told.clear()
+
+    assert clock.ring_on("timer", timer_id, "bedroom") is True and clock.ring_on("alarm", alarm_id, "bedroom") is True
+    # Both satellites' copies are sent again: gone from one, and there on the other.
+    assert len(told) == 2 and clock.copy_for("phone") == []
+    assert {entry["id"] for entry in clock.copy_for("bedroom")} and clock.timer_due(timer_id) == due
+
+    restarted = make_clock()
+    here = restarted.overview(satellite="bedroom")
+    assert [len(here["timers"]), len(here["alarms"])] == [1, 1]
+    assert restarted.overview(satellite="phone") == {"timers": [], "alarms": []}
+
+
+def test_what_has_rung_or_a_satellite_which_is_gone_moves_nothing(make_clock):
+    clock = make_clock()
+    timer_id = clock.set_timer(600, satellite="phone")["id"]
+    clock.let_in = lambda name: name != "attic"
+    assert clock.ring_on("timer", timer_id, "attic") is False
+    assert len(clock.overview(satellite="phone")["timers"]) == 1
+    clock._tick(clock.timer_due(timer_id) + 1)
+    assert clock.ring_on("timer", timer_id, "bedroom") is False
+
+
 def test_moving_a_reminder_is_logged_by_its_id_and_time_never_its_label(make_clock, caplog):
     clock = make_clock()
     timer_id = clock.set_timer(600, label="Leave for Work")["id"]

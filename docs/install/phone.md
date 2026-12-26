@@ -70,8 +70,12 @@ Next: [What it can do](../what-it-can-do.md).
 
 **Where they ring**
 
-- **At home**, a timer you set at the phone rings on a satellite that is always on. That is the one in the phone's room, or else the default one.
-- **Away from home**, it rings on the phone. If the phone is your only satellite, it rings there at home too.
+- **At home**, on the home's Wi-Fi, Nova sets it and asks "Should it go off on the Pi or your phone?" Just answer. The time runs from when you first asked. If you say nothing, it goes off on the phone.
+- **Away from home**, or with the phone's Wi-Fi off, it goes off on the phone, and Nova doesn't ask.
+- **To choose without being asked**, say where: "set a timer for ten minutes on the Pi". That works anywhere, and at your other satellites too: "set an alarm for seven on my phone". The one you name has to be connected to Nova at that moment, so for the phone, have the app open.
+- Nova asks about each satellite which is always on and connected. With none, it goes off on the phone.
+- To change your mind right after, say "actually, put that on the Pi".
+- The reminder to leave for a journey isn't asked about. At home it rings on a satellite that is always on, and away on the phone.
 
 **When it rings on the phone**
 

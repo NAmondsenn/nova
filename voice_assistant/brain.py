@@ -1346,6 +1346,51 @@ class Brain:
         default = self.default_satellite()
         return default if default is not None and default != name else name
 
+    def ring_choices(self, name: str) -> Optional[Dict[str, Tuple[Optional[str], List[str]]]]:
+        """
+        Where a timer or alarm set at a phone may go off. The user has the phone with them, so
+        it's set there, but at home they may want it on a satellite of the house instead, and are asked.
+
+        Args:
+            name: The satellite it was set at.
+
+        Returns:
+            None for any but a phone, whose go where ring_on says with no question. For a phone,
+            each satellite to ask about, the phone last, as satellite_names matches words against
+            them: those at home which listen for a wake word, so are always on, and are connected, as
+            one sent to another now would never reach it. Empty if there are none, or the phone is away.
+        """
+        if self.rooms.machine(name) != "phone":
+            return None
+        if self.away(name):
+            return {}
+        try:
+            satellites = self._named_satellites()
+        except (OSError, ValueError) as e:
+            logger.warning(f"Couldn't read the satellites for where the {name} satellite's timers may go off, "
+                           f"so they go off there: {e}")
+            return {}
+        others = {each: known for each, known in satellites.items() if each != name
+                  and not self.rooms.push_to_talk(each) and self.session_for(each) is not None and not self.away(each)}
+        return {**others, name: satellites.get(name, ("phone", []))} if others else {}
+
+    def ring_place(self, said: str, here: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+        """
+        Finds the satellite the user said a timer or alarm should go off on.
+
+        Args:
+            said: Their words for it, e.g. "the Pi", "my phone" or "here".
+            here: The satellite they're talking to.
+
+        Returns:
+            Its name and None; or None and what to say when the words name none or more than one
+            (see find_satellite), or it isn't connected, so it would never be told of it.
+        """
+        name, problem = self.find_satellite(said, here=here)
+        if name is not None and self.session_for(name) is None:
+            return None, f"{self.not_connected(name)[:-1]}, so it can't go off there."
+        return name, problem
+
     def room_sessions(self, name: str) -> List[Session]:
         """
         Args:

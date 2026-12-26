@@ -375,7 +375,8 @@ class ClockRequests:
             satellite: The satellite it was set from, which it rings on.
 
         Returns:
-            Dict with 'success' and a spoken 'message'.
+            Dict with 'success' and a spoken 'message' - and once set, the alarm's 'id', which
+            ring_on takes.
         """
         try:
             hour, minute = int(hour), int(minute)
@@ -413,11 +414,11 @@ class ClockRequests:
 
         logger.info(f"Alarm set: {self._describe_alarm(alarm)}")
         if repeat:
-            return {"success": True, "message": f"{self._describe_alarm(alarm)}."}
+            return {"success": True, "message": f"{self._describe_alarm(alarm)}.", "id": alarm_id}
         # A one-off says the day it rings, so one set for the wrong day is heard at
         # once. It's always within a day, so midnight's is the one ending tonight.
         day = "tonight" if (hour, minute) == (0, 0) else self._spoken_day(due_at)
-        return {"success": True, "message": f"{self._describe_alarm(alarm)}, {day}."}
+        return {"success": True, "message": f"{self._describe_alarm(alarm)}, {day}.", "id": alarm_id}
 
     def _gone(self, satellite: Optional[str]) -> Optional[Dict]:
         """
@@ -541,6 +542,31 @@ class ClockRequests:
             self._save()
         # By its id and the new time, as a label can hold a place.
         logger.info(f"Moved timer {timer_id} to {time.strftime('%H:%M', time.localtime(due_at))}", extra=TRANSCRIPT)
+        return True
+
+    def ring_on(self, kind: str, item_id: int, satellite: str) -> bool:
+        """
+        Has a waiting timer, reminder or alarm ring on another satellite, at the time it had.
+
+        Args:
+            kind: "alarm", or "timer" for a timer or reminder.
+            item_id: Its id, from set_timer's or set_alarm's reply.
+            satellite: The satellite it should ring on.
+
+        Returns:
+            True once it will. False, changing nothing, if none is waiting with that id (it has
+            rung, or been cancelled or removed), or the brain no longer lets the satellite in.
+        """
+        with self._changing():
+            item = (self._alarms if kind == "alarm" else self._timers).get(item_id)
+            if item is None or self._gone(satellite):
+                return False
+            item["satellite"] = satellite
+            if kind == "alarm":
+                self._save_alarms()
+            else:
+                self._save()
+        logger.info(f"The {kind} {item_id} rings on the {satellite} satellite now", extra=TRANSCRIPT)
         return True
 
     def drop_timer(self, timer_id: int) -> bool:
