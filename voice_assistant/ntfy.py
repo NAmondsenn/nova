@@ -258,8 +258,18 @@ class Ntfy:
             return False
         how, why = self._try_send(topic, message, title, priority, click)
         if how != SENT:
-            logger.warning(f"Couldn't send to {topic}: {why}")
+            logger.warning(f"Couldn't send to {self._named(topic)}: {why}")
         return how == SENT
+
+    def _named(self, topic: str) -> str:
+        """
+        A topic as the log has it: by its setting, and never by its own name, which on a server anyone can use is
+        all it takes to read what's sent to it.
+        """
+        with self._lock:
+            names = {self.restarts: "the restarts topic", self.reminders: "the reminders topic",
+                     self.phone: "the phone's topic"}
+        return names.get(topic, "a topic")
 
     def _try_send(self, topic: str, message: str, title: str, priority: int, click: str) -> Tuple[str, str]:
         """
@@ -289,7 +299,7 @@ class Ntfy:
             return (SERVER_ERROR if status >= 500 else REFUSED), str(e)
         except requests.RequestException as e:
             return REFUSED, str(e)
-        logger.info(f"Sent to {topic}: '{title or message}'", extra=TRANSCRIPT)
+        logger.info(f"Sent to {self._named(topic)}: '{title or message}'", extra=TRANSCRIPT)
         return SENT, ""
 
     def send_soon(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "",
@@ -334,28 +344,28 @@ class Ntfy:
         for wait in (None,) + tuple(waits):
             if wait is not None:
                 if self._stopping.wait(wait):
-                    logger.warning(f"Couldn't send to {topic}: {why}; Nova stopped before trying again")
+                    logger.warning(f"Couldn't send to {self._named(topic)}: {why}; Nova stopped before trying again")
                     return False
-                logger.debug(f"Trying to send to {topic} again")
+                logger.debug(f"Trying to send to {self._named(topic)} again")
             how, why = self._try_send(topic, message, title, priority, click)
             tries += 1
             if how == SENT:
                 return True
             if how not in (NO_ANSWER, SERVER_ERROR):
                 break
-        logger.warning(f"Couldn't send to {topic}: {why}" + (f", after {tries} tries" if tries > 1 else ""))
+        logger.warning(f"Couldn't send to {self._named(topic)}: {why}"
+                       + (f", after {tries} tries" if tries > 1 else ""))
         self._tell(failed, topic)
         return False
 
-    @staticmethod
-    def _tell(failed: Optional[Callable[[], None]], topic: str):
+    def _tell(self, failed: Optional[Callable[[], None]], topic: str):
         """Tells whoever was waiting on a message that it wasn't sent, if anyone was."""
         if failed is None:
             return
         try:
             failed()
         except Exception as e:
-            logger.error(f"Couldn't tell what was waiting on a message to {topic} that it wasn't sent "
+            logger.error(f"Couldn't tell what was waiting on a message to {self._named(topic)} that it wasn't sent "
                          f"({type(e).__name__})")
 
     # Listening

@@ -451,6 +451,30 @@ def test_send_trying_waits_and_tells_whether_it_got_there(quick_tries):
     assert ntfy.send_trying("", "Hello") is False and len(session.posted) == 3
 
 
+def test_no_topic_is_named_in_the_log_but_by_its_setting(quick_tries, caplog):
+    # On a server anyone can use, a topic's name is all it takes to read what's sent to it.
+    outcomes = ((200,), (RESET, 200), (RESET,), (403,))
+    with caplog.at_level("DEBUG", logger=ntfy_module.__name__):
+        for setting in ("phone", "reminders", "restarts", "none"):
+            for answers in outcomes:
+                ntfy, _ = _ntfy(session=AnsweringSession(*answers))
+                ntfy.phone, ntfy.reminders, ntfy.restarts = "SECRET-1", "SECRET-2", "SECRET-3"
+                topic = getattr(ntfy, setting, "SECRET-4")
+                ntfy.send(topic, "Hello")
+                ntfy.send_trying(topic, "Hello")
+                ntfy._send_trying(topic, "Hello", "", 0, "", (), failed=lambda: 1 / 0)
+        ntfy, _ = _ntfy(session=AnsweringSession(RESET))
+        ntfy.phone = "SECRET-1"
+        ntfy.stop()
+        ntfy.send_trying("SECRET-1", "Hello")
+    assert "SECRET" not in caplog.text
+    for words in ("Sent to the phone's topic: 'Hello'", "Couldn't send to the phone's topic: ",
+                  "Couldn't send to the reminders topic: ", "Couldn't send to the restarts topic: ",
+                  "Couldn't send to a topic: ", "Nova stopped before trying again", "Trying to send to the phone's topic again",
+                  "waiting on a message to the phone's topic"):
+        assert words in caplog.text, words
+
+
 def test_send_itself_tries_once(quick_tries):
     # Its callers wait on it, so it never waits to try again.
     session = AnsweringSession(RESET, 200)
