@@ -72,11 +72,21 @@ class FakeBrain:
 
     def __init__(self):
         self.up = True
-        self.hellos = []
+        self.admitting = 0
+        self.said_hello = []
         self.received = []
         self.sockets = []
         self.stream = None
         self.lock = threading.Lock()
+
+    @property
+    def hellos(self):
+        """
+        The hello of each satellite it let in. The satellite can have the brain a moment before
+        this has kept what it said, so it waits for whoever is still being let in.
+        """
+        wait_for(lambda: not self.admitting)
+        return self.said_hello
 
     def connect(self, address, timeout=None):
         """Stands in for socket.create_connection."""
@@ -85,15 +95,21 @@ class FakeBrain:
         ours, theirs = socket.socketpair()
         theirs.settimeout(timeout)
         self.sockets.append(ours)
+        with self.lock:
+            self.admitting += 1
         threading.Thread(target=self._serve, args=(ours,), daemon=True).start()
         return theirs
 
     def _serve(self, sock):
         stream = sock.makefile("rwb")
         try:
-            hello = protocol.admit(stream, lambda name: PASSWORD)
-            self.stream = stream
-            self.hellos.append(hello)
+            try:
+                hello = protocol.admit(stream, lambda name: PASSWORD)
+                self.stream = stream
+                self.said_hello.append(hello)
+            finally:
+                with self.lock:
+                    self.admitting -= 1
             while True:
                 message, payload = protocol.receive(stream)
                 if message["type"] == "ping":
@@ -2571,9 +2587,10 @@ def test_push_to_talk_opens_the_microphone_only_while_recording(brain, make):
     assert wait_for(lambda: made.microphone.holds == 0)
 
     # And for the answer to a question.
+    before = len(brain.recordings())
     brain.say("listen", recording="listen-1")
-    assert wait_for(lambda: len(brain.recordings()) >= 4)
-    assert made.microphone.holds == 1
+    assert wait_for(lambda: made.microphone.holds == 1)
+    assert wait_for(lambda: len(brain.recordings()) >= before + 2)
     brain.say("stop_listening", recording="listen-1")
     assert wait_for(lambda: made.microphone.holds == 0)
     assert made.microphone.unheld_reads == 0
