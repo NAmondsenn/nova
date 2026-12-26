@@ -174,6 +174,11 @@ HELD_PROMPT = (
 # What Claude is told about the helper, after what it's told of look_up, while one is set up.
 HELPER_PROMPT = ("When something the user wants needs looking into and none of your tools does it, call hand_over "
                  "rather than saying you can't.")
+# And in its place while the helper makes changes, and doesn't only look.
+HELPER_CHANGES_PROMPT = (
+    "When the user wants something looked into, fixed, made or changed, and none of your tools does it, call hand_over "
+    "rather than saying you can't. That goes for you as well: for what you got wrong, or can't do and they say you "
+    "should.")
 
 # What look_up is answered with, once the search is attached.
 SEARCH_NOW = "You can search the web now. Search for it, then answer."
@@ -349,6 +354,7 @@ class LLMHandler:
                  open_conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
                  say_first: Optional[Callable[[str], None]] = None, news: Optional[News] = None,
                  helper_set_up: Callable[[], bool] = lambda: False,
+                 helper_changes: Callable[[], bool] = lambda: False,
                  writing_plan: Callable[[int], bool] = lambda conversation: False,
                  names_setting: Callable[[str, str], bool] = lambda setting, said: False):
         """
@@ -379,6 +385,7 @@ class LLMHandler:
                 None for any site.
             helper_set_up: Whether a helper has an address and a key, read at each request: only then is Claude
                 told to hand a job over.
+            helper_changes: Whether it makes changes and doesn't only look, read at each request as well.
             writing_plan: Whether the conversation of this number is being written up as a plan, asked at each
                 request of one here.
             names_setting: Whether a setting, by its key, is named in what the user said - see VoiceSettings.names.
@@ -449,6 +456,7 @@ class LLMHandler:
         self.say_first = say_first
         self.news = news
         self.helper_set_up = helper_set_up
+        self.helper_changes = helper_changes
         self.writing_plan = writing_plan
         # Whether a conversation was on here when the history was last used or added to, to
         # notice that it's ended - see _settle_history.
@@ -931,16 +939,18 @@ class LLMHandler:
             "give something as current from memory."
         )
         # Only with a helper to hand to, so for everybody else the instructions are as they were.
-        if self._helper_set_up():
-            system_prompt += " " + HELPER_PROMPT
+        if self._told_yes(self.helper_set_up, "Whether the helper is set up"):
+            changes = self._told_yes(self.helper_changes, "Whether the helper makes changes")
+            system_prompt += " " + (HELPER_CHANGES_PROMPT if changes else HELPER_PROMPT)
         return system_prompt
 
-    def _helper_set_up(self) -> bool:
-        """Whether there's a helper to hand a job to now. A fault in asking leaves it out, as it's read with every request."""
+    @staticmethod
+    def _told_yes(ask: Callable[[], bool], what: str) -> bool:
+        """Something about the helper as it is now. A fault in asking is a no, as it's read with every request."""
         try:
-            return bool(self.helper_set_up())
+            return bool(ask())
         except Exception:
-            logger.exception("Whether the helper is set up couldn't be read")
+            logger.exception(f"{what} couldn't be read")
             return False
 
     @staticmethod

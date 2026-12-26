@@ -43,6 +43,7 @@ CHOICES = {
     ("computer", "screen_orb_size"): ("small", "medium", "large"),
     ("conversation", "talk_over"): ("voice_at_computers", "voice", "wake_word_or_press"),
     ("conversation", "bigger_model"): ("claude-sonnet-5-5", "claude-opus-5-5"),
+    ("helper", "code_pays"): ("plan", "key"),
     # Read by scripts/update_target.sh too, which knows the same two words.
     ("updates", "follow"): ("releases", "every_change"),
     **{("sounds", sound.setting): sound.options for sound in sounds.CHOICES.values()},
@@ -95,6 +96,10 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     # more, so what is set here is what it's held to.
     ("helper", "job_limit"): Limit("number", 0.2, 3.5),
     ("helper", "day_limit"): Limit("number", 0.4, 14),
+    # In pounds as well, for the code work in a change, which is far more than a look: under 50p hardly any of it would
+    # get done, and the top is there so that a slip of the keyboard isn't a bill.
+    ("helper", "code_job_limit"): Limit("number", 0.5, 20),
+    ("helper", "code_day_limit"): Limit("number", 1, 50),
     ("thresholds", "silence_duration"): Limit("number", 0.2, 3),
     # Under 6 dB the dips between one word and the next would count as the voice dropping away, and over
     # 40 dB hardly any sound is quiet enough to.

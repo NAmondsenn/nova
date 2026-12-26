@@ -5,6 +5,7 @@ temporary folder) and a fake Spotify controller, so nothing plays or goes online
 """
 
 import json
+import os
 import threading
 import time
 from datetime import date
@@ -14,6 +15,7 @@ import pytest
 import requests
 
 from tests.fake_approvals import FakeApprovals
+from voice_assistant import actions as actions_module
 from voice_assistant import satellite_names, usage, volume as volume_module
 from voice_assistant.actions import NOT_A_COMMAND, ON_A_COMPUTER, RESTART, Action, ActionExecutor, ActionResult, confirm
 from voice_assistant.batteries import Battery
@@ -5021,13 +5023,19 @@ HELPER_TOOLS = ["hand_over", "helper_jobs", "stop_job"]
 class FakeHelper:
     """Stands in for the client of the helper program: what it can do, and what was asked of it."""
 
-    def __init__(self, set_up=True, can=""):
-        self.set_up, self.can = set_up, can
+    def __init__(self, set_up=True, can="", may_change=False):
+        self.set_up, self.can, self.may_change = set_up, can, may_change
         self.handed, self.stopped, self.described = [], [], []
+        # What went with each job beyond the first five: (what was understood, her log).
+        self.more = []
 
-    def hand_over(self, job, about, kind, background, satellite):
+    def hand_over(self, job, about, kind, background, satellite, understood="", quoted=""):
         self.handed.append((job, about, kind, background, satellite))
+        self.more.append((understood, quoted))
         return {"success": True, "message": "I'll look into it."}
+
+    def takes(self):
+        return ["quoted", "items"] + (["code"] if self.may_change else [])
 
     def describe(self, about=None):
         self.described.append(about)
@@ -5215,6 +5223,110 @@ def test_the_job_named_is_what_helper_jobs_and_stop_job_pass_on(given, passed):
     executor.execute(Action("helper_jobs", {"about": given}, from_model=True))
     executor.execute(Action("stop_job", {"about": given}, from_model=True))
     assert helper.described == [passed] and helper.stopped == [passed]
+
+
+# And one which makes changes
+
+def _hand_over_tool(helper):
+    return {tool["name"]: tool for tool in ActionExecutor(helper=helper).tool_schemas()}["hand_over"]
+
+
+def test_a_helper_which_makes_changes_is_described_as_one_and_only_then():
+    helper = FakeHelper(can="Look into the lab and change any of its projects", may_change=True)
+    tool = _hand_over_tool(helper)
+    for words in ("looked into, fixed, made or changed, whatever it is", "What it can do now: Look into the lab and "
+                  "change any of its projects.", "ask them 'What's wrong with it?'", "the helper says so itself",
+                  "on the Jobs page", "just reply 'Okay.'", "or finding it out takes several steps, "):
+        assert words in tool["description"]
+    assert "{can}" not in tool["description"]
+    properties = tool["input_schema"]["properties"]
+    assert set(properties) == {"job", "kind", "about", "background", "understood", "about_nova"}
+    assert properties["kind"]["enum"] == ["look", "change"] and properties["about_nova"]["type"] == "boolean"
+    assert "own words" in properties["job"]["description"] and tool["input_schema"]["required"] == ["job", "kind"]
+    helper.can = ""
+    assert "What it can do now: look into things and change them." in _hand_over_tool(helper)["description"]
+    # Once it can't any more, the next request has what it always had.
+    helper.may_change = False
+    assert _hand_over_tool(helper) == _hand_over_tool(FakeHelper())
+
+
+@pytest.mark.parametrize("helper", [
+    SimpleNamespace(set_up=True, can=""), SimpleNamespace(set_up=True, can="", may_change="yes")])
+def test_whether_it_makes_changes_is_no_unless_it_says_so(helper):
+    assert _hand_over_tool(helper) == _hand_over_tool(FakeHelper())
+
+
+def test_a_fault_in_asking_whether_it_makes_changes_leaves_the_tools_as_they_were(caplog):
+    class Broken(FakeHelper):
+        may_change = property(lambda self: 1 / 0, lambda self, value: None)
+
+    assert _hand_over_tool(Broken()) == _hand_over_tool(FakeHelper()) and "ZeroDivisionError" in caplog.text
+
+
+def test_a_change_goes_with_what_was_understood_and_no_log():
+    helper = FakeHelper(may_change=True)
+    result = ActionExecutor(helper=helper, satellite="kitchen").execute(Action("hand_over", {
+        "job": "the clock goes dark at six", "kind": "change", "about": "the clock's light",
+        "understood": "The clock goes dark at six instead of ten."}, from_model=True))
+    assert result.ok and helper.handed == [("the clock goes dark at six", "the clock's light", "change", "", "kitchen")]
+    assert helper.more == [("The clock goes dark at six instead of ten.", "")]
+
+
+def test_her_log_goes_only_with_a_job_about_her(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(actions_module, "last_minutes", lambda path: asked.append(path) or "12:00 said it twice")
+    monkeypatch.setattr(actions_module.paths, "LOGS_DIR", str(tmp_path))
+    helper = FakeHelper(may_change=True)
+    executor = ActionExecutor(helper=helper)
+    for given in ({}, {"about_nova": False}, {"about_nova": None}, {"about_nova": "true"}, {"about_nova": 1}):
+        executor.execute(Action("hand_over", {"job": "the clock is dark", "kind": "change", **given}))
+    assert asked == [] and {quoted for _, quoted in helper.more} == {""}
+    for kind in ("change", "look"):
+        executor.execute(Action("hand_over", {"job": "you said that twice", "kind": kind, "about_nova": True}))
+    assert asked == [os.path.join(str(tmp_path), "backend.log")] * 2
+    assert [quoted for _, quoted in helper.more[-2:]] == ["12:00 said it twice"] * 2
+    # Nor to a helper which doesn't make changes: it isn't even read.
+    helper = FakeHelper()
+    ActionExecutor(helper=helper).execute(Action("hand_over", {"job": "x", "kind": "look", "about_nova": True}))
+    assert len(asked) == 2 and helper.more == [("", "")]
+
+
+def test_a_job_about_her_goes_without_her_log_if_that_cant_be_read(monkeypatch, caplog):
+    def fails(path):
+        raise OSError("SECRET-PATH")
+
+    monkeypatch.setattr(actions_module, "last_minutes", fails)
+    helper = FakeHelper(may_change=True)
+    assert ActionExecutor(helper=helper).execute(Action("hand_over", {
+        "job": "you said that twice", "kind": "change", "about_nova": True})).ok
+    assert helper.more == [("", "")] and "SECRET-PATH" not in caplog.text
+
+
+@pytest.mark.parametrize("job", ["fix that", "Fix it.", "can you fix this please?", "please sort that out", "Change it!"])
+def test_a_change_nobody_has_said_what_of_is_asked_about_and_never_sent(job):
+    helper = FakeHelper(may_change=True)
+    executor = ActionExecutor(helper=helper)
+    result = executor.execute(Action("hand_over", {"job": job, "kind": "change", "background": " "}, from_model=True))
+    assert (result.ok, result.say) == (False, "What's wrong with it?") and helper.handed == []
+    # With what was said before it, or something named, there's something to go on. A look has always gone.
+    for given in ({"job": job, "kind": "change", "background": "The clock went dark at six"},
+                  {"job": f"{job} The clock is dark", "kind": "change"}, {"job": job, "kind": "look"}):
+        assert executor.execute(Action("hand_over", given, from_model=True)).ok
+    # And a helper which only looks says what it always has.
+    assert ActionExecutor(helper=FakeHelper()).execute(Action("hand_over", {"job": job, "kind": "change"})).ok
+
+
+@pytest.mark.parametrize("understood", [None, 7, ["x"], {}])
+def test_what_was_understood_is_left_out_if_its_no_text(understood):
+    helper = FakeHelper(may_change=True)
+    assert ActionExecutor(helper=helper).execute(Action("hand_over", {
+        "job": "the clock is dark", "kind": "change", "understood": understood})).ok
+    assert helper.more == [("", "")]
+
+
+def test_what_was_understood_is_never_in_the_log():
+    shown = Action("hand_over", {"job": "x", "understood": "secret", "about_nova": True}).for_log().params
+    assert shown["understood"] == "<6 characters>" and shown["about_nova"] is True
 
 
 def test_a_routine_never_hands_over_a_job():

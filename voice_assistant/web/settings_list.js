@@ -128,6 +128,9 @@
   const updateNeed = (machine) => `${named(machine)} needs you for its update`;
   const DIDNT_START = "Nova's update didn't start";
 
+  // How many of the helper's jobs wait for a word from him.
+  const jobsNeedYou = (number) => `${count(number, "job needs", "jobs need")} you`;
+
   // Each row's line: what it says and whether it is marked as a warning. A part of the view
   // which is null (not loaded, or couldn't be read) gives an empty line.
   const LINES = {
@@ -252,12 +255,14 @@
       if (view.webSearch == null) return { text: "" };
       return { text: view.webSearch ? "Web search on" : "Web search off" };
     },
-    // How the helper stands, in the words the section says it in - a warning while it is set up but not answering.
+    // How the helper stands, in the words the section says it in - a warning while it is set up but not answering,
+    // and while any of its jobs waits for a word from him.
     helper: (view) => {
       const helper = view.helper;
       if (!helper) return { text: "" };
       if (helper.stands === "notSetUp") return { text: "Not set up" };
       if (helper.stands === "unreachable") return { text: "Can't reach it", warn: true };
+      if (helper.needs > 0) return { text: jobsNeedYou(helper.needs), warn: true };
       return { text: "Working" };
     },
     // Whether conversations can be started and, if they can, what cuts in on a reply, in the words the choice
@@ -419,5 +424,5 @@
     return section ? section.id : null;
   };
 
-  globalThis.NovaList = { GROUPS, SECTIONS, SUBHEADING_ORDER, sectionOf, subheadingOf, lines, attention, words, search, fromHash };
+  globalThis.NovaList = { GROUPS, SECTIONS, SUBHEADING_ORDER, sectionOf, subheadingOf, lines, attention, words, search, fromHash, jobsNeedYou };
 })();

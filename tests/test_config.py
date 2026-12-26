@@ -407,6 +407,8 @@ IN_AND_OUT = {
     ("helper", "url"): (["http://helper.local:8780", ""], ["helper.local", "ftp://helper.local"]),
     ("helper", "job_limit"): ([0.2, 0.8, 3.5], [0, 0.05, 0.1, 0.19, 4, True, "1"]),
     ("helper", "day_limit"): ([0.4, 4, 14], [0, 0.3, 15, True, "4"]),
+    ("helper", "code_job_limit"): ([0.5, 3, 20], [0, 0.4, 21, True, "3"]),
+    ("helper", "code_day_limit"): ([1, 10, 50], [0, 0.9, 51, True, "10"]),
     ("news", "sites"): ([[], ["bbc.co.uk"], ["a.com"] * 60],
                         [["https://bbc.co.uk"], ["bbc.co.uk/news"], ["localhost"], "bbc.co.uk", ["a.com"] * 61,
                          ["bbc.co.uk:80"], [""], [5]]),

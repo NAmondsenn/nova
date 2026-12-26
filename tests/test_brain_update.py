@@ -8,13 +8,15 @@ how it went where he asked - with the waits shortened, and the updater played by
 import datetime
 import json
 import os
+import subprocess
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from voice_assistant import brain_update as brain_update_module
-from voice_assistant.brain_update import BrainUpdate
+from voice_assistant.brain_update import BrainUpdate, updater_runs
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -82,6 +84,8 @@ def quick(monkeypatch):
     monkeypatch.setattr(brain_update_module, "IDLE_LOOK", 0.01)
     monkeypatch.setattr(brain_update_module, "STATUS_LOOK", 0.01)
     monkeypatch.setattr(brain_update_module, "MINUTE", 0.2)
+    # Never this machine's own systemd.
+    monkeypatch.setattr(brain_update_module, "updater_runs", lambda: False)
 
 
 @pytest.fixture
@@ -376,6 +380,23 @@ def test_a_second_start_while_updating_doesnt_start_another(folder):
     assert update.outcome()["message"] == "Already up to date." and update.outcome()["updating"] == []
 
 
+@pytest.mark.parametrize("said, runs", [
+    ("activating", True), ("active", True), ("deactivating", True), ("inactive", False), ("failed", False),
+    ("unknown", None), ("", None), (OSError("no systemctl"), None), (subprocess.TimeoutExpired("systemctl", 5), None)])
+def test_whether_the_updater_runs_is_asked_of_systemd(monkeypatch, said, runs):
+    asked = []
+
+    def run(command, **more):
+        asked.append(command)
+        if isinstance(said, Exception):
+            raise said
+        return SimpleNamespace(stdout=f"{said}\n", returncode=0 if said == "active" else 3)
+
+    monkeypatch.setattr(brain_update_module.subprocess, "run", run)
+    assert updater_runs() is runs
+    assert asked == [["systemctl", "is-active", "nova-update.service"]]
+
+
 def back_from(folder, needs=None, satellite="kitchen"):
     """Leaves what an update which restarted the brain leaves."""
     (folder / "previous").write_text(OLD + "\n")
@@ -441,7 +462,7 @@ def test_back_on_the_previous_code_is_taken_for_taken_back(folder):
     assert not (folder / "previous").exists()
 
 
-def test_an_update_killed_after_it_moved_the_code_says_it_may_not_be_finished(folder):
+def test_an_update_killed_after_it_moved_the_code_says_it_may_not_be_finished(folder, monkeypatch):
     # A power cut or a kill while the packages went in: the new code runs, and the page said
     # "Nova is updated." and, at the next press, "Already up to date."
     (folder / "previous").write_text(OLD + "\n")
@@ -455,14 +476,17 @@ def test_an_update_killed_after_it_moved_the_code_says_it_may_not_be_finished(fo
     assert outcome["state"] == "done" and outcome["needs_you"] == [note]
     assert outcome["message"] == "Nova is updated. One thing needs you on the settings page, under Updates."
     # A press with nothing newer keeps the note.
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.2)
+    update.after_start()
     updater(folder, "checking", "current", to=NEW)
     update.start(None)
     assert wait_for(lambda: update.outcome()["state"] == "current")
     assert update.outcome()["needs_you"] == [note]
     assert update.outcome()["message"] == ("Already up to date. "
                                            "One thing needs you on the settings page, under Updates.")
+    assert wait_for(lambda: not update.running)
     # And it goes once root has run it, which restarts the brain.
-    (folder / "previous").unlink()
+    (folder / "previous").unlink(missing_ok=True)
     (folder / "rooted").write_text(NEW + " units\n")
     again = make(FakeBrain(), folder, version=NEW)
     again.after_start()
@@ -624,6 +648,14 @@ def test_the_reset_note_stays_until_the_new_code_has_held(folder, monkeypatch):
     update = make(FakeBrain(), folder, version=NEW)
     update.after_start()
     assert update.outcome()["needs_you"] == [NOT_TAKEN_BACK]
+
+
+def test_a_reset_note_about_code_she_doesnt_run_isnt_kept(folder):
+    # He has gone further back by hand than to where the update came from, and what the note names is newer than that.
+    refused_take_back(folder, [NOT_TAKEN_BACK, UNITS])
+    update = make(FakeBrain(), folder, version="c" * 40)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [UNITS]
 
 
 def test_root_having_done_the_work_clears_its_note_after_the_restart(folder):

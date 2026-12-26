@@ -13,7 +13,7 @@
   <script src="note.js" defer></script>
   <script src="jobs.js" defer></script>
 </head>
-<!-- What Nova's helper has looked into, and what each job cost - see voice_assistant/helper.py.
+<!-- What Nova's helper has looked into or is changing, and what each job cost - see voice_assistant/helper.py.
      The list and each job are made by jobs.js from /api/jobs; until then, or instead, the message says why not.
      Everything the helper wrote is drawn as text. -->
 <body>
@@ -42,6 +42,12 @@
       <section class="pane list-pane" id="list-pane" aria-label="Jobs">
         <p class="spent" id="spent"></p>
         <p class="notice" id="notice" role="status" hidden></p>
+        <!-- Jobs which wait for a word from him: shown only while there are any, over everything else. -->
+        <div class="needs-part" id="needs-part" hidden>
+          <h2 class="group">Needs you</h2>
+          <ul class="list" id="needs"></ul>
+        </div>
+        <h2 class="group" id="others-title" hidden>Other jobs</h2>
         <ul class="list" id="list"></ul>
       </section>
 
@@ -53,14 +59,112 @@
           <h2 class="title" id="job-title"></h2>
           <p class="meta" id="job-meta"></p>
           <p class="asked" id="job-asked"></p>
-          <div class="actions" id="job-actions" hidden>
-            <button type="button" class="button quiet" id="stop">Stop</button>
-            <span class="said" id="stop-said" role="status"></span>
+          <!-- Stop and the steps stand here for a job which looks into something; a change has places of its own for them. -->
+          <div id="look-actions">
+            <div class="actions" id="job-actions" hidden>
+              <button type="button" class="button quiet" id="stop">Stop</button>
+              <span class="said" id="stop-said" role="status"></span>
+            </div>
           </div>
-          <h3 class="part">What it found</h3>
+
+          <!-- A job which changes something: what it waits for first, then what else can be done, then the rest, folded. -->
+          <div class="change" id="change" hidden>
+            <section class="question" id="question" aria-labelledby="question-title" hidden>
+              <h3 class="part" id="question-title">A question for you</h3>
+              <p class="asks" id="question-text"></p>
+              <div id="question-answers">
+                <div class="options" id="question-options"></div>
+                <label class="label" id="own-label" for="own-words">Or in your own words</label>
+                <textarea id="own-words" rows="3" maxlength="2000"></textarea>
+                <button type="button" class="button wide" id="own-send" disabled>Send</button>
+              </div>
+            </section>
+
+            <section class="card" id="card" aria-label="The change" hidden>
+              <div class="careful" id="card-careful" hidden></div>
+              <dl class="about" id="card-about"></dl>
+              <ul class="pictures" id="card-pictures" hidden></ul>
+              <div id="card-acts">
+                <a class="button wide" id="put-live" target="_blank" rel="noopener noreferrer">Put it live</a>
+                <p class="under" id="put-live-where"></p>
+                <p class="under wrong" id="put-live-bad" hidden></p>
+                <div class="pair" id="card-choices">
+                  <button type="button" class="button quiet" id="not-right">Not right</button>
+                  <button type="button" class="button quiet danger" id="drop">Drop it</button>
+                </div>
+              </div>
+              <div class="box" id="why-box" hidden>
+                <label class="label" for="why">What isn't right?</label>
+                <textarea id="why" rows="4" maxlength="2000"></textarea>
+                <p class="under">It's built again, and you get a new card.</p>
+                <div class="pair">
+                  <button type="button" class="button" id="why-send" disabled>Send</button>
+                  <button type="button" class="button quiet" id="why-cancel">Never mind</button>
+                </div>
+              </div>
+            </section>
+
+            <p class="waiting" id="waiting" hidden></p>
+
+            <section id="ending" hidden>
+              <h3 class="part">How it went</h3>
+              <div class="body" id="ending-text"></div>
+            </section>
+
+            <!-- Asked once before a job is dropped, put back or carried on elsewhere: one box, with the words of each. -->
+            <div class="box" id="sure" role="group" aria-labelledby="sure-text" hidden>
+              <p class="asks" id="sure-text"></p>
+              <div class="pair">
+                <button type="button" class="button" id="sure-yes"></button>
+                <button type="button" class="button quiet" id="sure-no"></button>
+              </div>
+            </div>
+            <p class="told" id="told" role="status" tabindex="-1" hidden></p>
+            <p class="told" id="elsewhere" hidden></p>
+
+            <div class="also" id="put-back-part" hidden>
+              <p class="under" id="put-back-why" hidden></p>
+              <button type="button" class="button quiet wide" id="put-back">Put it back</button>
+            </div>
+            <div class="also" id="claude-part" hidden>
+              <button type="button" class="button quiet wide" id="claude-ask">Continue in Claude</button>
+              <p class="under" id="claude-why" hidden>This job has ended. You can carry it on in Claude, with what's kept of the work so far.</p>
+              <div class="box" id="claude-box" hidden>
+                <p class="label">Copy this line and paste it into Claude, to carry on there.</p>
+                <p class="line" id="claude-line"></p>
+                <div class="pair">
+                  <button type="button" class="button" id="claude-copy">Copy</button>
+                  <a class="button quiet" id="claude-open" target="_blank" rel="noopener noreferrer">Open Claude</a>
+                </div>
+                <p class="under" id="claude-said" role="status" hidden></p>
+              </div>
+            </div>
+            <div id="change-actions"></div>
+
+            <details class="fold" id="asked-fold" hidden>
+              <summary>What was asked</summary>
+              <p class="asked" id="asked-text"></p>
+            </details>
+            <details class="fold" id="plan-fold" hidden>
+              <summary>The plan</summary>
+              <div class="body" id="plan-text"></div>
+            </details>
+            <details class="fold" id="code-fold" hidden>
+              <summary>What changed in the code</summary>
+              <pre class="output" id="code-text"></pre>
+              <p class="cut" id="code-cut" hidden></p>
+            </details>
+            <details class="fold" id="steps-fold" hidden>
+              <summary id="steps-fold-title">The steps it took</summary>
+            </details>
+          </div>
+
+          <h3 class="part" id="found-title">What it found</h3>
           <div class="body" id="job-found"></div>
           <h3 class="part" id="steps-title">Steps</h3>
-          <ol class="steps" id="steps"></ol>
+          <div id="look-steps">
+            <ol class="steps" id="steps"></ol>
+          </div>
         </article>
       </section>
     </div>

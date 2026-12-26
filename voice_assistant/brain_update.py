@@ -9,8 +9,9 @@ own data folder, which root's nova-update.path answers by starting the updater
 (scripts/update_brain.sh). The updater fast-forwards the clone from GitHub - to the newest
 release, or the newest code, whichever this install follows - and says how it went in
 `brain.json`: "current" (nothing new, so the satellites behind are offered the brain's commit
-instead; an install which follows releases is told so, and the newest release's number), "failed" or "needs_you" (the code wasn't moved, or was taken
-back), or "ready" (the new code is in place, and `previous` holds the commit it came from).
+instead; an install which follows releases is told so, and the newest release's number), "failed"
+or "needs_you" (the code wasn't moved, or was taken back), or "ready" (the new code is in place,
+and `previous` holds the commit it came from).
 
 On "ready" the brain waits for Nova to be free again, with no limit this time, as giving
 up would leave the new code for the next crash to start, notes where he asked, and
@@ -23,6 +24,21 @@ satellite he asked at hears "I'm updated." as it is caught up. An update is repo
 restart within its first minute keeps the outcome as it was. What root has run for it (setup.sh notes
 its units and packages in `rooted`) is taken off the "needs you" note once the brain runs that commit.
 
+An update is started by his asking for it, or by his having put a change to Nova live at the helper's page (see
+helper.py), which start_for_change is for. Such a change waits to hear how it went, and so does one which was ready as
+he asked for an update himself. Nova can be stopped anywhere on the way, so an update is noted in `run.json` just before
+the updater is asked, and by whoever waits for it before that (`begins`). The note stays until how the update went has
+been passed on and kept (`ended`), and one found as the brain starts is for an update it was stopped in: after_start
+hears the updater to the end if it's still at it, and otherwise tells from what's there how it went. It is passed on as
+done only once the brain runs the code and that has held its first minute, so nothing is said to be there which can
+still be taken back. An update asked for within that minute waits it out. New code which is in place, and which nothing
+could restart into, is neither: that is passed on after the next start. Until then it is kept in `in_place.json`, as
+another update he asks for meanwhile takes over `run.json`, and may fail.
+
+The brain restarts for one update MOST_RESTARTS times at most, as exiting 75 clears systemd's own count of its starts.
+How often it has is in `run.json` before each restart, so nothing that is read wrongly after one, and no file which
+can't be written, has it restart for ever.
+
 Every outcome is kept in `outcome.json` for the settings page, and logged with why.
 See docs/decisions/0040.
 """
@@ -30,9 +46,13 @@ See docs/decisions/0040.
 import datetime
 import logging
 import os
+import re
+import subprocess
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+import uuid
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from voice_assistant import code_version, paths, storage
 from voice_assistant.lists import joined
@@ -42,6 +62,8 @@ logger = logging.getLogger(__name__)
 # What Nova says: the words decision 0040 gave it, with where on the settings page to look.
 STARTING = "Updating. I'll be back in a minute."
 ALREADY_UPDATING = "I'm already updating."
+# Asked for while the new code of the last one could still be taken back, which is waited out first.
+JUST_UPDATED = "I've only just updated, so I'll look for anything newer in a minute."
 CURRENT = "Already up to date."
 CURRENT_UPDATING = "Already up to date; updating {}."
 # An install which follows releases, where origin has none yet: not "up to date", which would
@@ -78,10 +100,22 @@ UPDATER_SILENT = f"The brain's updater stopped without saying how it went. {ON_T
 UPDATER_LOG = "journalctl -u nova-update"
 NOT_RESTARTED = "The new code is in place, but Nova hasn't been free for {} to restart into it. " + ON_THE_BRAIN
 RESTART_BROKE = f"The new code is in place, and will start the next time Nova restarts. {ON_THE_BRAIN}"
+RESTARTED_ENOUGH = f"Nova has restarted twice for this update already, so it doesn't again. {ON_THE_BRAIN}"
+NOT_COUNTED = ("The new code is in place, but the brain couldn't keep a note that it restarts into it, so it didn't. "
+               + ON_THE_BRAIN)
+STILL_RUNS_IT = f"The update failed and was taken back, but Nova runs the new code until it's restarted. {ON_THE_BRAIN}"
 BROKE = "Something went wrong in the brain while it updated."
+NOT_ASKED = "The brain couldn't ask its updater."
+# Why an update didn't bring a change, or can't, for who put it on GitHub.
+FOLLOWS_RELEASES = "Nova follows releases, so no update brings a change before it's in one."
+UNKNOWN_CODE = "Nova can't tell which code she runs, so she can't tell whether an update brought the change."
+NOT_RUN = "Nova doesn't run the newest code, though it's on the brain."
+WENT_BACK = "The new code was put in place, and has been taken back since."
 
 # How busy_reason starts when Nova is talking at a satellite, which the page names its own way.
 TALKING_AT = "talking at "
+# What an update waits for, as the page has it, while the last one's new code can still be taken back.
+FIRST_MINUTE = "the last update's first minute"
 # How often it looks whether Nova is free, in seconds.
 IDLE_LOOK = 2.0
 # How many looks in a row must find Nova free. Two, so a moment free between a turn's
@@ -110,6 +144,16 @@ STARTED_AFTER = 60
 # at is caught up within a minute of the restart, and "I'm updated." an hour later
 # would be news of nothing.
 ASKED_KEPT = 3600
+# The most often the brain restarts for one update by itself. Once is what it takes, and a second time is for one it was
+# stopped in; more than that has read something wrongly, and would go on for ever.
+MOST_RESTARTS = 2
+# The note of an update which is under way, or whose end hasn't been passed on yet.
+RUN = "run.json"
+# The notes of those before it whose code is in place, and which the brain hasn't restarted into.
+IN_PLACE = "in_place.json"
+_RUN_ID = re.compile(r"[0-9a-f]{32}")
+# How long systemd gets to say whether it runs the updater, in seconds.
+SYSTEMD_WAIT = 5
 
 # The states outcome() gives.
 STATES = ("current", "done", "failed", "needs_you", "busy")
@@ -145,6 +189,46 @@ def _runs(command: str, script: str) -> bool:
     return len(words) >= 2 and words[0] == "bash" and os.path.basename(words[1]) == script
 
 
+def _plain(why: Any) -> str:
+    """A why without where its command is run, for who can't run it."""
+    return str(why or "").replace(ON_THE_BRAIN, "").strip()
+
+
+def updater_runs() -> Optional[bool]:
+    """Whether systemd is running the brain's updater just now, or None if it can't be asked."""
+    try:
+        done = subprocess.run(["systemctl", "is-active", "nova-update.service"], capture_output=True, text=True,
+                              timeout=SYSTEMD_WAIT, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    state = done.stdout.strip()
+    # It is "activating" for as long as its one command runs.
+    return True if state in ("activating", "active", "deactivating") else \
+        False if state in ("inactive", "failed") else None
+
+
+@dataclass
+class _Run:
+    """One update, from being asked for until how it went has been passed on."""
+    id: str
+    # Where it was asked for, or None for the settings page.
+    satellite: Optional[str]
+    # Whether it's for a change he put live at the helper's page, and not asked for as an update.
+    change: bool = False
+    # Which file brain.json was before the updater was asked, so that what it says of this update is told apart.
+    before: Optional[Tuple[int, int]] = None
+    # The commit the brain ran as it was asked for.
+    source: Optional[str] = None
+    # The commit the updater moved the code to, where it was stopped before it said so itself.
+    target: Optional[str] = None
+    # How often the brain has restarted for it.
+    restarts: int = 0
+    # Whether it has been noted, by who waits for it and in run.json.
+    noted: bool = False
+    # Whether the brain was stopped in it, and has taken it up since.
+    taken_up: bool = False
+
+
 class BrainUpdate:
     """Updates the brain when it is free, and says how it went.
 
@@ -156,8 +240,8 @@ class BrainUpdate:
                  project: str = paths.PROJECT_DIRECTORY, phone_behind: Callable[[], bool] = lambda: False):
         """
         Args:
-            brain: The brain, for busy_reason, offer_all, spoken_name, _say_update,
-                keep_music_for_update and restart_for_update.
+            brain: The brain, for busy_reason, offer_all, spoken_name, _say_update, _say_change_update,
+                _satellite_caught_up, default_satellite, keep_music_for_update and restart_for_update.
             version: The commit the brain runs, read once as it started, or None if it
                 can't tell.
             folder: The update folder, shared with the updater and the take-back.
@@ -175,9 +259,29 @@ class BrainUpdate:
         self._phone_behind = phone_behind
         self._lock = threading.Lock()
         self._running = False
+        # Held while run.json is written or removed, so that no update's note goes with another's.
+        self._note_lock = threading.Lock()
+        # Who waits for an update, set as they're made. begins has them note that one is about to be started, by its
+        # id, and gives how many wait for it. ended has them told how that went - whether the brain runs what GitHub
+        # had, and why not - and gives whether that is kept.
+        self.begins: Callable[[str], int] = lambda run: 0
+        self.ended: Callable[[str, bool, str], bool] = lambda run, ok, why: True
+        # Whether after_start has been, so that what an earlier start left is known. And the update whose end is still
+        # to be passed on, by its id.
+        self._ready = False
+        self._current: Optional[str] = None
+        # Whether the new code's first minute is waited for, see _hold.
+        self._holding = False
+        # The updater's note that it couldn't take its new code back, and which commit that is, see _to_take_back.
+        self._not_taken_back: List[Dict] = []
+        self._stuck_at: Optional[str] = None
+        # The commits put in place by updates which the brain couldn't restart into, by the ids of those. How they went
+        # isn't known before it has started again, whatever an update since comes to. Read before the page is there, as
+        # a press writes it anew.
+        self._in_place: Dict[str, str] = self._read_in_place()
         # What is said, and where, once the satellite he asked at is caught up after a
-        # restart - see after_start and caught_up.
-        self._to_say: Optional[Tuple[str, str]] = None
+        # restart, and whether it's a change's - see after_start and caught_up.
+        self._to_say: Optional[Tuple[str, str, bool]] = None
         # What the update is waiting for Nova to be done with, while it waits - see waiting.
         self._waiting: Optional[Dict] = None
 
@@ -189,6 +293,11 @@ class BrainUpdate:
         """Whether an update is going on, from start until it ends - or the brain restarts."""
         with self._lock:
             return self._running
+
+    @property
+    def under_way(self) -> bool:
+        """Whether an update is going on, or the code the last one brought can still be taken back."""
+        return not self._ready or self.running or self._holding
 
     @property
     def waiting(self) -> Optional[Dict]:
@@ -227,28 +336,89 @@ class BrainUpdate:
             What to tell him.
         """
         with self._lock:
-            if self._running:
+            # The page is there a moment before after_start, which sees to an update she was stopped in.
+            if self._running or not self._ready and os.path.exists(self._path(RUN)):
                 return ALREADY_UPDATING
             self._running = True
+        waits = self._in_first_minute()
         where = f"the {asked_at} satellite" if asked_at else "the settings page"
         logger.info(f"Updating the brain, as asked at {where}")
+        run = _Run(uuid.uuid4().hex, asked_at)
+        self._set_off(run, lambda: self._ask(run))
+        return JUST_UPDATED if waits else STARTING
+
+    def start_for_change(self, asked_at: Optional[str]) -> Optional[str]:
+        """
+        Starts updating the brain for a change to Nova which he has put live at the helper's page - unless an update
+        is under way, or what the last one brought can still be taken back, when it does nothing. To be called again
+        until begins has been, as only then is one started.
+
+        Args:
+            asked_at: The satellite he asked for the change at, or None for the default one.
+
+        Returns:
+            Why no update here can bring it, or None.
+        """
+        with self._lock:
+            if not self._ready or self._running:
+                return None
+        if str((self._settings() or {}).get("follow")).lower() == "releases":
+            return FOLLOWS_RELEASES
+        if self.version is None:
+            return UNKNOWN_CODE
+        # The updater can be at it with no update under way here, as after a start in the middle of one.
+        if self._in_first_minute() or updater_runs():
+            return None
+        with self._lock:
+            if self._running:
+                return None
+            self._running = True
+        logger.info("Updating the brain, as a change to Nova has been put live")
+        run = _Run(uuid.uuid4().hex, asked_at or self.brain.default_satellite(), change=True)
+        self._set_off(run, lambda: self._ask(run))
+        return None
+
+    def knows(self, run: str) -> bool:
+        """Whether how an update went, by the id begins was given, may still be passed on to `ended`."""
+        with self._lock:
+            return not self._ready or self._running or self._current == run or run in self._in_place
+
+    def waits_for_start(self, run: str) -> bool:
+        """Whether an update, by the id begins was given, put its code in place and the brain has yet to start on it."""
+        with self._lock:
+            return run in self._in_place
+
+    def _set_off(self, run: _Run, hear: Callable[[], Optional[Dict]]) -> None:
+        """Sees an update to its end on a thread of its own, with _running set. Hear is as _run_and_end has it."""
         try:
-            threading.Thread(target=self._run_and_end, args=(asked_at,), daemon=True, name="brain-update").start()
+            threading.Thread(target=self._run_and_end, args=(run, hear), daemon=True, name="brain-update").start()
         except Exception:
             with self._lock:
                 self._running = False
             raise
-        return STARTING
 
-    def _run_and_end(self, asked_at: Optional[str]):
-        """Runs the update, and ends it however it went - unless the brain is restarting into the new code."""
+    def _run_and_end(self, run: _Run, hear: Callable[[], Optional[Dict]]):
+        """
+        Sees an update to its end, however it goes - unless the brain is restarting into the new code. Hear gives what
+        the updater says of it, once it has, or None if it wasn't asked after all.
+        """
         restarting = False
         try:
-            restarting = self._run(asked_at)
+            status = hear()
+            restarting = status is not None and self._finish(run, status)
         except Exception:
             logger.exception("The brain's update went wrong")
+            file, said = self._status()
+            if not run.noted or file == run.before:
+                # From some update before it.
+                said = {}
+            if run.change and not run.noted:
+                # Noted now, as an update would be tried for the same change again and again.
+                self.begins(run.id)
+                run.noted = True
             self._keep("failed", BROKE, message=FAILED)
-            self._say(asked_at, FAILED)
+            self._end(run, dict(said, state="failed", error=BROKE))
+            self._tell(run, FAILED)
         finally:
             # Still running while the brain restarts, so a press meanwhile starts nothing.
             if not restarting:
@@ -326,24 +496,104 @@ class BrainUpdate:
                 give_up = None
             time.sleep(IDLE_LOOK)
 
-    def _run(self, asked_at: Optional[str]) -> bool:
+    def _idle_limit(self) -> Tuple[float, str]:
+        """The longest an update he asked for waits for Nova to be free, in seconds and in words."""
+        minutes = self._idle_minutes()
+        return minutes * MINUTE, "1 minute" if minutes == 1 else f"{minutes} minutes"
+
+    def _ask(self, run: _Run) -> Optional[Dict]:
         """
-        The update itself, on a thread of its own.
+        Waits until the last update can't be taken back any more and Nova is free, notes the update, and asks the
+        updater.
 
         Returns:
-            Whether the brain is restarting into the new code.
+            What the updater said, or None if it wasn't asked: Nova was busy for too long, or the change it was for
+            doesn't wait for it any more.
         """
-        minutes = self._idle_minutes()
-        said = "1 minute" if minutes == 1 else f"{minutes} minutes"
-        if not self._wait_free(minutes * MINUTE):
-            self._keep("busy", f"Nova was busy for {said}, so the update didn't start.", message=BUSY.format(said))
-            self._say(asked_at, BUSY.format(said))
-            return False
+        while self._in_first_minute():
+            self._wait_for(FIRST_MINUTE)
+            time.sleep(IDLE_LOOK)
+        if run.change:
+            # Nobody is there to ask again when she's free, so it's never given up on.
+            self._wait_free(None)
+            self._tell(run, STARTING)
+            self._wait_free(None)
+        else:
+            longest, said = self._idle_limit()
+            if not self._wait_free(longest):
+                self._keep("busy", f"Nova was busy for {said}, so the update didn't start.", message=BUSY.format(said))
+                self._tell(run, BUSY.format(said))
+                return None
+        waiting = self.begins(run.id)
+        if run.change and not waiting:
+            logger.info("The change the brain was to be updated for doesn't wait for it any more, so it isn't")
+            return None
+        run.before, run.source, run.noted = self._status()[0], self.version, True
+        with self._lock:
+            self._current = run.id
+        # Those before it first, as its own note may take the place of theirs.
+        if not self._note_in_place() or not self._note(run):
+            # Stopped in it, the brain couldn't tell how it went.
+            return {"state": "failed", "error": NOT_ASKED, "from": self.version}
+        return self._ask_updater()
 
-        status = self._ask_updater()
+    def _note(self, run: _Run) -> bool:
+        """Keeps an update in run.json, for a brain which starts in the middle of it. Returns whether it's kept."""
+        try:
+            with self._note_lock:
+                storage.save_json(self._path(RUN), {"id": run.id, "satellite": run.satellite, "change": run.change,
+                                                    "before": run.before, "from": run.source, "to": run.target,
+                                                    "restarts": run.restarts})
+        except (OSError, TypeError) as e:
+            logger.warning(f"Couldn't note the brain's update: {e}")
+            return False
+        return True
+
+    def _note_in_place(self) -> bool:
+        """Keeps which updates' code waits for a restart in in_place.json, or removes that. Returns whether it's so."""
+        if not self._in_place:
+            self._remove(IN_PLACE)
+            return True
+        try:
+            storage.save_json(self._path(IN_PLACE), self._in_place)
+        except (OSError, TypeError) as e:
+            logger.warning(f"Couldn't note the brain's updates which are in place: {e}")
+            return False
+        return True
+
+    def _read_in_place(self) -> Dict[str, str]:
+        """What in_place.json holds, leaving out anything else."""
+        try:
+            loaded = storage.load_json(self._path(IN_PLACE), {})
+        except (OSError, ValueError):
+            return {}
+        return {run: commit for run, commit in (loaded.items() if isinstance(loaded, dict) else ())
+                if _RUN_ID.fullmatch(run) and _commit(commit)}
+
+    def _finish(self, run: _Run, status: Dict) -> bool:
+        """
+        Deals with what the updater said: keeps how the update went, passes it on and says it - or, with new code in
+        place, restarts into it.
+
+        Returns:
+            Whether the brain is restarting.
+        """
         state = status.get("state")
         source, target = _commit(status.get("from")), _commit(status.get("to"))
         needs = _needs(status.get("needs_you"))
+        if state == "ready":
+            # What's in place has installed well, also where that was refused a take-back before.
+            self._not_taken_back = []
+        if state == "current" and target != self.version \
+                and (self._read("previous") == self.version or target in self._in_place.values()) \
+                and code_version.running_version(self.project) == target:
+            # An update before this one put it in place, and she was never restarted into it.
+            source, left = self.version, self._to_take_back()
+            if left:
+                # Its install had failed, and it's only there as it couldn't be taken back.
+                state, needs, status = "needs_you", left, dict(status, error=left[0]["why"])
+            else:
+                state = "ready"
         if state == "current":
             # What was offered, not whether the brain was behind, decides what is said and shown: a
             # satellite behind or retried is updated even when the brain is current.
@@ -363,15 +613,40 @@ class BrainUpdate:
             message += (UPDATED_NEEDS_YOU if left else "") + self._new_phone_app()
             self._keep("current", None, left, source=source, target=target, message=message, updating=names,
                        no_release=no_release)
-            self._say(asked_at, message)
+            self._end(run, status)
+            self._tell(run, message)
             return False
+        if state == "needs_you" and target == self.version and str(status.get("error")).startswith(NOT_TAKEN_BACK):
+            # She started on the new code while the updater was at it, and it couldn't be taken back.
+            self._keep("done", status.get("error"), needs, source, target, PAGE_UPDATED + UPDATED_NEEDS_YOU)
+            self._end(run, status)
+            self._tell(run, UPDATED + UPDATED_NEEDS_YOU)
+            return False
+        if state == "needs_you" and str(status.get("error")).startswith(NOT_TAKEN_BACK) \
+                and self._there(target) is False:
+            # He has taken it back by hand since the updater said so. Where that can't be told he's still told of it.
+            state, needs, status = "failed", [], dict(status, error=WENT_BACK)
         if state == "needs_you":
             self._keep("needs_you", status.get("error"), needs, source, target, NEEDS_YOU)
-            self._say(asked_at, NEEDS_YOU)
+            self._end(run, status)
+            self._tell(run, NEEDS_YOU)
             return False
         if state != "ready":
+            if run.taken_up and run.source != self.version and self._there(self.version) is False:
+                # She started on the new code while the updater was at it, and it has been taken back since.
+                logger.info("Restarting into the code the brain's updater went back to, once Nova is free")
+                self._wait_free(None)
+                if self._restart(run) is None:
+                    # How it went is told from the old code, from what's noted, so none of it is lost on the way.
+                    return True
+                self._keep("needs_you", STILL_RUNS_IT, [{"why": STILL_RUNS_IT, "command": RESTART_COMMAND}], source,
+                           target, NEEDS_YOU)
+                self._end(run, status)
+                self._tell(run, NEEDS_YOU)
+                return False
             self._keep("failed", status.get("error") or UPDATER_FAILED, needs, source, target, FAILED)
-            self._say(asked_at, FAILED)
+            self._end(run, status)
+            self._tell(run, FAILED)
             return False
 
         # The new code is in place: the restart waits until Nova is free however long that
@@ -380,41 +655,206 @@ class BrainUpdate:
         # outcome is replaced as the brain is back.
         logger.info(f"The brain's new code ({code_version.short(target)}) is in place, so restarting into it "
                     f"once Nova is free")
+        longest, said = self._idle_limit()
 
         def overdue():
             why = NOT_RESTARTED.format(said)
             self._keep("needs_you", why, [{"why": why, "command": RESTART_COMMAND}], source, target, NEEDS_YOU)
 
-        self._wait_free(minutes * MINUTE, overdue)
+        self._wait_free(longest, overdue)
+        if self._there(target) is False:
+            # Put back by hand meanwhile: a restart would find the old code, and this update still to be finished.
+            self._keep("failed", WENT_BACK, source=target, target=self.version, message=FAILED)
+            self._end(run, dict(status, error=WENT_BACK))
+            self._tell(run, FAILED)
+            return False
+        try:
+            storage.save_json(self._path("asked.json"), {"satellite": run.satellite, "at": time.time(), "said": False,
+                                                         **({"change": True} if run.change else {})})
+        except (OSError, TypeError) as e:
+            # Only "I'm updated." is lost; the page still shows how it went.
+            logger.warning(f"Couldn't note where the update was asked for: {e}")
+        why = self._restart(run)
+        if why is None:
+            logger.info(f"Restarting into the brain's new code ({code_version.short(target)})")
+            return True
+        self._remove("asked.json")
+        # Not "still on the old version": the new code is on disk, and starts at the next restart.
+        self._keep("needs_you", why, [{"why": why, "command": RESTART_COMMAND}], source, target, NEEDS_YOU)
+        if why == RESTARTED_ENOUGH or target == self.version or status.get("follow") == "releases":
+            self._end(run, status)
+        elif target is not None:
+            # Not passed on: it has neither failed nor been done until she starts again.
+            with self._lock:
+                self._in_place[run.id] = target
+        self._tell(run, NEEDS_YOU)
+        return False
+
+    def _restart(self, run: _Run) -> Optional[str]:
+        """
+        Restarts the brain for an update, with the music kept for after it - MOST_RESTARTS times at most, whatever is
+        read of the update after each. How often is noted before, so one which can't be noted isn't made.
+
+        Returns:
+            None if it's restarting, or why it isn't, for him.
+        """
+        if run.restarts >= MOST_RESTARTS:
+            return RESTARTED_ENOUGH
+        run.restarts += 1
+        if not self._note(run):
+            return NOT_COUNTED
+        self._keep_music()
+        try:
+            if self.brain.restart_for_update():
+                return None
+            why = NOT_A_SERVICE
+        except Exception:
+            logger.exception("Couldn't restart the brain for its update")
+            why = RESTART_BROKE
+        self._resume_music()
+        return why
+
+    def _there(self, commit: Optional[str]) -> Optional[bool]:
+        """
+        Whether the code in the brain's clone, which is what it would next start on, has a commit in it - or None if
+        that can't be told.
+        """
+        there = code_version.running_version(self.project)
+        return None if there is None or commit is None else code_version.holds(self.project, there, commit)
+
+    def _to_take_back(self) -> List[Dict]:
+        """
+        The updater's note that it couldn't take its new code back, with what he's to run, for as long as the clone is
+        on that commit and the brain doesn't run it - or []. Not looked for after a start, as what's in the clone then
+        is what the brain runs.
+        """
+        if not self._not_taken_back or self._stuck_at == self.version:
+            return []
+        return self._not_taken_back if code_version.running_version(self.project) == self._stuck_at else []
+
+    def _end(self, run: _Run, status: Dict) -> None:
+        """
+        Passes on how an update which is over went, by what the brain runs - after its first minute, if that's code
+        which can still be taken back. Status is what the updater said of it.
+        """
+        previous = self.may_go_back_to()
+        if previous is None:
+            self._pass_on(run, *self._brought(run, status))
+        else:
+            self._hold(previous, run, status)
+
+    def _brought(self, run: _Run, status: Dict) -> Tuple[bool, str]:
+        """
+        Whether the brain runs what GitHub had as the updater last looked, and would start on it again, and why not.
+        However the update ended: what she runs she runs. An update which never got to see what there was tells nothing
+        of that, so it's taken for not brought.
+        """
+        if status.get("follow") == "releases":
+            return False, FOLLOWS_RELEASES
+        why, target = status.get("error"), _commit(status.get("to")) or run.target
+        if target is None:
+            return False, why or UPDATER_STOPPED
+        if self._there(target) is False:
+            return False, why or WENT_BACK
+        holds = code_version.holds(self.project, self.version, target)
+        return holds, "" if holds else why or NOT_RUN
+
+    def _in_first_minute(self) -> bool:
+        """
+        Whether the code the brain runs is in the first minute after an update - and as it starts, before after_start
+        has read what the last one left, whether it may be.
+        """
+        return self._holding or not self._ready and self.may_go_back_to() is not None
+
+    def _hold(self, previous: str, run: Optional[_Run], status: Dict) -> None:
+        """
+        Has _started called once the new code has run STARTED_AFTER seconds, with what's given. Not while the updater
+        may still be at it, which is waited for as long as ever, as it can take back what the brain runs. If that can't
+        be timed no update is held back for it, and what's left to do is done after the next start.
+        """
+        began = time.monotonic()
+
+        def wait():
+            timer = threading.Timer(STARTED_AFTER, over)
+            timer.daemon = True
+            try:
+                timer.start()
+            except Exception as e:
+                logger.error(f"Couldn't time the first minute of the brain's new code: {type(e).__name__}")
+                self._holding = False
+
+        def over():
+            now = status
+            if status.get("state") == "checking":
+                now = self._status()[1]
+                if now.get("state") == "checking" and time.monotonic() - began < UPDATER_LONGEST \
+                        and updater_runs() is not False:
+                    wait()
+                    return
+            try:
+                self._started(previous, run, now)
+            finally:
+                self._holding = False
+
+        self._holding = True
+        wait()
+
+    def _pass_on(self, run: Optional[_Run], ok: bool, why: str = "") -> None:
+        """
+        Passes on how an update went to who waits for it, and forgets the update once that's kept. Not kept, that's
+        tried again every now and then, and if she's stopped first it's told from what's there. Those whose code was
+        in place before it are passed on as well, if they can be by now. Never raises.
+        """
+        self._pass_on_in_place()
+        if run is None or not run.noted:
+            return
+        try:
+            kept = self.ended(run.id, ok, _plain(why))
+        except Exception:
+            logger.exception("Couldn't pass on how the brain's update went")
+            kept = False
+        with self._lock:
+            if self._current == run.id:
+                self._current = None
+        with self._note_lock:
+            noted = self._noted()
+            mine = noted is not None and noted.id == run.id
+            if mine and kept:
+                self._remove(RUN)
+        # Another noted since took along what waited for this one.
+        if mine and not kept:
+            timer = threading.Timer(STARTED_AFTER, self._pass_on, args=(run, ok, why))
+            timer.daemon = True
+            timer.start()
+
+    def _pass_on_in_place(self) -> None:
+        """
+        Passes on how the updates went whose code the brain couldn't restart into: done if it runs it by now, and not
+        if it's gone. Still in place and not started, they go on waiting. Not for the first minute of new code.
+        """
+        with self._lock:
+            waiting = dict(self._in_place)
+        for run, commit in waiting.items():
+            gone = self._there(commit) is False
+            if not gone and not code_version.holds(self.project, self.version, commit):
+                continue
+            try:
+                kept = self.ended(run, not gone, WENT_BACK if gone else "")
+            except Exception:
+                logger.exception("Couldn't pass on how the brain's update went")
+                kept = False
+            if kept:
+                with self._lock:
+                    self._in_place.pop(run, None)
+        if len(self._in_place) != len(waiting):
+            self._note_in_place()
+
+    def _keep_music(self) -> None:
+        """Keeps the music playing for after the restart, never raising."""
         try:
             self.brain.keep_music_for_update()
         except Exception:
             logger.exception("Couldn't keep the music playing for after the update")
-        try:
-            storage.save_json(self._path("asked.json"), {"satellite": asked_at, "at": time.time(), "said": False})
-        except (OSError, TypeError) as e:
-            # Only "I'm updated." is lost; the page still shows how it went.
-            logger.warning(f"Couldn't note where the update was asked for: {e}")
-        try:
-            restarting = self.brain.restart_for_update()
-        except Exception:
-            # Not "still on the old version": the new code is on disk, and starts at the next restart.
-            logger.exception("Couldn't restart into the brain's new code")
-            self._resume_music()
-            self._remove("asked.json")
-            self._keep("needs_you", RESTART_BROKE, [{"why": RESTART_BROKE, "command": RESTART_COMMAND}], source,
-                       target, NEEDS_YOU)
-            self._say(asked_at, NEEDS_YOU)
-            return False
-        if restarting:
-            logger.info(f"Restarting into the brain's new code ({code_version.short(target)})")
-            return True
-        self._resume_music()
-        self._remove("asked.json")
-        self._keep("needs_you", NOT_A_SERVICE, [{"why": NOT_A_SERVICE, "command": RESTART_COMMAND}], source, target,
-                   NEEDS_YOU)
-        self._say(asked_at, NEEDS_YOU)
-        return False
 
     def _resume_music(self) -> None:
         """Plays on the music kept for a restart which isn't going to happen, never raising."""
@@ -438,23 +878,30 @@ class BrainUpdate:
         return (stat.st_ino, stat.st_mtime_ns), loaded if isinstance(loaded, dict) else {}
 
     def _ask_updater(self) -> Dict:
-        """
-        Drops the request, and waits for the updater to say how it went.
-
-        brain.json may be left from an earlier run, so only one written since - another
-        file, as the updater replaces it whole each time - which isn't "checking" is this
-        run's answer. Its `at` isn't compared, as the clock may have been put back.
-
-        Returns:
-            What the updater said: brain.json, or one made here when it never answered.
-        """
+        """Drops the request, and waits for the updater to say how it went, which it returns as _hear does."""
         before_file, _ = self._status()
         try:
             storage.save_text(self._path("request"), _now_iso() + "\n")
         except OSError as e:
             logger.warning(f"Couldn't ask the brain's updater: {e}")
-            return {"state": "failed", "error": "The brain couldn't ask its updater.", "from": self.version}
+            return {"state": "failed", "error": NOT_ASKED, "from": self.version}
         logger.info("Asked the brain's updater")
+        return self._hear(before_file)
+
+    def _hear(self, before_file: Optional[Tuple[int, int]]) -> Dict:
+        """
+        Waits for the updater, which has been asked, to say how it went.
+
+        brain.json may be left from an earlier run, so only one written since - another
+        file, as the updater replaces it whole each time - which isn't "checking" is this
+        run's answer. Its `at` isn't compared, as the clock may have been put back.
+
+        Args:
+            before_file: Which file brain.json was before the updater was asked, as _status gives it.
+
+        Returns:
+            What the updater said: brain.json, or one made here when it never answered.
+        """
         asked = time.monotonic()
         heard = False
         taken_at = None
@@ -488,17 +935,25 @@ class BrainUpdate:
         """
         Reads what an update left, once the brain is ready: the take-back's note that the
         new code wouldn't start, or `previous`, which the new code running says is done.
-        Notes what to say at the satellite he asked at, for caught_up. Never raises.
+        Notes what to say at the satellite he asked at, for caught_up. An update the brain was
+        stopped in the middle of is taken up where it is. Never raises.
         """
         try:
             self._after_start()
         except Exception:
             logger.exception("Couldn't read how the brain's last update went")
+            with self._lock:
+                self._current = None
+            previous = self.may_go_back_to()
+            if previous is not None and not self._holding:
+                # What was taken back later, for some other crash, would be good code.
+                self._hold(previous, None, {})
+        finally:
+            with self._lock:
+                self._ready = True
 
     def _after_start(self):
-        _, status = self._status()
-        target = _commit(status.get("to"))
-        needs = _needs(status.get("needs_you"))
+        file, status = self._status()
         previous = self._read("previous")
         taken_back = self._read("taken_back")
         if taken_back is not None and taken_back != self.version:
@@ -508,15 +963,50 @@ class BrainUpdate:
                            f"runs {code_version.short(self.version)}")
             self._remove("taken_back")
             taken_back = None
+        # What the updater said of the update which is noted.
+        word, run = status, self._noted()
+        if run is None:
+            # Whatever is there says nothing.
+            self._remove(RUN)
+        else:
+            with self._lock:
+                self._current = run.id
+            word = self._said_of(run, file, status, previous)
+            if word:
+                # Else brain.json is from an update before this one.
+                status = word
+                if word.get("state") == "checking" and previous is not None and previous != self.version \
+                        and previous == word.get("from"):
+                    # The updater moved the code, which can only have been to this, and was stopped before it said so.
+                    # Kept, as nothing else tells once the first minute is over.
+                    run.target = self.version
+                    self._note(run)
+            hear = self._rest_of(run, word, previous, taken_back)
+            if hear is not None:
+                with self._lock:
+                    # One pressed on the page before this, and noted already, sees to itself.
+                    pressed, self._running = self._running, True
+                if not pressed:
+                    logger.info("The brain was stopped in the middle of its update, so it's taken up from there")
+                    self._set_off(run, hear)
+                return
+        target = _commit(status.get("to"))
+        # Which code couldn't be taken back is said only of code the brain runs.
+        needs = [need for need in _needs(status.get("needs_you"))
+                 if target == self.version or not need["why"].startswith(NOT_TAKEN_BACK)]
         if taken_back is None and previous is not None and previous == self.version and status.get("state") != "ready":
             self._stale(previous, status)
+            self._settle_started(status)
+            self._pass_on(run, False, word.get("error") or UPDATER_STOPPED)
             return
-        asked, said_already = self._asked()
+        asked, said_already, for_change = self._asked()
         if taken_back is not None or (previous is not None and previous == self.version):
             # The take-back moved the code back - noted, or not, if its note never came. The
             # failure is said where he asked even if "I'm updated." was, as that was wrong.
             # From the new code, which wouldn't start, back to the version now running.
             self._keep("failed", TAKEN_BACK, source=target, target=self.version, message=FAILED)
+            # Before what says so goes.
+            self._pass_on(run, False, TAKEN_BACK)
             self._remove("taken_back")
             said = FAILED
             said_already = False
@@ -551,7 +1041,11 @@ class BrainUpdate:
             kept = self.outcome()
             if kept["state"] in ("done", "current") and kept["to"] == self.version:
                 self._settle_done(kept)
+            self._settle_started(status)
             self._remove("asked.json")
+            # The new code had held its first minute, and that was still to be passed on. Or he has gone elsewhere by
+            # hand since, and it's no news any more.
+            self._pass_on(run, *(self._brought(run, word) if run is not None else (False,)))
             return
         if previous is not None and previous == self.version:
             # Nothing is left to take back.
@@ -560,14 +1054,82 @@ class BrainUpdate:
         elif previous is not None:
             # Only once the new code has run a while: until then the take-back may still
             # need it, should the new code fail to start again.
-            timer = threading.Timer(STARTED_AFTER, self._started, args=(previous,))
-            timer.daemon = True
-            timer.start()
+            self._hold(previous, run, word)
         if said is not None and asked is not None and not said_already:
             with self._lock:
-                self._to_say = (asked, said)
+                self._to_say = (asked, said, for_change)
         elif asked is None:
             self._remove("asked.json")
+
+    def _noted(self) -> Optional[_Run]:
+        """The update run.json holds, whose end hasn't been passed on yet, or None."""
+        try:
+            loaded = storage.load_json(self._path(RUN), {})
+        except (OSError, ValueError):
+            return None
+        id = loaded.get("id") if isinstance(loaded, dict) else None
+        if not isinstance(id, str) or not _RUN_ID.fullmatch(id):
+            return None
+        satellite, before, restarts = loaded.get("satellite"), loaded.get("before"), loaded.get("restarts")
+        return _Run(id, satellite if isinstance(satellite, str) else None, loaded.get("change") is True,
+                    tuple(before) if isinstance(before, list) else None, _commit(loaded.get("from")),
+                    _commit(loaded.get("to")),
+                    # Not knowing how often it was, it isn't done again.
+                    restarts if type(restarts) is int and restarts >= 0 else MOST_RESTARTS, noted=True, taken_up=True)
+
+    def _said_of(self, run: _Run, file: Optional[Tuple[int, int]], status: Dict, previous: Optional[str]) -> Dict:
+        """
+        What the updater has said of an update the brain was stopped in, as if it had said it of the code she ran as it
+        was asked for - or {} for nothing yet.
+
+        Args:
+            run: The update.
+            file, status: What _status gives.
+            previous: The commit that file holds.
+        """
+        if file == run.before:
+            return {}
+        state, target = status.get("state"), _commit(status.get("to"))
+        # Code an earlier update had put in place, which was then restarted into. Or it couldn't be taken back by the
+        # updater, and has been by him.
+        found = state == "current" and target is not None and run.source is not None and target != run.source
+        undone = state == "needs_you" and str(status.get("error")).startswith(NOT_TAKEN_BACK) \
+            and previous == self.version and self._there(target) is False
+        return dict(status, state="ready", **{"from": run.source}) if found or undone else status
+
+    def _rest_of(self, run: _Run, status: Dict, previous: Optional[str],
+                 taken_back: Optional[str]) -> Optional[Callable[[], Dict]]:
+        """
+        What's still to come of an update the brain was stopped in, for _run_and_end to hear - or None if what it left
+        tells how it went already: the new code runs, or has been taken back.
+
+        Args:
+            run: The update.
+            status: What _said_of gives.
+            previous, taken_back: The commits those files hold.
+        """
+        # Nothing said yet is as good as being at it.
+        state, moved = status.get("state") or "checking", previous is not None and previous != self.version
+        if state == "checking":
+            runs = os.path.exists(self._path("request")) or updater_runs()
+            if runs or runs is None and not moved and taken_back is None:
+                return lambda: self._hear(run.before)
+        # Its last word is there, or it was stopped before it had one, so there's nothing to wait for.
+        if moved or taken_back is not None:
+            return None
+        target = _commit(status.get("to"))
+        if run.source is not None and self.version not in (run.source, _commit(status.get("from")), target):
+            # He has gone elsewhere by hand since, and what became of it says nothing of what she runs now. Where the
+            # updater went from is no such place: it's what an update before had put there, and she has started on it.
+            return None
+        if state == "checking":
+            return None if previous is not None else \
+                lambda: {"state": "failed", "error": UPDATER_STOPPED, "from": self.version}
+        if state == "ready":
+            # Its code is there and she runs the one before: it was taken back, unless it came just after she had
+            # started on that. With nothing to go back to its first minute was over.
+            return (lambda: status) if previous is not None and self._there(target) is not False else None
+        return lambda: status
 
     def _stale(self, previous: str, status: Dict) -> None:
         """
@@ -648,10 +1210,38 @@ class BrainUpdate:
         except (OSError, TypeError) as e:
             logger.warning(f"Couldn't keep how the brain's update went: {e}")
 
-    def _started(self, previous: str):
+    def _settle_started(self, status: Dict) -> None:
+        """
+        Takes off the kept outcome what a start sees to: that the brain ran code which was gone, and that new code
+        couldn't be taken back, as by now the brain runs that or he has taken it back. What's left is that the update
+        failed. Status is what the updater last said.
+        """
+        kept = self.outcome()
+        gone = [need for need in kept["needs_you"]
+                if need["why"] == STILL_RUNS_IT or need["why"].startswith(NOT_TAKEN_BACK)]
+        if not gone:
+            return
+        needs = [need for need in kept["needs_you"] if need not in gone]
+        if kept["state"] in ("done", "current"):
+            self._settle_done(kept, needs, "What the brain's update needed him for has been seen to by its start")
+            return
+        reason = kept["reason"] or ""
+        for need in gone:
+            reason = reason.replace(need["why"], "")
+        reason = " ".join(reason.split()) or status.get("state") == "failed" and status.get("error") or WENT_BACK
+        kept.update(needs_you=needs, reason=reason, command=needs[0]["command"] if needs else None)
+        if kept["state"] == "needs_you" and not needs:
+            kept.update(state="failed", message=FAILED)
+        try:
+            storage.save_json(self._path("outcome.json"), kept)
+        except (OSError, TypeError) as e:
+            logger.warning(f"Couldn't keep how the brain's update went: {e}")
+
+    def _started(self, previous: str, run: Optional[_Run], status: Dict):
         """
         Removes `previous` once the new code has run STARTED_AFTER seconds - if it is still
         the same one - and the note of where he asked with it, as nothing can now be taken back.
+        What waited for the update is told only now that it's done. Status is what the updater said of it.
         """
         if self._read("previous") == previous:
             # A take-back which was refused left a note naming the reset back, which would now
@@ -665,22 +1255,24 @@ class BrainUpdate:
             self._remove("asked.json")
             logger.info(f"The brain's new code has run for {STARTED_AFTER} seconds, so it is no longer taken "
                         f"back if it stops")
+        self._pass_on(run, *(self._brought(run, status) if run is not None else (False,)))
 
-    def _asked(self) -> Tuple[Optional[str], bool]:
+    def _asked(self) -> Tuple[Optional[str], bool, bool]:
         """
         The satellite the update was asked at, from asked.json, if it was noted within
-        ASKED_KEPT, and whether "I'm updated." has been said there already.
+        ASKED_KEPT, whether "I'm updated." has been said there already, and whether it was for a
+        change he put live and not asked for as an update.
         """
         try:
             loaded = storage.load_json(self._path("asked.json"), {})
         except (OSError, ValueError):
-            return None, False
+            return None, False, False
         if not isinstance(loaded, dict):
-            return None, False
+            return None, False, False
         satellite, at = loaded.get("satellite"), loaded.get("at")
         if not isinstance(satellite, str) or not isinstance(at, (int, float)) or time.time() - at > ASKED_KEPT:
-            return None, False
-        return satellite, loaded.get("said") is True
+            return None, False, False
+        return satellite, loaded.get("said") is True, loaded.get("change") is True
 
     def caught_up(self, name: str) -> None:
         """
@@ -696,18 +1288,19 @@ class BrainUpdate:
         with self._lock:
             if self._to_say is None or self._to_say[0] != name:
                 return
-            satellite, message = self._to_say
+            satellite, message, for_change = self._to_say
             self._to_say = None
         if message == FAILED:
             self._remove("asked.json")
         else:
             try:
                 loaded = storage.load_json(self._path("asked.json"), {})
-                if isinstance(loaded, dict):
+                if isinstance(loaded, dict) and loaded:
                     storage.save_json(self._path("asked.json"), dict(loaded, said=True))
             except (OSError, ValueError, TypeError) as e:
                 logger.warning(f"Couldn't note that the update was said: {e}")
-        threading.Thread(target=self._say, args=(satellite, message), daemon=True, name="update-said").start()
+        threading.Thread(target=self._say, args=(satellite, message, for_change), daemon=True,
+                         name="update-said").start()
 
     # What's kept.
 
@@ -752,6 +1345,13 @@ class BrainUpdate:
         follows releases and found none, for the page's line by the button.
         """
         needs = needs or []
+        new = [need for need in needs if need["why"].startswith(NOT_TAKEN_BACK)]
+        if new:
+            self._not_taken_back, self._stuck_at = new, target
+        else:
+            # What he's to take back by hand he's told of until he has, whatever an update since came to.
+            left = self._not_taken_back = self._to_take_back()
+            needs, reason = needs + left, " ".join([reason] + [need["why"] for need in left]) if reason else reason
         first = needs[0] if needs else {}
         outcome = {"state": state, "at": _now_iso(), "from": source or self.version, "to": target,
                    "reason": reason or first.get("why"), "command": first.get("command"), "message": message,
@@ -768,10 +1368,23 @@ class BrainUpdate:
         except (OSError, TypeError) as e:
             logger.warning(f"Couldn't keep how the brain's update went: {e}")
 
-    def _say(self, satellite: Optional[str], message: str):
+    def _tell(self, run: _Run, message: str) -> None:
+        """Says something of an update where it was asked for: at once, or once that satellite is back after a start."""
+        if not run.taken_up or run.satellite is None:
+            self._say(run.satellite, message, run.change)
+            return
+        with self._lock:
+            self._to_say = (run.satellite, message, run.change)
+        if self.brain._satellite_caught_up(run.satellite):
+            self.caught_up(run.satellite)
+
+    def _say(self, satellite: Optional[str], message: str, for_change: bool = False):
         """Says something at the satellite he asked at, through the brain. Never raises."""
         try:
-            self.brain._say_update(satellite, message)
+            if for_change:
+                self.brain._say_change_update(satellite, message, NEEDS_YOU in message or UPDATED_NEEDS_YOU in message)
+            else:
+                self.brain._say_update(satellite, message)
         except Exception:
             logger.exception("Couldn't say how the brain's update went")
 

@@ -103,7 +103,7 @@ Each is a line here and a full comment in `config.yaml`. On the brain unless it 
 
 ## The helper
 
-The `helper` section of `config.yaml` has the helper's `url` (blank means no helper), and `job_limit` and `day_limit`, the most pounds one job and all of a day's may cost: 0.80 and 4 unless changed, and from 0.20 to 3.50 for a job and 0.40 to 14 for a day. Each is sent to the helper in dollars, at `pounds_per_dollar`. All three are on the settings page, under Helper, and used straight away. Raising a limit asks for an approval first. The key is `HELPER_KEY` in the keys file. [The helper](helper.md) has the rest.
+The `helper` section of `config.yaml` has the helper's `url` (blank means no helper), and `job_limit` and `day_limit`, the most pounds one job and all of a day's may cost: 0.80 and 4 unless changed, and from 0.20 to 3.50 for a job and 0.40 to 14 for a day. For the code work in a change, `code_pays` says who pays, `plan` (your Claude plan, unless changed) or `key` (a key paid by use), and `code_job_limit` and `code_day_limit` are the most pounds one change's work and all of a day's may cost with the key: 3 and 10 unless changed, and from 0.50 to 20 for a change and 1 to 50 for a day. Each limit is sent to the helper in dollars, at `pounds_per_dollar`. All are on the settings page, under Helper, and used straight away. Raising a limit, or picking the key, asks for an approval first. The key is `HELPER_KEY` in the keys file. [The helper](helper.md) has the rest.
 
 ## The daily article
 

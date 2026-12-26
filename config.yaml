@@ -324,8 +324,9 @@ web_search:
   # The most searches Claude may make for one request.
   max_uses: 3
 
-# A separate helper program which Nova hands jobs she has no tool for to - it only looks, and
-# says what it found. Its key goes in ~/.config/nova/.env as HELPER_KEY. Read at each request.
+# A separate helper program which Nova hands jobs she has no tool for to. It looks into things and
+# says what it found, and one set up for it makes changes too, each of which waits for your yes - see
+# docs/helper.md. Its key goes in ~/.config/nova/.env as HELPER_KEY. Read at each request.
 helper:
   # The helper's address, e.g. "http://helper.local:8780". Blank means no helper.
   url: ""
@@ -333,6 +334,11 @@ helper:
   # dollars, so it is told each in dollars, at usage's pounds_per_dollar.
   job_limit: 0.8
   day_limit: 4
+  # Who pays for the code work in a change: "plan", your Claude plan, or "key", a key which is paid by
+  # use. With the key, the most pounds one change's work may cost, and the most all of a day's may.
+  code_pays: plan
+  code_job_limit: 3
+  code_day_limit: 10
 
 # The news Nova tells when asked "what's the news". The outlets are read from their own
 # published feeds when asked, and a story is left out once it is 48 hours old; a topic is

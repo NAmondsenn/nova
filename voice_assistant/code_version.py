@@ -70,6 +70,23 @@ def running_version(project: str = paths.PROJECT_DIRECTORY) -> Optional[str]:
     return None
 
 
+def holds(project: str, version: Optional[str], commit: Optional[str]) -> bool:
+    """
+    Whether a version of Nova's code has a commit in it: it's that one, or came after it.
+
+    Args:
+        project: The project's folder.
+        version: The version's commit id, or None.
+        commit: The commit's id, or None.
+
+    Returns:
+        False as well if either is None, or unknown here.
+    """
+    if version is None or commit is None or not COMMIT.fullmatch(version) or not COMMIT.fullmatch(commit):
+        return False
+    return version == commit or _git(project, "merge-base", "--is-ancestor", commit, version) is not None
+
+
 def update_format(project: str = paths.PROJECT_DIRECTORY) -> Optional[str]:
     """
     How this machine can be updated.

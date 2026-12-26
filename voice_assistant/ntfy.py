@@ -65,6 +65,8 @@ STALE_SECONDS = 600
 # priority of its own is ntfy's default, 3.
 URGENT = 5
 DEFAULT_PRIORITY = 3
+# The priority of what's to be on the phone without a sound or a buzz.
+SILENT = 2
 
 # The tag on everything Nova sends.
 OWN_TAG = "nova"
@@ -256,8 +258,25 @@ class Ntfy:
             return False
         how, why = self._try_send(topic, message, title, priority, click)
         if how != SENT:
-            logger.warning(f"Couldn't send to {topic}: {why}")
+            logger.warning(f"Couldn't send to {self._named(topic)}: {why}")
         return how == SENT
+
+    def _named(self, topic: str) -> str:
+        """
+        A topic as the log has it: by its setting, and never by its own name, which on a server anyone can use is
+        all it takes to read what's sent to it.
+        """
+        with self._lock:
+            names = {self.restarts: "the restarts topic", self.reminders: "the reminders topic",
+                     self.phone: "the phone's topic"}
+        return names.get(topic, "a topic")
+
+    def alerts_topic(self, topic: str) -> str:
+        """
+        An alert's topic as the log has it: by its place in the settings, e.g. "alerts topic 2", as whoever knows its
+        name can have Nova say what they send to it.
+        """
+        return f"alerts topic {self.alerts.index(topic) + 1}" if topic in self.alerts else "an alerts topic"
 
     def _try_send(self, topic: str, message: str, title: str, priority: int, click: str) -> Tuple[str, str]:
         """
@@ -287,7 +306,7 @@ class Ntfy:
             return (SERVER_ERROR if status >= 500 else REFUSED), str(e)
         except requests.RequestException as e:
             return REFUSED, str(e)
-        logger.info(f"Sent to {topic}: '{title or message}'", extra=TRANSCRIPT)
+        logger.info(f"Sent to {self._named(topic)}: '{title or message}'", extra=TRANSCRIPT)
         return SENT, ""
 
     def send_soon(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "",
@@ -312,11 +331,25 @@ class Ntfy:
                          args=(topic, message, title, priority, click, tuple(waits), failed),
                          name="ntfy-send", daemon=True).start()
 
+    def send_trying(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "",
+                    level: int = logging.WARNING) -> bool:
+        """
+        Sends a message as send_soon does, trying again as it does, and waits for it: for who is on a
+        thread of its own already, and has to know. Returns whether the server took it.
+
+        Args:
+            topic, message, title, priority, click: As for send.
+            level: The log's level for one which wasn't sent: lower for who sends the same again and again and
+                has had it warned of already.
+        """
+        return self._send_trying(topic, message, title, priority, click, RETRY_WAITS, None, level)
+
     def _send_trying(self, topic: str, message: str, title: str, priority: int, click: str,
-                     waits: Sequence[float], failed: Optional[Callable[[], None]] = None) -> bool:
+                     waits: Sequence[float], failed: Optional[Callable[[], None]] = None,
+                     level: int = logging.WARNING) -> bool:
         """
         send, tried again after each wait in `waits` while no answer came back or the server erred,
-        telling `failed` if it wasn't sent. Returns whether it was.
+        telling `failed` if it wasn't sent, and logging that at `level`. Returns whether it was.
         """
         if not topic:
             self._tell(failed, topic)
@@ -325,28 +358,28 @@ class Ntfy:
         for wait in (None,) + tuple(waits):
             if wait is not None:
                 if self._stopping.wait(wait):
-                    logger.warning(f"Couldn't send to {topic}: {why}; Nova stopped before trying again")
+                    logger.log(level, f"Couldn't send to {self._named(topic)}: {why}; Nova stopped before trying again")
                     return False
-                logger.debug(f"Trying to send to {topic} again")
+                logger.debug(f"Trying to send to {self._named(topic)} again")
             how, why = self._try_send(topic, message, title, priority, click)
             tries += 1
             if how == SENT:
                 return True
             if how not in (NO_ANSWER, SERVER_ERROR):
                 break
-        logger.warning(f"Couldn't send to {topic}: {why}" + (f", after {tries} tries" if tries > 1 else ""))
+        logger.log(level, f"Couldn't send to {self._named(topic)}: {why}"
+                          + (f", after {tries} tries" if tries > 1 else ""))
         self._tell(failed, topic)
         return False
 
-    @staticmethod
-    def _tell(failed: Optional[Callable[[], None]], topic: str):
+    def _tell(self, failed: Optional[Callable[[], None]], topic: str):
         """Tells whoever was waiting on a message that it wasn't sent, if anyone was."""
         if failed is None:
             return
         try:
             failed()
         except Exception as e:
-            logger.error(f"Couldn't tell what was waiting on a message to {topic} that it wasn't sent "
+            logger.error(f"Couldn't tell what was waiting on a message to {self._named(topic)} that it wasn't sent "
                          f"({type(e).__name__})")
 
     # Listening
@@ -421,9 +454,12 @@ class Ntfy:
                 # Closing the connection is how listening is stopped part way.
                 if self._stopping.is_set():
                     return
-                # Said once each time it's lost, rather than at every try.
+                # Said once each time it's lost, rather than at every try - and never in the error's own words, as
+                # the address in them is made of the topics' names.
                 if wait == 1:
-                    logger.warning(f"Lost the connection to ntfy ({e}), so trying again")
+                    status = getattr(getattr(e, "response", None), "status_code", None)
+                    why = f"it answered with {status}" if status else type(e).__name__
+                    logger.warning(f"Lost the connection to ntfy ({why}), so trying again")
                 wait = min(wait * 2, MOST_WAIT)
             self._stopping.wait(wait)
 

@@ -50,7 +50,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 - **Updates**: how each machine's last update went, a new version of the phone's app, Update Nova, and "Updates follow".
 - **Sound and voice**: under Voice, how fast Nova speaks; under Sounds, its blips and chimes, and which alarm, timer, announcement, chime and volume beep it plays, each with a "Hear it" that plays it on the satellite you are looking at, and how loud the chime for done is beside Nova's own volume; under Listening, how long it waits and how sure it must be of the wake word.
 - **Claude**: whether Nova may search the web when it needs to, the daily spending alert, and the prices Nova counts with.
-- **Helper**: the helper's address and key, the most one job may cost and the most it may spend in a day, how it stands (Working, Can't reach it or Not set up) with what it has spent today, and a button to the Jobs page, where each job is shown step by step.
+- **Helper**: the helper's address and key, the most one job may cost and the most it may spend in a day, who pays for code work and the most that may cost, how it stands (Working, Can't reach it or Not set up) with how many jobs need you and what it has spent today, and a button to the Jobs page, where each job is shown step by step and a change asks you what it needs to.
 - **Conversation**: how a conversation listens, and the bigger model.
 - **Plans**: your plans, and the notes vault they go to.
 - **Notifications**: your ntfy server, its topics and the quiet hours.
@@ -102,6 +102,7 @@ A login lasts 30 days on that device. After five wrong passwords in a row a devi
 **What is not offered there.** A password is weaker proof than your Tailscale login, so these work only at the Tailscale address, whatever the login, unless you [let the password address do everything](#letting-the-password-address-do-everything):
 
 - Approvals: passkeys, which computers may approve, the approval settings, and where your phone's approval requests go (the ntfy server and the phone's topic).
+- What the helper changes: answering a question about a change, saying it isn't right, dropping it, stopping it, carrying it on in Claude and putting it back. It can be read there, and Put it live leads away from Nova, to the helper's own page.
 - Adding or removing a satellite, giving one a new password, and the Set-up section.
 - The addresses Nova sends a key to (Home Assistant's, Navidrome's, SoulSync's, MQTT's, ntfy's and the helper's), the plans vault's address, this page's own address, and Spotify's redirect address.
 - "Updates follow", which says whether an update brings releases or every change. Update Nova itself works there.
