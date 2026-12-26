@@ -993,6 +993,38 @@ def test_a_dismissal_reaches_the_room_when_the_satellites_cant_be_read(caplog):
     assert "Couldn't read the satellites" in caplog.text
 
 
+class _SnoozingClock:
+    """A clock which notes what it was asked to snooze, and where."""
+
+    def __init__(self):
+        self.asked = []
+
+    def snooze(self, minutes=None, satellite=None):
+        self.asked.append(("snooze", minutes, satellite))
+        return {"success": True, "message": "Snoozed for 10 minutes."}
+
+    def cancel_snooze(self):
+        self.asked.append(("cancel",))
+        return {"success": True, "message": "Snooze cancelled."}
+
+    def can_snooze(self, satellite=None):
+        self.asked.append(("can", satellite))
+        return True
+
+
+def test_a_snooze_reaches_what_a_stop_said_there_would():
+    clock = _SnoozingClock()
+    pc = ActionExecutor(clock=clock, satellite="pc", ring_on=lambda name: "bedroom")
+    assert pc.can_snooze()
+    result = pc.execute(Action("snooze", {}))
+    assert (result.ok, result.say) == (True, "Snoozed for 10 minutes.")
+    pc.execute(Action("snooze", {"minutes": 5}))
+    assert pc.execute(Action("cancel_snooze", {})).say == "Snooze cancelled."
+    here = ["pc", "bedroom"]
+    assert clock.asked == [("can", here), ("snooze", None, here), ("snooze", 5, here), ("cancel",)]
+    assert not ActionExecutor().can_snooze()
+
+
 # Confirming what was done
 
 def test_a_controllers_flags_are_read_into_one_way_of_confirming():
@@ -1585,7 +1617,7 @@ def test_an_undo_cant_itself_be_undone():
 def test_undo_that_is_always_offered_and_says_what_it_reverses():
     offered = {schema["name"]: schema for schema in ActionExecutor().tool_schemas()}
     description = offered["undo_last_change"]["description"]
-    for words in ("playlist or calendar change", "undo that", "put it back", "take that back"):
+    for words in ("playlist, calendar or settings change", "undo that", "put it back", "take that back"):
         assert words in description
     assert ActionExecutor().execute(UNDO_THAT).say == NOTHING_TO_UNDO
 
@@ -2638,8 +2670,8 @@ def test_home_status_is_only_offered_with_home_assistant():
     assert "home_status" not in offered(ActionExecutor())
     assert ActionExecutor().execute(Action("home_status", {"about": "sunset"})).say == f"That needs Home Assistant, {NO_HOME}"
     # These are the tools whose answers go back to Claude rather than being said.
-    assert ActionExecutor().read_tools() == ["downloads_waiting", "whats_new", "home_status", "get_football", "get_news",
-                                            "get_listening", "get_wrapped", "helper_jobs"]
+    assert ActionExecutor().read_tools() == ["read_settings", "downloads_waiting", "whats_new", "home_status",
+                                            "get_football", "get_news", "get_listening", "get_wrapped", "helper_jobs"]
 
 
 def test_get_football_is_read_by_claude_and_names_the_followed_teams(monkeypatch):

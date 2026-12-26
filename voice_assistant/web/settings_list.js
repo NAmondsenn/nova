@@ -24,7 +24,7 @@
   const SECTIONS = [
     { id: "status", name: "Status", group: "now", icon: "i-pulse", starts: [] },
     { id: "music", name: "Music", group: "now", icon: "i-music", starts: ["music.", "navidrome.", "soulsync.", "spotify.", "clean_check.", "new_music.", "wrapped."] },
-    { id: "clock", name: "Timers and alarms", group: "now", icon: "i-alarm", starts: [] },
+    { id: "clock", name: "Timers and alarms", group: "now", icon: "i-alarm", starts: ["timers."] },
     { id: "devices", name: "Devices", group: "home", icon: "i-bulb", starts: [] },
     { id: "batteries", name: "Batteries", group: "home", icon: "i-battery", starts: [] },
     { id: "displays", name: "Clock displays", group: "home", icon: "i-display", starts: ["display."] },

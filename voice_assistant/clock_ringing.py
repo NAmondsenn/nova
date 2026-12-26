@@ -487,6 +487,7 @@ class Ringing:
                 (silenced if wanted else keep).append(entry)
             self._ringing = keep
             if silenced:
+                self._note_stopped(silenced)
                 self._save()
 
         if silenced:
@@ -525,6 +526,7 @@ class Ringing:
             self._unacknowledged = [timer for timer in self._unacknowledged
                                     if not any(timer is other for other in heard)]
             if ringing:
+                self._note_stopped(ringing)
                 self._save()
 
         if not ringing and not missed:

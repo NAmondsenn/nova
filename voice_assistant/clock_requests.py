@@ -701,7 +701,9 @@ class ClockRequests:
         silenced = self._silence_kind("alarm") if cancel_all else 0
         if not cancel_all and self._about_ringing(label, "alarm"):
             with self._lock:
-                ringing_ids = [entry["timer"]["id"] for entry in self._ringing if entry["kind"] == "alarm"]
+                # A snoozed one is the alarm it was snoozed from.
+                ringing_ids = [entry["timer"].get("snooze_of") or entry["timer"]["id"]
+                               for entry in self._ringing if entry["kind"] == "alarm"]
             # What was missed is left, as cancel_timer leaves it.
             result = self.dismiss(clear_missed=False)
 

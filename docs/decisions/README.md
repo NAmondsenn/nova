@@ -52,6 +52,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 - [0008](0008-home-assistant-first.md): Home Assistant first, for new things by voice.
 - [0025](0025-leaving-time.md): when to leave, and how long a journey takes.
 - [0053](0053-the-daily-article.md): a daily article, written at his first talk of the day, on the phone and said once.
+- [0056](0056-snooze-and-settings-by-voice.md): snoozing what rings, and changing settings by voice.
 
 **The settings page and approvals**
 

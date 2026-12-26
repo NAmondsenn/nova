@@ -26,7 +26,7 @@ from voice_assistant.actions import (CONVERSATION_ENDED, LET_ME_THINK, Action, A
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
-from voice_assistant.intents import told_to_end, told_to_pause, told_to_stop, wants_a_plan
+from voice_assistant.intents import told_to_end, told_to_pause, told_to_snooze, told_to_stop, wants_a_plan
 from voice_assistant.journeys import LEAVE_REMINDER_SET
 from voice_assistant.journeys import told_claude as journey_told_claude
 from voice_assistant.logging_setup import TRANSCRIPT
@@ -96,6 +96,8 @@ ARTICLE_OFFER_NOTE = ('Nova has just asked the user: "Do you want to hear your d
 # and "think harder" moves it up to the bigger model.
 CONVERSATION_TOOLS = ["end_conversation", "use_bigger_model", "use_quick_model", "write_up_plan",
                       "list_plans"]
+# Those of a snooze, matched in the answer to a question too - see told_to_snooze.
+SNOOZE_TOOLS = ["snooze", "cancel_snooze"]
 
 
 @dataclass
@@ -269,7 +271,7 @@ class Conversation:
             text: What the user said.
         """
         return (self.talked_over or bool(self.ringing.get("insistent")) or self.clock.looks_like_dismissal(text)
-                or told_to_stop(text) or told_to_pause(text))
+                or told_to_stop(text) or told_to_pause(text) or told_to_snooze(text))
 
     @contextmanager
     def aside(self):
@@ -380,7 +382,8 @@ class Conversation:
         if self.reminder_answer_pending:
             self.reminder_answer_pending = False
             timeline.note(outcome="reminder_answer")
-            answer = self.clock.answer_to_offer(text)
+            # "No, snooze it" is neither, so it falls through too.
+            answer = None if told_to_snooze(text) else self.clock.answer_to_offer(text)
             if answer is False:
                 logger.info("Reminder left running at the user's request")
                 return Reply(say="Okay, I'll leave it.")
@@ -440,9 +443,11 @@ class Conversation:
         # to make sense of. See intents.py.
         # Bar one whose tool's answer is the user's alone - "where's my phone?" - which can't be
         # the answer to anything Nova asks, and which Claude, once asked, would hear. And in an
-        # open conversation, its own phrases, as the user may end it in answer to anything.
+        # open conversation, its own phrases, as the user may end it in answer to anything. A snooze
+        # said as one is no answer either, where "another ten minutes" may be.
         if follow_up:
-            only = ActionExecutor.private_tools() + (CONVERSATION_TOOLS if self.conversing() else [])
+            only = (ActionExecutor.private_tools() + (CONVERSATION_TOOLS if self.conversing() else [])
+                    + (SNOOZE_TOOLS if told_to_snooze(text) else []))
             result = self.intents.match(text, only=only)
         else:
             result = self.intents.match(text)

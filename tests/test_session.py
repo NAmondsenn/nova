@@ -324,7 +324,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            routines=Routines(path=str(tmp_path / "routines.json")), ntfy=None, weather=None,
                            batteries=None, lists=None, pc=None, registry=None, calendar=None, media=None,
                            downloads=None, football=None, news=None, listening=None, wrapped_store=None, usage=None, helper=None,
-                           article=None,
+                           article=None, voice_settings=None,
                            new_music_playlist=None,
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
@@ -2404,6 +2404,34 @@ def test_an_older_pc_satellite_which_doesnt_know_mic_says_so(windows_pc, monkeyp
     monkeypatch.setattr(pc.satellite, "ask_computer", lambda action, **fields: {
         "error": "I can't do that on this computer."})
     assert pc.conversation.handle("Mute the mic.").say == "I can't do that on this computer."
+
+
+def test_claude_changes_a_setting_outright_only_when_its_named_as_the_voice_settings_see_it(pi_and_pc, brain):
+    named = pi_and_pc.pi.llm.names_setting
+    assert not named("timers.snooze_minutes", "a longer snooze"), "with no settings page"
+    brain.voice_settings = SimpleNamespace(names=lambda setting, said: (setting, said) == ("timers.snooze_minutes", "snooze"))
+    assert named("timers.snooze_minutes", "snooze") and not named("timers.snooze_minutes", "the lamp")
+
+
+def _going_off(brain, satellite):
+    """An alarm of the brain's going off on a satellite, on its clock itself."""
+    brain.clock.set_alarm(7, 0, None, satellite=satellite)
+    for alarm in brain.clock._alarms.values():
+        alarm["due_at"] = time.time() - 1
+    brain.clock._tick(time.time())
+    assert brain.clock.is_ringing(satellite=satellite)
+
+
+def test_a_snooze_said_at_the_satellite_ringing_rings_there_again(pi_and_pc, brain):
+    pi = pi_and_pc.pi
+    assert pi.intents.match("Snooze.") is None
+    _going_off(brain, "bedroom")
+    pi.conversation.start(brain.clock.ringing_state(satellite="bedroom"))
+    reply = pi.conversation.handle("Snooze for five minutes.")
+    assert (reply.say, reply.claude_answered) == ("Snoozed for 5 minutes.", False)
+    [alarm] = brain.clock._alarms.values()
+    assert not brain.clock.is_ringing() and alarm["satellite"] == "bedroom"
+    assert 290 < alarm["due_at"] - time.time() <= 300
 
 
 def test_unmute_leaves_a_ring_alone(pi_and_pc, pi_ringing):

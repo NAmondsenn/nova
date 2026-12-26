@@ -119,7 +119,7 @@ Nova does nothing and says what is missing:
 - An alert that arrived while Nova could not reach the ntfy server, or that is more than ten minutes old when it arrives, is kept for "any notifications?" and not said.
 - "Send that to my tablet" or "to my Mac" goes through the Home Assistant app on that device, not through ntfy. See [Home Assistant](home-assistant.md).
 - Requests waiting for a yes are kept in memory only. If Nova restarts, whatever was waiting is not done.
-- "Undo that", for a change Nova itself just made, needs no approval.
-- Lowering an approval setting needs no yes. Raising one does.
+- "Undo that", for a change Nova itself just made, needs no approval, unless it raises a setting which does.
+- Lowering an approval setting needs no yes. Raising one does. Raised by voice, it is refused while there is no way to ask, where the page allows it until you set one up.
 - The Approvals section of the settings page only works at the page's Tailscale address. At a public address it says "Approvals are only at the page's Tailscale address.", unless you [let that address do everything](settings-page.md#letting-the-password-address-do-everything).
 - The design, and what else was considered, is in [decision 0037](decisions/0037-approval-for-big-actions.md).

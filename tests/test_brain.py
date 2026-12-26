@@ -3142,6 +3142,9 @@ def test_a_session_stuck_part_way_through_a_turn_stops_the_watchdog(brain, conne
 def test_the_settings_page_is_given_the_brain_to_look_after_every_satellite_by(make_brain, make_config):
     brain = make_brain(settings_page={"port": 8765, "allow": ["you@example.com"]})
     assert brain.settings_page.brain is brain
+    # And its settings are changed by voice through it, which there's nothing to save them with without one.
+    assert "timers.snooze_minutes" in brain.voice_settings.listed()
+    assert make_brain(settings_page={"port": 0}).voice_settings is None
     assert brain.satellites() == ["bedroom", "kitchen"]
 
 

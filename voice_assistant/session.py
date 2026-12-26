@@ -614,7 +614,7 @@ class Session:
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
                                       no_music=lambda: why_no_music(config, machine), helper=brain.helper,
-                                      article=brain.article)
+                                      article=brain.article, settings=brain.voice_settings)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
@@ -633,7 +633,7 @@ class Session:
                                     conversation=brain.open_conversation, satellite=satellite.name,
                                     music_playing=lambda: self.actions.music_playing(),
                                     plans_ready=lambda: bool(brain.plans and brain.plans.ready),
-                                    article=brain.article)
+                                    article=brain.article, can_snooze=lambda: self.actions.can_snooze())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
@@ -657,7 +657,9 @@ class Session:
                               satellite=satellite.name, say_first=self._say_first, news=brain.news,
                               helper_set_up=lambda: bool(brain.helper and brain.helper.set_up),
                               helper_changes=lambda: getattr(brain.helper, "may_change", False) is True,
-                              writing_plan=lambda number: bool(brain.plans and brain.plans.writing(number)))
+                              writing_plan=lambda number: bool(brain.plans and brain.plans.writing(number)),
+                              names_setting=lambda setting, said: bool(brain.voice_settings
+                                                                       and brain.voice_settings.names(setting, said)))
 
         # How each thing the user says is answered - everything between hearing it and
         # saying the reply. See conversation.py.

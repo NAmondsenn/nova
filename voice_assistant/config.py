@@ -85,6 +85,8 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("ntfy", "restarts"): Limit("topic"),
     ("ntfy", "alerts"): Limit("topics"),
     ("news", "stories"): Limit("number", 1, 8, True),
+    # Over an hour it's an alarm for later rather than a snooze. One asked for by its length may be longer.
+    ("timers", "snooze_minutes"): Limit("number", 1, 60, True),
     ("news", "sites"): Limit("sites"),
     ("article", "weekday_time"): Limit("time"),
     ("article", "weekend_time"): Limit("time"),

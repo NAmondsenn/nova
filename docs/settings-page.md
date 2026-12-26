@@ -25,7 +25,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 
 - **Status**: whether each part of Nova is working, and recent problems.
 - **Music**: what is playing, Find music, the player and its sign-in, downloads and clean songs, and under Wrapped, your listening's Wrapped.
-- **Timers and alarms**: what is set, and removing one.
+- **Timers and alarms**: what is set, and removing one, and how long a snooze lasts.
 
 **Home**
 
@@ -67,6 +67,8 @@ Above the list the page names what needs you, each row opening its section: a pa
 3. A setting that says "Used once Nova restarts" under its label waits. After a save the bar offers "Restart Nova", which takes about half a minute.
 
 Settings are saved to the brain's own settings file, with the one before kept beside it: [Settings reference](configuration.md) says where. A key under Keys is saved on its own, is never shown back, and is used once Nova restarts.
+
+Most settings can also be changed by saying so: see [What it can do](what-it-can-do.md#novas-own-settings).
 
 **Check the address before you save a key.** Nova sends each key to whatever address is saved for its service, so a wrong address gets the key. If you change a service's address later, Nova forgets that service's keys and asks you to type them again.
 

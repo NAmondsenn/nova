@@ -101,6 +101,7 @@ UNAVAILABLE = {
     "updater": f"I started without a way to update. {RESTART}",
     "helper": "I haven't got a helper set up. Add its address on the settings page, under Helper.",
     "article": f"I started without the daily article. {RESTART}",
+    "settings": "My settings can't be changed by voice while the settings page is switched off.",
 }
 
 # What a job handed to the helper may be: the kinds it is told of, in this order.
@@ -596,7 +597,7 @@ class ActionExecutor:
                  muted: Callable[[], bool] = lambda: False, converses: Callable[[], bool] = lambda: True,
                  noted: Optional[Callable[[str], None]] = None,
                  updater: Optional[Callable[[], Dict]] = None, plans=None,
-                 no_music: Optional[Callable[[], str]] = None, helper=None, article=None):
+                 no_music: Optional[Callable[[], str]] = None, helper=None, article=None, settings=None):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -697,6 +698,8 @@ class ActionExecutor:
             helper: The brain's Helper, which jobs are handed to and its findings read from, or None for none.
                 Its tools are only offered while it has an address and a key - see Helper.set_up.
             article: The brain's daily Article, asked for and said from here, or None for none.
+            settings: The brain's VoiceSettings, which reads and changes the settings page's settings, or None
+                with no page.
         """
         self.music = music
         self.clock = clock
@@ -742,6 +745,7 @@ class ActionExecutor:
         self.plans = plans
         self.helper = helper
         self.article = article
+        self.settings = settings
         self.no_music = no_music
         # Which open conversation the turn being answered was heard in, as OpenConversation numbers them,
         # while the session answers one of a conversation's (see Session._reply_to): what the turn asks
@@ -754,7 +758,7 @@ class ActionExecutor:
         # What was last asked, and what the assistant said - or the last alert, and
         # all of it - for "send that to my phone". Kept up to date by the Conversation.
         self.last_answer: Optional[Tuple[str, str]] = None
-        # The last playlist or calendar change, for "undo that" - see _keep_or_note. Shared by every
+        # The last playlist, calendar or settings change, for "undo that" - see _keep_or_note. Shared by every
         # satellite when the brain gives it: with the PC and the Pi in one room, "cancel the dentist" at
         # one and "add milk" at the other would otherwise leave "undo that" at the first putting it back.
         self.last_change = last_change if last_change is not None else LastChange()
@@ -1114,7 +1118,8 @@ class ActionExecutor:
         elif method.tool["changes"] and not method.tool["reads"]:
             self.last_change.note_other()
 
-    def _approved(self, description: str, do: Callable[[], Dict], tool: Callable, undone: str) -> Dict:
+    def _approved(self, description: str, do: Callable[[], Dict], tool: Callable, undone: str,
+                  fresh: bool = False) -> Dict:
         """
         Does a big action once he's approved it, the tool having found what it will do - see
         approvals.py. Every way to the tool comes here, local commands, Claude, routines alike,
@@ -1125,6 +1130,7 @@ class ActionExecutor:
             do: Does it, giving the tool's reply.
             tool: The tool, for keeping what it did once approved for "undo that" - see _keep_or_note.
             undone: What it wasn't, said if he never answers - "removed Dentist".
+            fresh: Whether it needs an answer of its own, which the trust window never gives.
 
         Returns:
             do's reply when the trust window is open; else the words saying where to look, its
@@ -1135,7 +1141,58 @@ class ActionExecutor:
             return {"success": False, "message": NO_WAY}
         return self.approvals.gate(description, do, self.satellite,
                                    done=lambda reply: self._keep_or_note(tool, reply), ended=self.noted,
-                                   undone=undone)
+                                   undone=undone, fresh=fresh)
+
+    # Settings - see voice_settings.py
+
+    # Only ever read, by Claude, to answer from, or for the key of the one to change.
+    @tool(
+        "Read your own settings: what each is set to and what it may be. For 'what's the snooze set to?', and "
+        "always before change_setting, for the setting's key. Also whenever the user wants you to behave "
+        "differently from now on, such as 'stop asking me follow-up questions': a setting may do it, and saying "
+        "you will changes nothing. Volumes, lights, alarms and music have tools of their own.",
+        needs="settings",
+        reads=True,
+    )
+    def read_settings(self):
+        return {"success": True, "message": self.settings.listed()}
+
+    @tool(
+        "Change one of your own settings from now on, for 'change the snooze to 5 minutes', 'turn off your chime' "
+        "or 'start quiet hours at 10'. Call read_settings first. Only when the user asks for the setting itself "
+        "to change, never for something just this once, nor for a volume, a light, a timer or music. If no setting "
+        "is plainly the one they mean, say so or ask which, and change nothing. What changed is said for you, so "
+        "just reply 'Okay.'",
+        needs="settings",
+        required=["setting", "value"],
+        setting={"type": "string", "description": "Its key from read_settings, e.g. 'timers.snooze_minutes'."},
+        value={"type": "string", "description": (
+            "What to set it to, as read_settings says it may be: 'on' or 'off', a number in the setting's own unit, "
+            "one of its choices, or a time as HH:MM.")},
+    )
+    def change_setting(self, setting: Optional[str] = None, value: Any = None):
+        # What loosens a guard needs an OK of its own, as on the page: one given a minute ago was for something else.
+        return self.settings.change(
+            setting, value, who=f"voice at {self.satellite or 'no satellite'}",
+            approve=lambda description, do: self._approved(description, do, ActionExecutor.change_setting,
+                                                           "changed that setting", fresh=True))
+
+    # Run in place of Claude's change_setting when it had read something from outside first - see
+    # LLMHandler._only_as_asked - as a download is offered.
+    @tool(
+        "Ask before changing one of Nova's settings, for a plain yes.",
+        needs="settings",
+        required=["setting", "value"],
+        for_model=False,
+        changes=False,
+        setting={"type": "string", "description": "Its key, as Claude gave it."},
+        value={"type": "string", "description": "What to set it to, as Claude gave it."},
+    )
+    def offer_setting(self, setting: Optional[str] = None, value: Any = None):
+        asked = self.settings.question(setting, value)
+        if asked["success"]:
+            asked["ask_first"] = Action("change_setting", {"setting": setting, "value": value})
+        return asked
 
     # Updating
 
@@ -1869,6 +1926,30 @@ class ActionExecutor:
         # Only what rings in the room the user is talking in, which is all they can hear, and what was
         # handed from here to ring elsewhere - see stop_reaches.
         return self.clock.dismiss(satellite=heard_in(self.stop_reaches()))
+
+    @tool(
+        "Snooze an alarm, timer or reminder which is ringing, or was stopped a moment ago: "
+        "it stops now and rings again later. For 'snooze', 'snooze for 5', 'ten more "
+        "minutes' or 'wake me again in a bit' as one sounds. It works out for itself "
+        "what is ringing. To change how long a snooze lasts from now on, change the "
+        "setting instead.",
+        needs="clock",
+        minutes={
+            "type": "integer",
+            "description": "For how long, in minutes. Leave out unless the user said, for their usual length.",
+        },
+    )
+    def snooze(self, minutes: Optional[int] = None):
+        # What a "stop" said here would reach - see dismiss_timer.
+        return self.clock.snooze(minutes, satellite=heard_in(self.stop_reaches()))
+
+    @tool("Cancel a snooze, so what was snoozed doesn't ring again.", needs="clock")
+    def cancel_snooze(self):
+        return self.clock.cancel_snooze()
+
+    def can_snooze(self) -> bool:
+        """Whether a "snooze" said here has anything to be about - see Clock.can_snooze."""
+        return self.clock is not None and self.clock.can_snooze(satellite=heard_in(self.stop_reaches()))
 
     @tool(
         "Report timers and reminders which went off without being acknowledged, for "
@@ -3868,8 +3949,8 @@ class ActionExecutor:
     # Undoing
 
     @tool(
-        "Undo the last playlist or calendar change you made - adding, removing, moving or renaming, a new "
-        "playlist, or a like - for 'undo that', 'put it back' or 'take that back'. It only reaches that change "
+        "Undo the last playlist, calendar or settings change you made - adding, removing, moving or renaming, a new "
+        "playlist, a like, or a setting - for 'undo that', 'put it back' or 'take that back'. It only reaches that change "
         "while it's the last thing done. What it did is said for you, so just reply 'Okay.'",
         needs=None,
     )

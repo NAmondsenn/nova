@@ -226,6 +226,8 @@ EDITABLE = [
     # Read from the settings file by the update scripts as an update starts - see
     # scripts/update_target.sh - so straight away, whatever the running settings hold.
     ("updates", "follow", "Updates follow", "now"),
+    # Read at each snooze - see clock_snooze.py.
+    ("timers", "snooze_minutes", "Minutes a snooze lasts", "now"),
     # The whole clean songs feature's switch, read at each use - see clean_store.switched_on.
     ("clean_check", "enabled", "Keep clean songs out of the library", "now"),
     # Read at each song, so straight away - see docs/decisions/0022. The thresholds were set
@@ -2190,6 +2192,17 @@ class SettingsPage:
             for section, name, _, _ in EDITABLE)
         return changed or self._keys_changed or bool(self._unused)
 
+    def saved_settings(self) -> Optional[Config]:
+        """The settings as saved now, or None if they can't be read - for changing them by voice."""
+        return self._saved()[0]
+
+    def waits_for_restart(self, section: str, name: str) -> bool:
+        """Whether what's saved for one of the page's settings is only used once Nova restarts."""
+        saved = self.saved_settings()
+        return (section, name) in self._unused or (
+            saved is not None and self.running is not None
+            and saved.section(section).get(name) != self.running.section(section).get(name))
+
     def _saved(self):
         """The settings as saved now, and any problem reading them."""
         try:
@@ -2462,7 +2475,7 @@ class SettingsPage:
         return [(section, name) for section, name in names
                 if not isinstance(known.get(section), dict) or name not in known[section]]
 
-    def save_settings(self, changes: Dict[str, Any], who: str) -> Dict:
+    def save_settings(self, changes: Dict[str, Any], who: str, approved: bool = False) -> Dict:
         """
         Saves settings to this install's own settings file, keeping it to what's
         different from config.yaml's defaults - checked the same way as when Nova
@@ -2472,6 +2485,8 @@ class SettingsPage:
         Args:
             changes: Each setting, as "section.name", to what the page sent.
             who: The Tailscale login saving them, for the log.
+            approved: Whether what they loosen has been approved already, so isn't asked about here - see
+                voice_settings.py, which asks for itself.
 
         Returns:
             Dict with 'success' and a 'message' saying when each is used - and once
@@ -2484,7 +2499,7 @@ class SettingsPage:
         if unknown:
             return {"success": False, "message": f"The page can't change {', '.join(unknown)}."}
         # Asked before the save lock is taken, as the wait can be minutes.
-        refused = self._approve_raises(changes, editable, who)
+        refused = None if approved else self._approve_raises(changes, editable, who)
         if refused:
             return {"success": False, "message": refused}
         path = paths.CONFIG_FILE
@@ -2676,27 +2691,55 @@ class SettingsPage:
         approvals = getattr(self.brain, "approvals", None)
         if approvals is None:
             return None
+        loosened, rerouted = self._loosened(changes, editable)
+        descriptions = loosened + rerouted
+        if not descriptions or not approvals.guarded():
+            return None
+        if not approvals.ways():
+            if loosened:
+                logger.info(f"Settings page: {who} wasn't let {loosened[0]}, as no way to approve could be asked")
+                return CANT_ASK
+            return None
+        for description in descriptions:
+            refused = self._not_approved(approvals, description, who, fresh=True)
+            if refused:
+                return refused
+        return None
+
+    def loosened(self, changes: Dict[str, Any]) -> List[str]:
+        """
+        What of these changes loosens what approval guards - see _approve_raises - each described as it's shown to
+        be approved: "Change 'Minutes one approval lasts' to 10".
+
+        Args:
+            changes: Each of the page's settings, as "section.name", to its new value.
+        """
+        return self._loosened(changes, {f"{section}.{name}": (section, name, label, used)
+                                        for section, name, label, used in EDITABLE})[0]
+
+    def _loosened(self, changes: Dict[str, Any], editable: Dict[str, Tuple[str, str, str, str]]
+                  ) -> Tuple[List[str], List[str]]:
+        """
+        The changes _approve_raises asks about, each described: those which loosen what's guarded, so are refused
+        when nothing can be asked, and those which move where the phone's approvals go.
+        """
         helper = getattr(self.brain, "helper", None)
-        raised, changed = [], []
-        # Whether any of it loosens what's guarded, so is refused when nothing can be asked.
-        loosens = False
+        raised, opened, rerouted = [], [], []
         for key, given in changes.items():
             section, name, label, _ = editable[key]
             if (section, name) in PHONE_ROUTE:
                 running = self.running.section(section).get(name) if self.running is not None else None
                 if str(given if given is not None else "").strip() != str(running if running is not None else "").strip():
-                    changed.append(label)
+                    rerouted.append(f"Change '{label}'")
                 continue
             if (section, name) == PROXY_EVERYTHING:
                 if given is True and not self.proxy_everything():
-                    changed.append(label)
-                    loosens = True
+                    opened.append(f"Change '{label}'")
                 continue
             if (section, name) == HELPER_PAYS:
                 running = self.running.section(section).get(name) if self.running is not None else None
                 if helper_changes.key_pays(given) and not helper_changes.key_pays(running):
-                    raised.append((label, f"'{KEY_PAYS_WORDS}'"))
-                    loosens = True
+                    raised.append(f"Change '{label}' to '{KEY_PAYS_WORDS}'")
                 continue
             rate = (section, name) == HELPER_RATE and helper is not None and helper.set_up
             if section != "approvals" and (section, name) not in HELPER_LIMITS and not rate:
@@ -2712,22 +2755,8 @@ class SettingsPage:
             if _number(value) is None or _number(running) is None:
                 continue
             if _number(value) < _number(running) if rate else _number(value) > _number(running):
-                raised.append((label, f"{value:g}"))
-                loosens = True
-        if not (raised or changed) or not approvals.guarded():
-            return None
-        descriptions = [f"Change '{label}' to {value}" for label, value in raised] + [
-            f"Change '{label}'" for label in changed]
-        if not approvals.ways():
-            if loosens:
-                logger.info(f"Settings page: {who} wasn't let {descriptions[0]}, as no way to approve could be asked")
-                return CANT_ASK
-            return None
-        for description in descriptions:
-            refused = self._not_approved(approvals, description, who, fresh=True)
-            if refused:
-                return refused
-        return None
+                raised.append(f"Change '{label}' to {value:g}")
+        return raised + opened, rerouted
 
     def _apply(self, changes: Dict[Tuple[str, str], Any]) -> List[Tuple[str, str]]:
         """

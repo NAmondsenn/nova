@@ -333,6 +333,13 @@ class Turn:
             read["name"] == "get_news" for read in self.read_so_far)
 
     @property
+    def heard_from_outside(self) -> bool:
+        """Whether Claude was given anything which others wrote - a web page, a headline, a song's title - as only
+        Nova's own settings aren't."""
+        return bool(self.first_look_up) or any(
+            read["name"] not in (LOOK_UP["name"], "read_settings") for read in self.read_so_far)
+
+    @property
     def search_was_off(self) -> bool:
         """Whether Claude called look_up with the web search switched off, and was told that it is."""
         return any(read["name"] == LOOK_UP["name"] for read in self.read_so_far)
@@ -348,7 +355,8 @@ class LLMHandler:
                  say_first: Optional[Callable[[str], None]] = None, news: Optional[News] = None,
                  helper_set_up: Callable[[], bool] = lambda: False,
                  helper_changes: Callable[[], bool] = lambda: False,
-                 writing_plan: Callable[[int], bool] = lambda conversation: False):
+                 writing_plan: Callable[[int], bool] = lambda conversation: False,
+                 names_setting: Callable[[str, str], bool] = lambda setting, said: False):
         """
         Each argument left out comes from config.yaml.
 
@@ -380,6 +388,7 @@ class LLMHandler:
             helper_changes: Whether it makes changes and doesn't only look, read at each request as well.
             writing_plan: Whether the conversation of this number is being written up as a plan, asked at each
                 request of one here.
+            names_setting: Whether a setting, by its key, is named in what the user said - see VoiceSettings.names.
         """
         # Pulls llm, conversation, assistant and web_search sections from config.yaml
         llm_config = config.section("llm") if config else {}
@@ -434,6 +443,7 @@ class LLMHandler:
         self.read_tools = set(read_tools)
         # What's known about the user, given to the model with every request - see memory.py.
         self.memory = memory
+        self.names_setting = names_setting
 
         # Where each response is recorded - the brain's log, handed each one to record in its own
         # time, so this handler owns no thread: it's made again with each satellite's session.
@@ -716,6 +726,25 @@ class LLMHandler:
         """
         said = [text] + ([self.history[-1].get("user") or ""] if self.history else [])
         return any(POWER_WORDS.search(words) for words in said)
+
+    def _asked_for_setting(self, setting: str, text: str) -> bool:
+        """
+        Whether the user's own words named a setting, in what they just said or in the exchange before it, so "no,
+        fifteen" still counts - unless that ended by asking about a change, whose answer is a plain yes. What Claude
+        read a few exchanges ago is still in front of it, and a headline mustn't change one as the lamp is asked for.
+
+        Args:
+            setting: The setting's key.
+            text: What the user just said.
+        """
+        said = [text]
+        if self.history:
+            last = self.history[-1]
+            asked_about = (any(name == "change_setting" for name, _ in last.get("tools") or ())
+                           and (last.get("assistant") or "").rstrip().endswith("?"))
+            if not asked_about:
+                said.append(last.get("user") or "")
+        return any(self.names_setting(setting, words) for words in said)
 
     @staticmethod
     def _action_from_tool_use(block) -> Action:
@@ -1195,7 +1224,7 @@ class LLMHandler:
             # Read before this exchange is in the history. That keeps Claude's own calls, as it made them: the
             # answer it's shown to one which was only offered is the question.
             asked_for = turn.held + called_last
-            actions = self._only_as_asked(text, asked_for)
+            actions = self._only_as_asked(text, asked_for, turn.heard_from_outside)
             if turn.asked_to_know and words and not bare_acknowledgement(words):
                 actions = [self._with_the_answer(action, words) for action in actions]
 
@@ -1238,7 +1267,7 @@ class LLMHandler:
             # for the keyword parser - which would take "are the lights on?" for one. What it asked for
             # beside that is still done, as it was asked for before anything went wrong.
             if turn.knows or playing:
-                actions = self._only_as_asked(text, turn.held)
+                actions = self._only_as_asked(text, turn.held, turn.heard_from_outside)
             else:
                 actions = self._fallback_actions(text)
             return {"response": self._failure_message(e, planning=model != self.model_name), "actions": actions,
@@ -1506,16 +1535,18 @@ class LLMHandler:
             response = self._ask(turn, request)
         return request, response
 
-    def _only_as_asked(self, text: str, actions: Sequence[Action]) -> List[Action]:
+    def _only_as_asked(self, text: str, actions: Sequence[Action], heard_from_outside: bool = False) -> List[Action]:
         """
         What Claude asked for, as it's to be run: with what the user's own words this turn have to ask for only
-        offered when they didn't, by an action of Nova's own which asks for a plain yes. Called before the exchange
-        is in the history, which _asked_to_download reads.
+        offered when they didn't, by an action of Nova's own which asks for a plain yes. So is a change of settings
+        once it had anything from outside to read. Called before the exchange is in the history, which
+        _asked_to_download reads.
 
         Args:
             text: What the user said.
             actions: What Claude called. One which plays an album is changed to play a song, for the history too,
                 unless an album was asked for by name.
+            heard_from_outside: Whether Claude read anything this turn which others wrote - see Turn.
 
         Returns:
             The Actions to run, in the same order.
@@ -1544,6 +1575,11 @@ class LLMHandler:
             if action.tool == "forget_everything" and not asked_to_forget:
                 logger.info("Claude asked to forget everything the user's words didn't, so it's asked first")
                 return Action("offer_forget_everything")
+            if action.tool == "change_setting" and (
+                    heard_from_outside or not self._asked_for_setting(str(action.params.get("setting")), text)):
+                logger.info("Claude asked to change a setting which the user's words didn't name, or after reading from "
+                            "outside, so it's asked first")
+                return Action("offer_setting", dict(action.params))
             return action
 
         return [allowed(action) for action in actions]

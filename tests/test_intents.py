@@ -14,7 +14,7 @@ from voice_assistant import intents as intents_module
 from voice_assistant.actions import Action
 from voice_assistant.clock_words import ClockWords
 from voice_assistant.computers import ComputerHooks, Computers
-from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_stop, wants_a_plan
+from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_snooze, told_to_stop, wants_a_plan
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.satellite_names import matching
 
@@ -2013,3 +2013,65 @@ def test_tell_me_more_after_something_else_since_the_article_isnt_about_it(monke
     intents.article_given()
     intents.news_given()
     assert intents.match("Tell me more.") is None
+
+
+# Snoozing - see clock_snooze.py
+
+def _snoozing(said, can=True):
+    """The actions the rules take from what's said with something to snooze, or None when it's left to Claude."""
+    result = LocalIntents(home=HOME, can_snooze=lambda: can).match(said)
+    return None if result is None else result["actions"]
+
+
+@pytest.mark.parametrize("said, minutes", [
+    ("Snooze.", None), ("Snooze it.", None), ("Snooze the alarm.", None), ("Snooze alarm.", None), ("Snooze my alarm, please.", None),
+    ("Can you snooze that?", None), ("Hit snooze.", None), ("No, snooze it.", None), ("Okay, snooze.", None),
+    ("Snooze for five minutes.", 5), ("Snooze for 5.", 5), ("Snooze five.", 5), ("Snooze it for twenty five minutes.", 25),
+    ("Snooze this for another ten minutes.", 10), ("Snooze for ten more minutes.", 10),
+    ("Snooze for half an hour.", 30), ("Snooze for an hour.", 60), ("Snooze for two hours.", 120),
+    ("Snooze for a minute.", 1),
+    ("Five more minutes.", 5), ("Just give me 10 more minutes.", 10), ("Another ten minutes.", 10),
+    ("One more minute.", 1), ("Another minute.", 1), ("Another half an hour.", 30),
+])
+def test_snoozing_is_handled_without_claude(said, minutes):
+    assert _snoozing(said) == [Action("snooze", {} if minutes is None else {"minutes": minutes})]
+
+
+@pytest.mark.parametrize("said", ["Snooze.", "Snooze for five minutes.", "Five more minutes."])
+def test_with_nothing_to_snooze_the_words_are_claudes(said):
+    # "Five more minutes" with nothing ringing may be about a timer still running, which Claude can see.
+    assert _snoozing(said, can=False) is None
+    assert LocalIntents(home=HOME).match(said) is None
+
+
+@pytest.mark.parametrize("said", ["Snooze until eight.", "Snooze for a bit.", "Snooze for a", "Snooze for an hour and a half.",
+                                  "Snooze it and play Drake.", "Give me five minutes.", "Don't snooze it.",
+                                  "Add five more minutes to the pasta timer.", "Change the snooze to five minutes."])
+def test_a_snooze_said_any_other_way_is_claudes(said):
+    assert _snoozing(said) is None
+
+
+@pytest.mark.parametrize("said", ["Cancel the snooze.", "Cancel my snooze.", "Cancel snooze.", "Stop snoozing.",
+                                  "Turn off the snooze.", "Turn the snooze off.", "Cancel all my snoozes."])
+def test_a_snooze_is_cancelled_without_claude_whatever_rings(said):
+    for can in (True, False):
+        assert _snoozing(said, can) == [Action("cancel_snooze", {})]
+
+
+@pytest.mark.parametrize("said, told", [
+    ("Snooze.", True), ("No, snooze it.", True), ("Please snooze for five minutes.", True), ("Cancel the snooze.", True),
+    ("Five more minutes.", False), ("No.", False), ("Change the snooze to five minutes.", False), ("", False),
+])
+def test_told_to_snooze_is_only_what_says_so(said, told):
+    assert told_to_snooze(said) is told
+
+
+@pytest.mark.parametrize("said", [
+    "Change the snooze setting to 5 minutes.", "Set the snooze to ten minutes.", "Put the snooze to 5 minutes.",
+    "Put my snooze to ten.", "Make the snooze 15 minutes.", "Set quiet hours to start at ten.", "Turn off your chime.",
+    "Change your speaking speed to 1.2.",
+])
+def test_changing_a_setting_is_left_to_claude(said):
+    # "Put the snooze to 5 minutes" is nearly "put the milk on the shopping list".
+    intents = LocalIntents(home=HOME, can_snooze=lambda: True, names_satellite=SATELLITE_WORDS.__contains__)
+    assert intents.match(said) is None

@@ -81,6 +81,7 @@ Each is a line here and a full comment in `config.yaml`. On the brain unless it 
 **`timers`**
 
 - How often and how long a timer, a reminder and an alarm ring: thirteen settings, each with its comment. Read once, as Nova starts.
+- `snooze_minutes`: how long "snooze" lasts, from 1 to 60. It is on the settings page too, and read at each snooze.
 
 **`sounds`** and **`wake_clips`**
 

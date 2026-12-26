@@ -807,6 +807,40 @@ def test_yes_to_the_reminder_offer_turns_it_off():
     assert clock.dismissed == 1
 
 
+@pytest.mark.parametrize("said", ["No, snooze it.", "Yes, snooze it.", "Snooze.", "Snooze it for five minutes."])
+def test_a_snooze_in_answer_to_the_reminder_offer_snoozes_it(said):
+    # Its "no" and "yes" are the answers to leaving the reminder on and turning it off, and it asks for neither.
+    clock, actions = FakeClock(ringing=True), FakeActions({"snooze": ActionResult(True, "Snoozed for 10 minutes.")})
+    llm = FakeLLM(_answer("It's sunny."))
+    ringing = {"insistent": False, "insistent_entries": [], "reminder": "walk the dogs", "reminder_sounding": False}
+    conversation = _conversation(clock=clock, intents=LocalIntents(can_snooze=lambda: True), llm=llm, actions=actions,
+                                 ringing=ringing)
+    assert conversation.handle("what's it like out").listen_again
+    assert conversation.handle(said, follow_up=True).say == "Snoozed for 10 minutes."
+    assert actions.run == ["snooze"] and clock.dismissed == 0 and len(llm.asked) == 1
+
+
+def test_more_minutes_in_answer_to_a_question_are_claudes():
+    # "Another ten minutes" may be how long a timer is to be, which only the question says.
+    llm, actions = FakeLLM(_answer("Okay.")), FakeActions()
+    _conversation(intents=LocalIntents(can_snooze=lambda: True), llm=llm, actions=actions).handle(
+        "another ten minutes", follow_up=True)
+    assert llm.asked == ["another ten minutes"] and actions.run == []
+
+
+def test_a_snooze_is_carried_out_before_what_rang_is_silenced():
+    # Said over an alarm, anything at all silences it - and silenced first, there would be nothing ringing to snooze.
+    order = []
+    clock = FakeClock(ringing=True)
+    clock.silence_insistent = lambda entries: order.append("silenced")
+    actions = FakeActions()
+    actions.execute = lambda action: order.append(action.tool) or ActionResult(True, "Snoozed for 10 minutes.")
+    ringing = {"insistent": True, "insistent_entries": ["alarm 1"], "reminder": None, "reminder_sounding": False}
+    reply = _conversation(clock=clock, intents=LocalIntents(can_snooze=lambda: True), actions=actions,
+                          ringing=ringing).handle("snooze")
+    assert reply.say == "Snoozed for 10 minutes." and order == ["snooze", "silenced"]
+
+
 def test_a_new_conversation_forgets_an_unanswered_offer():
     clock = FakeClock(ringing=True)
     llm = FakeLLM(_answer("It's 7:36 PM."), _answer("Okay, leaving it."))
@@ -3356,9 +3390,11 @@ INSISTENT = {**NOTHING_RINGING, "insistent": True, "insistent_entries": [{"kind"
     ("Pause.", None, False, True),
     ("Pause the music.", None, False, True),
     ("Stop the music.", None, False, True),
+    # With the alarm already stopped: ten more minutes are asked for, not the day's article.
+    ("Snooze.", None, False, True),
     ("What's the weather?", None, False, False),
 ], ids=["stop", "be quiet", "a dismissal while ringing", "anything while ringing", "talked over", "pause",
-        "pause the music", "stop the music", "a request"])
+        "pause the music", "stop the music", "snooze", "a request"])
 def test_quiet_is_wanted_after_stop_pause_something_ringing_or_a_reply_talked_over(said, ringing, talked_over, quiet):
     conversation = _conversation()
     conversation.start(ringing, talked_over=talked_over)

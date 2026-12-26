@@ -95,6 +95,7 @@ test("every key start in the table belongs to its section and sub-heading", () =
     ["journeys.cap", "journeys", null],
     ["football.teams", "football", null],
     ["news.sites", "news", null],
+    ["timers.snooze_minutes", "clock", null],
     ["voice.speed", "sound", "Voice"],
     ["sounds.chime", "sound", "Sounds"],
     ["thresholds.wake", "sound", "Listening"],

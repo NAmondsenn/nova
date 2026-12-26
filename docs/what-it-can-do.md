@@ -10,7 +10,11 @@ An area which needs something of yours, such as Home Assistant or a Google accou
 
 "Hey Nova, set a timer for ten minutes", "remind me at 4pm to ring the dentist", "wake me up at 7 on weekdays", "cancel my 7am alarm", "did I miss anything?"
 
-A timer rings until you answer it, for up to ten minutes. A reminder comes back every half a minute for five minutes. An alarm rings in bursts that build from quiet. "Hey Nova, stop" stops whichever is ringing. All three survive a restart, and a satellite keeps a copy, so they ring even when it cannot reach the brain. Needs nothing.
+A timer rings until you answer it, for up to ten minutes. A reminder comes back every half a minute for five minutes. An alarm rings in bursts that build from quiet. "Hey Nova, stop" stops whichever is ringing.
+
+"Hey Nova, snooze" stops it for ten minutes, and then it rings again on the same satellite. "Snooze for five" is for that once, and it still works for two minutes after a "stop". "Cancel the snooze" lets go of it. To change the ten minutes, say "change the snooze to 15 minutes", or use [the settings page](settings-page.md), under Timers and alarms.
+
+All three survive a restart, and a satellite keeps a copy, so they ring even when it cannot reach the brain. Needs nothing.
 
 ## The time, the date and questions
 
@@ -116,6 +120,16 @@ What is kept, and where:
 - **A conversation** is held in memory and is gone when it ends, apart from a plan you asked for and anything Nova remembered from it.
 - **What was said** is not written to the logs unless you turn on "Keep what's said in the logs" on the settings page, under Everything else. While it is on, your words and Nova's replies are in the brain's log and the system journal, and at a PC or a Mac the words of a recording that ran past five seconds are also kept in a short record of the last 50 such recordings, `long-recordings.jsonl` in the logs folder.
 
+## Nova's own settings
+
+"What's the snooze set to?", "change the snooze to 5 minutes", "turn off your chime", "start quiet hours at ten". Any switch, number, choice, time or day on [the settings page](settings-page.md) can be changed by voice. Nova says the new value and the old one, and "undo that" puts it back.
+
+- Whatever has to be typed, such as an address, a name, a folder or a key, is only changed on the page. Nova says so.
+- Raising an approval setting or one of the helper's spending limits, having your key pay for code work, letting the password address do everything, and having updates bring work in progress all wait for [your approval](notifications-and-approvals.md), and are refused if there is no way to give it.
+- If your words don't name the setting, or Claude has read something from outside first, such as the news or a web page, Nova asks before it changes anything.
+
+This needs Claude, so not while the internet is down.
+
 ## At a computer
 
 Said at a PC or a Mac, or with one named ("open Discord on my PC"):
@@ -148,5 +162,5 @@ Where Nova asks first, and where it does not:
 - **Hearing you over sound.** "Hey Nova" is heard over music Nova plays. Over Nova's own voice it is heard only with a microphone whose clock keeps time with the speaker's: one device that is both, or a microphone with its own echo cancelling. `scripts/manual/measure_cut_in.py` tells you which you have.
 - **While a film plays** in the satellite's room, on a player Home Assistant knows, the wake word has to be surer, so that the film's speech does not wake Nova. Nova's own music does not count.
 - **Units are British for everyone in 1.0.0.** Nova says degrees Celsius, stones and pounds, pints, pounds sterling, the day before the month and the 12-hour clock. Only distances can be changed, to kilometres, on the settings page, under Journeys. What Nova spends is shown in pounds: [Settings reference](configuration.md#what-nova-spends-is-shown-in-pounds) says how to make that another currency.
-- **With the internet down** the brain still does what needs neither Claude nor a service outside your home: setting a timer by its length and cancelling it, the time and the date, pause, skip and the volume, music from Navidrome, the lights and the weather through Home Assistant, and adding to a list. Timers, alarms and reminders already set still ring, and "stop" stops them. An alarm or a reminder cannot be set, listed or cancelled by voice until the internet is back. Spotify and anything for Claude say straight away that they cannot be reached.
+- **With the internet down** the brain still does what needs neither Claude nor a service outside your home: setting a timer by its length and cancelling it, snoozing what rings, the time and the date, pause, skip and the volume, music from Navidrome, the lights and the weather through Home Assistant, and adding to a list. Timers, alarms and reminders already set still ring, and "stop" stops them. An alarm or a reminder cannot be set, listed or cancelled by voice until the internet is back. Spotify and anything for Claude say straight away that they cannot be reached.
 - **With the brain out of reach** a satellite understands nothing and says so, but the timers, alarms and reminders it has a copy of still ring.
