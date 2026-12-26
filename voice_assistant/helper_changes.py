@@ -61,12 +61,16 @@ UNREACHABLE = "unreachable"      # It never got there, or the helper isn't set u
 NO_SUCH_JOB = "no_such_job"
 REFUSED = "refused"              # The helper can't take it, however often it's sent
 
-# The longest answer or reason the helper takes, and the longest line to say to Claude Nova passes on.
+# The longest answer or reason the helper takes, the longest line to say to Claude Nova passes on, and the most
+# said back of what was understood.
 MOST_ANSWER = 2000
 MOST_LINE = 500
+MOST_UNDERSTOOD = 200
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _JOB_ID = re.compile(r"[0-9a-f]{32}")
+# Where one sentence ends and the next begins, and not the stop of "6 p.m. instead" or "No. 2".
+_NEXT_SENTENCE = re.compile(r"(?<=[.!?])\s+(?![a-z\d])")
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Higher than any job counts to, and a number the jobs file can always be read back with.
 _MOST_N = 10 ** 9
@@ -143,6 +147,12 @@ def code(settings: Dict, rate: float, running: Any) -> Dict:
     if isinstance(running, str) and _COMMIT.fullmatch(running):
         given["running"] = running
     return given
+
+
+def first_sentence(text: str) -> str:
+    """The first sentence of a line, with a stop at its end, or "" for no words."""
+    first = _NEXT_SENTENCE.split(text, maxsplit=1)[0]
+    return first if not first or first[-1] in ".!?" else first + "."
 
 
 def is_text(text: Any) -> bool:

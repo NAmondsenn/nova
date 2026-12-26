@@ -235,7 +235,12 @@ def test_a_change_is_said_back_and_sent(helper, server):
 @pytest.mark.parametrize("understood,said_back", [
     ("", "I'll work on it."), (None, "I'll work on it."), (7, "I'll work on it."), ("  ", "I'll work on it."),
     ("The clock goes dark at six", "The clock goes dark at six. I'll work on it."),
-    ("Is it **always** dark?\nAt [six](http://x)?", "Is it always dark? At six? I'll work on it."),
+    ("Is it **always** dark?\nAt [six](http://x)?", "Is it always dark? I'll work on it."),
+    ("The clock goes dark at six. I think it's the timer. I'd look there.", "The clock goes dark at six. I'll work on it."),
+    ("It goes dark at 6 p.m. instead of 10 p.m. each day! Odd.",
+     "It goes dark at 6 p.m. instead of 10 p.m. each day! I'll work on it."),
+    ("Light No. 2 stays at 3.5 lux, e.g. at night", "Light No. 2 stays at 3.5 lux, e.g. at night. I'll work on it."),
+    ("dark " * 60, "dark " * 39 + "dark. I'll work on it."),
 ])
 def test_what_was_understood_is_said_as_one_plain_line(helper, understood, said_back):
     assert helper.hand_over("fix the clock", ABOUT, "change", "", None, understood=understood)["message"] == said_back

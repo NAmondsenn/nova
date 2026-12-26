@@ -698,7 +698,7 @@ class Helper:
             kind: "look", or what's wanted of it - only what the helper says it may is sent.
             background: What Claude knows which the helper doesn't.
             satellite: Where it was asked, where the answer is said.
-            understood: What was understood of a change, in a sentence, said back as it's handed over.
+            understood: What was understood of a change, whose first sentence is said back as it's handed over.
             quoted: The last of Nova's own log, for a job about her. Sent only to a helper which makes changes.
 
         Returns:
@@ -721,9 +721,7 @@ class Helper:
                       about=one_line(about, MOST_ABOUT), background=_text(background)[:MOST_JOB], kind=kind,
                       satellite=satellite, taken=True, coded=changing and coded,
                       quoted=_text(quoted)[-MOST_QUOTED:] if coded and "quoted" in self._takes else "")
-        said_back = one_line(understood) if changing else ""
-        if said_back and said_back[-1] not in ".!?":
-            said_back += "."
+        said_back = changes.first_sentence(one_line(understood, changes.MOST_UNDERSTOOD)) if changing else ""
         with self._lock:
             self._jobs.append(handed)
         try:
