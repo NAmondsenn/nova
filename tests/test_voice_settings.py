@@ -16,7 +16,7 @@ from voice_assistant.approvals import NO_WAY
 from voice_assistant.config import Config
 from voice_assistant.settings_page import EDITABLE, SettingsPage
 from voice_assistant.undo import LastChange
-from voice_assistant.voice_settings import VoiceSettings
+from voice_assistant.voice_settings import SPOKEN, VoiceSettings
 
 
 class World:
@@ -62,24 +62,28 @@ def make(tmp_path, monkeypatch):
 def test_the_snooze_is_changed_by_saying_so_and_the_old_length_is_said_too(make):
     world = make()
     result = world.change("timers.snooze_minutes", "5")
-    assert (result.ok, result.say) == (True, "Minutes a snooze lasts: 5 now, it was 10.")
+    assert (result.ok, result.say) == (True, "Snooze time has been updated to 5 minutes. It was 10.")
     assert world.now("timers.snooze_minutes") == 5 and world.saved() == {"timers": {"snooze_minutes": 5}}
-    assert world.change("timers.snooze_minutes", "5").say == "Minutes a snooze lasts is 5 already."
+    assert world.change("timers.snooze_minutes", "5").say == "Snooze time is 5 minutes already."
 
 
 @pytest.mark.parametrize("key, said, value, spoken", [
-    ("sounds.chime_enabled", "off", False, "Sounds, The chime for done: off now, it was on."),
-    ("sounds.chime_enabled", False, False, "Sounds, The chime for done: off now, it was on."),
-    ("article.enabled", "On", True, "Daily article, Write a daily article: on now, it was off."),
-    ("voice.speed", "1.25", 1.25, "Speaking speed: 1.25 now, it was 1."),
-    ("voice.speed", 1.25, 1.25, "Speaking speed: 1.25 now, it was 1."),
-    ("ntfy.quiet_from", "22:00", "22:00", "Quiet hours start at: 22:00 now, it was 23:00."),
-    ("ntfy.quiet_until", "6:30", "06:30", "Quiet hours end at: 06:30 now, it was 07:00."),
-    ("clean_check.weekly_day", "friday", "Friday", "Weekly note on: Friday now, it was Monday."),
-    ("journeys.distance_unit", "KM", "km", "Distances said in: km now, it was miles."),
-    ("computer.screen_orb_place", "top left", "top left", "Computers, Where on the screen: top left now, it was bottom centre."),
+    ("sounds.chime_enabled", "off", False, "The chime when I'm done has been turned off."),
+    ("sounds.chime_enabled", False, False, "The chime when I'm done has been turned off."),
+    ("article.enabled", "On", True, "The daily article has been turned on."),
+    ("voice.speed", "1.25", 1.25, "My speaking speed has been updated to 1.25. It was 1."),
+    ("voice.speed", 1.25, 1.25, "My speaking speed has been updated to 1.25. It was 1."),
+    ("ntfy.quiet_from", "22:00", "22:00", "The start of quiet hours has been updated to 10:00 PM. It was 11:00 PM."),
+    ("ntfy.quiet_until", "6:30", "06:30", "The end of quiet hours has been updated to 6:30 AM. It was 7:00 AM."),
+    ("clean_check.weekly_day", "friday", "Friday", "The day of the weekly note has been updated to Friday. It was Monday."),
+    ("journeys.distance_unit", "KM", "km", "The unit for distances has been updated to km. It was miles."),
+    ("computer.screen_orb_place", "top left", "top left",
+     "The orb's place on the screen has been updated to top left. It was bottom centre."),
     ("conversation.talk_over", "wake word or press", "wake_word_or_press",
-     "Conversations, What cuts in on a reply: wake word or press now, it was voice at computers."),
+     "What cuts in on my reply has been updated to wake word or press. It was voice at computers."),
+    # One of something isn't several.
+    ("timers.snooze_minutes", "1", 1, "Snooze time has been updated to 1 minute. It was 10."),
+    ("usage.daily_limit", "10 pounds", 10.0, "The daily spending alert has been updated to 10 pounds. It was 0.25."),
 ])
 def test_every_kind_of_setting_there_is_a_word_for_is_changed(make, key, said, value, spoken):
     world = make()
@@ -104,12 +108,12 @@ def test_a_length_is_taken_in_the_unit_it_was_said_in(make, key, said, value):
 
 
 @pytest.mark.parametrize("key, said, answer", [
-    ("timers.snooze_minutes", "61", "Minutes a snooze lasts should be a whole number from 1 to 60."),
-    ("timers.snooze_minutes", "a while", "Minutes a snooze lasts should be a whole number from 1 to 60."),
-    ("sounds.chime_enabled", "quieter", "Sounds, The chime for done should be on or off."),
-    ("journeys.distance_unit", "leagues", "Distances said in should be miles or km."),
-    ("ntfy.quiet_from", "25:00", "Quiet hours start at should be a time of day, from 00:00 to 23:59."),
-    ("clean_check.weekly_day", "someday", "Weekly note on should be a day of the week, from Monday to Sunday."),
+    ("timers.snooze_minutes", "61", "Snooze time should be a whole number from 1 to 60."),
+    ("timers.snooze_minutes", "a while", "Snooze time should be a whole number from 1 to 60."),
+    ("sounds.chime_enabled", "quieter", "The chime when I'm done should be on or off."),
+    ("journeys.distance_unit", "leagues", "The unit for distances should be miles or km."),
+    ("ntfy.quiet_from", "25:00", "The start of quiet hours should be a time of day, from 00:00 to 23:59."),
+    ("clean_check.weekly_day", "someday", "The day of the weekly note should be a day of the week, from Monday to Sunday."),
 ])
 def test_a_value_it_cant_be_is_refused_with_what_it_can(make, key, said, answer):
     world = make()
@@ -120,7 +124,7 @@ def test_a_value_it_cant_be_is_refused_with_what_it_can(make, key, said, answer)
 def test_a_setting_is_found_by_its_words_when_only_one_has_them(make):
     world = make()
     assert world.change("snooze", "5").ok and world.change("Speaking speed", "1.1").ok
-    assert world.change("the snooze setting", "15").say == "Minutes a snooze lasts: 15 now, it was 5."
+    assert world.change("the snooze setting", "15").say == "Snooze time has been updated to 15 minutes. It was 5."
     for unknown in ("minutes", "the setting", "", None, "the moon"):
         result = world.change(unknown, "5")
         assert not result.ok and result.say == "I couldn't find that setting."
@@ -164,13 +168,13 @@ def test_claude_reads_every_setting_with_what_it_is_and_may_be_but_no_value_whic
 def test_a_setting_which_waits_for_a_restart_says_so(make):
     world = make()
     said = world.change("music.player", "spotify").say
-    assert said == "What plays the music: spotify now, it was not chosen. It's used once I restart."
+    assert said == "The music player has been updated to spotify. It wasn't chosen. It's used once I restart."
 
 
 def test_undo_that_puts_a_setting_back(make):
     world = make()
     world.change("timers.snooze_minutes", "5")
-    assert world.undo().say == "Minutes a snooze lasts: 10 now, it was 5."
+    assert world.undo().say == "Snooze time has been updated to 10 minutes. It was 5."
     assert world.now("timers.snooze_minutes") == 10
     assert world.undo().say == "There's nothing to undo."
 
@@ -180,7 +184,7 @@ def test_undo_leaves_a_setting_changed_on_the_page_since(make):
     world.change("timers.snooze_minutes", "5")
     world.page.save_settings({"timers.snooze_minutes": 20}, "you")
     result = world.undo()
-    assert (result.ok, result.say) == (False, "Minutes a snooze lasts has been changed since, so I've left it.")
+    assert (result.ok, result.say) == (False, "Snooze time has been changed since, so I've left it.")
     assert world.now("timers.snooze_minutes") == 20
 
 
@@ -282,16 +286,29 @@ def test_tightening_a_guard_is_free_and_undoing_that_asks(make):
 def test_a_change_offered_is_only_made_on_a_yes(make):
     world = make()
     asked = world.actions.execute(Action("offer_setting", {"setting": "timers.snooze_minutes", "value": "5"}))
-    assert asked.say == "Change Minutes a snooze lasts from 10 to 5?" and world.saved() == {}
-    assert world.actions.execute(asked.ask_first).say == "Minutes a snooze lasts: 5 now, it was 10."
+    assert asked.say == "Change snooze time from 10 to 5 minutes?" and world.saved() == {}
+    assert world.actions.execute(asked.ask_first).say == "Snooze time has been updated to 5 minutes. It was 10."
+
+
+def test_a_switch_is_asked_about_as_one_is_said(make):
+    for value, asked in (("off", "Turn off the chime when I'm done?"), ("on", "The chime when I'm done is on already.")):
+        assert make().settings.question("sounds.chime_enabled", value)["message"] == asked
+
+
+def test_every_setting_changed_by_voice_has_a_name_made_for_saying(make):
+    settings = make().settings
+    spoken = {(section, name) for section, name, _, _ in EDITABLE if settings._can_be_said(section, name)}
+    assert set(SPOKEN) == spoken, "a new one on the page needs one in SPOKEN, voice_settings.py"
+    names = [name for name, _ in SPOKEN.values()]
+    assert len(set(names)) == len(names)
 
 
 def test_an_offer_which_couldnt_be_carried_out_isnt_made(make):
     world = make()
     for setting, value, said in (("the moon", "5", "I couldn't find that setting."),
-                                 ("timers.snooze_minutes", "10", "Minutes a snooze lasts is 10 already."),
+                                 ("timers.snooze_minutes", "10", "Snooze time is 10 minutes already."),
                                  ("timers.snooze_minutes", "61",
-                                  "Minutes a snooze lasts should be a whole number from 1 to 60."),
+                                  "Snooze time should be a whole number from 1 to 60."),
                                  ("navidrome.url", "x", "Navidrome's address is only changed on the settings page.")):
         asked = world.actions.execute(Action("offer_setting", {"setting": setting, "value": value}))
         assert asked.say == said and asked.ask_first is None
