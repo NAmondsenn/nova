@@ -305,7 +305,7 @@ class Claude:
         pass
 
     def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False,
-                      progress=None):
+                      progress=None, unwoken=False):
         self.asked.append(text)
         return {"response": self.replies.pop(0), "actions": [], "success": True}
 

@@ -752,6 +752,39 @@ def test_whats_playing_reaches_claude_with_the_message(llm):
     assert "Playing" not in second
 
 
+def test_a_turn_heard_with_no_wake_word_is_told_so(llm):
+    # The room's talk is heard where Nova listens on with no wake word, so Claude may say that's what it was.
+    assert LLMHandler._situation(LUNCHTIME, None, LAMP, unwoken=True).endswith("off. Heard with no wake word.] ")
+    assert "wake word" not in LLMHandler._situation(LUNCHTIME, None, LAMP)
+    llm.client = FakeClient(_reply("It's 11:50 AM."))
+    llm.process_query("what time is it", lights=LAMP, playing=["Bedroom TV"], unwoken=True)
+    llm.process_query("what time is it", lights=LAMP)
+    first, second = (request["messages"][-1]["content"] for request in llm.client.requests)
+    assert first.endswith("Playing in this room: Bedroom TV. Heard with no wake word.] what time is it")
+    assert "wake word" not in second
+
+
+def test_claude_is_told_what_to_do_with_talk_heard_with_no_wake_word(llm):
+    llm.client = FakeClient(_reply("Okay."))
+    llm.process_query("what time is it", unwoken=True)
+    llm.process_query("what time is it")
+    first, second = llm.client.requests
+    # The same either way, so the cache holds.
+    assert first["system"] == second["system"] and first["tools"] == second["tools"]
+    text = first["system"][0]["text"]
+    assert "heard with no wake word" in text and "people talking to each other" in text
+    assert "anything that isn't a clear answer to a question you asked" in text
+    not_for_me = next(tool for tool in first["tools"] if tool["name"] == "not_for_me")
+    assert "heard with no wake word" in not_for_me["description"]
+
+
+def test_a_refusal_of_a_turn_heard_with_no_wake_word_isnt_answered(llm):
+    llm.client = FakeClient(_reply("", stop_reason="refusal"))
+    assert llm.process_query("they're going to kill him", unwoken=True) == {
+        "response": "", "actions": [], "success": True, "not_for_me": True}
+    assert llm.history == []
+
+
 def test_with_no_name_set_claude_is_told_it_is_nova(llm, make_config):
     # An install's own settings file can have an assistant section with no name in it.
     assert llm.assistant_name == "Nova" and llm._system_prompt().startswith("You are Nova, ")

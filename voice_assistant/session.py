@@ -2012,8 +2012,8 @@ class Session:
             after = wake.get("after")
             with self._conversation_lock:
                 # Heard with no wake word or press after something said by itself, a lone word is most likely a
-                # mishearing, as in an open conversation.
-                lone = {"ignore_lone_word": self._lone_words_ignored()} if after is not None else {}
+                # mishearing, as in an open conversation, and what's heard may be the room's talk.
+                lone = {"ignore_lone_word": self._lone_words_ignored(), "unwoken": True} if after is not None else {}
                 self.conversation.start(ringing, talked_over=talked_over, pressed=wake.get("pressed", False), **lone)
                 if after is not None:
                     # Listened after, as after the news or the article given as a reply (see listen_after).
@@ -2082,7 +2082,8 @@ class Session:
                     satellite=heard_in(self.brain.room_of(self.satellite.name)))
                 with self._conversation_lock:
                     self.conversation.start(ringing, talked_over=True, pressed=pressed,
-                                            ignore_lone_word=not pressed and self._lone_words_ignored())
+                                            ignore_lone_word=not pressed and self._lone_words_ignored(),
+                                            unwoken=not pressed)
                 self._open_answer()
                 feed, listen_from = cut_in["feed"], cut_in["from"]
             else:
@@ -2096,7 +2097,8 @@ class Session:
                         # Heard with no wake word or press, a lone word is most likely a mishearing - which
                         # something typed never is.
                         self.conversation.start(
-                            ringing, ignore_lone_word=typed is None and self._lone_words_ignored())
+                            ringing, ignore_lone_word=typed is None and self._lone_words_ignored(),
+                            unwoken=typed is None)
                     if typed is not None:
                         # The listen the reply before left open isn't wanted for it.
                         self._let_go_of_open_feed()

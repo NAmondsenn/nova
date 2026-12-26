@@ -125,7 +125,7 @@ class FakeLLM:
         pass
 
     def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False,
-                      progress=None):
+                      progress=None, unwoken=False):
         return {"response": "Okay.", "actions": [self.actions.pop(0)], "success": True}
 
     def remember(self, text, reply):
