@@ -50,7 +50,7 @@
 
   // The most each thing he says about a change is given, in milliseconds. Each is longer than Nova itself may
   // take over it (see helper.py): given up sooner, the page would say it can't tell where Nova soon could.
-  const SAY_WITHIN = { answer: 30000, again: 45000, drop: 45000, "take-over": 70000, "put-back": 25000 };
+  const SAY_WITHIN = { answer: 30000, again: 45000, drop: 50000, "take-over": 70000, "put-back": 25000 };
   const STOP_CHANGE_WITHIN = 30000;
 
   // How long a yes or an answer has to have been there before it can be pressed: a tap which was meant as one can
@@ -1061,7 +1061,8 @@
 
   // Yes, to what was asked: nothing, if the job has moved on under it.
   function sure() {
-    return asking && has(SURE, asking.what) && !tooSoon() ? tell(asking.what, {}) : null;
+    if (!asking || !has(SURE, asking.what) || tooSoon()) return null;
+    return tell(asking.what, asking.what === "drop" ? { n: changed.needs.n } : {});
   }
 
   const tooSoon = () => Date.now() - putAt < SEEN_AFTER;

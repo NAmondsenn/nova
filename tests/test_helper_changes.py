@@ -5,12 +5,14 @@ with the helper faked as docs/helper.md has it: each thing told once, whatever r
 that a helper which has never heard of changes is asked for nothing it wasn't before.
 """
 
+import itertools
 import json
 import logging
 import random
 import re
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import requests
@@ -205,8 +207,13 @@ def look_again(helper, clock, seconds=40):
 def five(helper, what, id, n=1):
     """One of the five answers, as the page gives it."""
     return {"answer": lambda: helper.answer(id, n, "This"), "again": lambda: helper.again(id, n, "It's too bright"),
-            "drop": lambda: helper.drop(id), "take_over": lambda: helper.take_over(id),
+            "drop": lambda: helper.drop(id, n), "take_over": lambda: helper.take_over(id),
             "put_back": lambda: helper.put_back(id)}[what]()
+
+
+def reads(what):
+    """How often the job is read before one of the five is sent: a card is dropped only once it's seen to be his."""
+    return 1 if what == "drop" else 0
 
 
 def sent(server, what):
@@ -810,8 +817,10 @@ def test_each_of_the_five_which_goes_well(helper, server, told, clock, what, bod
     before = len(told)
     result = five(helper, what, id)
     assert result["success"] is True and result["came"] == "done"
-    (call,) = server.calls
+    *before_it, call = server.calls
     assert (call["path"], call["json"], call["timeout"]) == (f"/v1/jobs/{id}/{what}", body, wait)
+    assert [(read["method"], read["path"], read["timeout"]) for read in before_it] == \
+        [("GET", f"/v1/jobs/{id}", 5)] * reads(what)
     if what == "take_over":
         assert result["line"] == "Carry on job 7." and helper._jobs == []
     elif what == "put_back":
@@ -838,7 +847,7 @@ def test_what_each_refusal_gives_and_the_job_goes_on(helper, server, told, clock
     assert (result["success"], result["came"]) == (False, came)
     assert len(sent(server, what)) == 1
     # Read for how it stands only where what was asked doesn't wait any more.
-    assert len(sent(server, "look")) == (1 if came == "answered" and what != "put_back" else 0)
+    assert len(sent(server, "look")) == reads(what) + (came == "answered" and what != "put_back")
     look_again(helper, clock)
     assert len(told) == before and len(helper._jobs) == (0 if what == "put_back" else 1)
     if what != "put_back":
@@ -873,7 +882,7 @@ def test_a_lost_answer_is_followed_by_one_read_of_the_job(helper, server, told, 
         server.on[what] = {"on its way there": requests.ReadTimeout(), "an error": 500,
                            "nonsense": Answer(200, ["?"])}[lost]
     result = five(helper, what, id)
-    assert len(sent(server, "look")) == 1
+    assert len(sent(server, "look")) == reads(what) + 1
     if lost != "on its way back":
         # Still waiting there, so it can be sent again; that it was sent once does no harm.
         assert (result["success"], result["came"]) == (False, "try_again") and len(sent(server, what)) == 1
@@ -888,12 +897,24 @@ def test_a_lost_answer_is_followed_by_one_read_of_the_job(helper, server, told, 
     assert len(told) == before
 
 
+def lose_both(server, what, id):
+    """Has one of the five done with its answer lost, and every read of the job after it."""
+    server.lost.add(what)
+    does = server.does
+
+    def done(*given):
+        server.get_for[id] = Answer(500, {})
+        server.does = does
+        return does(*given)
+
+    server.does = done
+
+
 @pytest.mark.parametrize("what", ["answer", "again", "drop", "take_over"])
 def test_with_the_read_lost_too_he_is_told_so_and_the_watcher_finds_out(helper, server, told, clock, what):
     id = waiting(helper, server, clock, what)
     before = len(told)
-    server.lost.add(what)
-    server.get_for[id] = Answer(500, {})
+    lose_both(server, what, id)
     assert five(helper, what, id) == {"success": False, "came": "no_answer", "job": None}
     assert len(sent(server, what)) == 1
     del server.get_for[id]
@@ -954,8 +975,7 @@ def test_a_second_press_which_is_refused_leaves_the_mark_of_the_first(helper, se
     # The first ended it, though nobody heard so, and that isn't news to him.
     id = waiting(helper, server, clock, what)
     before = len(told)
-    server.lost.add(what)
-    server.get_for[id] = Answer(500, {})
+    lose_both(server, what, id)
     assert five(helper, what, id)["came"] == "no_answer"
     server.on[what] = second
     assert not five(helper, what, id)["success"] and helper._jobs[0].his_end
@@ -1009,7 +1029,8 @@ def test_what_the_read_says_became_of_it(helper, server, told, clock, what, stan
     lambda helper, id: helper.answer(id, 1, ""), lambda helper, id: helper.answer(id, 1, "   "),
     lambda helper, id: helper.answer(id, 1, "x" * 2001), lambda helper, id: helper.answer(id, 1, None),
     lambda helper, id: helper.answer(id, "1", "x"), lambda helper, id: helper.answer(id, True, "x"),
-    lambda helper, id: helper.again(id, None, "x"), lambda helper, id: helper.again(id, 1, ["x"])])
+    lambda helper, id: helper.again(id, None, "x"), lambda helper, id: helper.again(id, 1, ["x"]),
+    lambda helper, id: helper.drop(id, None), lambda helper, id: helper.drop(id, "1")])
 def test_what_cant_be_an_answer_is_refused_before_anything_is_sent(helper, server, give):
     assert give(helper, "a" * 32) == {"success": False, "came": "refused", "job": None} and server.calls == []
 
@@ -1045,7 +1066,7 @@ def test_a_change_nova_had_let_go_of_is_followed_again_once_he_answers_it(helper
     assert told[-1][0] == "kitchen" and told[-1][4] == "Ready: the clock's light"
     # One which only ended isn't.
     helper._jobs = []
-    assert helper.drop(id)["success"] and helper._jobs == []
+    assert helper.drop(id, 2)["success"] and helper._jobs == []
 
 
 def test_an_answer_waits_for_the_look_which_is_on_its_way(helper, server, clock):
@@ -1083,6 +1104,105 @@ def test_nothing_is_sent_for_a_job_which_is_being_stopped(helper, server, clock)
     assert [call["path"].split("/")[-1] for call in server.calls] == ["stop"]
 
 
+def lose(id):
+    raise requests.ReadTimeout()
+
+
+@pytest.mark.parametrize("stands,came", [
+    ("another card", "answered"), ("a question", "answered"), ("going_live", "answered"), ("building", "answered"),
+    ("done", "answered"), ("gone", "no_such_job"), ("lost", "unreachable"), ("no key", "unreachable")])
+def test_a_card_he_hasnt_seen_is_never_dropped(helper, server, told, clock, stands, came):
+    # The helper drops whichever waits, so a yes from a page which was asleep as another came is held back here.
+    id = waiting(helper, server, clock, "drop")
+    before = len(told)
+    if stands in ("another card", "a question"):
+        server.needs(id, "card" if stands == "another card" else "question", 2)
+    elif stands in ("going_live", "building"):
+        server.goes_on(id, stands)
+    elif stands == "done":
+        server.ends(id)
+    elif stands == "gone":
+        del server.jobs[id]
+    elif stands == "lost":
+        server.in_get = lose
+    else:
+        server.get_for[id] = Answer(401, {"error": "unauthorised"})
+    result = helper.drop(id, 1)
+    assert (result["success"], result["came"]) == (False, came) and sent(server, "drop") == []
+    assert [call["method"] for call in server.calls] == ["GET"]
+    if came == "answered":
+        assert result["job"] == server.jobs[id]
+    server.in_get = None
+    server.get_for.clear()
+    look_again(helper, clock)
+    # He is told of what came meanwhile, as he would have been without his yes.
+    assert len(told) == before + (stands in ("another card", "a question", "done", "gone"))
+    if stands == "another card":
+        assert helper.drop(id, 2)["came"] == "done" and server.jobs[id]["status"] == "stopped"
+
+
+def test_a_drop_which_got_lost_as_another_card_came_isnt_to_be_sent_again(helper, server, clock):
+    id = waiting(helper, server, clock, "drop")
+
+    def another(*given):
+        server.needs(id, "card", 2)
+        raise requests.ReadTimeout()
+
+    server.does = another
+    result = helper.drop(id, 1)
+    assert result["came"] == "answered" and result["job"]["needs"]["n"] == 2
+
+
+def page_limits():
+    """The most seconds the Jobs page gives each thing he does about a change, from its own script."""
+    script = (Path(helper_module.__file__).parent / "web" / "jobs.js").read_text(encoding="utf-8")
+    (said,) = re.findall(r"const SAY_WITHIN = \{([^}]*)\};", script)
+    (stop,) = re.findall(r"const STOP_CHANGE_WITHIN = (\d+);", script)
+    limits = {what.replace("-", "_"): int(most) / 1000 for what, most in re.findall(r'"?([a-z-]+)"?: (\d+)', said)}
+    return {**limits, "stop": int(stop) / 1000}
+
+
+def longest(helper, server, monkeypatch, what):
+    """
+    The most seconds Nova may take over one of the five, or a stop, before she answers the page: the wait for her turn
+    with the job, and each request's own time, whatever comes of each of them.
+    """
+    most, id = 0, "a" * 32
+    for comes in itertools.product(("lost", "waits", "stopped"), repeat=4):
+        outcomes, waits = list(comes), []
+
+        def ask(method, url, timeout=None, **more):
+            waits.append(timeout)
+            # A fifth request would be one this doesn't know the time of.
+            outcome = outcomes.pop(0)
+            if outcome == "lost":
+                raise requests.ReadTimeout()
+            needs = {"kind": "question" if what == "answer" else "card", "n": 1}
+            return Answer(200, {"id": id, "status": "waiting" if outcome == "waits" else "stopped", "stage": "",
+                                "needs": needs if outcome == "waits" else None})
+
+        monkeypatch.setattr(helper, "_ask", ask)
+        monkeypatch.setattr(helper._free, "wait_for", lambda ready, timeout=None: waits.append(timeout) or True)
+        helper._jobs = [helper_module._Job(id=id, asked=0, kind="change", stands="sent")]
+        if what == "stop":
+            helper.stop_job(id)
+        else:
+            five(helper, what, id)
+        most = max(most, sum(waits))
+    return most
+
+
+def test_the_page_waits_longer_for_each_than_nova_may_take(helper, server, monkeypatch):
+    # Or it would say that no answer came where one was still to come. Ten seconds are for what isn't in a request's
+    # own time, such as the way between the page and Nova.
+    limits = page_limits()
+    assert set(limits) == {*FIVE, "stop"}
+    most = {what: longest(helper, server, monkeypatch, what) for what in limits}
+    assert min(most.values()) > 0
+    for what, limit in limits.items():
+        assert limit >= most[what] + 10, what
+
+
 def test_he_drops_it_just_as_nova_ends(start, helper, server, told, clock):
     # In the file before it's sent, so what a restart finds stopped isn't told to him who stopped it.
     id = waiting(helper, server, clock, "drop")
@@ -1102,7 +1222,7 @@ def test_he_drops_it_just_as_nova_ends(start, helper, server, told, clock):
 
     server.fresh = killed
     with pytest.raises(Killed):
-        helper.drop(id)
+        helper.drop(id, 1)
     server.fresh = real
     helper = start()
     look_again(helper, clock)
@@ -1138,8 +1258,8 @@ def test_what_isnt_a_png_of_five_megabytes_at_most_is_no_picture(helper, server,
     assert len(picture_calls(server)) == 1
 
 
-@pytest.mark.parametrize("name", ["", ".png", "Before.png", "a b.png", "../x.png", "a/b.png", "a.svg", "a.png.svg", "a.png\n",
-                                  "a" * 41 + ".png", "a%2e.png", "b\u00e9.png", None, 7])
+@pytest.mark.parametrize("name", ["", ".png", "Before.png", "a b.png", "../x.png", "a/b.png", "a.svg", "a.png.svg",
+                                  "a.png\n", "a" * 41 + ".png", "a%2e.png", "b\u00e9.png", None, 7])
 def test_a_picture_with_a_name_the_contract_doesnt_have_is_never_asked_for(helper, server, name):
     id = change(helper)
     server.get_for[id] = Answer(200, raw=PNG)
@@ -1167,7 +1287,8 @@ def test_whether_a_job_is_a_change_is_known_or_asked(helper, server):
     for id, more in (("a1" * 16, {"stage": "", "needs": None, "update": False}), ("b2" * 16, {})):
         server.jobs[id] = {"id": id, "job": "x", "about": "y", "status": "running", "asked_at": 0, "say": None, **more}
     assert helper.is_change("a1" * 16) is True and helper.is_change("b2" * 16) is False
-    assert helper.is_change("c3" * 16) is False and helper.is_change("../x") is False and helper.is_change(None) is False
+    for none in ("c3" * 16, "../x", None):
+        assert helper.is_change(none) is False
     server.down = True
     assert helper.is_change("a1" * 16) is None
 

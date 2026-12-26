@@ -49,6 +49,8 @@ What's different about a change, which can take days and waits for its owner (se
   before his answer would bring back the question he has just answered. If its own answer is lost, the job is
   read once, and what it says decides what the page is told. None is ever sent again blindly: only what gives the
   same when it's sent again, a job put back and the line of one taken over, is sent once more.
+- The helper drops whichever card waits, whatever he saw. So a drop comes with the number of the card he said it of,
+  the job is read first, and the drop is sent only if that card is the one which waits.
 - Dropping it or taking it over ends it by his own hand, so it's marked before that goes (`his_end`), and its end
   is no news, whoever hears of it. The mark comes off if the helper clearly refused what put it on, or once the
   job needs something new.
@@ -1228,17 +1230,22 @@ class Helper:
         """
         if not changes.is_number(n) or not changes.is_text(answer):
             return self._came(changes.REFUSED)
-        return self._settle(changes.ANSWER, id, {"n": n, "answer": answer.strip()})
+        return self._settle(changes.ANSWER, id, {"n": n, "answer": answer.strip()}, n)
 
     def again(self, id: str, n: int, why: str) -> Dict:
         """Has a change built again as its card, number n, isn't right, for the page. Why is 1 to 2,000 characters."""
         if not changes.is_number(n) or not changes.is_text(why):
             return self._came(changes.REFUSED)
-        return self._settle(changes.AGAIN, id, {"n": n, "why": why.strip()})
+        return self._settle(changes.AGAIN, id, {"n": n, "why": why.strip()}, n)
 
-    def drop(self, id: str) -> Dict:
-        """Drops a change whose card waits, for the page: he doesn't want it, and hears no more of it."""
-        return self._settle(changes.DROP, id)
+    def drop(self, id: str, n: int) -> Dict:
+        """
+        Drops a change whose card, number n, waits, for the page: he doesn't want it, and hears no more of it. If
+        another card has come since, or none waits, nothing is dropped and it's "answered".
+        """
+        if not changes.is_number(n):
+            return self._came(changes.REFUSED)
+        return self._settle(changes.DROP, id, n=n)
 
     def take_over(self, id: str) -> Dict:
         """
@@ -1309,10 +1316,11 @@ class Helper:
         word = data.get("status") if status == 200 and isinstance(data, dict) else None
         return (word, data) if isinstance(word, str) and word in STATUS_WORDS else (None, None)
 
-    def _settle(self, what: str, id: str, body: Optional[Dict] = None) -> Dict:
+    def _settle(self, what: str, id: str, body: Optional[Dict] = None, n: Optional[int] = None) -> Dict:
         """
         Sends one of his answers about a job as it waits, whether Nova follows it or only the helper has it, and
-        deals with what became of that as with any other request - see the top of this file.
+        deals with what became of that as with any other request - see the top of this file. N is the number of the
+        question or card it's for, if it's for one.
         """
         if not isinstance(id, str) or not _ID.fullmatch(id):
             return self._came(changes.NO_SUCH_JOB)
@@ -1336,34 +1344,35 @@ class Helper:
         try:
             if job is not None:
                 self._save()
-            return self._settled(what, id, body, job, job is not None and marked)
+            return self._settled(what, id, body, n, job, job is not None and marked)
         finally:
             if job is not None:
                 self._give_back(job)
 
-    def _settled(self, what: str, id: str, body: Optional[Dict], job: Optional[_Job], marked: bool) -> Dict:
+    def _why_not_dropped(self, id: str, n: int) -> Tuple[Optional[str], Optional[str], Optional[Dict]]:
+        """
+        Reads a job before it's dropped: what to tell if card n isn't what it waits for, as if the drop couldn't be
+        sent for a job which can't be read, and None if it's to be dropped; with how the job stands, as _read has it.
+        """
+        brought, found = self._read(id)
+        if brought is None:
+            return changes.UNREACHABLE, None, None
+        if brought == NO_SUCH_JOB:
+            return changes.NO_SUCH_JOB, brought, None
+        waits = changes.need_of(found) == changes.Need(changes.CARD, n)
+        return None if waits else changes.ANSWERED, brought, found
+
+    def _settled(self, what: str, id: str, body: Optional[Dict], n: Optional[int], job: Optional[_Job],
+                 marked: bool) -> Dict:
         """
         Makes the requests _settle is for, with the job taken if it's one Nova follows, and says what to tell.
         Marked is whether this one marked the job as ended by him.
         """
         seen = job.seen if job is not None else 0
-        came, data = self._put(what, id, body)
-        lost = came is None
-        line = changes.line_of(data) if came == changes.DONE and what == changes.TAKE_OVER else ""
-        brought, found = None, None
-        if came == changes.DONE and what != changes.TAKE_OVER:
-            brought, found = data["status"], data
-        elif lost or came == changes.ANSWERED:
-            brought, found = self._read(id)
-        # That it has no such job is only taken from a read of the job: a helper which can't make changes just now
-        # gives a 404 for all of these, whatever it has.
-        if lost:
-            came = changes.NO_ANSWER if brought is None else changes.NO_SUCH_JOB if brought == NO_SUCH_JOB else \
-                changes.came_of_lost(what, (body or {}).get("n"), found, seen)
-            if came == changes.DONE and what == changes.TAKE_OVER:
-                # It was stopped, and the same again gives the line if that's how. It ends nothing twice.
-                came, data = self._put_again(what, id, body)
-                line = changes.line_of(data)
+        came, brought, found = self._why_not_dropped(id, n) if what == changes.DROP else (None, None, None)
+        lost, line = False, ""
+        if came is None:
+            came, lost, line, brought, found = self._sent(what, id, body, n, seen)
         if job is None and came == changes.DONE and brought in OPEN:
             self._follow({**found, "id": id})
         elif job is not None:
@@ -1378,6 +1387,35 @@ class Helper:
         if came == changes.DONE and what == changes.TAKE_OVER:
             return self._came(came, line=line)
         return self._came(came, found)
+
+    def _sent(self, what: str, id: str, body: Optional[Dict], n: Optional[int],
+              seen: int) -> Tuple[str, bool, str, Optional[str], Optional[Dict]]:
+        """
+        Sends one of his answers, and reads the job where that's needed to tell what became of it. Seen is the
+        highest number Nova knew of before.
+
+        Returns:
+            What became of it; whether its own answer was lost; the line to carry one taken over on with, or ""; and
+            how the job stands, as _read has it, or None twice if that isn't known.
+        """
+        came, data = self._put(what, id, body)
+        lost = came is None
+        line = changes.line_of(data) if came == changes.DONE and what == changes.TAKE_OVER else ""
+        brought, found = None, None
+        if came == changes.DONE and what != changes.TAKE_OVER:
+            brought, found = data["status"], data
+        elif lost or came == changes.ANSWERED:
+            brought, found = self._read(id)
+        # That it has no such job is only taken from a read of the job: a helper which can't make changes just now
+        # gives a 404 for all of these, whatever it has.
+        if lost:
+            came = changes.NO_ANSWER if brought is None else changes.NO_SUCH_JOB if brought == NO_SUCH_JOB else \
+                changes.came_of_lost(what, n, found, seen)
+            if came == changes.DONE and what == changes.TAKE_OVER:
+                # It was stopped, and the same again gives the line if that's how. It ends nothing twice.
+                came, data = self._put_again(what, id, body)
+                line = changes.line_of(data)
+        return came, lost, line, brought, found
 
     def _follow(self, found: Dict) -> None:
         """Follows a change which goes on, as one asked for just now, unless Nova is waiting for it already."""

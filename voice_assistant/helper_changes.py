@@ -219,7 +219,7 @@ def came_of_lost(what: str, n: Optional[int], found: Dict, seen: int = 0) -> str
 
     Args:
         what: Which it was: ANSWER, AGAIN, DROP or TAKE_OVER.
-        n: The number of the question or card it was for, for the first two.
+        n: The number of the question or card it was for, for the first three.
         found: The job as the helper gave it afterwards, with a status it has a word for.
         seen: The highest number Nova knew of before she sent it.
     """
@@ -230,7 +230,7 @@ def came_of_lost(what: str, n: Optional[int], found: Dict, seen: int = 0) -> str
         return ANSWERED if found.get("stage") == GOING_LIVE else TRY_AGAIN if is_open else \
             DONE if status == "stopped" else ENDED
     if what == DROP:
-        return DONE if status == "stopped" else TRY_AGAIN if need and need.kind == CARD else ANSWERED
+        return DONE if status == "stopped" else TRY_AGAIN if need == Need(CARD, n) else ANSWERED
     if n < seen:
         # For an older one than what waited already, from a page which hadn't seen that yet: it did nothing.
         return ANSWERED

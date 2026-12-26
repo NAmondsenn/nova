@@ -4534,7 +4534,7 @@ ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
         helper_changes.ANSWER, body["id"], who, body["n"], body["answer"]),
     "/api/jobs/again": lambda page, body, who: page.say_of_change(
         helper_changes.AGAIN, body["id"], who, body["n"], body["why"]),
-    "/api/jobs/drop": lambda page, body, who: page.say_of_change(helper_changes.DROP, body["id"], who),
+    "/api/jobs/drop": lambda page, body, who: page.say_of_change(helper_changes.DROP, body["id"], who, body["n"]),
     "/api/jobs/take-over": lambda page, body, who: page.say_of_change(helper_changes.TAKE_OVER, body["id"], who),
     "/api/jobs/put-back": lambda page, body, who: page.say_of_change(helper_changes.PUT_BACK, body["id"], who),
     "/api/volume": lambda page, body, who: page.set_volume(body["category"], body["percent"], who, body.get("satellite")),

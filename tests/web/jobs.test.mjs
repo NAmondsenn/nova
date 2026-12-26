@@ -1495,7 +1495,7 @@ test("Drop it asks once, and says it's dropped only when it is", async () => {
   assert.deepEqual(said(page), []);
   await page.nodes.drop.fire("click");
   await yes(page);
-  assert.deepEqual(said(page), [["/api/jobs/drop", { id: ID }]]);
+  assert.deepEqual(said(page), [["/api/jobs/drop", { id: ID, n: 4 }]]);
   assert.equal(page.nodes.told.textContent, "Dropped. Nothing goes live.");
   assert.equal(page.nodes["job-meta"].children[0].textContent, "Stopped");
   assert.equal(sees(page, "card"), false);
@@ -1592,16 +1592,18 @@ test("an answer for an older card says so once there's a new one", async () => {
   assert.equal(sees(page, "card-acts"), true);
 });
 
-test("the page waits longer than Nova may take, and then only says that it can't tell", async () => {
-  // Nova's own most, in seconds: the wait for its turn, the request, and what it may read or send once more after it.
-  const most = { answer: 10 + 5 + 5, again: 10 + 20 + 5, drop: 10 + 20 + 5, "take-over": 10 + 20 + 5 + 20, "put-back": 5 + 5 };
+test("the page waits as long as it says for each, and then only says that it can't tell", async () => {
+  // That each is longer than Nova may take is held by tests/test_helper_changes.py, which can work that out.
+  const within = new Map(Array.from(/const SAY_WITHIN = \{([^}]*)\};/.exec(SCRIPT)[1].matchAll(/"?([a-z-]+)"?: (\d+)/g),
+    ([, what, ms]) => [what, Number(ms)]));
+  assert.deepEqual([...within.keys()], Object.keys(DO));
   for (const [what, { job, press }] of Object.entries(DO)) {
     const page = await opened(job, { on: { [what]: () => new Promise(() => {}) } });
     const before = new Set(page.live());
     const pressing = press(page);
     await new Promise((resolve) => setTimeout(resolve, 0));
     const [limit] = page.live().filter((timer) => !before.has(timer) && timer.ms !== 3000 && timer.ms !== 8000);
-    assert.ok(limit.ms > most[what] * 1000 && limit.ms <= most[what] * 1000 + 15000, `${what}: ${limit.ms}`);
+    assert.equal(limit.ms, within.get(what), what);
     assert.match(page.nodes.told.textContent, /\.\.\./, what);
     limit.run();
     await pressing;
