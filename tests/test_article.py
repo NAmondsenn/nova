@@ -720,7 +720,8 @@ def test_offer_asked_for_meanwhile_isnt_given_back(tmp_path):
 
 def test_on_demand_before_time_then_nothing_at_the_set_time(tmp_path):
     made = Made(tmp_path)
-    made.clock.now = at(7, 0)
+    # Within STALE_AFTER of 08:00, so the ask then is said as it was written.
+    made.clock.now = at(7, 40)
     assert made.article.ask("pi", "say") == GIVE_ME_A_MINUTE
     settle(made.article)
     assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
@@ -918,3 +919,74 @@ def test_file_is_nova_only(tmp_path):
     write(made, at(8, 0))
     assert (tmp_path / "articles.json").stat().st_mode & 0o077 == 0
     assert article.ARTICLE_FILE.endswith("articles.json")
+
+
+# Read later in the day
+
+def test_read_within_half_an_hour_of_writing_is_said_at_once(tmp_path):
+    made = Made(tmp_path)
+    write(made, at(8, 0))
+    made.clock.now = at(8, 30)
+    assert made.article.ask("pi", "say") == f"Spoken 1. {TELL_ME_MORE}"
+    assert len(made.writer.calls) == 1
+
+
+def test_read_later_is_written_again_first_with_todays_lab_and_said_when_ready(tmp_path):
+    # Written at 12:00 and heard at 15:07 on 26 Dec, it gave a 12:30 kick-off long after full time.
+    made = Made(tmp_path)
+    assert made.talk(at(12, 0)) is True
+    assert len(made.send.calls) == 1
+    made.clock.now = at(15, 7)
+    assert made.article.ask("pi", "say") == article.UP_TO_DATE == "I'll bring it up to date, give me a minute."
+    settle(made.article)
+    assert len(made.writer.calls) == 2
+    # The morning's lab, hours old, with no second helper job; the rest gathered afresh.
+    assert made.parts.calls[1]["reuse_lab"] == made.parts.lab
+    assert made.parts.calls[1]["keys"] == list(PART_ORDER)
+    assert made.announce.calls == [("pi", f"Spoken 2. {TELL_ME_MORE}")]
+    assert made.article.today()["spoken"] == "Spoken 2."
+    # Kept as gathered, so asking for it to be written again still looks at the lab afresh after the hour.
+    assert made.article.today()["lab_at"] == at(12, 0).timestamp()
+    assert made.article.store.spoken_on == "2026-07-15"
+    # The notification went at his first talk, and isn't sent again.
+    assert len(made.send.calls) == 1
+    # Just written, it's said at once.
+    made.clock.now = at(15, 10)
+    assert made.article.ask("pi", "say") == f"Spoken 2. {TELL_ME_MORE}"
+
+
+def test_alerts_since_the_lab_was_gathered_are_added_once_however_often_it_is_written_again(tmp_path):
+    made = Made(tmp_path)
+    write(made, at(12, 0))
+    made.parts.alerts = ["New alert: a disk filled up."]
+    for when in (at(13, 0), at(14, 0)):
+        made.clock.now = when
+        made.article.ask("pi", "say")
+        settle(made.article)
+    assert made.parts.alerts_asked == [at(12, 0).timestamp()] * 2
+    assert made.parts.calls[2]["reuse_lab"].facts == made.parts.lab.facts + ["New alert: a disk filled up."]
+
+
+def test_a_later_read_whose_write_fails_says_the_one_written_before(tmp_path):
+    made = Made(tmp_path)
+    write(made, at(12, 0))
+    made.parts.gather = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("down"))
+    made.clock.now = at(15, 7)
+    assert made.article.ask("pi", "say") == article.UP_TO_DATE
+    settle(made.article)
+    assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+    assert made.article.store.spoken_on == "2026-07-15"
+
+
+def test_a_later_read_while_one_is_being_written_is_on_its_way(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    gate.set()
+    write(made, at(12, 0))
+    gate.clear()
+    made.clock.now = at(15, 7)
+    assert made.article.ask("pi", "say") == article.UP_TO_DATE
+    assert made.article.ask("pc", "say") == ON_ITS_WAY
+    gate.set()
+    settle(made.article)
+    assert sorted(made.announce.calls) == [("pc", f"Spoken 2. {TELL_ME_MORE}"), ("pi", f"Spoken 2. {TELL_ME_MORE}")]

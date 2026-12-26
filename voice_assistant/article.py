@@ -44,6 +44,7 @@ TITLE = "Your day"
 GIVE_ME_A_MINUTE = "I'll put it together, give me a minute."
 SENDING_SOON = "I'll put it together and send it to your phone."
 AGAIN = "I'll write it again, give me a minute."
+UP_TO_DATE = "I'll bring it up to date, give me a minute."
 ON_ITS_WAY = "It's on its way."
 TELL_ME_MORE = "Say tell me more for the rest."
 SENT = "I've sent it to your phone."
@@ -60,6 +61,9 @@ WRITES_FOR = 2 * 3600
 LOOK_EVERY = 60
 # Since when the first article counts, with none before it.
 FIRST_SINCE = 24 * 3600
+# Seconds after it was written that an article asked to be said is written again first, so a shift, a leaving time
+# or a kick-off that has passed meanwhile isn't said as coming: heard at 15:07, the one of 12:00 gave a 12:30 kick-off.
+STALE_AFTER = 30 * 60
 
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -259,6 +263,8 @@ class Article:
         # What to do when the write under way is done: ("say", satellite), ("send", None) or ("first", None), which only sends the notification.
         self._then: List[Tuple[str, Optional[str]]] = []
         self._writer: Optional[threading.Thread] = None
+        # Whether the write under way keeps today's lab whatever its age: one for a later read (see STALE_AFTER).
+        self._keep_lab = False
         # The lab look under way (one helper job at a time), and the day a write at his first talk failed,
         # so each reply doesn't start another.
         self._sender: Optional[threading.Thread] = None
@@ -360,10 +366,12 @@ class Article:
     # Writing
 
     def _start_write(self, then: Optional[Tuple[str, Optional[str]]] = None, only_if_idle: bool = False,
-                     unmark: bool = False) -> bool:
+                     unmark: bool = False, keep_lab: bool = False) -> bool:
         """
         Starts a write on its own thread, unless one is under way; then is done when it's written either way
         (with only_if_idle, only if this starts it). With unmark, today's spoken mark is cleared in the same step.
+        With keep_lab, a write this starts uses today's lab whatever its age, with the alerts since: a later read
+        waits on no helper job.
         """
         with self._lock:
             if unmark and self.store.spoken_on == self._now().date().isoformat():
@@ -376,6 +384,7 @@ class Article:
             if self._writing:
                 return False
             self._writing = True
+            self._keep_lab = keep_lab
             self._writer = threading.Thread(target=self._write_then_tell, daemon=True, name="article-write")
             self._writer.start()
             return True
@@ -395,6 +404,13 @@ class Article:
                 # Said where he asked for it, so no question meanwhile (the notification's post is slow).
                 self._before_take = None
                 self.store.spoken_on = article["day"]
+        if article is None and not self._stopping.is_set() and any(kind == "say" for kind, _ in then):
+            earlier = self.store.for_day(self._now().date())
+            if earlier is not None:
+                # Written again for a later read, and failed: the one written before, rather than nothing.
+                logger.warning("So the article written before is said instead")
+                self._tell(earlier, [entry for entry in then if entry[0] == "say"])
+                return
         if article is None:
             if any(kind == "first" for kind, _ in then) and not self._stopping.is_set():
                 # Not started again by every reply: asking for it, or tomorrow, tries again.
@@ -423,6 +439,9 @@ class Article:
         latest = articles[0] if articles else None
         since, last_version = self._since(now, articles)
         reuse, lab_at = None, now.timestamp()
+        with self._lock:
+            keep_lab = self._keep_lab
+        todays = latest is not None and latest["day"] == today.isoformat()
         prepared = self.store.prepared
         if (latest is None or latest["day"] != today.isoformat()) and prepared is not None \
                 and prepared["day"] == today.isoformat():
@@ -434,7 +453,12 @@ class Article:
         else:
             # By when the lab was gathered, not when it was last written in, so reuse can't carry it past the hour.
             gathered = latest.get("lab_at") if latest else None
-            if _number(gathered) and 0 <= now.timestamp() - gathered < LAB_REUSE:
+            if _number(gathered) and keep_lab and todays:
+                # A later read: today's lab as it was, failed line and all, with the alerts since, and no helper job.
+                reuse = _lab_part(latest.get("lab"), keep_failed=True)
+                if reuse is not None:
+                    reuse, lab_at = self._with_later_alerts(reuse, gathered), gathered
+            elif _number(gathered) and 0 <= now.timestamp() - gathered < LAB_REUSE:
                 # No second helper job for a quick re-ask; a lab part which couldn't be had is asked again.
                 reuse = _lab_part(latest.get("lab"))
                 if reuse is not None:
@@ -482,6 +506,8 @@ class Article:
         except Exception as error:
             logger.warning(f"The alerts since the lab was looked at couldn't be had: {type(error).__name__}")
             return lab
+        # Once each, as a lab kept with them is given the alerts since it was gathered again when written again.
+        later = [fact for fact in later if fact not in lab.facts]
         if not later:
             return lab
         facts = [fact for fact in lab.facts if fact != NO_ALERTS] + list(later)
@@ -597,6 +623,11 @@ class Article:
     def today(self) -> Optional[Dict]:
         return self.store.for_day(self._now().date())
 
+    def _stale(self, article: Dict) -> bool:
+        """Whether an article was written over STALE_AFTER ago, so what it says may have passed."""
+        written = article.get("written_at")
+        return _number(written) and self._now().timestamp() - written > STALE_AFTER
+
     @staticmethod
     def _spoken(article: Dict) -> str:
         return f"{article['spoken']} {TELL_ME_MORE}"
@@ -619,10 +650,13 @@ class Article:
             return self.send_to_phone()
         if then == "say":
             article = self.today()
-            if article is not None:
+            if article is not None and not self._stale(article):
                 # Marked spoken, so it isn't added after his next reply too.
                 self._mark_spoken(article["day"])
                 return self._spoken(article)
+            if article is not None:
+                # Written a while ago: written again first, and said when ready.
+                return UP_TO_DATE if self._start_write(("say", satellite), unmark=True, keep_lab=True) else ON_ITS_WAY
         if not self._start_write(("say", satellite), unmark=True):
             return ON_ITS_WAY
         return AGAIN if then == "again" else GIVE_ME_A_MINUTE
