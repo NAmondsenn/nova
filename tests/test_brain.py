@@ -6434,7 +6434,7 @@ def test_a_place_to_go_off_is_one_which_is_connected(named, connect):
     connected(named, "bedroom")
     assert named.ring_place("the Pi", "bedroom") == named.ring_place("here", "bedroom") == ("bedroom", None)
     assert named.ring_place("the Mac", "bedroom") == ("mac", "Nova isn't running on the Mac")
-    assert named.ring_place("the oven", "bedroom")[1].startswith("You don't have a satellite called the oven.")
+    assert named.ring_place("the oven", "bedroom") == (None, "You don't have a satellite called the oven")
     assert named.ring_place("the computer", "bedroom") == (None, "Which one: the PC or the Mac?")
 
 

@@ -2125,6 +2125,28 @@ def test_a_timer_set_at_a_phone_away_from_home_goes_off_there_unasked_or_where_i
     assert _rings_on(clock) == {"bedroom": 1, "phone": 1}
 
 
+@pytest.mark.parametrize("where, because", [("the Pi", "Nova isn't running on the Pi"),
+                                            ("my phone", "Nova isn't running on your phone")])
+def test_a_timer_is_never_said_to_go_off_on_a_satellite_which_isnt_running(brain, connect, make_session, where, because):
+    # At a PC with the Pi unplugged: a timer goes to the Pi with no place said, and would never have rung.
+    sessions = {}
+    for name, held, machine in (("bedroom", False, "pi"), ("phone", True, "phone"), ("pc", True, "pc")):
+        brain.rooms.seen(name, held, machine)
+    brain.satellites = lambda: ["bedroom", "phone", "pc"]
+    brain.default_satellite = lambda: "bedroom"
+    brain.sessions, brain.session_for = sessions, sessions.get
+    for method in ("_named_satellites", "find_satellite", "spoken_name", "not_connected", "away", "ring_on",
+                   "ring_choices", "ring_place"):
+        setattr(brain, method, MethodType(getattr(Brain, method), brain))
+    pc = sessions["pc"] = make_session(connect("pc", push_to_talk=True)[0])
+    result = pc.actions.execute(Action("set_timer", {"duration_seconds": 600, "where": where}, from_model=True))
+    assert result.say == f"Timer set for 10 minutes. {because}, so it'll go off here."
+    assert len(brain.clock.overview(satellite="pc")["timers"]) == 1
+    # With no place said it goes where it always has.
+    pc.actions.execute(Action("set_timer", {"duration_seconds": 1200}, from_model=True))
+    assert len(brain.clock.overview(satellite="bedroom")["timers"]) == 1
+
+
 def test_a_timer_told_to_go_off_elsewhere_isnt_the_local_rules(pi_and_phone):
     # They'd set it and leave the place out.
     assert pi_and_phone.phone.intents.match("Set a timer for ten minutes on the Pi.") is None

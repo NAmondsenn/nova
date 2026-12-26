@@ -1385,16 +1385,18 @@ class Brain:
         Returns:
             Its name and None. Or its name and why nothing can be sent there now, with no full stop
             ("Nova isn't running on the Mac"), if it isn't connected, as it would never be told of what's
-            set. Or None and what to say, when the words name none or more than one (see find_satellite).
+            set. Or None and why, said the same way, when the words name none - or, when they name
+            more than one, the question which it is ("Which one: the PC or the Mac?").
         """
         # At one of two phones, "my phone" is the one in their hand.
         if here is not None and self.rooms.machine(here) == "phone" and satellite_names.matching(
                 said, {here: ("phone", self.rooms.called(here))}):
             return here, None
         name, problem = self.find_satellite(said, here=here)
-        if name is not None and self.session_for(name) is None:
-            return name, self.not_connected(name).rstrip(".")
-        return name, problem
+        if name is None:
+            # Not which satellites there are, which find_satellite says after it.
+            return None, problem if problem.endswith("?") else problem.partition(". ")[0].rstrip(".")
+        return name, self.not_connected(name).rstrip(".") if self.session_for(name) is None else None
 
     def room_sessions(self, name: str) -> List[Session]:
         """
