@@ -77,7 +77,17 @@ class Changer(Server):
             return Answer(answer.status_code, {"job": job, "ahead": 0})
         if path.endswith("/stop") and path.split("/")[3] in self.jobs:
             self.ended(path.split("/")[3])
+        job = self.jobs.get(what, {})
+        if method == "GET" and "stage" in job and answer.status_code == 200 and self.get is None \
+                and what not in self.get_for:
+            return Answer(200, {**job, "can_put_back": self.can_put_back(job)})
         return answer
+
+    def can_put_back(self, job):
+        """Whether putting it back would start a job now: something of it is in place, and nothing has or is at it."""
+        back = self.jobs.get(job.get("back"), {}).get("status")
+        in_place = job["status"] == "done" or job["status"] == "failed" and job.get("half", False)
+        return in_place and not job.get("puts_back") and back not in ("queued", "running", "waiting", "done")
 
     def ended(self, id):
         job = self.jobs[id]
@@ -109,17 +119,16 @@ class Changer(Server):
             job.update(status="stopped", stage="", needs=None, say="Carried on in Claude.", line="Carry on job 7.")
             return Answer(200, {"line": job["line"]})
         else:
-            back = self.jobs.get(job.get("back"), {}).get("status")
-            if job["status"] != "done" or back == "done":
+            known = self.jobs.get(job.get("back"), {}).get("status") in ("queued", "running", "waiting")
+            if not known and not self.can_put_back(job):
                 return Answer(409, {"error": "nothing_live"})
-            known = back in ("queued", "running", "waiting")
             if not known:
                 self.made += 1
                 job["back"] = f"{self.made:032x}"
                 self.jobs[job["back"]] = {
                     "id": job["back"], "job": "Put it back.", "about": f"{job['about']}, put back", "from": job["from"],
                     "status": "running", "stage": "looking", "needs": None, "update": False, "asked_at": self.clock.at,
-                    "say": None}
+                    "say": None, "puts_back": True}
             return Answer(200 if known else 201, {"job": self.jobs[job["back"]], "ahead": 0})
         return Answer(200, job)
 
@@ -136,9 +145,10 @@ class Changer(Server):
     def goes_on(self, id, stage="building"):
         self.jobs[id].update(status="running", stage=stage, needs=None)
 
-    def ends(self, id, status="done", say="The clock stays lit until ten."):
+    def ends(self, id, status="done", say="The clock stays lit until ten.", half=False):
+        """Has a job ended, with half for one which went wrong and left something of it in place."""
         self.jobs[id].update(status=status, stage="", needs=None, say=say, finished_at=self.clock.at,
-                             full=f"In full: {say}")
+                             full=f"In full: {say}", half=half)
 
 
 @pytest.fixture
@@ -1188,7 +1198,7 @@ def test_a_card_he_hasnt_seen_is_never_dropped(helper, server, told, clock, stan
     assert (result["success"], result["came"]) == (False, came) and sent(server, "drop") == []
     assert [call["method"] for call in server.calls] == ["GET"]
     if came == "answered":
-        assert result["job"] == server.jobs[id]
+        assert result["job"] == {**server.jobs[id], "can_put_back": stands == "done"}
     server.in_get = None
     server.get_for.clear()
     look_again(helper, clock)

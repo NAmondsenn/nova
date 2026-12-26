@@ -1750,8 +1750,7 @@ test("nothing is asked any more of a change which has gone live meanwhile", asyn
 });
 
 test("a job which puts another back says so until it goes on", async () => {
-  const page = await opened(change(ID, { status: "done", stage: "" }), {
-    on: { "put-back": () => ({ body: { success: true, came: "done", new: THIRD } }) } });
+  const page = await opened(isLive(ID), { on: { "put-back": () => ({ body: { success: true, came: "done", new: THIRD } }) } });
   page.state.jobs[THIRD] = change(THIRD, { stage: "looking" });
   await DO["put-back"].press(page);
   await page.page.show();
@@ -1916,30 +1915,39 @@ test("a job which waits for his plan says when it carries on, by itself", async 
 // Putting one back
 
 test("a finished change can be put back, which makes a job of its own", async () => {
-  const done = change(ID, { status: "done", stage: "", say: "It stays lit until ten." });
-  const page = await opened(done, { full: "It stays lit.", on: { "put-back": () => ({ body: { success: true, came: "done", new: THIRD } }) } });
+  const done = isLive(ID, { say: "It stays lit until ten." });
+  const page = await opened(done, { full: "It stays lit.", on: { "put-back": () => {
+    page.state.jobs[ID] = { ...done, can_put_back: false };
+    return { body: { success: true, came: "done", new: THIRD } };
+  } } });
   assert.equal(sees(page, "ending"), true);
   assert.equal(page.nodes["ending-text"].textContent, "<p>It stays lit.</p>");
-  for (const id of ["stop", "claude-part", "waiting"]) assert.equal(sees(page, id), false, id);
+  // What is live wants no words of its own round the button.
+  for (const id of ["stop", "claude-part", "waiting", "put-back-why"]) assert.equal(sees(page, id), false, id);
   await page.nodes["put-back"].fire("click");
   assert.equal(page.nodes["sure-text"].textContent, "Put it back to how it was? You see a card first, and nothing changes until you say yes.");
   assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Put it back", "Leave it"]);
-  page.state.jobs[THIRD] = change(THIRD, { about: "the thing, put back" });
+  page.state.jobs[THIRD] = change(THIRD, { about: "putting back the thing" });
   await yes(page);
   assert.deepEqual(said(page), [["/api/jobs/put-back", { id: ID }]]);
   assert.equal(page.location.hash, `#${THIRD}`);
   await page.page.show();
-  assert.equal(page.nodes["job-title"].textContent, "the thing, put back");
+  assert.equal(page.nodes["job-title"].textContent, "putting back the thing");
   assert.equal(page.nodes.told.textContent, "This is the job which puts it back.");
-  // The one it's from is as it was.
+  // The one it's from can't be put back again while that goes on.
   await hashTo(page, ID);
-  assert.equal(sees(page, "told"), false);
-  assert.equal(sees(page, "put-back"), true);
+  for (const id of ["told", "put-back"]) assert.equal(sees(page, id), false, id);
+  // It can once that was dropped, and not once it's done.
+  for (const can of [true, false]) {
+    page.state.jobs[ID] = { ...done, can_put_back: can };
+    await page.page.refresh();
+    assert.equal(sees(page, "put-back"), can);
+  }
 });
 
 test("a put back which is answered once he has gone on to another job doesn't take him away from it", async () => {
   let release;
-  const page = await opened(change(ID, { status: "done", stage: "" }), { on: { "put-back": () => new Promise((resolve) => { release = resolve; }) } });
+  const page = await opened(isLive(ID), { on: { "put-back": () => new Promise((resolve) => { release = resolve; }) } });
   const putting = DO["put-back"].press(page);
   await new Promise((resolve) => setTimeout(resolve, 0));
   await hashTo(page, OTHER);
@@ -1948,10 +1956,48 @@ test("a put back which is answered once he has gone on to another job doesn't ta
   assert.equal(page.location.hash, `#${OTHER}`);
 });
 
-test("only a change which is done can be put back", async () => {
-  for (const status of ["failed", "limit", "stopped", "running", "queued"]) {
-    const page = await opened(change(ID, { status, stage: "" }), { on: { "take-over": "ended" } });
-    assert.equal(sees(page, "put-back"), false, status);
+test("a change can be put back when the helper says so, whatever its status, and not otherwise", async () => {
+  for (const status of ["done", "failed", "limit", "stopped", "running", "queued"]) {
+    for (const says of [true, false, undefined, "yes"]) {
+      const page = await opened(change(ID, { status, stage: "", can_put_back: says }), { on: { "take-over": "ended" } });
+      assert.equal(sees(page, "put-back"), says === true, `${status} ${says}`);
+    }
+  }
+});
+
+test("one which went wrong with something of it left says so, and not that it is live", async () => {
+  const left = wentWrong({ can_put_back: true, say: "It went wrong, and something was left half way." });
+  const page = await opened(left, { on: { "put-back": "busy" } });
+  assert.equal(sees(page, "put-back-why"), true);
+  assert.equal(page.nodes["put-back-why"].textContent,
+    "Some of this was left in place when it went wrong. Putting it back mends that, once you say yes with your fingerprint.");
+  await DO["put-back"].press(page);
+  assert.deepEqual(said(page), [["/api/jobs/put-back", { id: ID }]]);
+  assert.equal(page.nodes.told.textContent, "Too many jobs are waiting their turn. Try again when one has finished.");
+  // It can be carried on in Claude as well, and neither takes the other away.
+  for (const id of ["put-back", "claude-ask"]) assert.equal(sees(page, id), true, id);
+  page.state.on["put-back"] = "nothing_live";
+  await DO["put-back"].press(page);
+  assert.deepEqual([sees(page, "put-back"), sees(page, "claude-ask")], [false, true]);
+  const other = await opened(left, { on: { "take-over": () => ({ body: { success: true, came: "done", line: LINE } }) } });
+  await other.nodes["claude-ask"].fire("click");
+  assert.deepEqual([sees(other, "put-back"), sees(other, "claude-line")], [true, true]);
+  // Where it can only be read it says where to go.
+  const read = await opened({ ...left, acts: false });
+  for (const id of ["put-back", "put-back-why", "claude-part"]) assert.equal(sees(read, id), false, id);
+  assert.match(read.nodes.elsewhere.textContent, /^You can read this here\./);
+});
+
+test("a put back which wasn't heard from, and which has started all the same, isn't to be pressed again", async () => {
+  for (const came of ["no_answer", "try_again", "busy", "unreachable"]) {
+    const page = await opened(isLive(ID), { on: { "put-back": came } });
+    await DO["put-back"].press(page);
+    assert.match(page.nodes.told.textContent, /again/i, came);
+    assert.equal(sees(page, "put-back"), true, came);
+    page.state.jobs[ID] = isLive(ID, { can_put_back: false });
+    await page.page.refresh();
+    assert.equal(page.nodes.told.textContent, "The job which puts it back has started. It's in the list of jobs.", came);
+    assert.equal(sees(page, "put-back"), false, came);
   }
 });
 

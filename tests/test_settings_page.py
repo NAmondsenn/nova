@@ -8285,7 +8285,8 @@ def test_only_the_fields_the_page_draws_are_passed_on(changing):
     assert _json(_ask(changing, "/api/jobs"))[1]["jobs"] == [row]
     status, found = _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))
     assert status == 200 and found == {
-        **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "stopping": False, "full": "", "full_cut": False,
+        **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "stopping": False, "can_put_back": False,
+        "full": "", "full_cut": False,
         "plan": "1. Look", "plan_cut": False, "diff": "-a\n+b", "diff_cut": False, "steps": [], "steps_total": 0}
 
 
@@ -8413,6 +8414,40 @@ def test_putting_one_back_says_which_job_does_it(changing):
     assert said == {"success": True, "came": "done", "new": changer.jobs[JOB_ID]["back"]}
     changer.ends(said["new"])
     assert _say(changing, "/api/jobs/put-back") == {"success": False, "came": "nothing_live"}
+
+
+@pytest.mark.parametrize("ended", ["done", "half way"])
+def test_the_page_is_told_whether_a_change_can_be_put_back(changing, ended):
+    changer = changing.answers
+    _add_change(changer, JOB_ID)
+
+    def can():
+        return _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]["can_put_back"]
+
+    assert can() is False
+    # One which went wrong has something to put back only if some of it was left in place.
+    changer.ends(JOB_ID, "failed")
+    assert can() is False and _say(changing, "/api/jobs/put-back")["came"] == "nothing_live"
+    changer.ends(JOB_ID, *(("done",) if ended == "done" else ("failed", "It went wrong half way.", True)))
+    assert can() is True
+    first = _say(changing, "/api/jobs/put-back")["new"]
+    assert can() is False
+    # It can be again once that was dropped, and not once it's done. Nor can the job which put it back.
+    changer.needs(first, "card", 1)
+    assert _say(changing, "/api/jobs/drop", id=first, n=1)["success"] and can() is True
+    second = _say(changing, "/api/jobs/put-back")["new"]
+    changer.ends(second)
+    assert second != first and can() is False
+    assert _json(_ask(changing, f"/api/jobs/job?id={second}"))[1]["can_put_back"] is False
+
+
+@pytest.mark.parametrize("says", [None, 1, "yes", [True]])
+def test_a_helper_which_doesnt_say_that_a_change_can_be_put_back_has_no_button_for_it(changing, says):
+    changer = changing.answers
+    _add_change(changer, JOB_ID, status="done", stage="")
+    more = {} if says is None else {"can_put_back": says}
+    changer.get_for[JOB_ID] = HelperAnswer(200, {**changer.jobs[JOB_ID], **more})
+    assert _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]["can_put_back"] is False
 
 
 def test_what_cant_be_said_of_a_change_comes_back_as_a_word_too(changing):

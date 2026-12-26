@@ -1744,7 +1744,7 @@ class SettingsPage:
     def job_detail(self, id: Optional[str], everything: bool = True) -> Tuple[int, Dict]:
         """
         One job in full for the Jobs page: its answer and each step it took, and for a change its plan, its code
-        change, what it waits for and whether it's being stopped.
+        change, what it waits for, whether it's being stopped and whether it can be put back.
 
         Args:
             id: The job's.
@@ -1773,6 +1773,7 @@ class SettingsPage:
         steps = [step for step in (found.get("steps") if isinstance(found.get("steps"), list) else [])
                  if isinstance(step, dict)]
         more = {"needs": _job_needs(found), "acts": everything, "stopping": stopping,
+                "can_put_back": found.get("can_put_back") is True,
                 **_job_long("plan", found.get("plan"), MOST_JOB_TEXT),
                 **_job_long("diff", found.get("diff"), MOST_DIFF)} if "change" in summary else {}
         return 200, {**summary, **more, **_job_long("full", found.get("full"), MOST_JOB_TEXT),

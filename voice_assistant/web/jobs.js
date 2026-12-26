@@ -191,9 +191,15 @@
   };
   // The words after which there's nothing left to press for what it was about.
   const SETTLED = ["done", "answered", "ended", "nothing_live", "stopping"];
+  // The words after which the same can be pressed again.
+  const PRESS_AGAIN = ["no_answer", "try_again", "busy", "unreachable"];
   // The words after which there may be a line to carry a job on with all the same, once it has ended.
   const LINE_OWED = ["no_answer", "try_again", "ended"];
   const PUTS_BACK = "This is the job which puts it back.";
+  // For one which wasn't heard from and has started all the same: by that press, or by one on another screen.
+  const BACK_STARTED = "The job which puts it back has started. It's in the list of jobs.";
+  const LEFT_IN_PLACE = "Some of this was left in place when it went wrong. Putting it back mends that, once you say yes " +
+    "with your fingerprint.";
   const OLDER = "That was for an older one. This one is new.";
   const NOT_LET_THROUGH = "That press wasn't let through, so it sent nothing.";
   const LINE_UNHEARD = "If you carried this on in Claude, its line can't be had just now. Open the job again to try once more.";
@@ -819,7 +825,8 @@
       return null;
     }
     const older = one.came === "answered" && one.what !== "take-over" && needsHim(job) && one.at !== waitOf(job);
-    return older ? { ...one, text: OLDER } : one;
+    const started = one.what === "put-back" && PRESS_AGAIN.includes(one.came) && job.can_put_back !== true;
+    return older ? { ...one, text: OLDER } : started ? { ...one, text: BACK_STARTED } : one;
   }
 
   // What a change which wants nothing of him is doing, or waits for: "" for one which has ended.
@@ -846,7 +853,8 @@
     const busy = stopping.has(id) || Boolean(said && said.came === "sending");
     // Dealt with, though the job hasn't moved on yet: nothing which was for it can be pressed again.
     const settled = Boolean(said) && said.at === waitOf(job) && SETTLED.includes(said.came);
-    const free = acts && !busy && !asking && !line;
+    const idle = acts && !busy && !asking;
+    const free = idle && !line;
 
     drawNeed(job, need);
     hide("question", need !== "question");
@@ -871,12 +879,14 @@
     notice(byId("told"), said ? said.text : "");
 
     // What can be done with it besides, and where it can't be done here, where it can.
-    const back = job.status === "done";
+    // Only the helper knows whether there's anything of it to put back, however it ended.
+    const back = job.can_put_back === true;
     const over = open && !live;
     const kept = cameToNothing(job);
     notice(byId("elsewhere"), acts || !(back || over || kept) ? "" : need === "card" ? CARD_ELSEWHERE : ELSEWHERE);
     const gone = said && said.what === "put-back" && ["done", "nothing_live", "stopping"].includes(said.came);
-    hide("put-back-part", !back || !free || gone);
+    hide("put-back-part", !back || !idle || gone);
+    notice(byId("put-back-why"), back && job.status !== "done" ? LEFT_IN_PLACE : "");
     const nothingKept = said && said.what === "take-over" && said.came === "ended";
     hide("claude-ask", !free || !(kept ? !nothingKept : over && !settled));
     hide("claude-why", !kept || byId("claude-ask").hidden);
