@@ -8416,7 +8416,7 @@ def test_putting_one_back_says_which_job_does_it(changing):
     assert _say(changing, "/api/jobs/put-back") == {"success": False, "came": "nothing_live"}
 
 
-@pytest.mark.parametrize("ended", ["done", "half way"])
+@pytest.mark.parametrize("ended", ["done", "failed"])
 def test_the_page_is_told_whether_a_change_can_be_put_back(changing, ended):
     changer = changing.answers
     _add_change(changer, JOB_ID)
@@ -8425,10 +8425,10 @@ def test_the_page_is_told_whether_a_change_can_be_put_back(changing, ended):
         return _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]["can_put_back"]
 
     assert can() is False
-    # One which went wrong has something to put back only if some of it was left in place.
+    # One which went wrong has something to put back only if some of it is still in place.
     changer.ends(JOB_ID, "failed")
     assert can() is False and _say(changing, "/api/jobs/put-back")["came"] == "nothing_live"
-    changer.ends(JOB_ID, *(("done",) if ended == "done" else ("failed", "It went wrong half way.", True)))
+    changer.ends(JOB_ID, ended, left=ended == "failed")
     assert can() is True
     first = _say(changing, "/api/jobs/put-back")["new"]
     assert can() is False

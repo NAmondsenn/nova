@@ -86,7 +86,7 @@ class Changer(Server):
     def can_put_back(self, job):
         """Whether putting it back would start a job now: something of it is in place, and nothing has or is at it."""
         back = self.jobs.get(job.get("back"), {}).get("status")
-        in_place = job["status"] == "done" or job["status"] == "failed" and job.get("half", False)
+        in_place = job["status"] == "done" or job["status"] == "failed" and job.get("left", False)
         return in_place and not job.get("puts_back") and back not in ("queued", "running", "waiting", "done")
 
     def ended(self, id):
@@ -145,10 +145,10 @@ class Changer(Server):
     def goes_on(self, id, stage="building"):
         self.jobs[id].update(status="running", stage=stage, needs=None)
 
-    def ends(self, id, status="done", say="The clock stays lit until ten.", half=False):
-        """Has a job ended, with half for one which went wrong and left something of it in place."""
+    def ends(self, id, status="done", say="The clock stays lit until ten.", left=False):
+        """Has a job ended, with left for one which went wrong and of which something is still in place."""
         self.jobs[id].update(status=status, stage="", needs=None, say=say, finished_at=self.clock.at,
-                             full=f"In full: {say}", half=half)
+                             full=f"In full: {say}", left=left)
 
 
 @pytest.fixture

@@ -199,8 +199,9 @@
   const PUTS_BACK = "This is the job which puts it back.";
   // For one which wasn't heard from and has started all the same: by that press, or by one on another screen.
   const BACK_STARTED = "The job which puts it back has started. It's in the list of jobs.";
-  const LEFT_IN_PLACE = "Some of this was left in place when it went wrong. Putting it back mends that, once you say yes " +
-    "with your fingerprint.";
+  // For one which didn't end well. It may be there half way, be on GitHub only, or be live with nobody able to tell.
+  const MAY_BE_THERE = "Some of this change may still be there. You can put it back to how it was. Nothing changes until " +
+    "you say yes with your fingerprint.";
   const OLDER = "That was for an older one. This one is new.";
   const NOT_LET_THROUGH = "That press wasn't let through, so it sent nothing.";
   const LINE_UNHEARD = "If you carried this on in Claude, its line can't be had just now. Open the job again to try once more.";
@@ -894,7 +895,7 @@
     notice(byId("elsewhere"), acts || !(back || over || kept) ? "" : need === "card" ? CARD_ELSEWHERE : ELSEWHERE);
     const gone = said && said.what === "put-back" && ["done", "nothing_live", "stopping"].includes(said.came);
     hide("put-back-part", !back || !idle || gone);
-    notice(byId("put-back-why"), back && job.status !== "done" ? LEFT_IN_PLACE : "");
+    notice(byId("put-back-why"), back && job.status !== "done" ? MAY_BE_THERE : "");
     const nothingKept = said && said.what === "take-over" && said.came === "ended";
     hide("claude-ask", !free || !(kept ? !nothingKept : over && !settled));
     hide("claude-why", !kept || byId("claude-ask").hidden);

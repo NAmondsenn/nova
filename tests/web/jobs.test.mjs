@@ -1986,12 +1986,18 @@ test("a change can be put back when the helper says so, whatever its status, and
   }
 });
 
-test("one which went wrong with something of it left says so, and not that it is live", async () => {
-  const left = wentWrong({ can_put_back: true, say: "It went wrong, and something was left half way." });
+test("one which went wrong and can be put back says only that some of it may still be there", async () => {
+  // The page can't tell which of these it is, so what it says is so of each.
+  for (const say of ["It went wrong, and something was left half way.",
+    "It's still on GitHub, but Nova couldn't update herself with it.",
+    "It's live, but I couldn't tell how it ended."]) {
+    const page = await opened(wentWrong({ can_put_back: true, say }));
+    for (const id of ["put-back", "put-back-why"]) assert.equal(sees(page, id), true, `${id}: ${say}`);
+    assert.equal(page.nodes["put-back-why"].textContent,
+      "Some of this change may still be there. You can put it back to how it was. Nothing changes until you say yes with your fingerprint.");
+  }
+  const left = wentWrong({ can_put_back: true });
   const page = await opened(left, { on: { "put-back": "busy" } });
-  assert.equal(sees(page, "put-back-why"), true);
-  assert.equal(page.nodes["put-back-why"].textContent,
-    "Some of this was left in place when it went wrong. Putting it back mends that, once you say yes with your fingerprint.");
   await DO["put-back"].press(page);
   assert.deepEqual(said(page), [["/api/jobs/put-back", { id: ID }]]);
   assert.equal(page.nodes.told.textContent, "Too many jobs are waiting their turn. Try again when one has finished.");
