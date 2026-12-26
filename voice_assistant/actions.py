@@ -1098,8 +1098,9 @@ class ActionExecutor:
     # Only ever read, by Claude, to answer from, or for the key of the one to change.
     @tool(
         "Read your own settings: what each is set to and what it may be. For 'what's the snooze set to?', and "
-        "always before change_setting, for the setting's key. Volumes, lights, alarms and music have tools of "
-        "their own.",
+        "always before change_setting, for the setting's key. Also whenever the user wants you to behave "
+        "differently from now on, such as 'stop asking me follow-up questions': a setting may do it, and saying "
+        "you will changes nothing. Volumes, lights, alarms and music have tools of their own.",
         needs="settings",
         reads=True,
     )
@@ -1109,8 +1110,9 @@ class ActionExecutor:
     @tool(
         "Change one of your own settings from now on, for 'change the snooze to 5 minutes', 'turn off your chime' "
         "or 'start quiet hours at 10'. Call read_settings first. Only when the user asks for the setting itself "
-        "to change, never for something just this once, nor for a volume, a light, a timer or music. What "
-        "changed is said for you, so just reply 'Okay.'",
+        "to change, never for something just this once, nor for a volume, a light, a timer or music. If no setting "
+        "is plainly the one they mean, say so or ask which, and change nothing. What changed is said for you, so "
+        "just reply 'Okay.'",
         needs="settings",
         required=["setting", "value"],
         setting={"type": "string", "description": "Its key from read_settings, e.g. 'timers.snooze_minutes'."},
