@@ -29,6 +29,9 @@ STARTING = "Updating. I'll be back in a minute."
 FAILED = ("The update didn't work, so I'm still on the old version. The settings page says why, under Updates.")
 NEEDS_YOU = "The update needs you. The settings page says what to run, under Updates."
 HOUR, DAY = 3600, 24 * 3600
+# How often she may restart by herself for one update, and more starts than any test here has a use for.
+MOST_RESTARTS, MOST_STARTS = 2, 150
+STUCK = "The new code couldn't be taken back. Run this on the brain, as root."
 
 
 class Stopped(BaseException):
@@ -79,8 +82,9 @@ class Door(Changer):
 class Rooms(FakeBrain):
     """The brain as the update sees it, whose restart is up to the test."""
 
-    def __init__(self):
+    def __init__(self, life):
         super().__init__()
+        self.life = life
         self.stopping = False
         self.caught_up = set()
 
@@ -95,7 +99,11 @@ class Rooms(FakeBrain):
 
     def restart_for_update(self):
         self.restarts += 1
+        if self.life.restart_breaks:
+            raise RuntimeError("no restart")
         self.stopping = self.service
+        if self.service:
+            self.life.restarts_by_herself()
         return self.service
 
 
@@ -116,7 +124,11 @@ class Life:
         self.wont_start = set()     # The changes she doesn't start with
         # The updater: how far it is, what goes wrong with it next, and whether systemd has it at all.
         self.stage, self.fails, self.installed, self.came_from = None, None, True, 0
-        self.follow, self.service = "every_change", True
+        self.follow, self.service, self.restart_breaks = "every_change", True, False
+        self.going_to = 0           # Where the updater moves the code to
+        self.refuses = False        # Whether a file in the way keeps the code from being taken back, but by hand
+        self.silent = False         # Whether systemd gives no answer
+        self.restarted = {}         # How often she has restarted by herself, by the update's id
         self.requests = []          # The jobs each request to it was for
         self.dead = False
         # Whether she's killed as a file is written: called with "before" or "after" and which.
@@ -133,7 +145,8 @@ class Life:
                                                                          sleep=self.sleep))
         monkeypatch.setattr(brain_update_module, "threading", SimpleNamespace(
             Lock=threading.Lock, Thread=self.thread, Timer=self.timer))
-        monkeypatch.setattr(brain_update_module, "updater_runs", lambda: self.stage is not None, raising=False)
+        monkeypatch.setattr(brain_update_module, "updater_runs",
+                            lambda: None if self.silent else self.stage is not None, raising=False)
         monkeypatch.setattr(code_version, "_git", self.git)
         write = storage.save_text
         monkeypatch.setattr(storage, "save_text", lambda path, text: self.writes(write, path, text))
@@ -217,18 +230,34 @@ class Life:
                 self.says("current", self.disk)
             else:
                 (self.folder / "previous").write_text(self.commit(self.disk) + "\n")
-                self.disk, self.stage = newest, "moved"
+                self.disk, self.going_to, self.stage = newest, newest, "moved"
                 return
             self.fails = None
         else:
-            self.stage, moved_to = None, self.disk
-            if self.fails == "step":
+            self.stage = None
+            if self.fails == "refused" and self.disk != self.came_from:
+                self.refuses = True
+                self.says("needs_you", self.going_to, error=STUCK, needs_you=[{"why": STUCK, "command": self.reset()}])
+            elif self.fails in ("step", "refused"):
                 self.disk = self.came_from
                 (self.folder / "previous").unlink(missing_ok=True)
-                self.says("failed", moved_to, error="The update failed at the packages.")
+                self.says("failed", self.going_to, error="The update failed at the packages.")
             else:
-                self.says("ready", moved_to)
+                self.says("ready", self.going_to)
             self.fails = None
+
+    def reset(self):
+        """What the page has him run where the updater couldn't take the new code back."""
+        return f"git reset --keep {self.commit(self.came_from)}"
+
+    def takes_back_by_hand(self):
+        """He runs that, with whatever was in the way put right. Nothing is noted of it."""
+        self.disk, self.refuses = self.came_from, False
+
+    def restarts_by_herself(self):
+        """She restarts for an update, which is to have an end."""
+        run = json.loads((self.folder / "run.json").read_text())["id"]
+        self.restarted[run] = self.restarted.get(run, 0) + 1
 
     def sleep(self, seconds):
         self.clock.at += seconds
@@ -249,12 +278,17 @@ class Life:
         while self.main[self.disk] & self.wont_start:
             self.clock.at += 90
             previous = self.folder / "previous"
+            if self.refuses or not previous.exists():
+                # Nothing takes it back, so it's dead until he does, to the last which started.
+                self.disk, self.refuses = self.runs, False
+                continue
             self.disk = int(previous.read_text().strip(), 16) - 1
             (self.folder / "taken_back").write_text(self.commit(self.disk) + "\n")
             previous.unlink()
         self.threads, self.timers, self.dead, self.runs = [], [], False, self.disk
         self.starts_made += 1
-        self.brain = Rooms()
+        assert self.starts_made <= MOST_STARTS, "she restarts for ever"
+        self.brain = Rooms(self)
         self.brain.said, self.brain.busy = self.said, self.busy
         self.update = BrainUpdate(self.brain, code_version.running_version(str(self.project)), str(self.folder),
                                   lambda: {"idle_wait_minutes": 10, "follow": self.follow}, project=str(self.project))
