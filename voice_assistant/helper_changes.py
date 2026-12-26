@@ -127,7 +127,7 @@ def telling(need: Optional[Need], about: str) -> Optional[Tuple[str, str]]:
         return None
     if need.kind == QUESTION:
         return f"I've a question about {about}.", f"A question about {about}"
-    return f"The fix for {about} is ready.", f"Ready: {about}"
+    return f"The change for {about} is ready.", f"Ready: {about}"
 
 
 def marked(said: str, names: List[str]) -> Dict:

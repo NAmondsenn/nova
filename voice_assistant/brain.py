@@ -2679,7 +2679,7 @@ class Brain:
 
         Args:
             satellite: The satellite he asked at, None for the default one, or PHONE for the phone alone.
-            message: What to say, e.g. "The fix for the clock's light is ready." - or "" for what needs him and was
+            message: What to say, e.g. "The change for the clock's light is ready." - or "" for what needs him and was
                 said before, and only his phone hasn't had.
             about: What the job was about, for one which has ended; None for any other message.
             id: The job's.

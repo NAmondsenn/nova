@@ -126,9 +126,9 @@ class Changer(Server):
                 self.made += 1
                 job["back"] = f"{self.made:032x}"
                 self.jobs[job["back"]] = {
-                    "id": job["back"], "job": "Put it back.", "about": f"{job['about']}, put back", "from": job["from"],
-                    "status": "running", "stage": "looking", "needs": None, "update": False, "asked_at": self.clock.at,
-                    "say": None, "puts_back": True}
+                    "id": job["back"], "job": "Put it back.", "about": f"putting back {job['about']}",
+                    "from": job["from"], "status": "running", "stage": "looking", "needs": None, "update": False,
+                    "asked_at": self.clock.at, "say": None, "puts_back": True}
             return Answer(200 if known else 201, {"job": self.jobs[job["back"]], "ahead": 0})
         return Answer(200, job)
 
@@ -416,7 +416,7 @@ def test_a_question_is_told_once(start, helper, server, told, said, clock):
     server.needs(id, "card", 3)
     look_again(again, clock)
     look_again(again, clock)
-    assert told[1:] == [question, ("kitchen", "The fix for the clock's light is ready.", None, id,
+    assert told[1:] == [question, ("kitchen", "The change for the clock's light is ready.", None, id,
                                    "Ready: the clock's light")]
     assert said == []
 
@@ -470,7 +470,7 @@ def test_what_only_the_room_heard_goes_to_his_phone_alone_until_that_has_it(star
     # The next thing it needs is said as well.
     server.needs(id, "card", 2)
     look_again(helper, clock)
-    assert tried[3:] == [("The fix for the clock's light is ready.", "Ready: the clock's light")]
+    assert tried[3:] == [("The change for the clock's light is ready.", "Ready: the clock's light")]
     phone[0] = True
     for _ in range(3):
         look_again(helper, clock, helper_changes.TELL_AGAIN)
@@ -506,7 +506,7 @@ def test_a_job_with_nothing_it_is_about_is_told_of_all_the_same(helper, server, 
     look_again(helper, clock)
     assert [(what[1], what[4]) for what in told] == [
         ("I've a question about what you asked for.", "A question about what you asked for"),
-        ("The fix for what you asked for is ready.", "Ready: what you asked for")]
+        ("The change for what you asked for is ready.", "Ready: what you asked for")]
 
 
 def test_waiting_for_the_plans_limit_is_told_nowhere(helper, server, told, said, clock):
@@ -870,7 +870,7 @@ def test_each_of_the_five_which_goes_well(helper, server, told, clock, what, bod
     if what == "take_over":
         assert result["line"] == "Carry on job 7." and helper._jobs == []
     elif what == "put_back":
-        assert result["job"]["about"] == "the clock's light, put back"
+        assert result["job"]["about"] == "putting back the clock's light"
     else:
         assert result["job"]["id"] == id
     # One which goes on is followed on, and one he ended isn't told of.
@@ -994,7 +994,7 @@ def test_a_put_back_whose_answer_is_lost_is_sent_once_more_and_the_new_jobs_card
     assert len(sent(server, "put_back")) == 2 and [job.id for job in helper._jobs] == [result["job"]["id"]]
     server.needs(result["job"]["id"], "card", 1)
     look_again(helper, clock)
-    assert told[-1][4] == "Ready: the clock's light, put back"
+    assert told[-1][4] == "Ready: putting back the clock's light"
 
 
 @pytest.mark.parametrize("again,came", [
@@ -1120,8 +1120,8 @@ def test_the_new_job_which_puts_a_change_back_is_followed_as_one_she_handed_over
     helper = start()
     server.needs(new, "card", 1)
     look_again(helper, clock)
-    assert told[-1] == ("kitchen", "The fix for the clock's light, put back is ready.", None, new,
-                        "Ready: the clock's light, put back")
+    assert told[-1] == ("kitchen", "The change for putting back the clock's light is ready.", None, new,
+                        "Ready: putting back the clock's light")
 
 
 def test_a_change_nova_had_let_go_of_is_followed_again_once_he_answers_it(helper, server, told, clock):
