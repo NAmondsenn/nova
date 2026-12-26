@@ -859,6 +859,13 @@
     const acts = job.acts === true;
     const line = lines.get(id) || "";
     if (asking && (asking.id !== id || asking.at !== waitOf(job))) asking = null;
+    if (asking && stopping.has(id)) {
+      // Told to stop by voice or on another screen: nothing which was open here can be sent, and he may have written.
+      if (asking.what === "why" && byId("why").value.trim()) {
+        told.set(id, { what: "again", came: "stopping", at: asking.at, of: null, text: CAME.stopping.all });
+      }
+      asking = null;
+    }
     const said = saidOf(job);
     const busy = stopping.has(id) || Boolean(said && said.came === "sending");
     // Dealt with, though the job hasn't moved on yet: nothing which was for it can be pressed again.

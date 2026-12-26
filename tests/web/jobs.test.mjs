@@ -2455,6 +2455,44 @@ test("a change Nova is stopping already says so as it's opened, and nothing else
   }
 });
 
+// What he can have open as the job is told to stop by voice, by its button and the button which sends it.
+for (const [what, job, button, box, yesTo] of [
+  ["Drop it?", waits(CARD), "drop", "sure", "sure-yes"],
+  ["Continue in Claude", change(ID), "claude-ask", "sure", "sure-yes"],
+  ["Not right, with nothing written", waits(CARD), "not-right", "why-box", "why-send"],
+  ["Not right, with something written", waits(CARD), "not-right", "why-box", "why-send"],
+]) {
+  test(`what he has open closes once the job is told to stop by voice: ${what}`, async () => {
+    const written = what.endsWith("something written");
+    const page = await opened(job);
+    await page.nodes[button].fire("click");
+    if (written) {
+      page.nodes.why.value = "Too bright";
+      await page.nodes.why.fire("input");
+    }
+    assert.equal(sees(page, box), true);
+    page.state.jobs[ID] = { ...job, stopping: true };
+    await page.polls()[0].run();
+    assert.equal(page.nodes.stop.textContent, "Stopping...");
+    assert.equal(sees(page, box), false, "the box is still there");
+    // What he wrote isn't sent, and he's told so. There's nothing to say of a question he hadn't answered.
+    const isTold = () => sees(page, "told") && page.nodes.told.textContent;
+    const words = written && "It's been told to stop, so this wasn't sent.";
+    assert.equal(isTold(), words);
+    // So it is for as long as that is under way, and a press which was on its way to the box sends nothing.
+    await later(page, yesTo);
+    await page.polls()[0].run();
+    assert.deepEqual([said(page), isTold()], [[], words]);
+    // If that stop came to nothing he can do it again, with his words still there.
+    page.state.jobs[ID] = job;
+    await page.polls()[0].run();
+    assert.deepEqual([isTold(), sees(page, box), sees(page, button)], [false, false, true]);
+    await page.nodes[button].fire("click");
+    assert.equal(sees(page, box), true);
+    if (written) assert.equal(page.nodes.why.value, "Too bright");
+  });
+}
+
 test("a stop which wasn't heard from, and which Nova has, is only said to be under way", async () => {
   const page = await opened(change(ID), { stop: () => {
     page.state.jobs[ID] = change(ID, { stopping: true });
