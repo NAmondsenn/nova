@@ -16,7 +16,6 @@ import nova.phone.Added
 import nova.phone.NovaApp
 import nova.phone.link.fullName
 import nova.phone.onGitHub
-import nova.phone.talk.Face
 import kotlin.concurrent.thread
 
 /** Under which the app keeps the install it last led to Android's switch after. */
@@ -36,8 +35,7 @@ fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on 
  * add it.
  */
 class MainActivity : Activity() {
-    private val nova get() = application as NovaApp
-    private val switchboard get() = nova.switchboard
+    private val switchboard get() = (application as NovaApp).switchboard
     private lateinit var stage: Stage
 
     // One of its own, so that it can tell whether the switchboard still has it.
@@ -139,16 +137,15 @@ class MainActivity : Activity() {
         // nothing, as it is one of them which lights the screen up.
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         if (!notifications.areNotificationsEnabled()) return
-        // Whoever opens the app to stop a ring, or in the middle of a talk, is taken there another time.
-        val quiet = nova.ringer.state.rings == null && switchboard.look.face in setOf(Face.IDLE, Face.NO_LINK)
         val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
         val kept = getPreferences(MODE_PRIVATE)
-        if (!leadsToLight(notifications.canUseFullScreenIntent(), quiet, installed, kept.getLong(LED, 0))) return
+        // Whoever opens the app to stop a ring, or in the middle of a talk, is taken there another time.
+        if (!leadsToLight(notifications.canUseFullScreenIntent(), switchboard.quiet, installed, kept.getLong(LED, 0))) return
         kept.edit().putLong(LED, installed).apply()
         try {
             startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", packageName, null)))
             // Over that page, which doesn't say why it is there.
-            Toast.makeText(this, "Switch this on, or a timer can’t light up the locked screen", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Switch this on so timers can light the screen", Toast.LENGTH_LONG).show()
         } catch (e: ActivityNotFoundException) {
             // A phone needn't have the page. What rings has its notification all the same.
         } catch (e: SecurityException) {

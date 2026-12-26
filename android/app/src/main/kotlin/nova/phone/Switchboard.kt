@@ -2,6 +2,7 @@ package nova.phone
 
 import nova.phone.alarms.Alarm
 import nova.phone.alarms.AlarmCopy
+import nova.phone.alarms.RingState
 import nova.phone.alarms.Ringer
 import nova.phone.link.Line
 import nova.phone.link.LinkState
@@ -140,6 +141,12 @@ class Switchboard(
     /** What the screen is to show, from any thread. */
     @Volatile var look = Look(Face.IDLE, "Tap to talk")
         private set
+
+    /**
+     * Whether nothing goes on which the user could be here for, from any thread: no talk nor the thirty seconds
+     * after one, no word from Nova, and nothing which rings or is about to.
+     */
+    val quiet get() = !serving && look.face in setOf(Face.IDLE, Face.NO_LINK) && ringer.state < RingState.WAITING
 
     /** Called when [look] has changed, on Talk's thread. */
     @Volatile var onLook: () -> Unit = {}

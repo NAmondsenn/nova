@@ -1258,6 +1258,36 @@ class SwitchboardTest {
         assertEquals(1, ear.opened)
     }
 
+    // When the user isn't here for anything yet
+
+    @Test fun `it is quiet but for a talk, the thirty seconds after one and what Nova says unasked`() {
+        begin()
+        assertTrue(switchboard.quiet)
+        tap()
+        assertFalse(switchboard.quiet)
+        // The next turn of it may come yet, and nothing on the screen says so.
+        endTurn()
+        assertEquals(Face.IDLE, switchboard.look.face)
+        assertFalse(switchboard.quiet)
+        pass(AFTER)
+        assertTrue(switchboard.quiet)
+        brainReplies()
+        assertFalse(switchboard.quiet)
+    }
+
+    @Test fun `it isn't quiet from when something comes due until it no longer rings`() {
+        comeDue()
+        assertEquals(RingState.WAITING, ringer.state)
+        assertFalse(switchboard.quiet)
+        lose()
+        pass(4000)
+        assertEquals(RingState.ALARM, ringer.state)
+        assertFalse(switchboard.quiet)
+        ringer.dismiss()
+        pass()
+        assertTrue(switchboard.quiet)
+    }
+
     // What the screen shows
 
     @Test fun `the screen is told of each new face, with its words`() {
