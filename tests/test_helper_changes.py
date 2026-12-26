@@ -1109,6 +1109,69 @@ def test_he_drops_it_just_as_nova_ends(start, helper, server, told, clock):
     assert len(told) == before and helper._jobs == []
 
 
+# What else the page asks
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"made up"
+
+
+def picture_calls(server):
+    return [call["path"] for call in server.calls if "/pictures/" in call["path"]]
+
+
+def test_a_picture_is_had_whole_and_with_the_key(helper, server):
+    id = change(helper)
+    server.get_for[id] = Answer(200, raw=PNG + b"x" * 1_500_000)
+    assert helper.picture(id, "before-1.png") == PNG + b"x" * 1_500_000
+    (call,) = [call for call in server.calls if "/pictures/" in call["path"]]
+    assert (call["method"], call["path"], call["timeout"]) == ("GET", f"/v1/jobs/{id}/pictures/before-1.png", 5)
+    assert call["headers"]["Authorization"] == "Bearer secret" and call["redirects"] is False
+
+
+@pytest.mark.parametrize("answer", [
+    Answer(200, raw=b"<svg onload='x'></svg>"), Answer(200, raw=b"GIF89a"), Answer(200, raw=b""), Answer(200, {"a": 1}),
+    Answer(200, raw=PNG[1:]), Answer(200, raw=PNG + b"x" * 5 * 1024 * 1024), Answer(404, raw=PNG), Answer(500, raw=PNG),
+    Answer(302, raw=PNG), Answer(401, raw=PNG)])
+def test_what_isnt_a_png_of_five_megabytes_at_most_is_no_picture(helper, server, answer):
+    id = change(helper)
+    server.get_for[id] = answer
+    assert helper.picture(id, "before.png") is None
+    assert len(picture_calls(server)) == 1
+
+
+@pytest.mark.parametrize("name", ["", ".png", "Before.png", "a b.png", "../x.png", "a/b.png", "a.svg", "a.png.svg", "a.png\n",
+                                  "a" * 41 + ".png", "a%2e.png", "b\u00e9.png", None, 7])
+def test_a_picture_with_a_name_the_contract_doesnt_have_is_never_asked_for(helper, server, name):
+    id = change(helper)
+    server.get_for[id] = Answer(200, raw=PNG)
+    assert helper.picture(id, name) is None and helper.picture("../" + id, "a.png") is None
+    assert picture_calls(server) == []
+
+
+def test_no_picture_comes_from_a_helper_which_is_away_or_not_set_up(helper, server, settings):
+    id = change(helper)
+    server.down = True
+    assert helper.picture(id, "a" * 40 + ".png") is None
+    settings["url"] = ""
+    calls = len(server.calls)
+    assert helper.picture(id, "a.png") is None and len(server.calls) == calls
+
+
+def test_whether_a_job_is_a_change_is_known_or_asked(helper, server):
+    followed = change(helper)
+    helper.hand_over("why", ABOUT, "look", "", "kitchen")
+    look = next(job.id for job in helper._jobs if job.kind == "look")
+    calls = len(server.calls)
+    assert helper.is_change(followed) is True and helper.is_change(look) is False
+    assert len(server.calls) == calls
+    # One she doesn't follow is asked for.
+    for id, more in (("a1" * 16, {"stage": "", "needs": None, "update": False}), ("b2" * 16, {})):
+        server.jobs[id] = {"id": id, "job": "x", "about": "y", "status": "running", "asked_at": 0, "say": None, **more}
+    assert helper.is_change("a1" * 16) is True and helper.is_change("b2" * 16) is False
+    assert helper.is_change("c3" * 16) is False and helper.is_change("../x") is False and helper.is_change(None) is False
+    server.down = True
+    assert helper.is_change("a1" * 16) is None
+
+
 # What Claude is told of them
 
 def test_how_a_change_stands_is_told_in_words(helper, server, clock):

@@ -76,9 +76,10 @@ from voice_assistant import storage
 
 logger = logging.getLogger(__name__)
 
-# Seconds one request gets, and the most bytes of an answer read: the helper's are small.
+# Seconds one request gets, and the most bytes of an answer read: the helper's are small, but for a picture.
 REQUEST_WAIT = 5
 MOST_BYTES = 1_000_000
+MOST_PICTURE = 5 * 1024 * 1024
 
 # Seconds between looks at a job's answer: quickly for its first minute, then gently.
 FIRST_MINUTE = 60
@@ -149,6 +150,8 @@ _SMALL_WORDS = frozenset("a an the of to in on at for and or my me it its is tha
 _ONE = "one"
 
 _ID = re.compile(r"[0-9a-f]{32}")
+# What every PNG begins with.
+_PNG = b"\x89PNG\r\n\x1a\n"
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 _LINK = re.compile(r"\[([^\[\]]{0,200})\]\([^()]{0,300}\)")
 _NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
@@ -513,8 +516,23 @@ class Helper:
             5xx are returned: the caller decides what they mean.
 
         Raises:
+            _Never and _Maybe, as _fetch does.
+        """
+        status, data = self._fetch(method, path, body, wait, MOST_BYTES)
+        try:
+            return status, json.loads(data.decode("utf-8")) if data else None
+        except (ValueError, RecursionError):
+            return status, None
+
+    def _fetch(self, method: str, path: str, body: Optional[Dict], wait: float,
+               most: int) -> Tuple[int, Optional[bytes]]:
+        """
+        Returns:
+            The status and what was sent back with it, or None if it was redirected or isn't as it was asked for.
+
+        Raises:
             _Never if nothing got to the helper, _Maybe for any other way no answer came: the helper
-            may have what was sent. The whole request, body included, gets `wait` seconds.
+            may have what was sent. The whole request, body included, gets `wait` seconds, and `most` bytes.
         """
         started, response = self._clock(), None
         try:
@@ -540,14 +558,11 @@ class Helper:
                 if not chunk:
                     break
                 data += chunk
-                if len(data) > MOST_BYTES:
+                if len(data) > most:
                     raise _Maybe("the answer was too big")
                 if self._clock() - started > wait:
                     raise _Maybe("the answer was too slow")
-            try:
-                return status, json.loads(bytes(data).decode("utf-8")) if data else None
-            except (ValueError, RecursionError):
-                return status, None
+            return status, bytes(data)
         except (_Never, _Maybe):
             raise
         except Exception as error:
@@ -1420,6 +1435,36 @@ class Helper:
         if not isinstance(id, str) or not _ID.fullmatch(id):
             return None
         return self._pass_through("GET", f"/v1/jobs/{id}")[1]
+
+    def is_change(self, id: Any) -> Optional[bool]:
+        """
+        Whether a job is one which changes something, for the page: as Nova knows it, or as the helper says if
+        she doesn't follow it. False for no such job, and None if it can't be told just now.
+        """
+        with self._lock:
+            job = next((job for job in self._jobs if job.id == id), None)
+        if job is not None:
+            return job.kind == changes.CHANGE
+        found = self.job(id)
+        if found is None:
+            return False
+        return None if found.get("success") is False else changes.is_change(found)
+
+    def picture(self, id: Any, name: Any) -> Optional[bytes]:
+        """
+        One of the pictures a card names, for the page, or None if it can't be had. It is a PNG by its own first
+        bytes and of MOST_PICTURE bytes at most, whatever the helper says it is.
+        """
+        if not (isinstance(id, str) and _ID.fullmatch(id) and changes.is_picture_name(name)):
+            return None
+        self._look_at_settings()
+        if not self.set_up:
+            return None
+        try:
+            status, data = self._fetch("GET", f"/v1/jobs/{id}/pictures/{name}", None, REQUEST_WAIT, MOST_PICTURE)
+        except (_Maybe, _Never):
+            return None
+        return data if status == 200 and data and data.startswith(_PNG) else None
 
     def stop_job(self, id: str) -> Dict:
         """Stops one job, for the page, by the rules stop_latest follows."""

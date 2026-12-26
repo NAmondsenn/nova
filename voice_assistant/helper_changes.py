@@ -67,8 +67,12 @@ MOST_ANSWER = 2000
 MOST_LINE = 500
 MOST_UNDERSTOOD = 200
 
+# The name of a picture of a card's, as the contract has them, which can lead nowhere else.
+PICTURE_NAME = r"[a-z0-9-]{1,40}\.png"
+
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _JOB_ID = re.compile(r"[0-9a-f]{32}")
+_PICTURE = re.compile(PICTURE_NAME)
 # Where one sentence ends and the next begins, and not the stop of "6 p.m. instead" or "No. 2".
 _NEXT_SENTENCE = re.compile(r"(?<=[.!?])\s+(?![a-z\d])")
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
@@ -162,6 +166,10 @@ def is_text(text: Any) -> bool:
 
 def is_number(n: Any) -> bool:
     return isinstance(n, int) and not isinstance(n, bool)
+
+
+def is_picture_name(name: Any) -> bool:
+    return isinstance(name, str) and _PICTURE.fullmatch(name) is not None
 
 
 def line_of(data: Any) -> str:
