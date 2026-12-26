@@ -5395,10 +5395,10 @@ def test_a_satellite_which_doesnt_say_its_wake_word_is_heard_by_the_brains_own(b
 def _stand_in_brain(session):
     """
     A brain with only what saying a battery warning or an alert needs: this real session as the
-    default satellite's, and the brain's own way of announcing on it, bound to the stand-in so
-    that the tests go through the real thing and not a copy of it.
+    default satellite's, no ntfy, and the brain's own way of announcing on it, bound to the stand-in
+    so that the tests go through the real thing and not a copy of it.
     """
-    brain = SimpleNamespace(session_for=lambda satellite: session)
+    brain = SimpleNamespace(session_for=lambda satellite: session, ntfy=None)
     brain._announce_on_default = MethodType(Brain._announce_on_default, brain)
     return brain
 
@@ -8201,6 +8201,10 @@ def test_a_session_gives_claude_the_helper_only_while_one_is_set_up(brain, conne
     session = make_session(other)
     assert {"hand_over", "helper_jobs", "stop_job"} <= names(session)
     assert "call hand_over rather than saying you can't." in session.llm._system_prompt()
+    assert "fixed, made or changed" not in session.llm._system_prompt()
+    # Once it makes changes, the next request says so.
+    brain.helper.may_change = True
+    assert "fixed, made or changed" in session.llm._system_prompt()
     # Its address removed, the next request has neither.
     brain.helper.set_up = False
     assert names(session) & {"hand_over", "helper_jobs", "stop_job"} == set()

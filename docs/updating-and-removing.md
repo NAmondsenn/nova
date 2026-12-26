@@ -13,6 +13,10 @@ This page is for after the first day: updating Nova, what to do when an update g
 2. Wait. Nova waits until it is free, so it never cuts in on you, then updates the brain, restarts it, and updates every satellite. Nothing is run on a satellite by hand. An Android phone's app is the one exception: see [The phone's app](#the-phones-app).
 3. Read the rows under Updates. Each machine has one, with its version and a state: "Up to date", "Behind", "Updating", "Failed", "Didn't start" or "Needs you", or that it is too old to update itself.
 
+If you have [a helper which makes changes](helper.md#how-a-change-goes), putting a change to Nova live on its page starts an update as well.
+
+New code can still be taken back in its first minute. Pressed or asked again in that minute, Nova says "I've only just updated, so I'll look for anything newer in a minute.", and does. That isn't kept if Nova is stopped before the minute is over, so press again. After a power cut in the middle of an update it can take up to 30 minutes and not one, but only if systemd doesn't tell Nova whether the updater still runs.
+
 **How to tell it worked:** every row says "Up to date". A satellite that was asleep or switched off says "Behind" with "Not connected", and updates itself when it next connects.
 
 An update changes the code, its Python packages and any new models. It never touches your settings, keys or saved data. If the new code will not start on the brain, or a satellite's new code does not reach the brain within three minutes, that machine is taken back to the code it had.
@@ -62,6 +66,8 @@ The brain takes its code from one place: the repository its own clone was made f
 |---|---|
 | "Failed", and a line such as "The update failed at the Python packages." | A step failed, the new code was taken back out, and Nova is running what it ran before. On the brain, `journalctl -u nova-update` shows the step's own words. Put it right, or wait for the next release, and press Update Nova again. |
 | "The new code didn't start, so it was taken back." | The brain is on the code from before, but with the newer Python packages: this take-back puts back code only. If Nova misbehaves afterwards, run `cd /home/nova/nova && bash update.sh --no-pull` on the brain, as root, which installs the packages the old code asks for and restarts Nova. The same holds for a Pi that was taken back because it did not reconnect: there it is `cd ~/nova && bash update.sh --no-pull`, as the Pi's user. |
+| "The new code couldn't be taken back." | The update failed, and putting the old code back was refused. Nova goes on running the old code, but the new one is there for its next start. Run the command under the line on the brain, as root. Until you have, pressing Update Nova again says the same, unless there is newer code by then. |
+| "Nova has restarted twice for this update already, so it doesn't again." | One update restarts Nova once, or twice if it was stopped part way. Something is wrong if that wasn't enough, and Nova won't go on trying. `journalctl -u nova-backend` on the brain says what happened. |
 | "Didn't start", and that Nova was busy | Something was playing or ringing for longer than the wait, ten minutes unless you changed it under Updates. Press again when Nova is free. |
 | "The update was stopped part way, so it may not be finished." | The brain lost power, or was stopped, while it updated. It runs the new code, but a package or a model may be missing. Run the command under the line on the brain, as root: it finishes the update and restarts Nova. |
 | A machine lost power, or was logged off, part way through its own install | A Pi and a Mac have no take-back for this: they come back on whichever code was in place. If one does not connect afterwards, run its set-up again ([a Pi](install/pi.md), [the Mac](install/mac.md)). A PC puts the old code back when Nova next starts. |

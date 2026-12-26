@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -248,6 +249,35 @@ def test_listening_after_a_restart_carries_on_from_the_last_message_before_it(tm
     assert any("Couldn't read where the alerts were listened to" in message for message in caplog.messages)
 
 
+@pytest.mark.parametrize("error,why", [
+    (requests.ConnectionError("Max retries exceeded with url: /SECRET-1,SECRET-2/json"), "ConnectionError"),
+    (requests.HTTPError("403 Client Error: Forbidden for url: https://ntfy.example.com/SECRET-1,SECRET-2/json",
+                        response=SimpleNamespace(status_code=403)), "it answered with 403")])
+def test_a_lost_connection_is_logged_without_the_alert_topics(monkeypatch, caplog, error, why):
+    # The address listened to is made of them, and is in the error's own words.
+    ntfy, _ = _ntfy()
+    ntfy.alerts = ["SECRET-1", "SECRET-2"]
+
+    def fails():
+        ntfy._stopping.set()
+        ntfy._stopping.is_set = lambda: len(tries) > 1
+        tries.append(1)
+        raise error
+
+    tries = []
+    monkeypatch.setattr(ntfy, "_listen_once", fails)
+    with caplog.at_level("DEBUG", logger=ntfy_module.__name__):
+        ntfy._listen()
+    assert "SECRET" not in caplog.text and f"Lost the connection to ntfy ({why})" in caplog.text
+
+
+def test_an_alert_topic_is_called_by_its_place_in_the_settings():
+    ntfy, _ = _ntfy()
+    ntfy.alerts = ["one", "two"]
+    assert [ntfy.alerts_topic(topic) for topic in ("one", "two", "three")] == [
+        "alerts topic 1", "alerts topic 2", "an alerts topic"]
+
+
 def test_listening_stops_when_asked():
     ntfy, _ = _ntfy(session=FakeSession(streams=[]))
     ntfy.stop()
@@ -436,6 +466,43 @@ def test_a_server_error_is_tried_again(quick_tries):
     session = AnsweringSession(502, 200)
     ntfy, _ = _ntfy(session=session)
     assert _sent_soon(ntfy) is True and len(session.posted) == 2
+
+
+def test_send_trying_waits_and_tells_whether_it_got_there(quick_tries):
+    # For who has a thread of its own already, and has to know.
+    session = AnsweringSession(RESET, 200)
+    ntfy, _ = _ntfy(session=session)
+    assert ntfy.send_trying("phone", "Ready: the light", title="Helper", priority=ntfy_module.SILENT,
+                            click="https://nova.example.com/jobs#1") is True
+    assert len(session.posted) == 2
+    session = AnsweringSession(503)
+    ntfy, _ = _ntfy(session=session)
+    assert ntfy.send_trying("phone", "Hello") is False and len(session.posted) == 3
+    assert ntfy.send_trying("", "Hello") is False and len(session.posted) == 3
+
+
+def test_no_topic_is_named_in_the_log_but_by_its_setting(quick_tries, caplog):
+    # On a server anyone can use, a topic's name is all it takes to read what's sent to it.
+    outcomes = ((200,), (RESET, 200), (RESET,), (403,))
+    with caplog.at_level("DEBUG", logger=ntfy_module.__name__):
+        for setting in ("phone", "reminders", "restarts", "none"):
+            for answers in outcomes:
+                ntfy, _ = _ntfy(session=AnsweringSession(*answers))
+                ntfy.phone, ntfy.reminders, ntfy.restarts = "SECRET-1", "SECRET-2", "SECRET-3"
+                topic = getattr(ntfy, setting, "SECRET-4")
+                ntfy.send(topic, "Hello")
+                ntfy.send_trying(topic, "Hello")
+                ntfy._send_trying(topic, "Hello", "", 0, "", (), failed=lambda: 1 / 0)
+        ntfy, _ = _ntfy(session=AnsweringSession(RESET))
+        ntfy.phone = "SECRET-1"
+        ntfy.stop()
+        ntfy.send_trying("SECRET-1", "Hello")
+    assert "SECRET" not in caplog.text
+    for words in ("Sent to the phone's topic: 'Hello'", "Couldn't send to the phone's topic: ",
+                  "Couldn't send to the reminders topic: ", "Couldn't send to the restarts topic: ",
+                  "Couldn't send to a topic: ", "Nova stopped before trying again",
+                  "Trying to send to the phone's topic again", "waiting on a message to the phone's topic"):
+        assert words in caplog.text, words
 
 
 def test_send_itself_tries_once(quick_tries):

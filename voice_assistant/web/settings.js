@@ -239,6 +239,7 @@ const CHOICE_WORDS = {
   },
   "conversation.bigger_model": { "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5" },
   "computer.search_site": { duckduckgo: "DuckDuckGo" },
+  "helper.code_pays": { plan: "Your Claude plan", key: "Your Claude key" },
   "journeys.distance_unit": { km: "Kilometres" },
   "updates.follow": { every_change: "Every change" },
 };
@@ -317,8 +318,8 @@ let batteries = null;
 
 // What /api/football last said.
 let football = null;
-// What /api/jobs last said, for the Helper section: whether the helper is set up and answering, and what it
-// has spent today. The jobs themselves are the Jobs page's.
+// What /api/jobs last said, for the Helper section: whether the helper is set up and answering, what it has
+// spent today, and how many of its jobs need him. The jobs themselves are the Jobs page's.
 let helper = null;
 // What /api/clean last said.
 let cleanSongs = null;
@@ -3954,13 +3955,21 @@ function helperStands(said) {
   return said.reachable === false ? "unreachable" : "working";
 }
 
-// What the Helper section says over its settings: how it stands and, when it answers, what it has spent today.
+// How many of the helper's jobs wait for a word from him: a question, or a card.
+function helperNeeds(said) {
+  if (helperStands(said) !== "working" || !Array.isArray(said.jobs)) return 0;
+  return said.jobs.filter((job) => job && job.status === "waiting" && job.needs && ["question", "card"].includes(job.needs.kind)).length;
+}
+
+// What the Helper section says over its settings: how it stands and, when it answers, how many jobs need him and
+// what it has spent today.
 function showHelper(said) {
   const stands = helperStands(said);
+  const needs = helperNeeds(said);
   const spent = stands === "working" && Number.isFinite(said.spent_today) ? ` · spent ${NovaPounds.money(said.spent_today)} today` : "";
-  drawIfChanged("helper", [stands, spent], () => {
+  drawIfChanged("helper", [stands, spent, needs], () => {
     const line = document.getElementById("helper-status");
-    line.textContent = `${HELPER_WORDS[stands]}${spent}`;
+    line.textContent = `${HELPER_WORDS[stands]}${needs ? ` · ${NovaList.jobsNeedYou(needs)}` : ""}${spent}`;
     line.classList.toggle("warn", stands === "unreachable");
   });
 }
@@ -4579,6 +4588,7 @@ function showSettings(settings) {
     block.replaceChildren(problem, panel, ...(hint ? [element("p", hint, "hint")] : []));
   }
   showSettingsProblem(settingsProblem);
+  showCodeLimits();
   countChanges();
   showNight();
 }
@@ -4759,6 +4769,19 @@ function showNight() {
   const described = [...(until.dataset.used ? [`${until.id}-used`] : []), ...(none ? [`${until.id}-night`] : [])];
   if (described.length) until.setAttribute("aria-describedby", described.join(" "));
   else until.removeAttribute("aria-describedby");
+}
+
+// Shows the two limits on code work only while his own key is picked to pay for it, as his plan costs nothing extra.
+// One out of sight goes back to how it was saved, so that nothing is saved which can't be seen.
+function showCodeLimits() {
+  const inputs = settingInputs();
+  const pays = inputs.find((input) => input.name === "helper.code_pays");
+  if (!pays) return;
+  for (const input of inputs.filter((one) => CODE_LIMITS.includes(one.name))) {
+    const field = input.closest(".field");
+    field.hidden = pays.value !== "key";
+    if (field.hidden) input.value = input.dataset.saved;
+  }
 }
 
 // A select with the page's own arrow, the browser's being hidden so it matches the fields.
@@ -5017,7 +5040,7 @@ function currentView() {
     journeys: journeys && Number.isFinite(journeys.requests) && Number.isFinite(journeys.cap)
       ? { requests: journeys.requests, cap: journeys.cap } : null,
     football: had("football") && football && football.available ? { teams: football.teams.length } : null,
-    helper: had("helper") && helper ? { stands: helperStands(helper) } : null,
+    helper: had("helper") && helper ? { stands: helperStands(helper), needs: helperNeeds(helper) } : null,
     google: had("calendars") && calendars ? (!calendars.available ? "off" : calendars.signed_in ? "in" : "out") : null,
     spotify: had("music") && music ? (!music.spotify ? "off" : music.spotify.signed_in ? "in" : "out") : null,
     routines: state ? state.routines.length : null,
@@ -5399,15 +5422,17 @@ function followSaveBar() {
 }
 
 // Whether a changed setting needs his OK before Nova saves it: raising an approval setting or one of the
-// helper's two spending limits, which loosens what each is held to, lowering the rate those limits are turned into
-// dollars at with a helper set up, which does the same, letting the password address do everything, which opens
-// all of it to a password, or changing where the phone's approvals go.
+// helper's spending limits, which loosens what each is held to, lowering the rate those limits are turned into
+// dollars at with a helper set up, which does the same, having his key pay for code work, letting the password
+// address do everything, which opens all of it to a password, or changing where the phone's approvals go.
 // The same ones voice_assistant/settings_page.py asks for (_approve_raises).
-const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit"];
+const CODE_LIMITS = ["helper.code_job_limit", "helper.code_day_limit"];
+const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit", ...CODE_LIMITS];
 const PROXY_EVERYTHING = "settings_page.proxy_everything";
 function needsOk(input) {
   if (input.name === PROXY_EVERYTHING) return input.checked && input.dataset.saved !== "true";
   if (input.name === "ntfy.phone" || input.name === "ntfy.url") return true;
+  if (input.name === "helper.code_pays") return input.value === "key" && input.dataset.saved !== "key";
   if (input.name === "usage.pounds_per_dollar") {
     return Boolean(helper && helper.set_up) && Number(input.value) < Number(input.dataset.saved);
   }
@@ -5423,6 +5448,7 @@ function setUpSettings() {
   for (const happened of ["input", "change"]) {
     document.addEventListener(happened, (event) => {
       if (!event.target.getAttribute || event.target.getAttribute("form") !== "settings") return;
+      showCodeLimits();
       countChanges();
       showNight();
     });

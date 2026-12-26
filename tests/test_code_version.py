@@ -47,6 +47,24 @@ def test_a_commit_file_holding_junk_falls_back_to_git(tmp_path):
     assert code_version.running_version(str(tmp_path)) == head
 
 
+def test_a_version_holds_itself_and_whatever_it_came_after(tmp_path):
+    first = _repository(tmp_path)
+    _git(tmp_path, "checkout", "-q", "-b", "aside")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "aside")
+    aside = code_version.running_version(str(tmp_path))
+    _git(tmp_path, "checkout", "-q", "-")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "second")
+    second = code_version.running_version(str(tmp_path))
+    held = {(version, commit): code_version.holds(str(tmp_path), version, commit)
+            for version in (first, second, aside) for commit in (first, second, aside)}
+    assert {pair for pair, holds in held.items() if holds} == {
+        (first, first), (second, first), (second, second), (aside, first), (aside, aside)}
+    # Nothing is held by what isn't known.
+    assert not code_version.holds(str(tmp_path), None, first) and not code_version.holds(str(tmp_path), first, None)
+    assert not code_version.holds(str(tmp_path), COMMIT, first)
+    assert not code_version.holds(str(tmp_path), first, "--all")
+
+
 def test_the_update_format_is_bundle_with_a_git_folder_and_none_on_linux_without(tmp_path):
     assert code_version.update_format(str(tmp_path)) is None
     (tmp_path / "COMMIT").write_text(COMMIT)

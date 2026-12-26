@@ -60,8 +60,8 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 import yaml
 
-from voice_assistant import (code_version, page_address, paths, plan_notes, satellite_names, shortcut, sounds, storage,
-                             timeline)
+from voice_assistant import (code_version, helper_changes, page_address, paths, plan_notes, satellite_names, shortcut,
+                             sounds, storage, timeline)
 from voice_assistant.approvals import CANT_ASK, DIDNT_CHECK, NO_SUCH
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.clean_store import switched_on
@@ -177,9 +177,38 @@ JOB_ID = re.compile(r"[0-9a-f]{32}")
 JOB_STATUSES = ("queued", "running", "done", "failed", "stopped", "limit")
 MOST_JOB_TEXT = 20_000
 MOST_STEPS = 200
+# What a change has as well - see helper_changes.py. Its code change is the longest thing the page is sent.
+MOST_DIFF = 100_000
+MOST_OPTIONS = 4
+MOST_ALSO = 50
+MOST_PICTURES = 10
+JOB_STAGES = ("looking", "planning", "building", "checking", helper_changes.GOING_LIVE)
+CARD_FLAGS = ("rules", "approvals")
+# The page where a card is put live, as the one kind of address the Jobs page makes a link of: https, a host by its
+# name or its number, perhaps a port, and a path in plain characters. There is no user part, which would stand where
+# the host is read; and no host a browser reads as another than is written, such as "0x7f.1".
+_HOST_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_BYTE = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+CARD_LINK = re.compile(rf"https://(?:(?:{_HOST_LABEL}\.)*(?=[A-Za-z]){_HOST_LABEL}|{_BYTE}(?:\.{_BYTE}){{3}})"
+                       r"(?::[1-9]\d{0,4})?(?:[/?#][A-Za-z0-9/?#._~%&=+:,;-]*)?", re.ASCII)
+MOST_LINK = 500
+# One of a card's pictures, as the page asks for it, and what one is sent with: kept by the browser alone, and one
+# opened by itself can run, load or ask for nothing.
+JOB_PICTURE = re.compile(rf"/api/jobs/({JOB_ID.pattern})/pictures/({helper_changes.PICTURE_NAME})")
+PICTURE_HEADERS = {"Cache-Control": "private",
+                   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; "
+                                              "sandbox"}
 NO_SUCH_JOB = "There's no such job."
 HELPER_UNREACHABLE = "Can't reach your helper right now."
 STOPPED_SAID = "Stopped."
+# What the log says he did about a change, by which of the helper's five it was: none of the job's words.
+SAID_OF_A_CHANGE = {
+    helper_changes.ANSWER: "answered one of the helper's questions",
+    helper_changes.AGAIN: "had one of the helper's changes built again",
+    helper_changes.DROP: "dropped one of the helper's changes",
+    helper_changes.TAKE_OVER: "had the line to carry on one of the helper's jobs with Claude",
+    helper_changes.PUT_BACK: "asked for one of the helper's changes to be put back",
+}
 
 # The settings on the page - the ones most likely to change - what each is for, and
 # whether it's used "now", straight away, or once Nova restarts - those which make a
@@ -311,11 +340,15 @@ EDITABLE = [
     ("usage", "bigger_input_price", "The planning model's price per million input tokens, in dollars", "now"),
     ("usage", "bigger_output_price", "The planning model's price per million output tokens, in dollars", "now"),
     ("usage", "search_price", "Claude's price per 1,000 web searches, in dollars", "now"),
-    # Read at each request to the helper and each job handed over - see helper.py. Raising a limit needs an
-    # approval, as an approvals setting does - see _approve_raises.
+    # Read at each request to the helper and each job handed over - see helper.py. Raising a limit, or having the
+    # key pay, needs an approval, as an approvals setting does - see _approve_raises.
     ("helper", "url", "The helper's address", "now"),
     ("helper", "job_limit", "Most one job may cost, in pounds", "now"),
     ("helper", "day_limit", "Most your helper may spend in a day, in pounds", "now"),
+    # Sent with each change, as they are then. The page shows the two limits only while the key pays.
+    ("helper", "code_pays", "Who pays for code work", "now"),
+    ("helper", "code_job_limit", "Most one piece of code work may cost, in pounds", "now"),
+    ("helper", "code_day_limit", "Most all code work may cost in a day, in pounds", "now"),
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
     ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st", "now"),
@@ -338,6 +371,10 @@ HELP = {
     ("computer", "home_network"): "Blank for the brain's own",
     ("news", "sites"): "Blank for any site; some, such as the BBC, don't allow it",
     ("helper", "url"): "Blank for no helper",
+    ("helper", "code_pays"): ("Your Claude plan costs nothing extra but can run out for a few hours. Your key is paid "
+                              "by use, within the two limits below."),
+    ("helper", "code_job_limit"): "Work which gets there stops, and Nova tells you",
+    ("helper", "code_day_limit"): "For every piece of code work that day together",
     ("web_search", "enabled"): "About a penny a search",
     ("thresholds", "voice_check"): "0 for no check",
     ("sounds", "chime_loudness"): "100 for the same; save a change before you press Hear it",
@@ -512,6 +549,11 @@ APPROVE_SCRIPT = "/approve.js"
 SATELLITE_KEYS = ("/api/satellites/add", "/api/satellites/password", "/api/satellites/remove")
 ONLY_TAILNET = "Approvals are only at the page's Tailscale address."
 SATELLITES_ONLY_TAILNET = "Satellites are added, removed and given passwords only at the page's Tailscale address."
+# Nor is anything said of a change the helper makes: it is part of what lets one go live, as an approval is. Stopping
+# a change is refused where the job is known, as a look is stopped there - see _needs_more_than_a_password.
+CHANGE_PATHS = ("/api/jobs/answer", "/api/jobs/again", "/api/jobs/drop", "/api/jobs/take-over", "/api/jobs/put-back")
+CHANGES_ONLY_TAILNET = ("What your helper changes is answered, stopped and put back only at the page's "
+                        "Tailscale address.")
 # A refusal, for a browser opening a page it can't have here - the approval page through NPM, or any
 # page for a login not let in: the sentence alone, on a black page in Nova's colours, which loads
 # nothing at all. Its style is let in by its hash, and nothing else is.
@@ -547,12 +589,17 @@ SERVER_ADDRESSES = {
 # in its own section.
 KEYS_ARE_UNDER = {"The helper's": "Helper"}
 
-# The helper's two limits on what it may spend: raising either needs an approval, as raising an approvals
-# setting does, as each loosens what the helper is held to. Lowering one is free.
-HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"))
-# The rate those two are turned into the helper's dollars at: fewer pounds to the dollar makes the same limit more
-# dollars, so with a helper set up lowering it is a raise of both.
+# The helper's limits on what it may spend, on looking and on code work: raising one needs an approval, as raising
+# an approvals setting does, as each loosens what the helper is held to. Lowering one is free.
+HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"), ("helper", "code_job_limit"),
+                 ("helper", "code_day_limit"))
+# The rate those are turned into the helper's dollars at: fewer pounds to the dollar makes the same limit more
+# dollars, so with a helper set up lowering it is a raise of them all.
 HELPER_RATE = ("usage", "pounds_per_dollar")
+# Who pays for code work: having his key pay, where his plan costs nothing extra, needs an approval too. How that
+# choice is worded there, as the page words it.
+HELPER_PAYS = ("helper", "code_pays")
+KEY_PAYS_WORDS = "Your Claude key"
 # The plans vault's git address: no key goes there, but the vault's copy does, history and all,
 # so through NPM it's refused with the server addresses.
 VAULT_ADDRESS = ("plans", "repository")
@@ -715,6 +762,51 @@ def _job_time(value: Any) -> Optional[float]:
 def _job_text(value: Any, most: int) -> str:
     """Text from the helper, as text, cut to its size: never anything else, whatever it sent."""
     return value[:most] if isinstance(value, str) else ""
+
+
+def _job_long(name: str, value: Any, most: int) -> Dict:
+    """A long text of a job's under its name, cut to its size, and whether it was, which the page says."""
+    return {name: _job_text(value, most), f"{name}_cut": isinstance(value, str) and len(value) > most}
+
+
+def _job_words(value: Any, most: int) -> str:
+    """A text from the helper which he decides by, cut to its size, ending in dots if it was."""
+    text = _job_text(value, most)
+    return text if not isinstance(value, str) or len(value) <= most else text[:-3] + "..."
+
+
+def _job_lines(value: Any) -> List[str]:
+    """A list of short texts from the helper, without whatever in it isn't one."""
+    return [_job_words(line, 200) for line in (value if isinstance(value, list) else [])
+            if isinstance(line, str) and line.strip()]
+
+
+def _job_needs(job: Dict) -> Optional[Dict]:
+    """
+    What a change waits for, for the Jobs page: only the fields it draws, each cut to what the helper's contract
+    allows. None for one which waits for nothing, or for nothing known.
+    """
+    need = helper_changes.need_of(job)
+    if need is None:
+        return None
+    needs, found = job["needs"], {"kind": need.kind, "n": need.n}
+    if need.kind == helper_changes.LIMIT:
+        return {**found, "until": _job_time(needs.get("until"))}
+    if need.kind == helper_changes.QUESTION:
+        return {**found, "text": _job_words(needs.get("text"), 2000),
+                "options": _job_lines(needs.get("options"))[:MOST_OPTIONS]}
+    also, link = _job_lines(needs.get("also")), needs.get("link")
+    flags = [flag if flag in CARD_FLAGS else "other" for flag in _job_lines(needs.get("flags"))]
+    named = needs.get("pictures") if isinstance(needs.get("pictures"), list) else []
+    pictures = [name for name in named if helper_changes.is_picture_name(name)]
+    return {**found, "project": _job_words(needs.get("project"), 200),
+            **{part: _job_words(needs.get(part), 2000) for part in ("was", "now", "tests")},
+            # What else goes live is never left out without a word.
+            "also": also[:MOST_ALSO], "also_more": max(0, len(also) - MOST_ALSO),
+            # One this page has no words for still says to take care.
+            "flags": list(dict.fromkeys(flags)),
+            "link": link if isinstance(link, str) and len(link) <= MOST_LINK and CARD_LINK.fullmatch(link) else "",
+            "pictures": pictures[:MOST_PICTURES]}
 
 
 def _number(value: Any) -> Optional[float]:
@@ -1584,19 +1676,27 @@ class SettingsPage:
     def _job_summary(self, job: Any, rate: float) -> Optional[Dict]:
         """
         One of the helper's jobs as the Jobs page is given it: only the fields the page draws, each cut
-        to what the helper's own limits allow, and the cost in pounds. None for what isn't a job.
+        to what the helper's own limits allow, and the cost in pounds. A change has where it is as well, and what
+        it waits for, but none of the words of that. None for what isn't a job.
         """
         if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not JOB_ID.fullmatch(job["id"]):
             return None
         status = job.get("status")
         cost = job.get("cost_usd")
         cost = cost if _job_count(cost) else 0
-        return {"id": job["id"], "job": _job_text(job.get("job"), 2000), "about": _job_text(job.get("about"), 80),
-                "status": status if status in JOB_STATUSES else "unknown",
-                "asked_at": _job_time(job.get("asked_at")), "started_at": _job_time(job.get("started_at")),
-                "finished_at": _job_time(job.get("finished_at")),
-                "cost_pounds": round(float(cost) * rate, 4),
-                "say": _job_text(job.get("say"), 2000)}
+        found = {"id": job["id"], "job": _job_text(job.get("job"), 2000), "about": _job_text(job.get("about"), 80),
+                 "status": status if status in JOB_STATUSES else "unknown",
+                 "asked_at": _job_time(job.get("asked_at")), "started_at": _job_time(job.get("started_at")),
+                 "finished_at": _job_time(job.get("finished_at")),
+                 "cost_pounds": round(float(cost) * rate, 4),
+                 "say": _job_text(job.get("say"), 2000)}
+        if helper_changes.is_change(job):
+            stage, needs = job.get("stage"), _job_needs(job)
+            found.update(change=True, stage=stage if stage in JOB_STAGES else "",
+                         needs=needs and {part: needs[part] for part in ("kind", "n", "until") if part in needs})
+            if status == helper_changes.WAITING:
+                found["status"] = status
+        return found
 
     def jobs_list(self, spent: bool = False) -> Dict:
         """
@@ -1641,9 +1741,14 @@ class SettingsPage:
             return {"spent_today": None, "spent_month": None}
         return {"spent_today": round(said["today"] * rate, 4), "spent_month": round(said["month"] * rate, 4)}
 
-    def job_detail(self, id: Optional[str]) -> Tuple[int, Dict]:
+    def job_detail(self, id: Optional[str], everything: bool = True) -> Tuple[int, Dict]:
         """
-        One job in full for the Jobs page: its answer and each step it took.
+        One job in full for the Jobs page: its answer and each step it took, and for a change its plan, its code
+        change, what it waits for, whether it's being stopped and whether it can be put back.
+
+        Args:
+            id: The job's.
+            everything: Whether a change may be answered where the page is open, which it's told as "acts".
 
         Returns:
             The status to send and what to say: 404 for a job the helper hasn't, and 200 with
@@ -1653,6 +1758,9 @@ class SettingsPage:
         if helper is None or not isinstance(id, str) or not JOB_ID.fullmatch(id):
             return 404, {"success": False, "message": NO_SUCH_JOB}
         try:
+            # Asked before the job is read: after it, the stop could have got there, and the job read before that would
+            # seem to go on.
+            stopping = helper.being_stopped(id)
             found = helper.job(id)
         except Exception as e:
             logger.warning(f"Settings page: a job couldn't be read from the helper: {type(e).__name__}")
@@ -1664,9 +1772,11 @@ class SettingsPage:
             return 200, {"success": False, "message": HELPER_UNREACHABLE}
         steps = [step for step in (found.get("steps") if isinstance(found.get("steps"), list) else [])
                  if isinstance(step, dict)]
-        full = found.get("full")
-        return 200, {**summary, "full": _job_text(full, MOST_JOB_TEXT),
-                     "full_cut": isinstance(full, str) and len(full) > MOST_JOB_TEXT,
+        more = {"needs": _job_needs(found), "acts": everything, "stopping": stopping,
+                "can_put_back": found.get("can_put_back") is True,
+                **_job_long("plan", found.get("plan"), MOST_JOB_TEXT),
+                **_job_long("diff", found.get("diff"), MOST_DIFF)} if "change" in summary else {}
+        return 200, {**summary, **more, **_job_long("full", found.get("full"), MOST_JOB_TEXT),
                      "steps_total": len(steps),
                      "steps": [{"at": _job_time(step.get("at")), "what": _job_text(step.get("what"), 200),
                                 "source": _job_text(step.get("source"), 80), "ok": step.get("ok") is not False,
@@ -1689,6 +1799,49 @@ class SettingsPage:
         # It may not have stopped yet: Nova goes on telling it to until the helper has answered.
         logger.info(f"Settings page: {who} told one of the helper's jobs to stop")
         return {"success": True, "message": STOPPED_SAID}
+
+    def why_not_stopped_there(self, id: Any) -> Optional[str]:
+        """Why a job isn't stopped where the page is limited - it's a change, or may be one - or None if it can be."""
+        helper = getattr(self.brain, "helper", None)
+        change = False if helper is None else helper.is_change(id)
+        return HELPER_UNREACHABLE if change is None else CHANGES_ONLY_TAILNET if change else None
+
+    def say_of_change(self, what: str, id: Any, who: str, *said: Any) -> Dict:
+        """
+        Passes on what he does on the Jobs page about a change, or about a job he carries on himself.
+
+        Args:
+            what: Which of the helper's five it is, e.g. helper_changes.DROP.
+            id: The job's.
+            who: The login doing it, for the log.
+            said: What goes with it: the number of the question or card, and his words.
+
+        Returns:
+            {"success", "came"}: whether it got there, and a word for what became of it, which the page has a
+            sentence for - see helper_changes.py. With "line", what to say to Claude, for one taken over, and
+            "new", the id of the job which does it, for one put back.
+        """
+        helper = getattr(self.brain, "helper", None)
+        if helper is None:
+            return {"success": False, "came": helper_changes.UNREACHABLE}
+        try:
+            told = getattr(helper, what)(id, *said)
+        except Exception as e:
+            logger.warning(f"Settings page: what was said of a change couldn't be passed on: {type(e).__name__}")
+            return {"success": False, "came": helper_changes.NO_ANSWER}
+        found = {"success": told["success"], "came": told["came"]}
+        if told["success"]:
+            logger.info(f"Settings page: {who} {SAID_OF_A_CHANGE[what]}")
+            if what == helper_changes.TAKE_OVER:
+                found["line"] = told["line"]
+            elif what == helper_changes.PUT_BACK:
+                found["new"] = told["job"]["id"]
+        return found
+
+    def job_picture(self, id: str, name: str) -> Optional[bytes]:
+        """One of the pictures of a change's card, as a PNG, or None if there is none to be had."""
+        helper = getattr(self.brain, "helper", None)
+        return None if helper is None else helper.picture(id, name)
 
     def wrapped_state(self, key: Optional[str] = None) -> Optional[Dict]:
         """
@@ -2505,11 +2658,12 @@ class SettingsPage:
         """
         Asks for approval of each approval setting raised above the one running - a
         longer trust window or wait, or more albums before a download is big - as each
-        loosens what approval guards, and of each of the helper's two spending limits
+        loosens what approval guards, and of each of the helper's spending limits
         (HELPER_LIMITS), which loosen what the helper is held to, or the rate they're turned into dollars at
-        lowered, which does the same, of the password address being let do everything, which
-        opens all of this to a password, and of a change to the phone's ntfy topic or
-        server, which could send his requests where he'd never see them. Lowering a limit
+        lowered, which does the same, of his key being picked to pay for code work, of the
+        password address being let do everything, which opens all of this to a password, and
+        of a change to the phone's ntfy topic or server, which could send his requests
+        where he'd never see them. Lowering a limit
         tightens it, so is free; and so is any change while no way to approve is set up,
         or approvals could never be set up. With one set up but none reachable now, a
         raise is refused; the phone's topic and server are still free then, as setting
@@ -2538,6 +2692,12 @@ class SettingsPage:
                     changed.append(label)
                     loosens = True
                 continue
+            if (section, name) == HELPER_PAYS:
+                running = self.running.section(section).get(name) if self.running is not None else None
+                if helper_changes.key_pays(given) and not helper_changes.key_pays(running):
+                    raised.append((label, f"'{KEY_PAYS_WORDS}'"))
+                    loosens = True
+                continue
             rate = (section, name) == HELPER_RATE and helper is not None and helper.set_up
             if section != "approvals" and (section, name) not in HELPER_LIMITS and not rate:
                 continue
@@ -2552,11 +2712,11 @@ class SettingsPage:
             if _number(value) is None or _number(running) is None:
                 continue
             if _number(value) < _number(running) if rate else _number(value) > _number(running):
-                raised.append((label, value))
+                raised.append((label, f"{value:g}"))
                 loosens = True
         if not (raised or changed) or not approvals.guarded():
             return None
-        descriptions = [f"Change '{label}' to {value:g}" for label, value in raised] + [
+        descriptions = [f"Change '{label}' to {value}" for label, value in raised] + [
             f"Change '{label}'" for label in changed]
         if not approvals.ways():
             if loosens:
@@ -4375,6 +4535,13 @@ class SettingsPage:
 # What each kind of change is sent to, and what it's given.
 ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
     "/api/jobs/stop": lambda page, body, who: page.stop_job(body["id"], who),
+    "/api/jobs/answer": lambda page, body, who: page.say_of_change(
+        helper_changes.ANSWER, body["id"], who, body["n"], body["answer"]),
+    "/api/jobs/again": lambda page, body, who: page.say_of_change(
+        helper_changes.AGAIN, body["id"], who, body["n"], body["why"]),
+    "/api/jobs/drop": lambda page, body, who: page.say_of_change(helper_changes.DROP, body["id"], who, body["n"]),
+    "/api/jobs/take-over": lambda page, body, who: page.say_of_change(helper_changes.TAKE_OVER, body["id"], who),
+    "/api/jobs/put-back": lambda page, body, who: page.say_of_change(helper_changes.PUT_BACK, body["id"], who),
     "/api/volume": lambda page, body, who: page.set_volume(body["category"], body["percent"], who, body.get("satellite")),
     "/api/alarms": lambda page, body, who: page.add_alarm(body["time"], body.get("repeat"), who, body.get("satellite")),
     "/api/remove": lambda page, body, who: page.remove(body["kind"], int(body["id"]), who),
@@ -4609,8 +4776,15 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/jobs":
             self._send_json(page.jobs_list(parse_qs(url.query).get("spent") == ["1"]))
         elif path == "/api/jobs/job":
-            status, found = page.job_detail((parse_qs(url.query).get("id") or [None])[0])
+            status, found = page.job_detail((parse_qs(url.query).get("id") or [None])[0],
+                                            everything=not self._limited())
             self._send_json(found, status)
+        elif asked := JOB_PICTURE.fullmatch(path):
+            picture = page.job_picture(*asked.groups())
+            if picture is None:
+                self._send_json({"success": False, "message": "There's no such picture."}, 404)
+            else:
+                self._send(200, picture, "image/png", headers=PICTURE_HEADERS)
         elif path == "/api/wrapped/picture":
             asked = parse_qs(url.query)
             picture = page.wrapped_picture((asked.get("key") or [None])[0], (asked.get("n") or [None])[0])
@@ -4693,6 +4867,8 @@ class _Handler(BaseHTTPRequestHandler):
         """
         if self.path == "/api/keys":
             return SERVER_ADDRESSES_ONLY_TAILNET if _names_address_key(body) else None
+        if self.path == "/api/jobs/stop":
+            return self.server.page.why_not_stopped_there(body["id"])
         if self.path != "/api/settings":
             return None
         if _names_approvals(body):
@@ -4706,8 +4882,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _approvals_through_npm(self, path: Optional[str]) -> bool:
         """
         Refuses anything to do with approvals where the page is limited, or with a satellite's
-        password, before anything is read or changed, whatever its login: they're at the page's
-        Tailscale address only.
+        password, or said of a change the helper makes, before anything is read or changed, whatever
+        its login: they're at the page's Tailscale address only.
 
         Returns:
             Whether it was refused.
@@ -4715,9 +4891,14 @@ class _Handler(BaseHTTPRequestHandler):
         if path is None or not self._limited():
             return False
         bare = path.split("?")[0]
-        if not bare.startswith(APPROVAL_PATHS) and bare != APPROVE_SCRIPT and bare not in SATELLITE_KEYS:
+        if bare in SATELLITE_KEYS:
+            said = SATELLITES_ONLY_TAILNET
+        elif bare in CHANGE_PATHS:
+            said = CHANGES_ONLY_TAILNET
+        elif bare.startswith(APPROVAL_PATHS) or bare == APPROVE_SCRIPT:
+            said = ONLY_TAILNET
+        else:
             return False
-        said = SATELLITES_ONLY_TAILNET if bare in SATELLITE_KEYS else ONLY_TAILNET
         if self._wants_a_page():
             self._send_sentence(said)
         else:
@@ -4904,10 +5085,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         if cookie:
             self.send_header("Set-Cookie", cookie)
-        # Any which belong to this answer alone, such as a clip's Content-Range; the safety headers go with all.
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
-        for name, value in SAFETY_HEADERS.items():
+        # The safety headers go with every answer, and any which belong to this one alone, such as a clip's
+        # Content-Range, beside them or in place of the one of that name.
+        for name, value in {**SAFETY_HEADERS, **(headers or {})}.items():
             self.send_header(name, value)
         # Only the writing is caught, so a change whose own work breaks a pipe - a satellite
         # gone as it's told - is still answered and logged as a failure.
