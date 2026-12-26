@@ -184,9 +184,13 @@ class Life:
         write(path, text)
         if name == "outcome.json" and self.disk != self.broken:
             for need in json.loads(text)["needs_you"]:
-                # Already where it would go, as he was quicker than she, it takes out nothing.
-                if need["why"] == STUCK and need["command"].split()[-1] != self.commit(self.disk):
+                if need["why"] != STUCK:
+                    continue
+                if need["command"].split()[-1] != self.commit(self.disk):
                     raise Untrue("told to take out code which installed well")
+                # Already where it would go, as he was quicker than she, it takes out only what she still runs.
+                if self.runs == self.disk:
+                    raise Untrue("told to take back what he has taken back already")
         if name == "request":
             self.requests.append([job["id"] for job in self.kept() if job.get("update_run")
                                   and not job.get("update_end")])
@@ -1144,6 +1148,31 @@ def refused(life):
     life.goes_on()
     assert life.disk == 1 and life.runs == 0 and life.update.outcome()["command"] == life.reset()
     return life.reset()
+
+
+def test_what_he_takes_back_as_the_updater_says_so_isnt_asked_of_him(life):
+    id = life.goes_live()
+    life.fails = "refused"
+    # He's quicker than she is to read it.
+    life.meanwhile = lambda: life.refuses and life.takes_back_by_hand()
+    life.goes_on()
+    kept = life.update.outcome()
+    assert life.disk == life.runs == 0 and life.requests == [[id]]
+    assert (kept["state"], kept["command"], kept["needs_you"], kept["message"]) == ("failed", None, [], FAILED)
+    assert kept["reason"] == "The new code was put in place, and has been taken back since."
+    assert life.said[-1] == ("kitchen", FAILED)
+    assert life.server.heard == [(id, False, "The new code was put in place, and has been taken back since.")]
+
+
+def test_what_he_is_to_take_back_is_said_though_where_the_code_is_cant_be_told(life, monkeypatch):
+    life.fails = "refused"
+    life.main.append(life.main[-1])
+    git = life.git
+    monkeypatch.setattr(code_version, "_git", lambda *what: None if life.refuses else git(*what))
+    life.update.start("kitchen")
+    life.goes_on()
+    kept = life.update.outcome()
+    assert (kept["state"], kept["command"], kept["reason"]) == ("needs_you", life.reset(), STUCK)
 
 
 def pages_while_busy(life, disk):

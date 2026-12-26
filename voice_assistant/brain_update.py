@@ -622,6 +622,10 @@ class BrainUpdate:
             self._end(run, status)
             self._tell(run, UPDATED + UPDATED_NEEDS_YOU)
             return False
+        if state == "needs_you" and str(status.get("error")).startswith(NOT_TAKEN_BACK) \
+                and self._there(target) is False:
+            # He has taken it back by hand since the updater said so. Where that can't be told he's still told of it.
+            state, needs, status = "failed", [], dict(status, error=WENT_BACK)
         if state == "needs_you":
             self._keep("needs_you", status.get("error"), needs, source, target, NEEDS_YOU)
             self._end(run, status)
