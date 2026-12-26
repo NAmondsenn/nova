@@ -1405,6 +1405,7 @@ class Helper:
         """
         Ends a job for him to carry on with Claude himself, for the page. As the others, with "line" as well
         once it's done: what to say to Claude to carry on where it was. Job is None then, as the line is its answer.
+        A change which came to nothing by itself stays as it ended, and has a line too.
         """
         return self._settle(changes.TAKE_OVER, id)
 
@@ -1566,7 +1567,7 @@ class Helper:
             came = changes.NO_ANSWER if brought is None else changes.NO_SUCH_JOB if brought == NO_SUCH_JOB else \
                 changes.came_of_lost(what, n, found, seen)
             if came == changes.DONE and what == changes.TAKE_OVER:
-                # It was stopped, and the same again gives the line if that's how. It ends nothing twice.
+                # It has ended, and the same again gives the line if there's one for how. It ends nothing twice.
                 came, data = self._put_again(what, id, body)
                 line = changes.line_of(data)
         return came, lost, line, brought, found

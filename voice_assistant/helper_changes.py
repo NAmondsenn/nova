@@ -50,6 +50,9 @@ ANSWER, AGAIN, DROP, TAKE_OVER, PUT_BACK = "answer", "again", "drop", "take_over
 # Those which end the job, so that it's no news to him when it has.
 HIS_END = (DROP, TAKE_OVER)
 
+# How a change ends which came to nothing by itself. Its work so far is kept, so that he can still take it over.
+CAME_TO_NOTHING = ("failed", "limit")
+
 # How Nova's own update for a change went is told in the same way, by her and not by him.
 UPDATED = "updated"
 # How it went, as the jobs file has it, and why where nothing else says so.
@@ -60,7 +63,7 @@ CANT_KEEP = "Nova couldn't keep a note that she was updating, so she didn't star
 # What became of one of those, in a word the page makes a sentence of.
 DONE = "done"
 ANSWERED = "answered"            # What it was for doesn't wait any more, or the job is going live
-ENDED = "ended"                  # The job had ended in another way before it could be taken over
+ENDED = "ended"                  # The job had ended so that there's nothing of it to take over
 NOTHING_LIVE = "nothing_live"    # There's nothing of it to put back
 BUSY = "busy"                    # Too much is waiting for its turn already
 STOPPING = "stopping"            # He has told it to stop
@@ -251,9 +254,10 @@ def came_of_lost(what: str, n: Optional[int], found: Dict, seen: int = 0) -> str
     status, need = found.get("status"), need_of(found)
     is_open = status in ("queued", "running", WAITING)
     if what == TAKE_OVER:
-        # Stopped is how taking one over ends it, and the line is asked for again to be sure of it.
+        # Stopped is how taking one over ends it, and one which came to nothing by itself has its line all the same.
+        # That is asked for again, to be sure of it.
         return ANSWERED if found.get("stage") == GOING_LIVE else TRY_AGAIN if is_open else \
-            DONE if status == "stopped" else ENDED
+            DONE if status in ("stopped", *CAME_TO_NOTHING) else ENDED
     if what == DROP:
         return DONE if status == "stopped" else TRY_AGAIN if need == Need(CARD, n) else ANSWERED
     if n < seen:

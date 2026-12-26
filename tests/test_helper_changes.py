@@ -101,6 +101,9 @@ class Changer(Server):
         elif what == "take_over":
             if job.get("stage") == "going_live":
                 return Answer(409, {"error": "answered"})
+            if job["status"] in ("failed", "limit"):
+                # It has ended by itself, which this changes nothing of, and its work so far is kept.
+                return Answer(200, {"line": "Carry on job 7."})
             if job["status"] not in ("queued", "running", "waiting") and "line" not in job:
                 return Answer(409, {"error": "ended"})
             job.update(status="stopped", stage="", needs=None, say="Carried on in Claude.", line="Carry on job 7.")
@@ -898,6 +901,23 @@ def test_the_other_words_of_a_409(helper, server, clock, error, came):
     assert five(helper, what, id)["came"] == came
 
 
+@pytest.mark.parametrize("ended", ["failed", "limit"])
+def test_one_which_came_to_nothing_gives_its_line_and_stays_as_it_ended(helper, server, told, clock, ended):
+    id = change(helper)
+    server.ends(id, ended, "Nothing went live, and the work so far is kept. You can carry it on in Claude.")
+    look_again(helper, clock)
+    assert len(told) == 1 and helper._jobs == []
+    for _ in range(2):
+        # As often as he opens the job.
+        assert helper.take_over(id) == {"success": True, "came": "done", "job": None, "line": "Carry on job 7."}
+    assert server.jobs[id]["status"] == ended and helper._jobs == []
+    # Until the helper keeps nothing of it any more.
+    server.on["take_over"] = Answer(409, {"error": "ended"})
+    assert helper.take_over(id)["came"] == "ended"
+    look_again(helper, clock)
+    assert len(told) == 1
+
+
 def test_putting_back_with_five_waiting_says_busy(helper, server, clock):
     id = waiting(helper, server, clock, "put_back")
     server.on["put_back"] = Answer(429, {"error": "busy"})
@@ -1034,7 +1054,8 @@ def test_an_answer_to_an_old_one_which_got_lost_is_answered_and_not_done(helper,
 @pytest.mark.parametrize("what,stands,came", [
     ("again", "going_live", "answered"), ("drop", "going_live", "answered"), ("take_over", "going_live", "answered"),
     ("answer", "done", "answered"), ("again", "stopped", "answered"), ("drop", "done", "answered"),
-    ("take_over", "done", "ended"), ("answer", "next", "done"), ("again", "next", "done"), ("answer", "gone", "no_such_job"),
+    ("take_over", "done", "ended"), ("take_over", "failed", "done"), ("take_over", "limit", "done"),
+    ("answer", "next", "done"), ("again", "next", "done"), ("answer", "gone", "no_such_job"),
 ])
 def test_what_the_read_says_became_of_it(helper, server, told, clock, what, stands, came):
     id = waiting(helper, server, clock, what)
@@ -1050,8 +1071,11 @@ def test_what_the_read_says_became_of_it(helper, server, told, clock, what, stan
         server.ends(id, stands)
     result = five(helper, what, id)
     assert (result["success"], result["came"]) == (came == "done", came)
+    taken = what == "take_over" and came == "done"
+    assert result.get("line") == ("Carry on job 7." if taken else None)
     look_again(helper, clock)
-    assert len(told) == before + (stands != "going_live")
+    # How it ended is told, unless he carries it on himself.
+    assert len(told) == before + (stands != "going_live" and not taken)
     if stands == "going_live":
         server.ends(id)
         look_again(helper, clock)
@@ -1547,7 +1571,7 @@ class Story:
         assert result["success"] == (result["came"] == "done")
         if result["success"]:
             if what in ("drop", "take_over"):
-                assert job["status"] == "stopped"
+                assert job["status"] == "stopped" or what == "take_over" and job["status"] == "failed"
             else:
                 self.followed.add(result["job"]["id"])
         if what == "take_over":

@@ -68,6 +68,8 @@
     limit: "Reached its limit", stopped: "Stopped",
   };
   const OPEN_STATUSES = ["queued", "running", "waiting"];
+  // How a change ends which came to nothing by itself. Its work so far is kept, so it can be carried on in Claude.
+  const NOTHING_CAME = ["failed", "limit"];
 
   // What a running change is at.
   const STAGE_WORDS = {
@@ -130,10 +132,14 @@
   const SENDING = {
     answer: "Sending your answer...", again: "Sending it...", drop: "Dropping it...",
     "take-over": "Stopping Nova's work on it. This can take a minute...", "put-back": "Asking for it to be put back...",
+    "take-over ended": "Getting your line...",
   };
 
+  const LINE_LATER = "Your line can't be had just now. Press Continue in Claude to try again.";
+
   // What became of each, by the word Nova sent back for it (see helper_changes.py): what is so, in every way that word
-  // can come, and what he can do next if there's anything. "all" is for those which have no words of their own.
+  // can come, and what he can do next if there's anything. "all" is for those which have no words of their own, and
+  // "take-over ended" is for a job which had come to nothing by itself before he pressed.
   const CAME = {
     answered: {
       answer: "This question isn't waiting any more. The job has gone on, or it has ended.",
@@ -144,6 +150,7 @@
     ended: {
       all: "This job had ended already, so there was nothing to do.",
       "take-over": "This job had ended already, so there's nothing to carry on.",
+      "take-over ended": "Your helper has nothing of this job any more, so it can't be carried on in Claude.",
     },
     // So it is for one which itself put another back, and is in place.
     nothing_live: { all: "There's nothing of this one to put back." },
@@ -156,6 +163,7 @@
       drop: "The card is still waiting for you. Press Drop it again: until you do, Put it live may not work.",
       "take-over": "It's still with Nova. Press Continue in Claude again.",
       "take-over card": "It's still with Nova. Press Continue in Claude again: until you do, Put it live may not work.",
+      "take-over ended": LINE_LATER,
       all: "Your helper couldn't take that just now. Press Put it back again.",
     },
     no_answer: {
@@ -163,6 +171,7 @@
       again: "No answer came back, so it may have got there or not. If the card is still here in a moment, send it again.",
       drop: "No answer came back, so it may have been dropped or not. If the card is still here in a moment, press it again.",
       "take-over": "No answer came back, so it may have stopped or not. Press it again to get your line.",
+      "take-over ended": LINE_LATER,
       "put-back": "No answer came back, so it may have started or not. Press it again: it's never put back twice.",
     },
     unreachable: {
@@ -182,6 +191,8 @@
   };
   // The words after which there's nothing left to press for what it was about.
   const SETTLED = ["done", "answered", "ended", "nothing_live", "stopping"];
+  // The words after which there may be a line to carry a job on with all the same, once it has ended.
+  const LINE_OWED = ["no_answer", "try_again", "ended"];
   const PUTS_BACK = "This is the job which puts it back.";
   const OLDER = "That was for an older one. This one is new.";
   const NOT_LET_THROUGH = "That press wasn't let through, so it sent nothing.";
@@ -216,6 +227,8 @@
     if (job.status === "running") return has(STAGE_WORDS, job.stage) ? STAGE_WORDS[job.stage] : "Working on it";
     return statusWords(job.status);
   }
+
+  const cameToNothing = (job) => NOTHING_CAME.includes(job.status);
 
   // Which of its waits a job is at: what he is asked, and what he sends, is about that one and not about the next.
   function waitOf(job) {
@@ -749,13 +762,14 @@
     arrange(change);
     if (change) {
       // One which had stopped before it was opened may be one he took over: its line is still to be had. So is that
-      // of one which stops after he asked to take it over and no answer came.
-      const lost = told.get(found.id);
-      const unread = opened || Boolean(lost && lost.what === "take-over" && lost.came === "no_answer");
+      // of one which ends after he asked to take it over, and got no line.
+      const asked = told.get(found.id);
+      const lost = Boolean(asked) && asked.what === "take-over" && LINE_OWED.includes(asked.came) && asked.at !== waitOf(found);
+      const unread = found.status === "stopped" ? opened || (lost && asked.came !== "ended") : lost && cameToNothing(found);
       changed = found;
       readSince(found);
       drawChange();
-      if (unread && found.status === "stopped" && found.acts === true && !lines.has(found.id)) fetchLine(found.id);
+      if (unread && found.acts === true && !lines.has(found.id)) fetchLine(found.id);
     } else {
       drawFound(found, byId("job-found"));
     }
@@ -774,16 +788,22 @@
     else if (stopSaidOf !== standing(job)) setText(byId("stop-said"), "");
     const one = told.get(job.id);
     if (!one || one.came === "sending" || one.of !== null) return;
-    const ofTheJob = ["answered", "ended"].includes(one.came) || (one.came === "done" && one.what !== "answer");
-    if (ofTheJob || one.at === waitOf(job)) one.of = standing(job);
+    // That it had ended isn't all there is to say of one which came to nothing: there's a line for it.
+    const line = one.what === "take-over" && one.came === "ended" && cameToNothing(job);
+    if ((ofTheJob(one) && !line) || one.at === waitOf(job)) one.of = standing(job);
     else told.delete(job.id);
   }
+
+  // Whether what became of something he did is about how the job then stood, and not about what it waited for.
+  const ofTheJob = (one) => ["answered", "ended"].includes(one.came) || (one.came === "done" && one.what !== "answer");
 
   // Whether what was last said about a job still holds, as the job stands now.
   function stillHolds(one, job) {
     if (one.came === "sending") return true;
     if (one.came === "stopping" && isOpen(job)) return stopping.has(job.id);
     if (one.of === null) return true;
+    // What went wrong with something is so whatever stage the job goes on to, until it waits for something else.
+    if (!ofTheJob(one)) return one.at === waitOf(job);
     const done = one.came === "done" ? one.what : "";
     // It is built again through more than one stage, and that ends with whatever it waits for next.
     if (done === "again") return ["queued", "running"].includes(job.status) && job.stage !== GOING_LIVE;
@@ -853,10 +873,13 @@
     // What can be done with it besides, and where it can't be done here, where it can.
     const back = job.status === "done";
     const over = open && !live;
-    notice(byId("elsewhere"), acts || !(back || over) ? "" : need === "card" ? CARD_ELSEWHERE : ELSEWHERE);
+    const kept = cameToNothing(job);
+    notice(byId("elsewhere"), acts || !(back || over || kept) ? "" : need === "card" ? CARD_ELSEWHERE : ELSEWHERE);
     const gone = said && said.what === "put-back" && ["done", "nothing_live", "stopping"].includes(said.came);
     hide("put-back-part", !back || !free || gone);
-    hide("claude-ask", !over || !free || settled);
+    const nothingKept = said && said.what === "take-over" && said.came === "ended";
+    hide("claude-ask", !free || !(kept ? !nothingKept : over && !settled));
+    hide("claude-why", !kept || byId("claude-ask").hidden);
     hide("claude-box", !line);
     hide("claude-part", byId("claude-ask").hidden && !line);
     setText(byId("claude-line"), line);
@@ -999,15 +1022,15 @@
   const onItsWay = (id) => (told.get(id) || {}).came === "sending";
 
   // What became of one of them, as {came, text, result}: a word of Nova's and what the page says for it, which can
-  // depend on what waited as he did it (`need`). Anything but a word it knows is an answer which wasn't heard, as it
-  // may well have got there.
-  async function sendWord(what, body, need = "") {
+  // depend on how the job was as he did it (`how`): what it waited for, or "ended". Anything but a word it knows is an
+  // answer which wasn't heard, as it may well have got there.
+  async function sendWord(what, body, how = "") {
     const { status, result } = await send(SAY + what, body, SAY_WITHIN[what]);
     if (status === 401 || status === 403) return { came: "refused", text: messageOf(result) || NOT_LET_THROUGH, result };
     const came = result && typeof result.came === "string" ? result.came : "";
     if (came === "done" && result.success === true) return { came, text: DONE[what] || "", result };
     const known = has(CAME, came) ? came : "no_answer";
-    return { came: known, text: CAME[known][`${what} ${need}`] || CAME[known][what] || CAME[known].all, result };
+    return { came: known, text: CAME[known][`${what} ${how}`] || CAME[known][what] || CAME[known].all, result };
   }
 
   // Tells the helper something about the change which is drawn, and says what became of it under that job, and under
@@ -1018,20 +1041,20 @@
     const { id } = job;
     const at = waitOf(job);
     asking = null;
-    told.set(id, { what, came: "sending", at, of: null, text: SENDING[what] });
+    const how = what === "take-over" && cameToNothing(job) ? "ended" : needsHim(job);
+    told.set(id, { what, came: "sending", at, of: null, text: SENDING[`${what} ${how}`] || SENDING[what] });
     drawChange();
     // The button which was pressed has gone: what is said of it is in its place, for the eye and for the keyboard.
     byId("told").focus({ preventScroll: true });
     byId("told").scrollIntoView({ block: "nearest" });
-    const { came, text, result } = await sendWord(what, { id, ...body }, needsHim(job));
+    const { came, text, result } = await sendWord(what, { id, ...body }, how);
     const youSaid = came === "done" && what === "answer" ? `You said: "${words}". The job goes on.` : "";
     told.set(id, { what, came, at, of: null, text: youSaid || text });
     // Told to stop on another screen: Stop says so here too.
     if (came === "stopping") stopping.set(id, false);
-    if (came === "done" && what === "take-over" && typeof result.line === "string") {
-      lines.set(id, result.line);
-      told.delete(id);
-    }
+    if (came === "done" && what === "take-over" && typeof result.line === "string") lines.set(id, result.line);
+    // It may have come by the page's own ask for it meanwhile.
+    if (what === "take-over" && lines.has(id)) told.delete(id);
     if (drawnJob === id) {
       drawStop(id);
       drawChange();
@@ -1048,24 +1071,27 @@
     return ask();
   }
 
-  // The line for a job which had ended before it was opened: none, if it wasn't he who took it over.
+  // The line for a job which has ended by now: none, for one which stopped and wasn't taken over by him.
   async function fetchLine(id) {
     const { came, result } = await sendWord("take-over", { id });
     if (came === "done" && typeof result.line === "string") lines.set(id, result.line);
     // Said only while the job is still open on the page: opening it again asks again.
     if (drawnJob !== id) return;
     if (lines.has(id)) {
-      if ((told.get(id) || {}).what === "line") told.delete(id);
-    } else if (["no_answer", "unreachable", "try_again"].includes(came)) {
-      told.set(id, { what: "line", came, at: waitOf(changed), of: standing(changed), text: LINE_UNHEARD });
+      if (["line", "take-over"].includes((told.get(id) || {}).what)) told.delete(id);
+    } else if (!onItsWay(id) && ["no_answer", "unreachable", "try_again"].includes(came)) {
+      told.set(id, { what: "line", came, at: waitOf(changed), of: standing(changed),
+        text: cameToNothing(changed) ? LINE_LATER : LINE_UNHEARD });
     }
     drawChange();
   }
 
-  // Opens what is asked before something is done, or the box for what isn't right.
+  // Opens what is asked before something is done, or the box for what isn't right. Nothing is lost by carrying on one
+  // which has ended already, so that isn't asked.
   function askFirst(what) {
     const job = changed;
-    if (!job || job.id !== wanted()) return;
+    if (!job || job.id !== wanted()) return null;
+    if (what === "take-over" && cameToNothing(job)) return tell(what, {});
     asking = { id: job.id, what, at: waitOf(job) };
     putAt = Date.now();
     told.delete(job.id);
@@ -1074,6 +1100,7 @@
     if (what === "why") byId("why-send").disabled = !byId("why").value.trim();
     byId(box).scrollIntoView({ block: "nearest" });
     byId(first).focus();
+    return null;
   }
 
   // No, to what was asked: back to the button which asked it.
