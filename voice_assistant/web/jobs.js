@@ -195,6 +195,7 @@
   const PRESS_AGAIN = ["no_answer", "try_again", "busy", "unreachable"];
   // The words after which there may be a line to carry a job on with all the same, once it has ended.
   const LINE_OWED = ["no_answer", "try_again", "ended"];
+  const REACHED_SINCE = "Your helper couldn't be reached just then, so this wasn't taken. Try again.";
   const PUTS_BACK = "This is the job which puts it back.";
   // For one which wasn't heard from and has started all the same: by that press, or by one on another screen.
   const BACK_STARTED = "The job which puts it back has started. It's in the list of jobs.";
@@ -763,6 +764,11 @@
     const going = isOpen(found);
     const change = found.change === true;
     if (!going || (change && found.stopping !== true && !stopping.get(found.id))) stopping.delete(found.id);
+    if (change && going && found.stopping === true) {
+      // However it was told to: here before a reload, on another screen or by voice, or by a press nobody answered.
+      if (!stopping.has(found.id)) stopping.set(found.id, false);
+      setText(byId("stop-said"), "");
+    }
     byId("job-actions").hidden = !going;
     drawStop(found.id);
     arrange(change);
@@ -794,6 +800,8 @@
     else if (stopSaidOf !== standing(job)) setText(byId("stop-said"), "");
     const one = told.get(job.id);
     if (!one || one.came === "sending" || one.of !== null) return;
+    // The job has been read since, so it isn't out of reach any more.
+    if (one.came === "unreachable") one.text = REACHED_SINCE;
     // That it had ended isn't all there is to say of one which came to nothing: there's a line for it.
     const line = one.what === "take-over" && one.came === "ended" && cameToNothing(job);
     if ((ofTheJob(one) && !line) || one.at === waitOf(job)) one.of = standing(job);
@@ -811,8 +819,8 @@
     // What went wrong with something is so whatever stage the job goes on to, until it waits for something else.
     if (!ofTheJob(one)) return one.at === waitOf(job);
     const done = one.came === "done" ? one.what : "";
-    // It is built again through more than one stage, and that ends with whatever it waits for next.
-    if (done === "again") return ["queued", "running"].includes(job.status) && job.stage !== GOING_LIVE;
+    // It is built again through more than one stage, and that ends with whatever it waits for next, or as he stops it.
+    if (done === "again") return ["queued", "running"].includes(job.status) && job.stage !== GOING_LIVE && !stopping.has(job.id);
     return one.of === standing(job) && (done !== "drop" || job.status === "stopped");
   }
 
