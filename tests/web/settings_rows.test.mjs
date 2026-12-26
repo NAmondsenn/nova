@@ -1862,9 +1862,10 @@ test("every Remove is marked as taking something away, a team's too, and is embe
 
 test("with a phone's largest text the time goes under Nova's name, whose words stay whole", () => {
   // The name's width counted for nothing there, so it was left a strip beside the time: "N", "ov", "a".
-  const narrow = STYLE.split("@media (max-width: 719px) {\n  .page {")[1];
-  assert.match(narrow, /\n  \.masthead \{\n    flex-wrap: wrap;/);
-  assert.match(narrow, /\n  \.identity \{\n    flex: 1 1 min-content;/);
+  // On its side the phone had a computer's sizes, and the masthead was the whole screen.
+  const phone = STYLE.split("@media (max-width: 719px), (max-height: 499px) {\n")[1];
+  assert.match(phone, /^  \.masthead \{\n    flex-wrap: wrap;/);
+  assert.match(phone, /\n  \.identity \{\n    flex: 1 1 min-content;/);
   assert.match(STYLE, /\n\.masthead \.name \{ overflow-wrap: break-word; \}\n/);
 });
 

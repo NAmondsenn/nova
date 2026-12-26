@@ -2512,6 +2512,18 @@ p.login { color: var(--moon); }
 @media (max-width: 719px) {
   .page { padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 56px max(16px, env(safe-area-inset-left)); }
 
+  .notice { flex-wrap: wrap; }
+
+  .group {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+
+  .group h3 { margin: 0; }
+}
+
+/* On a phone, on its side too, where the masthead would otherwise take most of the screen. */
+@media (max-width: 719px), (max-height: 499px) {
   .masthead {
     flex-wrap: wrap;
     gap: 12px;
@@ -2546,15 +2558,6 @@ p.login { color: var(--moon); }
 
   .date .long { display: none; }
   .date .short { display: inline; }
-
-  .notice { flex-wrap: wrap; }
-
-  .group {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 16px;
-  }
-
-  .group h3 { margin: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
