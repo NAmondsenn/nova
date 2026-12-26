@@ -197,6 +197,8 @@ EDITABLE = [
     # Read from the settings file by the update scripts as an update starts - see
     # scripts/update_target.sh - so straight away, whatever the running settings hold.
     ("updates", "follow", "Updates follow", "now"),
+    # Read at each snooze - see clock_snooze.py.
+    ("timers", "snooze_minutes", "Minutes a snooze lasts", "now"),
     # The whole clean songs feature's switch, read at each use - see clean_store.switched_on.
     ("clean_check", "enabled", "Keep clean songs out of the library", "now"),
     # Read at each song, so straight away - see docs/decisions/0022. The thresholds were set

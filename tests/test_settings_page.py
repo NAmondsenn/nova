@@ -558,6 +558,21 @@ def test_article_rows_on_page(files):
     assert script.index('id: "news"') < script.index('id: "article"') < script.index('id: "calendars"')
 
 
+def test_how_long_a_snooze_lasts_is_under_timers_and_alarms_and_used_at_the_next_snooze(files):
+    page, running = _running(files)
+    [setting] = [s for s in page.state()["settings"] if s["key"].startswith("timers.")]
+    assert (setting["key"], setting["label"], setting["value"]) == ("timers.snooze_minutes", "Minutes a snooze lasts", 10)
+    assert (setting["min"], setting["max"], setting["whole"], setting["used"]) == (1, 60, True, page_module.NOW)
+    assert not page.save_settings({"timers.snooze_minutes": "61"}, LOGIN)["success"]
+    clock = Clock(on_timer_finished=lambda *args, **kwargs: None, config=running, start=False)
+    assert page.save_settings({"timers.snooze_minutes": "15"}, LOGIN)["success"]
+    assert clock.snooze_minutes == 15
+    # In the section with the timers and alarms themselves, which has a place for it.
+    with open(os.path.join(page_module.WEB_FOLDER, "settings.html")) as file:
+        section = file.read().split('id="section-clock"')[1].split("</section>")[0]
+    assert 'class="settings-of" data-settings="clock"' in section
+
+
 def test_the_sites_for_a_topics_news_are_saved_as_a_list_whatever_the_spacing(files):
     page, running = _running(files)
     assert page.save_settings({"news.sites": " npr.org ,  pbs.org,, cnn.com, "}, LOGIN)["success"]
