@@ -576,6 +576,9 @@ class Conversation:
         if action_results:
             response_text = " ".join(messages)
         after = [r.after_said for r in action_results if r.ok and r.after_said]
+        # In Claude's own words a question may have a sentence after it. In what an action says it may be a title.
+        asking = (response_text.rstrip().endswith("?")
+                  or claude_answered and not action_results and _asks(response_text))
 
         # A reminder is left alone by all of that - it isn't insistent enough to count
         # as heard just because the user happened to speak. One caught in the quiet gap
@@ -588,7 +591,8 @@ class Conversation:
         # Nor in a routine, whose next step would be taken for the answer.
         reminder = self.ringing.get("reminder")
         if (reminder and not in_routine and not self.ringing.get("reminder_sounding") and not self.reminder_offered
-                and self.clock.is_ringing(satellite=self._heard_here()) and not response_text.rstrip().endswith("?")):
+                and self.clock.is_ringing(satellite=self._heard_here()) and not asking):
+            asking = True
             self.reminder_offered = True
             self.reminder_answer_pending = True
             response_text = f"{response_text} Also, your {reminder} reminder is still going. Want me to turn it off?".strip()
@@ -627,8 +631,7 @@ class Conversation:
         # If the assistant asked something, it listens straight away for the answer -
         # but only so many times in a row, unless in an open conversation, which listens
         # after every reply anyway.
-        listen_again = response_text.rstrip().endswith("?") and (self.follow_ups < self.max_follow_ups
-                                                                 or self.conversing())
+        listen_again = asking and (self.follow_ups < self.max_follow_ups or self.conversing())
         if result.get("news") or result.get("helper_read"):
             # Listened after or not, "tell me more" is about it now.
             self.intents.news_given()
@@ -916,6 +919,16 @@ def _may_stand(asked: Union[Action, Choice, None]) -> bool:
         asked: What a yes to the question would do, or its set answers - or None for none which asks first.
     """
     return not (isinstance(asked, Action) and (_power(asked) or asked.tool == "forget_everything"))
+
+
+def _asks(text: str) -> bool:
+    """
+    Whether a reply of Claude's asks the user something, with its last sentence or the one before it. It is told
+    to ask only the question, and adds a sentence to some all the same: "Which city? I didn't catch the end of that."
+    Unheard, the user's answer would be lost. A joke told as one is listened after too, which costs a few
+    seconds of an open microphone.
+    """
+    return any(sentence.endswith("?") for sentence in re.split(r"(?<=[.!?])\s+(?![a-z])", text.strip())[-2:])
 
 
 def _lone_word(text: str) -> bool:

@@ -223,6 +223,35 @@ def test_a_plain_answer_is_said_and_remembered():
     assert llm.recorded == [("what's the capital of France", "Paris.")]
 
 
+@pytest.mark.parametrize("said", [
+    "Which city?",
+    # Claude is told to ask only the question, and adds a sentence to one in twelve all the same.
+    "Could you say what you'd like to know the type of? The message got cut off.",
+    "Hi there. Did you mean to ask me something? Take your time.",
+    'Could you give me the full postcode? "NE24" covers a whole area, so I need the rest of it to find the street.',
+])
+def test_a_question_is_listened_after_though_claude_adds_a_sentence_to_it(said):
+    reply = _conversation(llm=FakeLLM(_answer(said))).handle("what type is")
+    assert (reply.say, reply.listen_again) == (said, True)
+
+
+@pytest.mark.parametrize("said", [
+    # Asked and answered on the way to something else, and somebody else's words.
+    "Why is the sky blue? Air scatters blue light the most. So that's what reaches you from all over.",
+    'She asked "who goes there?" Then the lights went out.',
+    "Pixies sang Where Is My Mind? in 1988.",
+])
+def test_a_question_which_isnt_for_the_user_is_not_listened_after(said):
+    assert not _conversation(llm=FakeLLM(_answer(said))).handle("tell me about it").listen_again
+
+
+def test_a_title_with_a_question_mark_in_what_an_action_says_is_not_a_question():
+    playing = Action("play_music", {"query": "who are you"}, from_model=True)
+    actions = FakeActions({"play_music": ActionResult(True, "Playing Who Are You? The Who's album is next.")})
+    reply = _conversation(llm=FakeLLM(_answer("Okay.", playing)), actions=actions).handle("play who are you")
+    assert reply.say == "Playing Who Are You? The Who's album is next." and not reply.listen_again
+
+
 def test_claude_reads_home_status_rather_than_it_being_said():
     # What home_status reads is for Claude to answer from, not to be said as it is.
     llm = FakeLLM(_answer("Sunset's at 5:52 PM."))
