@@ -21,7 +21,7 @@
 6. The start and end phrases above, plus Claude's own judgement through the tools `start_conversation`, `end_conversation` and `think_harder`.
 7. No listening sound between turns, and no new sounds or orb look.
 8. Timers and announcements come at the next gap.
-9. The other satellite in the room stays quiet throughout.
+9. The other satellite in the room stays quiet throughout. (Since 26 December, any other at home that may hear it: see "Since" below.)
 10. Music asked for mid-conversation plays quietly until it ends.
 11. A "Conversation" switch in Home Assistant on each satellite.
 12. Anyone's voice counts as his, for now.
@@ -129,6 +129,8 @@
 **How it went live.** On the brain, then the Pi, then the PC, whose install unpacks the echo canceller's library; in use at the PC on 26 November 2026 and at the Pi by 28 November.
 
 **Since** (22 December 2026, before 1.0.0). "Not done, and known" above opens by saying the measurements have not been run. The Pi's and the brain's were, on 22 November 2026, and the table has what was noted of them; the PC's never were, and what it says of the install step was settled by the PC's first install, below. A plan talked through in a conversation is now written up as a note ([0042](0042-plans-into-the-vault.md)).
+
+**Since** (26 December 2026). In a conversation tried at the phone, the Pi beside it woke in the middle of the user's turn and answered the same question, and the phone then heard the Pi's answer as the user's next turn. The Pi was only told to be quiet for a conversation in its own room, and a phone has no known room (that one also had its Wi-Fi off, and so counted as away from home). The user decided that while a conversation is on at one satellite, the others ignore "Hey Nova" until it ends. The designer's calls in it: a satellite known to be in another room than the conversation still listens, as before; a phone's room is never taken as known, as it moves about, so a conversation there quiets every other satellite at home; and one held away from home quiets none, nor does one at home quiet a satellite which is away. So a phone at home with its Wi-Fi off still leaves the Pi beside it listening. What it costs: walk away from a conversation at the phone without ending it, and "Hey Nova" does nothing in the house until its five minutes of quiet are up. A press still works.
 
 ## Hand checks
 

@@ -5972,17 +5972,72 @@ def test_the_rooms_other_satellite_is_kept_quiet_all_through_a_conversation(brai
     assert hall.messages("quiet") == []
 
 
-def test_a_satellite_with_no_room_isnt_kept_quiet_by_a_conversation(brain, connect):
+def test_a_conversation_whose_room_isnt_known_keeps_every_other_satellite_quiet(brain, connect):
     serving(brain)
     bedroom = connect(brain, "bedroom", BEDROOM)
     connect(brain, "kitchen", KITCHEN)
     connected(brain, "bedroom")
     connected(brain, "kitchen")
+    brain.rooms.set_area("bedroom", "Bedroom")
 
-    # Neither is in a room, so each is a room of its own - as a session's room is.
+    # They may well be side by side, with nothing to say so.
     assert brain.open_conversation.start("kitchen") == "started"
+    assert wait_for(lambda: bedroom.messages("quiet") == [{"type": "quiet", "on": True}])
+
+
+def test_one_whose_own_room_isnt_known_is_kept_quiet_by_any_conversation(brain, connect):
+    serving(brain)
+    bedroom = connect(brain, "bedroom", BEDROOM)
+    connect(brain, "kitchen", KITCHEN)
+    connected(brain, "bedroom")
+    connected(brain, "kitchen")
+    brain.rooms.set_area("kitchen", "Kitchen")
+
+    assert brain.open_conversation.start("kitchen") == "started"
+    assert wait_for(lambda: bedroom.messages("quiet") == [{"type": "quiet", "on": True}])
+
+
+def a_phone_and_a_pi(named, connect, passwords, home):
+    """The phone, given a room which isn't the Pi's, saying whether it's at home - it and the Pi to watch."""
+    passwords.add("phone", "the-phones-password")
+    named.rooms.set_area("bedroom", "Bedroom")
+    named.rooms.set_area("phone", "Hall")
+    serving(named)
+    pi = connect(named, "bedroom", BEDROOM)
+    phone = connect(named, "phone", "the-phones-password", push_to_talk=True, machine="phone")
+    session = connected(named, "phone")
+    connected(named, "bedroom")
+    phone.say("at_home", home=home)
+    assert wait_for(lambda: session.satellite.away is not home)
+    return phone, pi
+
+
+def test_a_conversation_on_a_phone_at_home_keeps_the_pi_quiet_whatever_room_it_was_given(named, connect, passwords):
+    # On 26 December the Pi took a turn of the phone's for its own, and the phone then heard the Pi's answer as the
+    # user. A phone goes from room to room, so the one it was given says nothing of who can hear it.
+    phone, pi = a_phone_and_a_pi(named, connect, passwords, home=True)
+
+    assert named.open_conversation.start("phone") == "started"
+    assert wait_for(lambda: pi.messages("quiet") == [{"type": "quiet", "on": True}])
+    assert phone.messages("quiet") == []
+    assert named.open_conversation.end("said")
+    assert wait_for(lambda: pi.messages("quiet")[1:] == [{"type": "quiet", "on": False}])
+
+
+def test_a_conversation_on_a_phone_away_from_home_leaves_the_house_listening(named, connect, passwords):
+    phone, pi = a_phone_and_a_pi(named, connect, passwords, home=False)
+
+    assert named.open_conversation.start("phone") == "started"
     time.sleep(0.3)
-    assert bedroom.messages("quiet") == []
+    assert pi.messages("quiet") == []
+
+
+def test_a_conversation_at_home_says_nothing_to_one_away(named, connect, passwords):
+    phone, pi = a_phone_and_a_pi(named, connect, passwords, home=False)
+
+    assert named.open_conversation.start("bedroom") == "started"
+    time.sleep(0.3)
+    assert phone.messages("quiet") == []
 
 
 def test_music_never_quiets_the_others(brain, connect):

@@ -134,6 +134,7 @@ With Nova's app on the phone, music on it, and Bluetooth headphones. "Away" mean
 - **T4.** **Sound** "That's all": "Okay." and the falling sound, and the wake word or a press is needed again.
 - **T5.** **Sound** Start one and say nothing for five minutes: "I'll leave it there." and the falling sound.
 - **T6.** **Sound** If plans are set up: "let's make a plan", talk a short plan through, then "that's all". Within a minute your notes vault has one commit, "Add plan:" and its title, touching only `plans/`.
+- **T7.** **Sound** With a Pi connected, "let's talk" at a phone on the home's Wi-Fi, beside the Pi. Say "Hey Nova, what time is it?" as a turn: only the phone answers. "That's all", and "Hey Nova" at the Pi is heard again.
 
 ## Approvals
 

@@ -7,7 +7,7 @@ docs/decisions/0029. A reply said by one satellite reaches the others' microphon
 satellite cancels only its own echo, so while one speaks every other one ignores the wake
 word, and the one speaking keeps listening, to be talked over as ever.
 
-In an open conversation the others in the same room stay quiet for the whole of it, not
+In an open conversation the others which may hear it stay quiet for the whole of it, not
 only while Nova speaks, so "Hey Nova" said from habit at one of them can't start a second
 turn while he is talking to the satellite next to it. The brain says which those are.
 
@@ -45,7 +45,7 @@ class QuietOthers:
                 one, told afresh. One not here is forgotten.
             now: The time, by time.monotonic().
             also_quiet: The connections of the satellites to keep quiet whoever is speaking
-                - those in the room of an open conversation, other than the one it is on
+                - those which may hear an open conversation, other than the one it is on
                 at. One which isn't in speaking is left out, as it isn't connected.
 
         Returns:
