@@ -758,7 +758,8 @@ class Helper:
 
         Args:
             job: What to look into, or to change.
-            about: A few words for what it's about, said with the answer.
+            about: A few words for what it's about, said with the answer - and as a change is handed over, if
+                nothing was given of what was understood.
             kind: "look", or what's wanted of it - only what the helper says it may is sent.
             background: What Claude knows which the helper doesn't.
             satellite: Where it was asked, where the answer is said.
@@ -786,6 +787,10 @@ class Helper:
                       satellite=satellite, taken=True, coded=changing and coded,
                       quoted=_text(quoted)[-MOST_QUOTED:] if coded and "quoted" in self._takes else "")
         said_back = changes.first_sentence(one_line(understood, changes.MOST_UNDERSTOOD)) if changing else ""
+        if changing and not said_back:
+            # Claude can leave it out, though it's told not to. What the job is about says at least which it took it for.
+            named = handed.about.rstrip(" .!?:")
+            said_back = f"About {named}:" if named else ""
         with self._lock:
             self._jobs.append(handed)
         try:

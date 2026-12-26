@@ -5491,12 +5491,24 @@ def test_a_helper_which_makes_changes_is_described_as_one_and_only_then():
     properties = tool["input_schema"]["properties"]
     assert set(properties) == {"job", "kind", "about", "background", "understood", "about_nova"}
     assert properties["kind"]["enum"] == ["look", "change"] and properties["about_nova"]["type"] == "boolean"
-    assert "own words" in properties["job"]["description"] and tool["input_schema"]["required"] == ["job", "kind"]
+    assert "own words" in properties["job"]["description"]
+    # What was understood is always asked for, so that it can be said back.
+    assert tool["input_schema"]["required"] == ["job", "kind", "understood"]
+    assert "Always give it for a change" in properties["understood"]["description"]
     helper.can = ""
     assert "What it can do now: look into things and change them." in _hand_over_tool(helper)["description"]
     # Once it can't any more, the next request has what it always had.
     helper.may_change = False
     assert _hand_over_tool(helper) == _hand_over_tool(FakeHelper())
+
+
+def test_what_was_understood_can_be_given_before_the_helper_has_said_what_it_does():
+    # Just after a start, a change is handed over all the same, and is to be said back like any other.
+    helper = FakeHelper()
+    helper.takes = lambda: []
+    schema = _hand_over_tool(helper)["input_schema"]
+    assert set(schema["properties"]) == {"job", "kind", "about", "background", "understood"}
+    assert schema["required"] == ["job", "kind"]
 
 
 @pytest.mark.parametrize("helper", [

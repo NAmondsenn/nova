@@ -108,7 +108,7 @@ UNAVAILABLE = {
 JOB_KINDS = ("look", "change", "other")
 
 # What's told differently of hand_over while the helper makes changes and doesn't only look, and what it's only then
-# offered to be given.
+# offered to be given: what was understood before the helper has said what it does as well, see _hand_over_told.
 CHANGING_ONLY = ("understood", "about_nova")
 CHANGING_HAND_OVER = {
     "description": (
@@ -129,7 +129,12 @@ CHANGING_HAND_OVER = {
                                                  "Never your guess at the cause, or at how to do it."},
         "kind": {"type": "string", "enum": ["look", "change"],
                  "description": "look if it only needs finding out, change if anything would be fixed, made, changed, "
-                                "restarted, installed, deleted or sent."}}}
+                                "restarted, installed, deleted or sent."},
+        "understood": {"type": "string",
+                       "description": "What you understood they want, said back to them in one short sentence, in plain "
+                                      "words. Always give it for a change: it's said for you, before 'I'll work on "
+                                      "it.' Empty for a look."}},
+    "required": ["job", "kind", "understood"]}
 # What's asked of a change which says nothing of what to change, and the jobs which don't, though Claude was told
 # to ask.
 WHATS_WRONG = "What's wrong with it?"
@@ -990,7 +995,7 @@ class ActionExecutor:
                                  + (self._teams_told() if name == "get_football" else "")
                                  + (self._find_my_told() if name == "find_device" else "")),
                  "input_schema": {"type": "object", "properties": told[name]["parameters"],
-                                  "required": method.tool["required"]}}
+                                  "required": told[name]["required"]}}
                 for name, method in self.tools().items()
                 if method.tool["for_model"] and self._available(method) and name not in done]
 
@@ -1049,9 +1054,20 @@ class ActionExecutor:
         declared = type(self).hand_over.tool
         if self._helper_changes():
             return {**declared, "description": CHANGING_HAND_OVER["description"],
-                    "parameters": {**declared["parameters"], **CHANGING_HAND_OVER["parameters"]}}
+                    "parameters": {**declared["parameters"], **CHANGING_HAND_OVER["parameters"]},
+                    "required": CHANGING_HAND_OVER["required"]}
+        # Just after a start it isn't known yet, and a change handed over then is to be said back as well.
+        left_out = CHANGING_ONLY if self._helper_known() else ("about_nova",)
         return {**declared, "parameters": {name: schema for name, schema in declared["parameters"].items()
-                                           if name not in CHANGING_ONLY}}
+                                           if name not in left_out}}
+
+    def _helper_known(self) -> bool:
+        """Whether the helper has said what it does. Never raises, as _helper_can_told: True if it can't be read."""
+        try:
+            return bool(self.helper.takes())
+        except Exception as e:
+            logger.warning(f"Whether the helper has said what it does couldn't be read for Claude: {type(e).__name__}")
+            return True
 
     def _described(self, description: str) -> str:
         """A tool's description, with what the helper can do put where hand_over has room for it."""
