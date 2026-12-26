@@ -119,7 +119,8 @@ class Life:
         self.follow, self.service = "every_change", True
         self.requests = []          # The jobs each request to it was for
         self.dead = False
-        self.stops = None           # Whether she's killed as a file is written: called with "before" or "after" and which
+        # Whether she's killed as a file is written: called with "before" or "after" and which.
+        self.stops = None
         self.breaks = lambda name: False    # Whether a file can't be written
         self.meanwhile = lambda: None       # What else happens as she sleeps
         self.first = lambda: None           # And as she starts, just before she reads what an earlier start left
@@ -191,7 +192,8 @@ class Life:
 
     def says(self, state, to=None, **more):
         """The updater writes how it's going."""
-        said = {"state": state, "from": self.commit(self.came_from), "to": "" if to is None else self.commit(to), **more}
+        said = {"state": state, "from": self.commit(self.came_from), "to": "" if to is None else self.commit(to),
+                **more}
         if self.follow == "releases":
             said["follow"] = "releases"
         (self.folder / "brain.json.tmp").write_text(json.dumps(said))
@@ -367,7 +369,8 @@ def test_a_job_nova_never_handed_over_starts_none(life):
     # The Jobs page shows whatever the helper does, and he pressed Stop for this one. It couldn't be delivered at
     # first, so it's followed from then on, and by the time it was the change had gone live.
     theirs = "c" * 32
-    life.server.jobs[theirs] = {"id": theirs, "job": "x", "about": "x", "from": "", "asked_at": life.clock.at, "say": ""}
+    life.server.jobs[theirs] = {"id": theirs, "job": "x", "about": "x", "from": "", "asked_at": life.clock.at,
+                                "say": ""}
     life.on_github(theirs)
     life.server.stop = requests.ReadTimeout()
     assert life.helper.stop_job(theirs)["success"]
@@ -386,7 +389,8 @@ def test_a_change_she_has_put_back_or_answered_for_him_starts_one(life):
     life.goes_on()
     assert life.requests == [[id], [back]] and life.server.heard[1:] == [(back, True, "")]
     theirs = "c" * 32
-    life.server.jobs[theirs] = {"id": theirs, "job": "x", "about": "x", "from": "", "asked_at": life.clock.at, "say": ""}
+    life.server.jobs[theirs] = {"id": theirs, "job": "x", "about": "x", "from": "", "asked_at": life.clock.at,
+                                "say": ""}
     life.server.needs(theirs, "question", 1)
     assert life.helper.answer(theirs, 1, "This")["success"]
     life.on_github(theirs)
@@ -1014,7 +1018,8 @@ def test_a_jobs_file_with_anything_in_it_is_read(life):
     assert life.server.heard == [(id, True, "")]
 
 
-@pytest.mark.parametrize("run", ["", "{", "[]", '{"id": 5}', '{"id": "' + "a" * 32 + '", "satellite": 5, "before": "x"}'])
+@pytest.mark.parametrize("run", ["", "{", "[]", '{"id": 5}',
+                                 '{"id": "' + "a" * 32 + '", "satellite": 5, "before": "x"}'])
 def test_a_note_of_a_run_with_anything_in_it_is_read(life, run):
     id = life.goes_live()
     assert killed_as(life, "before", "request")
