@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 
@@ -2441,9 +2442,10 @@ def test_what_was_just_stopped_can_still_be_snoozed(make_clock, monkeypatch):
         assert not clock.is_ringing()
         assert clock.can_snooze("bedroom") and not clock.can_snooze("kitchen")
         assert clock.snooze(satellite="bedroom")["success"] and len(clock._alarms) == 1
-        # Only once: said again, there's nothing left to snooze.
-        assert not clock.can_snooze("bedroom")
-        assert clock.snooze(satellite="bedroom") == {"success": False, "message": "There's nothing to snooze."}
+        # Said again - "fifteen" heard as "fifty" - it's the same one put off again, not a second.
+        assert clock.snooze(15, satellite="bedroom")["message"] == "Snoozed for 15 minutes."
+        [alarm] = clock._alarms.values()
+        assert 899 < alarm["due_at"] - time.time() <= 900
         clock.cancel_snooze()
 
     clock.set_alarm(7, 0, None, satellite="bedroom")
@@ -2463,6 +2465,38 @@ def test_what_was_stopped_earlier_isnt_snoozed_with_what_rings_now(make_clock):
     _ring(clock)
     clock.snooze()
     assert [timer["label"] for timer in clock._timers.values()] == ["washing"]
+
+
+def test_only_what_was_stopped_last_is_snoozed(make_clock):
+    clock = make_clock()
+    for stopped_together in (["pasta"], ["rice", "sauce"]):
+        for label in stopped_together:
+            clock.set_timer(60, label=label)
+        _ring(clock)
+        clock.dismiss()
+    clock.snooze()
+    assert [timer["label"] for timer in clock._timers.values()] == ["rice", "sauce"]
+
+
+@pytest.mark.parametrize("snoozes, restarted", [(1, False), (2, False), (2, True)])
+def test_a_repeating_alarm_can_be_cancelled_for_good_as_its_snooze_rings(make_clock, snoozes, restarted):
+    # "Stop it for good", said ten minutes after "snooze", is about the alarm and not its snooze.
+    clock = make_clock()
+    clock.set_alarm(7, 0, "daily")
+    _ring(clock)
+    [daily] = clock._alarms.values()
+    daily["due_at"] = time.time() + 86400
+    clock.set_alarm(9, 0, "daily")
+    other = max(clock._alarms)
+    for _ in range(snoozes):
+        clock.snooze(1)
+        if restarted:
+            clock = make_clock()
+            clock.alarm_ring_duration = 0
+        clock._tick(max(clock._alarms.values(), key=lambda alarm: alarm["id"])["due_at"] + 1)
+        assert clock.is_ringing()
+    assert clock.cancel_alarm(scope="all")["message"] == "7:00 AM alarm, every day cancelled."
+    assert list(clock._alarms) == [other] and not clock.is_ringing()
 
 
 @pytest.mark.parametrize("alarm", [True, False])
@@ -2487,8 +2521,9 @@ def test_a_brain_lost_between_its_two_files_still_rings_a_snoozed_alarm(make_clo
     clock = make_clock()
     clock.set_alarm(7, 0, None)
     _ring(clock)
-    monkeypatch.setattr(clock, "_save", lambda: True)
-    clock.snooze()
+    monkeypatch.setattr(clock, "_save", Mock(side_effect=OSError))
+    with pytest.raises(OSError):
+        clock.snooze()
     assert [alarm["snoozed"] for alarm in make_clock()._alarms.values()] == [True]
 
 

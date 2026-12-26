@@ -2406,6 +2406,13 @@ def test_an_older_pc_satellite_which_doesnt_know_mic_says_so(windows_pc, monkeyp
     assert pc.conversation.handle("Mute the mic.").say == "I can't do that on this computer."
 
 
+def test_claude_changes_a_setting_outright_only_when_its_named_as_the_voice_settings_see_it(pi_and_pc, brain):
+    named = pi_and_pc.pi.llm.names_setting
+    assert not named("timers.snooze_minutes", "a longer snooze"), "with no settings page"
+    brain.voice_settings = SimpleNamespace(names=lambda setting, said: (setting, said) == ("timers.snooze_minutes", "snooze"))
+    assert named("timers.snooze_minutes", "snooze") and not named("timers.snooze_minutes", "the lamp")
+
+
 def _going_off(brain, satellite):
     """An alarm of the brain's going off on a satellite, on its clock itself."""
     brain.clock.set_alarm(7, 0, None, satellite=satellite)

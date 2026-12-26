@@ -1615,7 +1615,7 @@ def test_an_undo_cant_itself_be_undone():
 def test_undo_that_is_always_offered_and_says_what_it_reverses():
     offered = {schema["name"]: schema for schema in ActionExecutor().tool_schemas()}
     description = offered["undo_last_change"]["description"]
-    for words in ("playlist or calendar change", "undo that", "put it back", "take that back"):
+    for words in ("playlist, calendar or settings change", "undo that", "put it back", "take that back"):
         assert words in description
     assert ActionExecutor().execute(UNDO_THAT).say == NOTHING_TO_UNDO
 
@@ -2668,8 +2668,8 @@ def test_home_status_is_only_offered_with_home_assistant():
     assert "home_status" not in offered(ActionExecutor())
     assert ActionExecutor().execute(Action("home_status", {"about": "sunset"})).say == f"That needs Home Assistant, {NO_HOME}"
     # These are the tools whose answers go back to Claude rather than being said.
-    assert ActionExecutor().read_tools() == ["downloads_waiting", "whats_new", "home_status", "get_football", "get_news",
-                                            "get_listening", "get_wrapped", "helper_jobs"]
+    assert ActionExecutor().read_tools() == ["read_settings", "downloads_waiting", "whats_new", "home_status",
+                                            "get_football", "get_news", "get_listening", "get_wrapped", "helper_jobs"]
 
 
 def test_get_football_is_read_by_claude_and_names_the_followed_teams(monkeypatch):

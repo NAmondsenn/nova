@@ -123,6 +123,7 @@ What is kept, and where:
 "What's the snooze set to?", "change the snooze to 5 minutes", "turn off your chime", "start quiet hours at ten". Any switch, number, choice, time or day on [the settings page](settings-page.md) can be changed by voice. Nova says the new value and the old one, and "undo that" puts it back.
 
 - Whatever has to be typed, such as an address, a name, a folder or a key, is only changed on the page. Nova says so.
+- If your words don't name the setting, or Claude read the news or a web page to answer you, Nova asks before changing it.
 - Raising an approval setting or one of the helper's spending limits, letting the password address do everything, and having updates bring work in progress all wait for [your approval](notifications-and-approvals.md), and are refused if there is no way to give it.
 - When Claude has read something from outside first, such as the news or a web page, Nova asks before it changes anything.
 

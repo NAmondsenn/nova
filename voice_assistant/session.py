@@ -656,7 +656,9 @@ class Session:
                               usage=brain.usage, open_conversation=brain.open_conversation,
                               satellite=satellite.name, say_first=self._say_first, news=brain.news,
                               helper_set_up=lambda: bool(brain.helper and brain.helper.set_up),
-                              writing_plan=lambda number: bool(brain.plans and brain.plans.writing(number)))
+                              writing_plan=lambda number: bool(brain.plans and brain.plans.writing(number)),
+                              names_setting=lambda setting, said: bool(brain.voice_settings
+                                                                       and brain.voice_settings.names(setting, said)))
 
         # How each thing the user says is answered - everything between hearing it and
         # saying the reply. See conversation.py.

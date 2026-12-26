@@ -2024,7 +2024,7 @@ def _snoozing(said, can=True):
 
 
 @pytest.mark.parametrize("said, minutes", [
-    ("Snooze.", None), ("Snooze it.", None), ("Snooze the alarm.", None), ("Snooze my alarm, please.", None),
+    ("Snooze.", None), ("Snooze it.", None), ("Snooze the alarm.", None), ("Snooze alarm.", None), ("Snooze my alarm, please.", None),
     ("Can you snooze that?", None), ("Hit snooze.", None), ("No, snooze it.", None), ("Okay, snooze.", None),
     ("Snooze for five minutes.", 5), ("Snooze for 5.", 5), ("Snooze five.", 5), ("Snooze it for twenty five minutes.", 25),
     ("Snooze this for another ten minutes.", 10), ("Snooze for ten more minutes.", 10),

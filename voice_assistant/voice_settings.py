@@ -17,7 +17,7 @@ import logging
 import re
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from voice_assistant.config import CHOICES, LIMITS, WEEKDAYS
+from voice_assistant.config import CHOICES, LIMITS, WEEKDAYS, limit_problem
 from voice_assistant.settings_page import EDITABLE, HELP, SettingsPage
 
 logger = logging.getLogger(__name__)
@@ -37,8 +37,13 @@ UNFINISHED_WORK = ("updates", "follow", "every_change")
 ON, OFF = {"on", "yes", "true"}, {"off", "no", "false"}
 # Said around a setting's name without being any of it.
 NOT_ITS_NAME = {"a", "my", "setting", "settings", "the", "your"}
-SECONDS_IN = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
-UNIT = re.compile(rf"\b({'|'.join(SECONDS_IN)})s?\b")
+SECONDS_IN = {"second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600, "day": 86400, "week": 604800}
+# With no space before it too: "5mins".
+UNIT = re.compile(rf"(?<![a-z])({'|'.join(SECONDS_IN)})s?\b")
+# Words in settings' names which most requests may have too, so say nothing of which setting is meant.
+SAYS_NOTHING = NOT_ITS_NAME | {"after", "and", "before", "doesn", "enabled", "for", "from", "how", "its", "many", "most",
+                               "must", "needs", "nova", "once", "said", "says", "that", "time", "turn", "turns", "what",
+                               "when", "which", "with", "you"}
 
 NO_SUCH = "I couldn't find that setting."
 CANT_READ = "I can't read my settings right now."
@@ -108,7 +113,20 @@ class VoiceSettings:
         old = saved.section(section).get(name)
         if meant == old:
             return {"success": False, "message": f"{_called(section, label)} is {_said(old)} already."}
+        problem = limit_problem(section, name, meant)
+        if problem:
+            return {"success": False, "message": f"{_called(section, label)} {problem}."}
         return {"success": True, "message": f"Change {_called(section, label)} from {_said(old)} to {_said(meant)}?"}
+
+    def names(self, setting: Any, said: str) -> bool:
+        """Whether what the user said has a word of a setting's name in it - "snoozes" for the snooze - so the change
+        is one they asked for."""
+        found = self._find(setting)
+        if found is None:
+            return False
+        section, name, label, _ = found
+        its_own = _telling(f"{_called(section, label)} {name}")
+        return any(_alike(word, own) for word in _telling(said) for own in its_own)
 
     def _understood(self, setting: Any, value: Any) -> Tuple[Optional[Setting], Any]:
         """The setting meant and the value for it - or None, and what to say of why not."""
@@ -227,6 +245,16 @@ def _called(section: str, label: str) -> str:
 
 def _words(text: str) -> set:
     return set(re.findall(r"[a-z0-9]+", text.casefold()))
+
+
+def _telling(text: str) -> set:
+    """The words which may say which setting is meant."""
+    return {word for word in _words(text) if len(word) > 2 and word not in SAYS_NOTHING and not UNIT.fullmatch(word)}
+
+
+def _alike(one: str, other: str) -> bool:
+    """Whether two words are the same but for their ends, as "spend" and "spending" are."""
+    return one == other or min(len(one), len(other)) > 3 and (one.startswith(other) or other.startswith(one))
 
 
 def _plain(choice: str) -> str:

@@ -161,7 +161,7 @@ PAUSE_MUSIC = r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spoti
 # minutes, and one the rules can't read ("until eight", "for a bit") is Claude's. The "no" and "yes" in front are
 # those of "No, snooze it.", said to being asked whether to turn a reminder off.
 SNOOZE = (r"(?:(?:no|nah|yes|yeah|okay|ok|just|please) )*(?:hit )?snooze"
-          r"(?: (?:it|this|that|(?:the|my|this|that) (?:alarm|timer|reminder)))?"
+          r"(?: (?:it|this|that|(?:(?:the|my|this|that) )?(?:alarm|timer|reminder)))?"
           r"(?:(?: for)?(?: another)? (?P<amount>[a-z0-9 ]+?)(?: more)?(?: (?P<unit>minute|hour)s?)?)?")
 # The same without the word, which only means it with something to snooze.
 MORE_MINUTES = (r"(?:just )?(?:give me )?(?:another(?: (?P<amount>[a-z0-9 ]+?))?|(?P<amount2>[a-z0-9 ]+?) more) "

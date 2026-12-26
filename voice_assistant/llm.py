@@ -349,7 +349,8 @@ class LLMHandler:
                  open_conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
                  say_first: Optional[Callable[[str], None]] = None, news: Optional[News] = None,
                  helper_set_up: Callable[[], bool] = lambda: False,
-                 writing_plan: Callable[[int], bool] = lambda conversation: False):
+                 writing_plan: Callable[[int], bool] = lambda conversation: False,
+                 names_setting: Callable[[str, str], bool] = lambda setting, said: False):
         """
         Each argument left out comes from config.yaml.
 
@@ -380,6 +381,7 @@ class LLMHandler:
                 told to hand a job over.
             writing_plan: Whether the conversation of this number is being written up as a plan, asked at each
                 request of one here.
+            names_setting: Whether a setting, by its key, is named in what the user said - see VoiceSettings.names.
         """
         # Pulls llm, conversation, assistant and web_search sections from config.yaml
         llm_config = config.section("llm") if config else {}
@@ -434,6 +436,7 @@ class LLMHandler:
         self.read_tools = set(read_tools)
         # What's known about the user, given to the model with every request - see memory.py.
         self.memory = memory
+        self.names_setting = names_setting
 
         # Where each response is recorded - the brain's log, handed each one to record in its own
         # time, so this handler owns no thread: it's made again with each satellite's session.
@@ -715,6 +718,25 @@ class LLMHandler:
         """
         said = [text] + ([self.history[-1].get("user") or ""] if self.history else [])
         return any(POWER_WORDS.search(words) for words in said)
+
+    def _asked_for_setting(self, setting: str, text: str) -> bool:
+        """
+        Whether the user's own words named a setting, in what they just said or in the exchange before it, so "no,
+        fifteen" still counts - unless that ended by asking about a change, whose answer is a plain yes. What Claude
+        read a few exchanges ago is still in front of it, and a headline mustn't change one as the lamp is asked for.
+
+        Args:
+            setting: The setting's key.
+            text: What the user just said.
+        """
+        said = [text]
+        if self.history:
+            last = self.history[-1]
+            asked_about = (any(name == "change_setting" for name, _ in last.get("tools") or ())
+                           and (last.get("assistant") or "").rstrip().endswith("?"))
+            if not asked_about:
+                said.append(last.get("user") or "")
+        return any(self.names_setting(setting, words) for words in said)
 
     @staticmethod
     def _action_from_tool_use(block) -> Action:
@@ -1543,9 +1565,10 @@ class LLMHandler:
             if action.tool == "forget_everything" and not asked_to_forget:
                 logger.info("Claude asked to forget everything the user's words didn't, so it's asked first")
                 return Action("offer_forget_everything")
-            # Any words may ask for a setting, so it's what Claude has read since which decides.
-            if action.tool == "change_setting" and heard_from_outside:
-                logger.info("Claude asked to change a setting after reading from outside, so it's asked first")
+            if action.tool == "change_setting" and (
+                    heard_from_outside or not self._asked_for_setting(str(action.params.get("setting")), text)):
+                logger.info("Claude asked to change a setting which the user's words didn't name, or after reading from "
+                            "outside, so it's asked first")
                 return Action("offer_setting", dict(action.params))
             return action
 

@@ -47,8 +47,8 @@ class Snoozing:
     def snooze(self, minutes: Any = None, satellite: Where = None) -> Dict:
         """
         Stops what's ringing, to ring again in a while on the satellite it rang on - or, with
-        nothing ringing, sets what was just stopped to. A repeating alarm's own next occurrence
-        was set when this one went off, and is left alone.
+        nothing ringing, sets what was just stopped to, or moves what was just snoozed. A
+        repeating alarm's own next occurrence was set when this one went off, and is left alone.
 
         Args:
             minutes: How long for, or None for as long as the setting says.
@@ -72,9 +72,11 @@ class Snoozing:
             self._ringing = [entry for entry in self._ringing if not any(entry["timer"] is item for item in snoozed)]
             self._just_stopped = [(item, at) for item, at in self._just_stopped
                                   if not any(item is other for other in snoozed)]
-            due_at = time.time() + minutes * 60
+            now = time.time()
             for item in snoozed:
-                self._ring_again(item, due_at)
+                again = self._ring_again(item, now + minutes * 60)
+                # Said again straight after, with a length misheard the first time, it's about this one.
+                self._just_stopped.append((again, now))
             # The alarms first: a brain lost between the two then finds one both snoozed and ringing,
             # and says it once too often, rather than in neither file.
             if any("hour" in item for item in snoozed):
@@ -112,11 +114,17 @@ class Snoozing:
         return {"success": True, "message": "Snooze cancelled." if count == 1 else f"All {count} snoozes cancelled."}
 
     def _to_snooze(self, satellite: Where) -> List[Dict]:
-        """What "snooze" is about on a satellite: what rings there, or else what was just stopped there. Called with
-        the lock held."""
+        """What "snooze" is about on a satellite: what rings there, or else what was last stopped or snoozed there, if
+        it was just now. Called with the lock held."""
+        ringing = [entry["timer"] for entry in self._ringing if self._rings_on(entry, satellite)]
+        if ringing:
+            return ringing
         since = time.time() - JUST_STOPPED
-        return ([entry["timer"] for entry in self._ringing if self._rings_on(entry, satellite)]
-                or [item for item, at in self._just_stopped if at >= since and self._heard_on(item["satellite"], satellite)])
+        stopped = [(item, at) for item, at in self._just_stopped
+                   if at >= since and self._heard_on(item["satellite"], satellite)]
+        # Those stopped together have the same time.
+        last = max((at for _, at in stopped), default=None)
+        return [item for item, at in stopped if at == last]
 
     def _note_stopped(self, entries: List[Dict]):
         """Keeps ringing entries which were just stopped, for "snooze" said a moment later. Called with the lock held."""
@@ -124,21 +132,34 @@ class Snoozing:
         self._just_stopped = ([(item, at) for item, at in self._just_stopped if at >= now - JUST_STOPPED]
                               + [(entry["timer"], now) for entry in entries])
 
-    def _ring_again(self, item: Dict, due_at: float):
+    def _ring_again(self, item: Dict, due_at: float) -> Dict:
         """
         Sets a timer, reminder or alarm which rang to do so again, under an id of its own, so nothing a satellite
-        says of the ring which was stopped can be taken for it. Called with the lock held.
+        says of the ring which was stopped can be taken for it. One snoozed already, and still to ring, is moved.
+        Called with the lock held.
+
+        Returns:
+            The one which will ring.
         """
+        if item.get("snoozed"):
+            store = self._alarms if "hour" in item else self._timers
+            if store.get(item["id"]) is item:
+                del store[item["id"]]
         if "hour" not in item:
             # As it was: a reminder says its label again, and a timer how long it was first set for.
             timer = {**{key: value for key, value in item.items() if key not in ("missed_at", "passed_on")},
                      "id": self._next_id, "due_at": due_at, "snoozed": True}
             self._timers[self._next_id] = timer
             self._next_id += 1
-            return
+            return timer
         # Named by the time it will ring at, as any alarm is.
         due = datetime.fromtimestamp(due_at)
-        self._alarms[self._next_alarm_id] = {"id": self._next_alarm_id, "hour": due.hour, "minute": due.minute,
-                                             "repeat": None, "due_at": due_at, "satellite": item["satellite"],
-                                             "snoozed": True}
+        alarm = {"id": self._next_alarm_id, "hour": due.hour, "minute": due.minute, "repeat": None, "due_at": due_at,
+                 "satellite": item["satellite"], "snoozed": True}
+        # The repeating alarm this was, however often it's snoozed, for cancelling that as this rings.
+        repeating = item["id"] if item["repeat"] else item.get("snooze_of")
+        if repeating:
+            alarm["snooze_of"] = repeating
+        self._alarms[self._next_alarm_id] = alarm
         self._next_alarm_id += 1
+        return alarm

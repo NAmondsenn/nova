@@ -93,6 +93,8 @@ def test_every_kind_of_setting_there_is_a_word_for_is_changed(make, key, said, v
     ("conversation.history_max_age", "5 minutes", None), ("conversation.history_max_age", "10 minutes", 600),
     ("conversation.history_max_age", "1 hour", 3600), ("timers.snooze_minutes", "120 seconds", 2),
     ("timers.snooze_minutes", "1 hour 30 minutes", None),
+    ("timers.snooze_minutes", "180 secs", 3), ("timers.snooze_minutes", "30 secs", None), ("timers.snooze_minutes", "5mins", 5),
+    ("conversation.history_max_age", "10 mins", 600), ("new_music.days", "2 weeks", 14),
 ])
 def test_a_length_is_taken_in_the_unit_it_was_said_in(make, key, said, value):
     world = make()
@@ -194,6 +196,21 @@ def test_a_change_which_couldnt_be_saved_is_said(make, monkeypatch, caplog):
     assert world.now("timers.snooze_minutes") == 10 and "No space left" in caplog.text
 
 
+@pytest.mark.parametrize("key, said, named", [
+    ("timers.snooze_minutes", "change the snooze to 5 minutes", True), ("timers.snooze_minutes", "make snoozes longer", True),
+    ("sounds.chime_enabled", "turn off your chime", True), ("ntfy.quiet_from", "start quiet hours at half ten", True),
+    ("usage.daily_limit", "raise my daily limit to 10 pounds", True), ("voice.speed", "speak a bit faster", True),
+    ("news.bbc", "no more headlines from the BBC", True), ("conversation.bigger_model", "use the bigger model", True),
+    ("helper.job_limit", "let a job cost five pounds", True),
+    # Words which any request may have name nothing: a headline read a minute ago can't use them.
+    ("timers.snooze_minutes", "turn the lamp off", False), ("timers.snooze_minutes", "set a timer for 5 minutes", False),
+    ("journeys.buffer_minutes", "how many minutes is it for", False), ("sounds.chime_enabled", "what's the weather?", False),
+    ("no.such", "no such", False),
+])
+def test_whether_the_users_words_name_a_setting(make, key, said, named):
+    assert make().settings.names(key, said) is named
+
+
 # What loosens what is guarded
 
 LOOSENED = [
@@ -237,6 +254,17 @@ def test_updates_bringing_unfinished_work_waits_for_his_ok(make):
     assert world.now("updates.follow") == "releases"
 
 
+def test_the_exchange_rate_waits_for_his_ok_once_theres_a_helper_to_pay(make):
+    # A dollar counted as fewer pounds lets the helper spend more of them.
+    approvals = FakeApprovals("wait")
+    world = make(approvals=approvals)
+    world.brain.helper = SimpleNamespace(set_up=True)
+    before = world.now("usage.pounds_per_dollar")
+    assert world.change("usage.pounds_per_dollar", "0.2").say == "That needs your OK. Check your phone."
+    assert world.now("usage.pounds_per_dollar") == before
+    assert world.change("usage.pounds_per_dollar", "5").ok and len(approvals.asked) == 1
+
+
 def test_tightening_a_guard_is_free_and_undoing_that_asks(make):
     approvals = FakeApprovals("wait")
     world = make(approvals=approvals)
@@ -260,6 +288,8 @@ def test_an_offer_which_couldnt_be_carried_out_isnt_made(make):
     world = make()
     for setting, value, said in (("the moon", "5", "I couldn't find that setting."),
                                  ("timers.snooze_minutes", "10", "Minutes a snooze lasts is 10 already."),
+                                 ("timers.snooze_minutes", "61",
+                                  "Minutes a snooze lasts should be a whole number from 1 to 60."),
                                  ("navidrome.url", "x", "Navidrome's address is only changed on the settings page.")):
         asked = world.actions.execute(Action("offer_setting", {"setting": setting, "value": value}))
         assert asked.say == said and asked.ask_first is None
