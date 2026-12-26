@@ -71,6 +71,7 @@ from voice_assistant.config import CHOICES, LIMITS, Config, ConfigError, check, 
 from voice_assistant.devices import AppDevice
 from voice_assistant.football import FootballUnavailable
 from voice_assistant.google_calendar import READ_FAILURES, ClientRefused, GoogleSignInError, SignInNeeded
+from voice_assistant.helper_changes import key_pays
 from voice_assistant.lists import joined
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.memory import MOST_FACTS
@@ -311,11 +312,15 @@ EDITABLE = [
     ("usage", "bigger_input_price", "The planning model's price per million input tokens, in dollars", "now"),
     ("usage", "bigger_output_price", "The planning model's price per million output tokens, in dollars", "now"),
     ("usage", "search_price", "Claude's price per 1,000 web searches, in dollars", "now"),
-    # Read at each request to the helper and each job handed over - see helper.py. Raising a limit needs an
-    # approval, as an approvals setting does - see _approve_raises.
+    # Read at each request to the helper and each job handed over - see helper.py. Raising a limit, or having the
+    # key pay, needs an approval, as an approvals setting does - see _approve_raises.
     ("helper", "url", "The helper's address", "now"),
     ("helper", "job_limit", "Most one job may cost, in pounds", "now"),
     ("helper", "day_limit", "Most your helper may spend in a day, in pounds", "now"),
+    # Sent with each change, as they are then. The page shows the two limits only while the key pays.
+    ("helper", "code_pays", "Who pays for code work", "now"),
+    ("helper", "code_job_limit", "Most one piece of code work may cost, in pounds", "now"),
+    ("helper", "code_day_limit", "Most all code work may cost in a day, in pounds", "now"),
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
     ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st", "now"),
@@ -338,6 +343,10 @@ HELP = {
     ("computer", "home_network"): "Blank for the brain's own",
     ("news", "sites"): "Blank for any site; some, such as the BBC, don't allow it",
     ("helper", "url"): "Blank for no helper",
+    ("helper", "code_pays"): ("Your Claude plan costs nothing extra but can run out for a few hours. Your key is paid "
+                              "by use, within the two limits below."),
+    ("helper", "code_job_limit"): "Work which gets there stops, and Nova tells you",
+    ("helper", "code_day_limit"): "For every piece of code work that day together",
     ("web_search", "enabled"): "About a penny a search",
     ("thresholds", "voice_check"): "0 for no check",
     ("sounds", "chime_loudness"): "100 for the same; save a change before you press Hear it",
@@ -547,12 +556,17 @@ SERVER_ADDRESSES = {
 # in its own section.
 KEYS_ARE_UNDER = {"The helper's": "Helper"}
 
-# The helper's two limits on what it may spend: raising either needs an approval, as raising an approvals
-# setting does, as each loosens what the helper is held to. Lowering one is free.
-HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"))
-# The rate those two are turned into the helper's dollars at: fewer pounds to the dollar makes the same limit more
-# dollars, so with a helper set up lowering it is a raise of both.
+# The helper's limits on what it may spend, on looking and on code work: raising one needs an approval, as raising
+# an approvals setting does, as each loosens what the helper is held to. Lowering one is free.
+HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"), ("helper", "code_job_limit"),
+                 ("helper", "code_day_limit"))
+# The rate those are turned into the helper's dollars at: fewer pounds to the dollar makes the same limit more
+# dollars, so with a helper set up lowering it is a raise of them all.
 HELPER_RATE = ("usage", "pounds_per_dollar")
+# Who pays for code work: having his key pay, where his plan costs nothing extra, needs an approval too. How that
+# choice is worded there, as the page words it.
+HELPER_PAYS = ("helper", "code_pays")
+KEY_PAYS_WORDS = "Your Claude key"
 # The plans vault's git address: no key goes there, but the vault's copy does, history and all,
 # so through NPM it's refused with the server addresses.
 VAULT_ADDRESS = ("plans", "repository")
@@ -2505,9 +2519,9 @@ class SettingsPage:
         """
         Asks for approval of each approval setting raised above the one running - a
         longer trust window or wait, or more albums before a download is big - as each
-        loosens what approval guards, and of each of the helper's two spending limits
+        loosens what approval guards, and of each of the helper's spending limits
         (HELPER_LIMITS), which loosen what the helper is held to, or the rate they're turned into dollars at
-        lowered, which does the same, of the password address being let do everything, which
+        lowered, which does the same, of his key being picked to pay for code work, of the password address being let do everything, which
         opens all of this to a password, and of a change to the phone's ntfy topic or
         server, which could send his requests where he'd never see them. Lowering a limit
         tightens it, so is free; and so is any change while no way to approve is set up,
@@ -2538,6 +2552,12 @@ class SettingsPage:
                     changed.append(label)
                     loosens = True
                 continue
+            if (section, name) == HELPER_PAYS:
+                running = self.running.section(section).get(name) if self.running is not None else None
+                if key_pays(given) and not key_pays(running):
+                    raised.append((label, f"'{KEY_PAYS_WORDS}'"))
+                    loosens = True
+                continue
             rate = (section, name) == HELPER_RATE and helper is not None and helper.set_up
             if section != "approvals" and (section, name) not in HELPER_LIMITS and not rate:
                 continue
@@ -2552,11 +2572,11 @@ class SettingsPage:
             if _number(value) is None or _number(running) is None:
                 continue
             if _number(value) < _number(running) if rate else _number(value) > _number(running):
-                raised.append((label, value))
+                raised.append((label, f"{value:g}"))
                 loosens = True
         if not (raised or changed) or not approvals.guarded():
             return None
-        descriptions = [f"Change '{label}' to {value:g}" for label, value in raised] + [
+        descriptions = [f"Change '{label}' to {value}" for label, value in raised] + [
             f"Change '{label}'" for label in changed]
         if not approvals.ways():
             if loosens:

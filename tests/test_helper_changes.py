@@ -296,6 +296,13 @@ def test_who_pays_and_how_much_is_as_the_settings_are_as_it_is_sent(helper, serv
     assert server.posts()[1]["json"]["code"] == {"pays": "plan", "job_usd": 6, "day_usd": 20, "running": RUNNING}
 
 
+def test_who_pays_is_read_whatever_its_capitals_and_is_the_plan_for_anything_else(helper, server, settings):
+    for given, pays in (("Key", "key"), (" KEY ", "key"), ("Plan", "plan"), ("somebody", "plan"), (None, "plan"), (7, "plan")):
+        settings["code_pays"] = given
+        change(helper)
+        assert server.posts()[-1]["json"]["code"]["pays"] == pays
+
+
 @pytest.mark.parametrize("running", [None, "", "0123456", RUNNING.upper(), RUNNING + "0", 7])
 def test_the_commit_nova_runs_is_sent_only_if_it_is_known(start, server, running):
     change(start(running=lambda: running))

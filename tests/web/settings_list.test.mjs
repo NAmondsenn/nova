@@ -339,7 +339,8 @@ test("the Helper section comes straight after Claude's and holds the helper's se
   const ids = List.SECTIONS.map((section) => section.id);
   assert.equal(ids[ids.indexOf("claude") + 1], "helper");
   assert.equal(List.SECTIONS.find((one) => one.id === "helper").group, "nova");
-  for (const key of ["helper.url", "helper.job_limit", "helper.day_limit"]) assert.equal(List.sectionOf(key), "helper");
+  for (const key of ["helper.url", "helper.job_limit", "helper.day_limit", "helper.code_pays", "helper.code_job_limit",
+                     "helper.code_day_limit"]) assert.equal(List.sectionOf(key), "helper");
 });
 
 test("the Helper line is Working, Can't reach it as a warning, or Not set up", () => {

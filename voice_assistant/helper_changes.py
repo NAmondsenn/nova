@@ -123,6 +123,11 @@ def stands_as(job: Dict) -> Optional[str]:
     return STAGE_WORDS.get(stage) if job.get("status") == "running" and isinstance(stage, str) else None
 
 
+def key_pays(setting: Any) -> bool:
+    """Whether the setting for who pays says his key, however it's written, as config.check takes a choice."""
+    return isinstance(setting, str) and setting.strip().lower() == "key"
+
+
 def code(settings: Dict, rate: float, running: Any) -> Dict:
     """
     What goes with a change about its cost: who pays, and the most it and a day's changes may come to.
@@ -132,7 +137,7 @@ def code(settings: Dict, rate: float, running: Any) -> Dict:
         rate: How many pounds a dollar is.
         running: The commit Nova runs, sent only if it is one.
     """
-    given = {"pays": "key" if settings.get("code_pays") == "key" else "plan",
+    given = {"pays": "key" if key_pays(settings.get("code_pays")) else "plan",
              "job_usd": round(settings.get("code_job_limit", 3) / rate, 4),
              "day_usd": round(settings.get("code_day_limit", 10) / rate, 4)}
     if isinstance(running, str) and _COMMIT.fullmatch(running):

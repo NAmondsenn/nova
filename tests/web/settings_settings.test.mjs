@@ -662,6 +662,31 @@ test("the quiet hours are in Notifications, with their ids, and say so when the 
   assert.equal(shown.said(), "1 change not saved yet.");
 });
 
+test("the two limits on code work are shown only while his key is picked to pay, and none is saved unseen", async () => {
+  const code = (pays) => [
+    { key: "helper.code_pays", label: "Who pays for code work", value: pays, kind: "text", used: "Used straight away", choices: ["plan", "key"] },
+    number("helper.code_job_limit", 3), number("helper.code_day_limit", 10)];
+  const hidden = (shown) => ["helper.code_job_limit", "helper.code_day_limit"].map((key) => shown.input(key).closest(".field").hidden).join(",");
+  const shown = page({ state: { ...STATE, settings: code("plan") } });
+  await arrived(shown);
+  const words = descendants(shown.input("helper.code_pays")).filter((one) => one.tag === "option").map((one) => one.textContent);
+  assert.equal(words.join(","), "Your Claude plan,Your Claude key");
+  assert.equal(hidden(shown), "true,true");
+  // Picked, they are there at once, before it's saved.
+  shown.typed("helper.code_pays", "key");
+  assert.equal(hidden(shown), "false,false");
+  shown.typed("helper.code_job_limit", "5");
+  assert.equal(shown.said(), "2 changes not saved yet.");
+  // Back on the plan, a change he can't see any more isn't kept to be saved.
+  shown.typed("helper.code_pays", "plan");
+  assert.equal(hidden(shown), "true,true");
+  assert.equal(shown.said(), "Nothing's changed yet.");
+  assert.equal(shown.input("helper.code_job_limit").value, "3");
+  const paying = page({ state: { ...STATE, settings: code("key") } });
+  await arrived(paying);
+  assert.equal(hidden(paying), "false,false");
+});
+
 test("that Nova's settings can't be read is said at the top of every block drawn, and kept", async () => {
   const shown = page({ state: { ...STATE, settings: SETTINGS, settings_problem: "line 3 is wrong" } });
   await arrived(shown);
@@ -757,11 +782,16 @@ test("raising a helper limit needs his OK as raising an approval does, and lower
   await arrived(shown);
   const input = (name, value, saved) => ({ name, value, dataset: { saved } });
   const needs = shown.context.needsOk;
-  for (const name of ["helper.job_limit", "helper.day_limit", "approvals.trust_minutes"]) {
+  for (const name of ["helper.job_limit", "helper.day_limit", "helper.code_job_limit", "helper.code_day_limit",
+                      "approvals.trust_minutes"]) {
     assert.equal(needs(input(name, "5", "3")), true, `raising ${name}`);
     assert.equal(needs(input(name, "3", "5")), false, `lowering ${name}`);
     assert.equal(needs(input(name, "3", "3")), false, `leaving ${name}`);
   }
+  // Having his key pay does too, and going back to his plan doesn't.
+  assert.equal(needs(input("helper.code_pays", "key", "plan")), true);
+  assert.equal(needs(input("helper.code_pays", "plan", "key")), false);
+  assert.equal(needs(input("helper.code_pays", "key", "key")), false);
   assert.equal(needs(input("helper.url", "http://x", "")), false);
   assert.equal(needs(input("football.kickoff_minutes", "30", "20")), false);
   assert.equal(needs(input("ntfy.phone", "a", "b")), true);

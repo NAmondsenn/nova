@@ -3138,6 +3138,13 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
                        "Blank for any site; some, such as the BBC, don't allow it"),
         "web_search.enabled": ("Search the web when it needs to", "About a penny a search"),
         "helper.url": ("The helper's address", "Blank for no helper"),
+        "helper.code_pays": ("Who pays for code work",
+                             "Your Claude plan costs nothing extra but can run out for a few hours. Your key is paid "
+                             "by use, within the two limits below."),
+        "helper.code_job_limit": ("Most one piece of code work may cost, in pounds",
+                                  "Work which gets there stops, and Nova tells you"),
+        "helper.code_day_limit": ("Most all code work may cost in a day, in pounds",
+                                  "For every piece of code work that day together"),
         "updates.follow": ("Updates follow", "Every change brings work in progress too"),
         "usage.daily_limit": ("Daily spending alert, in pounds", "0 for none"),
         "wrapped.yearly_month": ("Month the yearly one is ready, on the 1st", "12 for December"),
@@ -8230,7 +8237,9 @@ def test_the_helpers_address_is_refused_through_the_proxy_and_its_key_is_a_tile(
     tile = next(key for key in npm.state()["keys"] if key["name"] == "HELPER_KEY")
     assert tile == {"name": "HELPER_KEY", "label": "Your helper's key", "set": False}
     assert [setting["label"] for setting in npm.state()["settings"] if setting["key"].startswith("helper.")] == [
-        "The helper's address", "Most one job may cost, in pounds", "Most your helper may spend in a day, in pounds"]
+        "The helper's address", "Most one job may cost, in pounds", "Most your helper may spend in a day, in pounds",
+        "Who pays for code work", "Most one piece of code work may cost, in pounds",
+        "Most all code work may cost in a day, in pounds"]
 
 
 def test_the_helpers_limits_are_in_pounds_and_start_at_80p_and_four(files):
@@ -8238,9 +8247,54 @@ def test_the_helpers_limits_are_in_pounds_and_start_at_80p_and_four(files):
     assert (shown["helper.job_limit"], shown["helper.day_limit"]) == (0.8, 4)
 
 
+def test_code_work_is_paid_by_the_plan_until_he_picks_his_key_with_limits_of_three_and_ten_pounds(files):
+    shown = {setting["key"]: setting for setting in _page().state()["settings"]}
+    assert (shown["helper.code_pays"]["value"], list(shown["helper.code_pays"]["choices"])) == ("plan", ["plan", "key"])
+    assert (shown["helper.code_job_limit"]["value"], shown["helper.code_day_limit"]["value"]) == (3, 10)
+    page, running = _running(files)
+    for wrong in ("", "both", None, True):
+        assert not page.save_settings({"helper.code_pays": wrong}, LOGIN)["success"], wrong
+    assert page.save_settings({"helper.code_pays": "key", "helper.code_job_limit": 2.5}, LOGIN) == {
+        "success": True, "message": "Saved. It's used straight away.", "restart_needed": False}
+    assert (running.section("helper")["code_pays"], running.section("helper")["code_job_limit"]) == ("key", 2.5)
+
+
+def test_choosing_the_key_asks_for_an_ok_and_the_plan_does_not(approving, files):
+    chosen = "/api/settings", {"changes": {"helper.code_pays": "key"}}
+    before = (files / "config.yaml").read_text()
+    assert approving.asked(*chosen, approving.refuse) == (200, {"success": False, "message": NEEDS_OK})
+    assert approving.ntfy.sent[-1]["message"] == "Change 'Who pays for code work' to 'Your Claude key'"
+    assert (files / "config.yaml").read_text() == before and approving.running.section("helper")["code_pays"] == "plan"
+    assert approving.asked(*chosen, approving.approve_with(approving.phones[0]))[1]["success"]
+    assert approving.running.section("helper")["code_pays"] == "key"
+    # Nothing to ask of what's in force already, nor of going back to the plan. Then the key asks afresh.
+    sent = len(approving.ntfy.sent)
+    assert approving.post(*chosen)[1]["success"]
+    assert approving.post("/api/settings", {"changes": {"helper.code_pays": "plan"}})[1]["success"]
+    assert len(approving.ntfy.sent) == sent
+    assert approving.asked(*chosen, approving.refuse) == (200, {"success": False, "message": NEEDS_OK})
+    # A choice is read whatever its capitals, so none of those is a way round the question.
+    for written in ("Key", " KEY "):
+        assert approving.asked("/api/settings", {"changes": {"helper.code_pays": written}}, approving.refuse) == (
+            200, {"success": False, "message": NEEDS_OK}), written
+    # What isn't a choice is refused without asking.
+    sent = len(approving.ntfy.sent)
+    assert not approving.post("/api/settings", {"changes": {"helper.code_pays": "somebody"}})[1]["success"]
+    assert len(approving.ntfy.sent) == sent
+
+
+def test_choosing_the_key_is_refused_while_no_way_to_ask_can_be_had(approving, files):
+    approving.page.brain.approvals.ways = lambda: []
+    said = approving.post("/api/settings", {"changes": {"helper.code_pays": "key"}})
+    assert said == (200, {"success": False, "message": page_module.CANT_ASK})
+    assert approving.post("/api/settings", {"changes": {"helper.code_pays": "plan"}})[1]["success"]
+
+
 def test_raising_a_helper_limit_needs_an_approval_and_lowering_one_doesnt(approving, files):
     for key, label, raised in (("job_limit", "Most one job may cost, in pounds", 2),
-                               ("day_limit", "Most your helper may spend in a day, in pounds", 10)):
+                               ("day_limit", "Most your helper may spend in a day, in pounds", 10),
+                               ("code_job_limit", "Most one piece of code work may cost, in pounds", 3.5),
+                               ("code_day_limit", "Most all code work may cost in a day, in pounds", 12)):
         before = (files / "config.yaml").read_text()
         said = approving.asked("/api/settings", {"changes": {f"helper.{key}": raised}}, approving.refuse)
         assert said == (200, {"success": False, "message": NEEDS_OK})
