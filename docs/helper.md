@@ -29,7 +29,7 @@ If your Claude plan's limit is reached, the change waits for it to reset and goe
 
 A change waits for you for a week, and the helper then stops it and says so. Nova follows it until eight days have gone by with nothing new.
 
-Two more things can be done on the Jobs page. **Taking a job over** ends it and gives you a line to say to Claude, to carry on there yourself. **Putting a change back** starts a new job which takes back what the change put live, with a card of its own.
+Two more things can be done on the Jobs page. **Continue in Claude** stops the job and gives you a line to say to Claude, to carry on there yourself. **Put it back**, on a finished change, starts a new job which takes back what the change put live, with a card of its own.
 
 Voice only ever hands a change over, stops it, or tells how it stands. Nova can't put one live, answer its question or drop it, whoever asks: saying yes is done on the helper's page, by you.
 
@@ -83,7 +83,7 @@ The Jobs page shows each job's cost in pounds, at the same rate, with "under 1p"
 
 ## How to stop it
 
-- **On the Jobs page**, open the job and press Stop. It asks nothing first: stopping loses nothing which can't be asked for again.
+- **On the Jobs page**, open the job and press Stop. It asks nothing first: stopping loses nothing which can't be asked for again. A change whose card waits for you has "Drop it" instead, which is the same.
 - **By voice**: "stop that job" stops the last job handed over; "stop looking into the film server" stops the one named. With more than one on, or for a change, Nova says which one it stopped, and if it can't tell which you mean it asks. "How's that job going?" says how it stands, and "tell me more about the backup" gives the findings of the one named.
 - **For good**: empty "The helper's address" under Helper. With no address Nova hands nothing over, and forgets the jobs it was waiting on. The helper may go on with what it has, so stop that first.
 
@@ -92,6 +92,21 @@ A change which is going live can't be stopped any more. Nova then says "It's too
 ## The Jobs page
 
 On the settings page, under Helper, "Open the jobs"; or `/jobs` at the page's address, with the page's login. It lists the last week, newest first: what each is about, when it was asked, how it stands ("Waiting", "Looking into it", "Done", "Couldn't finish", "Reached its limit" or "Stopped") and what it cost. Tapping a job shows its full answer, then every step it took, each opening to what came back. While a job is running or waiting the page asks again every 3 seconds, if it is showing, and stops when the login has ended. Stop says "Stopping..." until the job has ended. A step the helper lists while it is still running is filled in where it is when the helper finishes it. If the helper isn't set up, or can't be reached, the page says which, and links to the settings.
+
+With a helper which makes changes there is more. Jobs which wait for you stand at the top, under "Needs you", with what for: "A question", or "Ready" for a card. The Helper line on the settings page counts them too. A running change says what it's at ("Looking into it", "Planning", "Building", "Checking" or "Going live"), and one which waits for your Claude plan says so, with when it carries on if that's known.
+
+- **A question** has its answers as buttons, and a box for your own words.
+- **A card** starts with a line which says "Careful" if the change is to the helper's own safety rules or to how Nova asks for your OK. Then come the project, what was, what is now, how the tests went, anything else which goes live with it, and the pictures, each of which opens large.
+  - **Put it live** opens the helper's own page, named under the button, where you give your OK. Nova can't give it.
+  - **Not right** asks what isn't, and it's built again, with a new card.
+  - **Drop it** asks once, and nothing goes live.
+- **Continue in Claude** is there until a change goes live, and asks once, as Nova stops working on it. The line it gives you is there again whenever you open the job.
+- **Put it back** is on a change which is done, and asks once. It changes nothing by itself: you see a card first.
+- What was asked, the plan, what changed in the code and the steps it took are folded at the bottom.
+
+After each of them the page says what became of it. If no answer came back it says that it can't tell, and not that it didn't work: the job itself shows a moment later.
+
+At the page's public address (through a reverse proxy) a change can be read, with its card and its pictures, but not answered, stopped or put back, unless you let that address do everything: see [The settings page](settings-page.md). A look can be stopped there.
 
 ## Settings and key
 
@@ -107,7 +122,7 @@ The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, w
 
 ## The contract
 
-Plain HTTP and JSON. The helper Nova was written against listens on port 8780, but any port will do, as the address says which. Every request carries `Authorization: Bearer <key>`; no key, or a wrong one, is `401`. Nova reads at most 1 MB of an answer, and gives each request 5 seconds, but 20 to stop, build again, drop or take over a change, as those may wait until something has ended. Times are seconds since 1970. A request's body is 64 KB at most (`413`). An error is `{"error": word}`, and a fault of the helper's own is `500`.
+Plain HTTP and JSON. The helper Nova was written against listens on port 8780, but any port will do, as the address says which. Every request carries `Authorization: Bearer <key>`; no key, or a wrong one, is `401`. Nova reads at most 1 MB of an answer, or 5 MB of a picture, and gives each request 5 seconds, but 20 to stop, build again, drop or take over a change, as those may wait until something has ended. Times are seconds since 1970. A request's body is 64 KB at most (`413`). An error is `{"error": word}`, and a fault of the helper's own is `500`.
 
 ### Every helper
 
@@ -153,7 +168,7 @@ A bad field is `400` with a word which names it, such as `bad_quoted`, `bad_answ
 | `card` | `n`, `project`, `was`, `now`, `tests`, `also` (a list), `flags` (`rules`, `approvals`), `link`, `pictures` (names) | You, to put it live at `link`, which is the helper's own page, or to say it isn't right, or drop it |
 | `limit` | `n`, `until` (a time, or `null`) | Claude's limit to reset. It goes on by itself |
 
-`n` counts up over the life of a job, whatever the kind, and an answer names the one it's for, so a second tap or an old page changes nothing. Texts are up to 2,000 characters, `project` and each option and line of `also` up to 200. A card has up to 50 lines in `also` and 10 pictures, each name up to 40 small letters, digits and hyphens, then `.png`. Its `flags` say what to take care with: `rules` is a change to the helper itself, and `approvals` one to Nova. All of it is masked by the helper, and so is what you write, before either is kept.
+`n` counts up over the life of a job, whatever the kind, and an answer names the one it's for, so a second tap or an old page changes nothing. Texts are up to 2,000 characters, `project` and each option and line of `also` up to 200. A card has up to 50 lines in `also` and 10 pictures, each name up to 40 small letters, digits and hyphens, then `.png`. `link` is an `https` address of up to 500 characters with a host by name or by its four numbers, and no user name in it: the Jobs page makes a button of no other, and says that the link doesn't look right. Its `flags` say what to take care with: `rules` is a change to the helper itself, and `approvals` one to Nova. All of it is masked by the helper, and so is what you write, before either is kept.
 
 A question or a card left for a week ends the job as `stopped`, with a `say` which tells you.
 
@@ -164,7 +179,7 @@ A question or a card left for a week ends the job as `stopped`, with a `say` whi
 | `POST /v1/jobs/{id}/drop` | Summary: the card which waits isn't wanted, and the job has ended as `stopped` | `409 answered` |
 | `POST /v1/jobs/{id}/take_over` | `{"line": str}`, what to say to Claude to carry the job on, a look's too; it has ended as `stopped`. `409 ended` if it had ended in another way | `200` and the same line |
 | `POST /v1/jobs/{id}/put_back` | `201 {"job": Summary, "ahead": int}`: a new job, whose `id` the helper makes, which takes back what this one put live. `409 nothing_live` if there's nothing to put back; `429 busy` | `200` and the same new job while it goes on |
-| `GET /v1/jobs/{id}/pictures/{name}` | A PNG of up to 5 MB; `404` if the job has none by that name | How it stands then |
+| `GET /v1/jobs/{id}/pictures/{name}` | A PNG of up to 5 MB, which Nova passes on to the page after checking that it is one; `404` if the job has none by that name | How it stands then |
 | `POST /v1/jobs/{id}/updated` `{"ok", "why"}` | Summary: how Nova's update went, for a job whose `update` is `true`. Nova doesn't send this yet | `409 answered` |
 
 `answer` and `why` are 1 to 2,000 characters.

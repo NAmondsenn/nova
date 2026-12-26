@@ -64,6 +64,20 @@ test("the Helper list row follows how the helper stands, and the row is not ther
   assert.equal(shown.get("currentView().helper.stands"), "working");
 });
 
+test("jobs which need him are counted, over the way to the Jobs page and in the list, and no others are", async () => {
+  const job = (status, kind) => ({ id: "x", status, change: true, needs: kind ? { kind, n: 1 } : null });
+  const others = [job("running"), job("waiting", "limit"), job("waiting"), job("done"), { id: "y", status: "running" }];
+  for (const [jobs, words] of [[others, ""], [[...others, job("waiting", "card")], " · 1 job needs you"],
+    [[job("waiting", "question"), ...others, job("waiting", "card")], " · 2 jobs need you"]]) {
+    const shown = await withHelper(reaching({ jobs }));
+    assert.equal(shown.node("helper-status").textContent, `Working${words} · spent 45p today`);
+    assert.equal(shown.get("currentView().helper.needs"), jobs.length - others.length || 0);
+  }
+  // One which can't be reached has nothing to say of its jobs.
+  const gone = await withHelper(reaching({ reachable: false, jobs: [job("waiting", "card")] }));
+  assert.equal(gone.node("helper-status").textContent, "Can't reach it");
+});
+
 test("the section has a button to the Jobs page, between its heading and its settings", () => {
   const section = HTML.slice(HTML.indexOf('id="section-helper"'), HTML.indexOf('id="section-conversation"'));
   assert.ok(section.includes('<a class="button quiet" href="/jobs">Open the jobs</a>'));

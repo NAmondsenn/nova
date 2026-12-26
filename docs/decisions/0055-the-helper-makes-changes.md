@@ -15,6 +15,7 @@
 7. **A change is followed for eight days**, one more than the helper lets it wait for him, and a helper which is out of reach meanwhile is no reason to give it up.
 8. **An answer whose own answer is lost is never sent again blindly.** The job is read once, and he's told what that says. Only what gives the same when it's sent again is sent once more: putting a change back, and the line of a job taken over. So the job which puts one back is followed, and its card told, though its first answer was lost.
 9. **His Claude plan pays for the code work**, unless he picks his key: then up to £3 a change and £10 a day. Picking the key, or raising either, needs a fresh approval, as the limits in 0052 do.
+10. **What he says of a change he says on the Jobs page**, and at the page's public address only if he has let that do everything, as approving is. Put it live is a link away from Nova there, and never something Nova sends. The page says what became of each thing he does in words of its own, and that it can't tell when no answer came: never that it didn't work.
 
 **Turned down.**
 
@@ -24,7 +25,7 @@
 - *Sending her log with every job.* It holds what was said in the house, and is of no use to a job which isn't about her.
 - *A list of the projects it may work on, in Nova.* It would be out of date, and the helper's own sentence says it.
 
-**The builder's calls, not the user's.** The words Nova uses, looking at a change every 10 seconds and every 30 while it waits, waiting ten minutes before trying again to tell him, the ranges of the two limits (£0.50 to £20 and £1 to £50), and a stop which says "It's too late to stop that one" once a change is going live.
+**The builder's calls, not the user's.** The words Nova uses, looking at a change every 10 seconds and every 30 while it waits, waiting ten minutes before trying again to tell him, the ranges of the two limits (£0.50 to £20 and £1 to £50), and a stop which says "It's too late to stop that one" once a change is going live. On the Jobs page: its words, that a yes or an answer counts only once it has been there for six tenths of a second, as a second tap can land on it, and that Continue in Claude is there only while a change goes on.
 
 **Known and left.**
 

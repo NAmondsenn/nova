@@ -24,6 +24,8 @@
   --aurora: #79d9b9;
   /* Something wrong: a job which failed or ran out of what it could spend, and the helper out of reach. */
   --ember: #ff9077;
+  /* Take care: a card for something which keeps him safe. Always with the word itself. */
+  --care: #ffb84d;
   --hairline: rgba(255, 255, 255, 0.07);
   --field: rgba(255, 255, 255, 0.045);
   /* The edge of Stop, as the settings page's buttons have it. */
@@ -172,6 +174,15 @@ body {
 
 .back::before { content: "\2039  "; }
 
+/* Taking a thumb over more than its words, in the room round them. */
+.back { position: relative; }
+
+.back::after {
+  content: "";
+  position: absolute;
+  inset: -10px -14px;
+}
+
 .back:hover, .back:focus-visible { text-decoration: underline; }
 
 /* Why there's nothing to show: not logged in, no helper set up, or out of reach. */
@@ -252,6 +263,22 @@ body {
   list-style: none;
 }
 
+/* The jobs which need him, over the others, with a name for each group while there are two. */
+.group {
+  margin: 0;
+  padding: 14px 18px 4px;
+  color: var(--dusk);
+  font-weight: 500;
+  font-size: 15px;
+}
+
+.needs-part {
+  border-bottom: 1px solid var(--hairline);
+  background: rgba(243, 214, 160, 0.06);
+}
+
+.needs-part .group { color: var(--starlight); }
+
 .list li + li { border-top: 1px solid var(--hairline); }
 
 .list a {
@@ -298,9 +325,11 @@ body {
 
 .state[data-status="done"]::before { background: var(--aurora); }
 .state[data-status="running"]::before { background: var(--starlight); animation: looking 1.6s ease-in-out infinite; }
-.state[data-status="queued"]::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dusk); }
+.state[data-status="needs"]::before { background: var(--starlight); }
+.state[data-status="queued"]::before,
+.state[data-status="waiting"]::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dusk); }
 .state[data-status="failed"]::before, .state[data-status="limit"]::before { background: var(--ember); }
-.state[data-status="running"] { color: var(--starlight); }
+.state[data-status="running"], .state[data-status="needs"] { color: var(--starlight); }
 .state[data-status="failed"], .state[data-status="limit"] { color: var(--ember); }
 
 @keyframes looking {
@@ -406,7 +435,8 @@ body {
 
 .steps li { border-bottom: 1px solid var(--hairline); }
 
-.steps summary {
+.steps summary,
+.fold > summary {
   display: flex;
   align-items: baseline;
   gap: 10px;
@@ -415,10 +445,12 @@ body {
   list-style: none;
 }
 
-.steps summary::-webkit-details-marker { display: none; }
+.steps summary::-webkit-details-marker,
+.fold > summary::-webkit-details-marker { display: none; }
 
 /* Opens to the right, and turns down when it has. */
-.steps summary::before {
+.steps summary::before,
+.fold > summary::before {
   content: "\203A";
   flex: none;
   width: 10px;
@@ -426,7 +458,8 @@ body {
   transition: transform 0.15s ease;
 }
 
-.steps details[open] > summary::before { transform: rotate(90deg); }
+.steps details[open] > summary::before,
+.fold[open] > summary::before { transform: rotate(90deg); }
 
 .steps .what { flex: 1 1 auto; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 
@@ -446,9 +479,10 @@ body {
   font-size: 13px;
 }
 
-.steps summary:focus-visible { outline-offset: -2px; }
+.steps summary:focus-visible, .fold > summary:focus-visible { outline-offset: -2px; }
 
-/* What came back: as long as 20,000 characters, so it scrolls in a box rather than push the page. */
+/* What came back, or a code change: long, so it scrolls in a box rather than push the page. */
+.fold .output,
 .steps .output {
   max-height: 260px;
   margin: 0 0 12px;
@@ -460,6 +494,269 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* A job which changes something: what it waits for first, then what else can be done with it, then the rest, folded.
+   Its buttons and boxes are settings.css's own, copied as the masthead is, and bigger, as each is pressed by a thumb. */
+.change .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 50px;
+  padding: 12px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--starlight);
+  color: #21180a;
+  font: inherit;
+  font-weight: 500;
+  font-size: 17px;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.change .button:hover {
+  background: #f7e1b9;
+  box-shadow: 0 0 20px rgba(243, 214, 160, 0.3);
+}
+
+.change .button.quiet,
+.change .button.danger,
+.change .button:disabled {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--moon);
+  box-shadow: inset 0 0 0 1px var(--field-edge);
+}
+
+.change .button.quiet:hover {
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 0 0 1px rgba(243, 214, 160, 0.4);
+}
+
+.change .button.danger, .change .actions .button { color: var(--ember); }
+
+.change .button.danger:hover {
+  background: rgba(255, 144, 119, 0.12);
+  box-shadow: inset 0 0 0 1px var(--ember);
+}
+
+.change .button:disabled,
+.change .button:disabled:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--dusk);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  cursor: default;
+}
+
+.change .button.wide, .change .actions .button { width: 100%; }
+
+.change .actions { flex-wrap: wrap; }
+
+/* Two beside each other, each as wide as the other. */
+.pair {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.pair .button { flex: 1 1 0; min-width: 0; }
+
+.change textarea {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--field-edge);
+  border-radius: 14px;
+  background: var(--field);
+  color: var(--moon);
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.change .label {
+  display: block;
+  margin: 0 0 8px;
+  color: var(--moon);
+  font-size: 16px;
+}
+
+/* A quiet word under a button or a box. */
+.change .under {
+  margin: 8px 0 0;
+  color: var(--dusk);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.change .under.wrong { color: var(--ember); }
+
+/* What he is asked: the question, or whether he is sure. */
+.change .asks {
+  margin: 0;
+  font-weight: 500;
+  font-size: 20px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.question .options {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 22px;
+}
+
+/* An answer to choose is the helper's own words, as long as they are: all of them are shown. */
+.change .option {
+  justify-content: flex-start;
+  border-radius: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.question .wide { margin-top: 12px; }
+
+.card,
+.change .box {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: rgba(20, 20, 22, 0.6);
+}
+
+.card .box {
+  margin-top: 16px;
+  padding: 16px 0 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  background: none;
+}
+
+.careful {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--care);
+  border-radius: 14px;
+  background: rgba(255, 184, 77, 0.1);
+  color: var(--care);
+}
+
+.careful p { margin: 0; }
+
+.careful p + p { margin-top: 8px; }
+
+.about { margin: 0; }
+
+.about div + div { margin-top: 14px; }
+
+.about dt { color: var(--dusk); font-size: 15px; }
+
+.about dd {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.about .one { position: relative; margin: 4px 0 0; padding-left: 18px; }
+
+.about .one::before {
+  content: "";
+  position: absolute;
+  top: 0.62em;
+  left: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--aurora);
+}
+
+/* Each picture small and whole, and large by itself once it is pressed. */
+.pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 12px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pictures a {
+  display: block;
+  color: var(--dusk);
+  font-size: 15px;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.pictures a:hover { color: var(--starlight); }
+
+.pictures img {
+  display: block;
+  width: 100%;
+  height: 170px;
+  margin-bottom: 6px;
+  border: 1px solid var(--field-edge);
+  border-radius: 12px;
+  background: var(--field);
+  object-fit: contain;
+}
+
+.pictures .gone { margin: 0; color: var(--dusk); font-size: 15px; }
+
+#card-acts { margin-top: 20px; }
+
+.change .waiting { margin: 16px 0 0; overflow-wrap: anywhere; }
+
+/* What became of what he pressed, where its buttons were. */
+.change .told {
+  margin: 18px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--field-edge);
+  border-radius: 14px;
+  background: var(--field);
+  overflow-wrap: anywhere;
+}
+
+.change .also { margin-top: 24px; }
+
+.also .box { margin-top: 0; }
+
+/* The line to carry on with: a tap takes all of it, for one who copies it by hand. */
+.change .line {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--field);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.fold { border-top: 1px solid var(--hairline); }
+
+.change > .fold:first-of-type { margin-top: 26px; }
+
+.change > .fold:last-of-type { border-bottom: 1px solid var(--hairline); }
+
+.fold > summary { padding: 13px 2px; font-weight: 500; }
+
+.fold > .asked, .fold > .body { margin: 0 0 16px; }
+
+/* Headings in a fold stand under the fold's name, so they are no bigger than the job's. */
+.fold > .body h1 { margin: 18px 0 8px; font-size: 20px; }
+
+.fold .steps { margin-left: 20px; }
+
+.fold > .output { max-height: 60vh; }
 
 /* A phone: the job fills the width, and its back link is above it. */
 @media (max-width: 999px) {
@@ -485,4 +782,19 @@ body {
   .jobs[data-view="job"] .job-pane { padding: 22px 24px 8px; }
 
   .back { display: none; }
+
+  /* A button as wide as a card would be a bar here. */
+  .change .button.wide, .change .actions .button, .change .pair { max-width: 380px; }
+
+  /* A card's pictures stand beside its words while there's room, so that its buttons are seen with them. */
+  .card { display: flex; flex-wrap: wrap; gap: 0 24px; }
+  .card > * { flex: 1 1 100%; min-width: 0; }
+  .card > .about { flex: 1 1 300px; }
+  .card > .pictures { flex: 0 1 300px; align-content: start; margin-top: 0; }
+
+  /* And its three buttons beside each other, with where the first leads under them. */
+  #card-acts { display: flex; flex-wrap: wrap; gap: 0 12px; }
+  #card-acts .button.wide { flex: 0 1 180px; }
+  #card-acts .pair { flex: 0 1 320px; margin-top: 0; }
+  #card-acts .under { flex: 1 1 100%; order: 1; }
 }

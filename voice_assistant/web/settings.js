@@ -318,8 +318,8 @@ let batteries = null;
 
 // What /api/football last said.
 let football = null;
-// What /api/jobs last said, for the Helper section: whether the helper is set up and answering, and what it
-// has spent today. The jobs themselves are the Jobs page's.
+// What /api/jobs last said, for the Helper section: whether the helper is set up and answering, what it has
+// spent today, and how many of its jobs need him. The jobs themselves are the Jobs page's.
 let helper = null;
 // What /api/clean last said.
 let cleanSongs = null;
@@ -3955,13 +3955,21 @@ function helperStands(said) {
   return said.reachable === false ? "unreachable" : "working";
 }
 
-// What the Helper section says over its settings: how it stands and, when it answers, what it has spent today.
+// How many of the helper's jobs wait for a word from him: a question, or a card.
+function helperNeeds(said) {
+  if (helperStands(said) !== "working" || !Array.isArray(said.jobs)) return 0;
+  return said.jobs.filter((job) => job && job.status === "waiting" && job.needs && ["question", "card"].includes(job.needs.kind)).length;
+}
+
+// What the Helper section says over its settings: how it stands and, when it answers, how many jobs need him and
+// what it has spent today.
 function showHelper(said) {
   const stands = helperStands(said);
+  const needs = helperNeeds(said);
   const spent = stands === "working" && Number.isFinite(said.spent_today) ? ` · spent ${NovaPounds.money(said.spent_today)} today` : "";
-  drawIfChanged("helper", [stands, spent], () => {
+  drawIfChanged("helper", [stands, spent, needs], () => {
     const line = document.getElementById("helper-status");
-    line.textContent = `${HELPER_WORDS[stands]}${spent}`;
+    line.textContent = `${HELPER_WORDS[stands]}${needs ? ` · ${NovaList.jobsNeedYou(needs)}` : ""}${spent}`;
     line.classList.toggle("warn", stands === "unreachable");
   });
 }
@@ -5032,7 +5040,7 @@ function currentView() {
     journeys: journeys && Number.isFinite(journeys.requests) && Number.isFinite(journeys.cap)
       ? { requests: journeys.requests, cap: journeys.cap } : null,
     football: had("football") && football && football.available ? { teams: football.teams.length } : null,
-    helper: had("helper") && helper ? { stands: helperStands(helper) } : null,
+    helper: had("helper") && helper ? { stands: helperStands(helper), needs: helperNeeds(helper) } : null,
     google: had("calendars") && calendars ? (!calendars.available ? "off" : calendars.signed_in ? "in" : "out") : null,
     spotify: had("music") && music ? (!music.spotify ? "off" : music.spotify.signed_in ? "in" : "out") : null,
     routines: state ? state.routines.length : null,

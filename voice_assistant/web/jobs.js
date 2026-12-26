@@ -6,15 +6,22 @@
 // took, each opening to what came back. A running job has Stop, and while one is running or waiting
 // the page asks again every 3 seconds, so long as it is showing.
 //
+// A job which changes something (a change) also has what it waits for him to say: a question, or a card with
+// what it was, what it will be and its pictures. Those jobs stand at the top of the list. What he says goes to
+// Nova, which passes it on - all but Put it live, which is only a link to the helper's own page, where he gives
+// his OK: Nova can't, and nor can this page. Each answer comes back as one word for what became of it, and the
+// page has a sentence for each, which never says more than is known: an answer which was never heard may have
+// got there. One thing is asked at a time, and while something is on its way nothing else can be pressed.
+//
 // How it stays true to what is shown: there is one timer, set only when an ask has ended and cleared when
 // the next goes out; one ask at a time, each with a time limit; and a newer view (a tap, Back, a stop)
 // ends the ask which is out. What an answer changes is decided when it comes, by what is shown then:
 // an answer for a view which has gone changes nothing.
 //
-// Everything the helper wrote - what a job was about, its answer, each step's name and output - is
-// somebody else's text. It reaches the page only as text (textContent), or its answer through
-// note.js's drawNote, which escapes it, draws a link as its words alone and is parsed by DOMParser,
-// which runs no script. Nothing here sets markup.
+// Everything the helper wrote - what a job was about, its answer, each step's name and output, a question, a
+// card, a plan, a code change - is somebody else's text. It reaches the page only as text (textContent), or its
+// answer and its plan through note.js's drawNote, which escapes it, draws a link as its words alone and is
+// parsed by DOMParser, which runs no script. Nothing here sets markup.
 //
 // Through NPM, /api/jobs needs the settings page's login, which this page hasn't a form for: refused,
 // it says so and links to the settings page to log in there.
@@ -25,10 +32,12 @@
   const { drawNote } = globalThis.NovaNote;
   const { money } = globalThis.NovaPounds;
 
-  // Where the list and one job are asked for, and where a stop is sent.
+  // Where the list and one job are asked for, where a stop is sent, and what he says about a change.
   const LIST = "/api/jobs";
   const JOB = "/api/jobs/job";
   const STOP = "/api/jobs/stop";
+  const SAY = "/api/jobs/";
+  const CLAUDE = "https://claude.ai/code";
 
   // The settings page, at its Helper section: where the helper is set up.
   const SETTINGS = "/#helper";
@@ -39,15 +48,34 @@
   const LOOK_WITHIN = 8000;
   const SPENT_EVERY = 30000;
 
-  // The most characters of an answer or a step's output the page is sent, and steps: what is cut says so.
+  // The most each thing he says about a change is given, in milliseconds. Each is longer than Nova itself may
+  // take over it (see helper.py): given up sooner, the page would say it can't tell where Nova soon could.
+  const SAY_WITHIN = { answer: 30000, again: 45000, drop: 45000, "take-over": 70000, "put-back": 25000 };
+  const STOP_CHANGE_WITHIN = 30000;
+
+  // How long a yes or an answer has to have been there before it can be pressed: a tap which was meant as one can
+  // come as two, or be on its way as a question comes, and land on what wasn't there yet.
+  const SEEN_AFTER = 600;
+
+  // The most characters of an answer, a plan or a step's output the page is sent, and of a code change: what is
+  // cut says so.
   const MOST_TEXT = 20000;
+  const MOST_CODE = 100000;
 
   // How each status of a job is said.
   const STATUS_WORDS = {
     queued: "Waiting", running: "Looking into it", done: "Done", failed: "Couldn't finish",
     limit: "Reached its limit", stopped: "Stopped",
   };
-  const OPEN_STATUSES = ["queued", "running"];
+  const OPEN_STATUSES = ["queued", "running", "waiting"];
+
+  // What a running change is at.
+  const STAGE_WORDS = {
+    looking: "Looking into it", planning: "Planning", building: "Building", checking: "Checking", going_live: "Going live",
+  };
+  const GOING_LIVE = "going_live";
+  // What a job at the top of the list waits for him with.
+  const NEED_WORDS = { question: "A question", card: "Ready" };
 
   const NOT_SET_UP = "Your helper isn't set up. Add its address and key on the settings page, under Helper.";
   // A key the helper doesn't accept looks the same from here as a helper which is off.
@@ -66,16 +94,158 @@
   const STOP_UNHEARD = "Didn't hear back, so it may or may not have stopped.";
   const STOP_FAILED = "Couldn't stop it.";
 
+  // A change, as it goes on.
+  const NOTHING_LIVE_YET = "Nothing goes live until you say yes.";
+  const WORKING = `It's working on it. ${NOTHING_LIVE_YET}`;
+  const ITS_TURN = `It's waiting its turn. ${NOTHING_LIVE_YET}`;
+  const LIVE_NOW = "It's going live now, so it can't be stopped any more.";
+  const FOR_THE_PLAN = "Waiting for your Claude plan. It carries on by itself";
+  const FOR_SOMETHING = "It's waiting, but this page can't tell what for.";
+  const ELSEWHERE = "You can read this here. To do something about it, open Nova's page at its Tailscale address.";
+  const CARD_ELSEWHERE = "To say it isn't right, or to drop it, open Nova's page at its Tailscale address.";
+  const PLAN_CUT = `The plan is longer than the page shows: this is its first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
+  const CODE_CUT = `More changed than the page shows: this is the first ${MOST_CODE.toLocaleString("en-GB")} characters.`;
+
+  // A question and a card.
+  const NO_QUESTION = "Your helper sent no words with it.";
+  const NO_CHANGE_SAID = "Your helper didn't say what changes.";
+  const NO_TESTS_SAID = "Your helper didn't say how they went.";
+  const CAREFUL = {
+    rules: "This changes your helper's own safety rules.", approvals: "This changes how Nova asks for your OK.",
+    other: "Your helper says to take care with this one.",
+  };
+  const BAD_LINK = "The link to put it live doesn't look right.";
+
+  // What is asked once before it is done, and its two buttons.
+  const SURE = {
+    drop: ["Drop it? Nothing goes live.", "Drop it", "Keep it"],
+    "put-back": ["Put it back to how it was? You see a card first, and nothing changes until you say yes.", "Put it back", "Leave it"],
+    "take-over": ["Nova stops working on this, and you carry on in Claude.", "Yes, continue", "Not now"],
+  };
+
+  // The button each of them, and the box for what isn't right, is opened with.
+  const ASKED_BY = { why: "not-right", drop: "drop", "put-back": "put-back", "take-over": "claude-ask" };
+
+  // What is said while each is on its way.
+  const SENDING = {
+    answer: "Sending your answer...", again: "Sending it...", drop: "Dropping it...",
+    "take-over": "Stopping Nova's work on it. This can take a minute...", "put-back": "Asking for it to be put back...",
+  };
+
+  // What became of each, by the word Nova sent back for it (see helper_changes.py): what is so, and what he can
+  // do next if there's anything. The first is what most of them say, and the rest are what one says otherwise.
+  const CAME = {
+    answered: {
+      answer: "This question isn't waiting any more. It was answered already, or the job has moved on.",
+      again: "This card isn't waiting any more. It was dealt with already, or it's going live.",
+      drop: "This card isn't waiting any more. It was dealt with already, or it's going live.",
+      "take-over": "It's going live, so it can't be carried on in Claude now.",
+      "put-back": "This can't be put back from here now. Look in the list for what became of it.",
+    },
+    ended: {
+      all: "This job had ended already, so there was nothing to do.",
+      "take-over": "This job had ended already, so there's nothing to carry on.",
+    },
+    nothing_live: {
+      all: "Nothing of it is live, so there was nothing to do.",
+      "put-back": "Nothing of it is live any more, so there's nothing to put back.",
+    },
+    busy: { all: "Too many jobs are waiting their turn. Try again when one has finished." },
+    stopping: { all: "You've told it to stop, so this wasn't sent." },
+    try_again: {
+      answer: "That didn't go through. Send it again.",
+      again: "That didn't go through. Send it again: until you do, Put it live may not work.",
+      drop: "That didn't go through. Press it again: until you do, Put it live may not work.",
+      all: "That didn't go through. Press it again.",
+    },
+    no_answer: {
+      answer: "No answer came back, so it may have got there or not. If the question is still here in a moment, send it again.",
+      again: "No answer came back, so it may have got there or not. If the card is still here in a moment, send it again.",
+      drop: "No answer came back, so it may have been dropped or not. If the card is still here in a moment, press it again.",
+      "take-over": "No answer came back, so it may have stopped or not. Press it again to get your line.",
+      "put-back": "No answer came back, so it may have started or not. Press it again: it's never put back twice.",
+    },
+    unreachable: { all: "Your helper can't be reached, so nothing was sent. Try again in a moment." },
+    no_such_job: { all: "Your helper can't do that just now, or it doesn't have this job any more." },
+    refused: {
+      answer: "Your helper couldn't take that answer. Try other words.",
+      again: "Your helper couldn't take that. Try other words.",
+      all: "Your helper wouldn't do that.",
+    },
+  };
+  const DONE = {
+    again: "Sent. It's being built again, and you get a new card when it's ready.", drop: "Dropped. Nothing goes live.",
+    "put-back": "It's being put back, as a job of its own in the list.",
+  };
+  // The words after which there's nothing left to press for what it was about.
+  const SETTLED = ["done", "answered", "ended", "nothing_live", "stopping"];
+  const NEW_JOB = "This is a new job, which puts it back.";
+  const OLDER = "That was for an older one, so it did nothing. This one is new.";
+  const NOT_LET_THROUGH = "That wasn't let through, so nothing was sent.";
+  const LINE_UNHEARD = "If you carried this on in Claude, its line can't be had just now. Open the job again to try once more.";
+  const NOT_COPIED = "Couldn't copy it, so it's selected. Copy it from there.";
+
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  const has = (words, name) => Object.prototype.hasOwnProperty.call(words, name);
 
   // How a job stands, in words: the status the helper sent, or "Unclear" for one this page doesn't know.
   function statusWords(status) {
-    return Object.prototype.hasOwnProperty.call(STATUS_WORDS, status) ? STATUS_WORDS[status] : "Unclear";
+    return has(STATUS_WORDS, status) ? STATUS_WORDS[status] : "Unclear";
   }
 
-  // Whether a job is still going, or waiting its turn.
+  // Whether a job is still going, waiting its turn, or waiting for something else.
   function isOpen(job) {
     return Boolean(job) && OPEN_STATUSES.includes(job.status);
+  }
+
+  // What a change waits for him to say: "question", "card", or "" for one which waits for nothing of his.
+  function needsHim(job) {
+    const kind = job.status === "waiting" && job.needs ? job.needs.kind : "";
+    return has(NEED_WORDS, kind) ? kind : "";
+  }
+
+  // How a job stands, in words. A change which runs says what it is at, and one which waits what for.
+  function standsAs(job) {
+    if (job.change !== true) return statusWords(job.status);
+    if (needsHim(job)) return "Needs you";
+    if (job.status === "waiting") return job.needs && job.needs.kind === "limit" ? "Waiting for your plan" : "Waiting";
+    if (job.status === "running") return has(STAGE_WORDS, job.stage) ? STAGE_WORDS[job.stage] : "Working on it";
+    return statusWords(job.status);
+  }
+
+  // Which of its waits a job is at: what is said about one of them is not about the next.
+  function standing(job) {
+    return `${isOpen(job) ? "open" : "ended"} ${job.needs ? job.needs.n : ""}`;
+  }
+
+  const clockOf = (date) => `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+
+  // When a job which waits for his plan carries on: "at 14:00.", with the day if it isn't today's, or when it can
+  // for one with no time, or with one which has gone by.
+  function carriesOn(until, now = new Date()) {
+    if (typeof until !== "number" || !Number.isFinite(until) || until * 1000 <= now.getTime()) return "when it can.";
+    const date = new Date(until * 1000);
+    const today = date.toDateString() === now.toDateString();
+    return `${today ? "" : `on ${date.getDate()} ${MONTHS[date.getMonth()]} `}at ${clockOf(date)}.`;
+  }
+
+  // The address a card's Put it live goes to, or null for one which is no plain https address. Nova has looked at
+  // it too: this is the page's own look, as it is the one thing here from the helper which can be pressed.
+  function liveLink(link) {
+    let url = null;
+    try {
+      url = new URL(link);
+    } catch {
+      return null;
+    }
+    return url.protocol === "https:" && url.host && !url.username && !url.password ? url : null;
+  }
+
+  // What a picture is of, from its name: "after-2.png" is "After 2".
+  function pictureWords(name) {
+    const words = name.replace(/\.png$/, "").replace(/-+/g, " ").trim();
+    return words ? words[0].toUpperCase() + words.slice(1) : "A picture";
   }
 
   // A moment as the other pages write one: the time of day alone if it is today, else with the day,
@@ -83,7 +253,7 @@
   function when(seconds, now = new Date()) {
     if (typeof seconds !== "number" || !Number.isFinite(seconds)) return "";
     const date = new Date(seconds * 1000);
-    const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    const clock = clockOf(date);
     if (date.toDateString() === now.toDateString()) return clock;
     const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
     return date.getFullYear() === now.getFullYear() ? `${day}, ${clock}` : `${day} ${date.getFullYear()}, ${clock}`;
@@ -112,7 +282,6 @@
 
 
   const byId = (id) => document.getElementById(id);
-  const known = (status) => Object.prototype.hasOwnProperty.call(STATUS_WORDS, status);
 
   // What is out, what is shown, and what is known. Everything the page decides is decided from these.
   //
@@ -136,6 +305,20 @@
   let stepsDrawn = [];
   // The jobs being stopped: until each is seen to have ended, its button says so and stays off.
   const stopping = new Set();
+  // The job drawn, as it last came, if it is a change: what follows is drawn over from it as he presses things.
+  let changed = null;
+  let drawnNeed = null;
+  // When what he can say yes to, or answer with, was last put there.
+  let putAt = 0;
+  let drawnPlan = null;
+  // What he is being asked before it is done, or what isn't right: {id, what, at}, with `at` the job's standing.
+  let asking = null;
+  // What he last said about each change, by the job's id: {what, came, at, n, text}, with `came` "sending" until an
+  // answer to it is in. And the line to carry each on with, for those he has taken over.
+  const told = new Map();
+  const lines = new Map();
+  // What he has typed but not sent, by the job's id and the number of what it answers.
+  const drafts = new Map();
   // The helper's own figures for what it spent, and when they were asked for.
   let spent = null;
   let spentAt = -Infinity;
@@ -291,11 +474,11 @@
   }
 
   // The parts of a job's line - how it stands, when and what it cost - drawn into the node holding them.
-  function fillDetail(detail, job) {
+  function fillDetail(detail, job, words) {
     if (!detail.children.length) detail.append(make("span", "state"), make("span", "when"), make("span", "cost"));
     const [state, at, cost] = detail.children;
-    setText(state, statusWords(job.status));
-    state.dataset.status = known(job.status) ? job.status : "unknown";
+    setText(state, words);
+    state.dataset.status = needsHim(job) ? "needs" : has(STATUS_WORDS, job.status) || job.status === "waiting" ? job.status : "unknown";
     return { at, cost };
   }
 
@@ -306,14 +489,14 @@
     if (link.getAttribute("href") !== href) link.setAttribute("href", href);
     setText(title, nameOf(job));
     item.className = shown ? "shown" : "";
-    const { at, cost } = fillDetail(detail, job);
+    // Under "Needs you" a row says what for.
+    const { at, cost } = fillDetail(detail, job, needsHim(job) ? NEED_WORDS[needsHim(job)] : standsAs(job));
     setText(at, when(job.asked_at));
     setText(cost, money(job.cost_pounds));
   }
 
   // The rows, each kept where it is while it is still there: a row drawn again under a thumb loses the tap.
-  function syncList(listed, shown) {
-    const list = byId("list");
+  function syncRows(list, listed, shown) {
     const have = new Map(Array.from(list.children, (item) => [item.dataset.id, item]));
     listed.forEach((job, index) => {
       const item = have.get(job.id) || rowOf(job);
@@ -322,6 +505,19 @@
       if (list.children[index] !== item) list.insertBefore(item, list.children[index] || null);
     });
     for (const gone of have.values()) gone.remove();
+  }
+
+  // The jobs, with those which need him over the rest, and over what was spent; with none of those the list is
+  // one list, as it always was.
+  function syncList(listed, shown) {
+    const needing = listed.filter(needsHim);
+    const others = listed.filter((job) => !needsHim(job));
+    syncRows(byId("needs"), needing, shown);
+    syncRows(byId("list"), others, shown);
+    if (needing.length && byId("needs-part").hidden) byId("list-pane").insertBefore(byId("spent"), byId("others-title"));
+    if (!needing.length && !byId("needs-part").hidden) byId("list-pane").insertBefore(byId("spent"), byId("notice"));
+    byId("needs-part").hidden = !needing.length;
+    byId("others-title").hidden = !needing.length || !others.length;
   }
 
   // What was spent, in the helper's own figure, over the list; none drawn when it hasn't given one.
@@ -375,22 +571,24 @@
 
   // One job
 
-  // The answer as the page draws it: parsed, not set as markup. Cut where the page was sent no more, and says so.
-  function drawFound(found) {
+  // The helper's own text with headings and lists, as the page draws it: parsed, not set as markup. With `cut`,
+  // what is said under it, for one the page was sent no more of.
+  function drawText(box, text, cut) {
+    const parsed = new DOMParser().parseFromString(drawNote(text), "text/html");
+    const parts = Array.from(parsed.body.childNodes, (node) => document.importNode(node, true));
+    if (cut) parts.push(make("p", "cut", cut));
+    box.replaceChildren(...parts);
+  }
+
+  // The answer, into the box it has: a change has its own for how it went.
+  function drawFound(found, box) {
     const text = String(found.full || found.say || "");
     const cut = found.full_cut === true;
     const key = `${found.status}|${cut}|${text}`;
     if (key === drawnFound) return;
     drawnFound = key;
-    const box = byId("job-found");
-    if (!text.trim()) {
-      box.replaceChildren(make("p", "nothing", isOpen(found) ? STILL_LOOKING : NOTHING_FOUND));
-      return;
-    }
-    const parsed = new DOMParser().parseFromString(drawNote(text), "text/html");
-    const parts = Array.from(parsed.body.childNodes, (node) => document.importNode(node, true));
-    if (cut) parts.push(make("p", "cut", ANSWER_CUT));
-    box.replaceChildren(...parts);
+    if (text.trim()) drawText(box, text, cut ? ANSWER_CUT : "");
+    else box.replaceChildren(make("p", "nothing", isOpen(found) ? STILL_LOOKING : NOTHING_FOUND));
   }
 
   // What a step's box says: what came back, or why there is nothing yet.
@@ -448,10 +646,10 @@
     fillOutput(one);
   }
 
-  function stepsTitle(shown, total) {
-    if (!shown) return "Steps";
-    if (Number.isFinite(total) && total > shown) return `Steps (${shown} of ${total})`;
-    return `Steps (${shown})`;
+  function stepsTitle(title, shown, total) {
+    if (!shown) return title;
+    if (Number.isFinite(total) && total > shown) return `${title} (${shown} of ${total})`;
+    return `${title} (${shown})`;
   }
 
   function syncSteps(steps, going, total) {
@@ -465,7 +663,9 @@
     });
     // Fewer than were drawn: the extra ones go.
     while (stepsDrawn.length > steps.length) stepsDrawn.pop().item.remove();
-    setText(byId("steps-title"), stepsTitle(steps.length, total));
+    setText(byId("steps-title"), stepsTitle("Steps", steps.length, total));
+    setText(byId("steps-fold-title"), stepsTitle("The steps it took", steps.length, total));
+    byId("steps-fold").hidden = !steps.length;
   }
 
   // Stop's own state: on, off while it is on its way and until the job has ended.
@@ -480,13 +680,27 @@
   function drawMeta(job, asked) {
     setText(byId("job-title"), nameOf(job));
     const meta = byId("job-meta");
-    const { at, cost } = fillDetail(meta, job);
+    const { at, cost } = fillDetail(meta, job, standsAs(job));
     setText(at, `Asked ${when(job.asked_at)}`);
     setText(cost, money(job.cost_pounds));
-    // What was asked, unless the title already says all of it.
+    // What was asked, unless the title already says all of it. A change has it folded, under what matters more.
     const text = String(asked || "");
+    const change = job.change === true;
+    for (const [name, hidden] of [["job-asked", change], ["asked-fold", !change]]) {
+      byId(name).hidden = hidden || !text || text === nameOf(job);
+    }
     setText(byId("job-asked"), text);
-    byId("job-asked").hidden = !text || text === nameOf(job);
+    setText(byId("asked-text"), text);
+  }
+
+  // Which of a job's parts are there: one which looks has what it found and its steps, open, and a change parts of
+  // its own, with Stop and the steps in their places there.
+  function arrange(change) {
+    byId("change").hidden = !change;
+    for (const name of ["found-title", "job-found", "steps-title"]) byId(name).hidden = change;
+    const places = change ? [["job-actions", "change-actions"], ["steps", "steps-fold"]]
+      : [["job-actions", "look-actions"], ["steps", "look-steps"]];
+    for (const [name, place] of places) if (byId(name).parentNode !== byId(place)) byId(place).append(byId(name));
   }
 
   // The job's parts, empty: nothing of another job is left under this one.
@@ -496,10 +710,21 @@
     byId("stop-said").textContent = "";
     stepsDrawn = [];
     drawnFound = null;
+    // And of a change: what he was being asked, and what was said about it once that is done with.
+    if (drawnJob && told.has(drawnJob) && told.get(drawnJob).came !== "sending") told.delete(drawnJob);
+    asking = null;
+    changed = null;
+    drawnNeed = null;
+    drawnPlan = null;
+    for (const name of ["ending-text", "plan-text", "code-text"]) byId(name).replaceChildren();
+    for (const name of ["asked-fold", "plan-fold", "code-fold", "steps-fold"]) byId(name).open = false;
+    byId("claude-copy").textContent = "Copy";
+    notice(byId("claude-said"), "");
   }
 
   function drawJob(found) {
-    if (drawnJob !== found.id) resetJob();
+    const opened = drawnJob !== found.id;
+    if (opened) resetJob();
     drawnJob = found.id;
     byId("pick").hidden = true;
     byId("job").hidden = false;
@@ -509,9 +734,364 @@
     if (!going) stopping.delete(found.id);
     byId("job-actions").hidden = !going;
     drawStop(found.id);
-    drawFound(found);
+    const change = found.change === true;
+    arrange(change);
+    if (change) {
+      // One which had stopped before it was opened may be one he took over: its line is still to be had. So is that
+      // of one which stops after he asked to take it over and no answer came.
+      const lost = told.get(found.id);
+      const unread = opened || Boolean(lost && lost.what === "take-over" && lost.came === "no_answer");
+      changed = found;
+      drawChange();
+      if (unread && found.status === "stopped" && found.acts === true && !lines.has(found.id)) fetchLine(found.id);
+    } else {
+      drawFound(found, byId("job-found"));
+    }
     const steps = Array.isArray(found.steps) ? found.steps : [];
     syncSteps(steps, going, found.steps_total);
+  }
+
+  // A change
+
+  const hide = (name, hidden) => { byId(name).hidden = Boolean(hidden); };
+
+  // Whether what was last said about a job still holds, as the job stands now. What went wrong is about the wait it
+  // was sent for, and goes with that; what is so of the job itself stays until another is opened.
+  function stillHolds(one, job) {
+    const moved = one.at !== standing(job);
+    if (one.came === "sending" || !moved) return true;
+    if (one.came === "answered" || one.came === "ended") return true;
+    if (one.came !== "done") return false;
+    if (one.what === "drop") return true;
+    return one.what !== "answer" && isOpen(job) && (one.what === "new" || !needsHim(job));
+  }
+
+  // What is said under a change now, or null for nothing.
+  function saidOf(job) {
+    const one = told.get(job.id);
+    if (!one) return null;
+    if (!stillHolds(one, job)) {
+      told.delete(job.id);
+      return null;
+    }
+    const newer = ["answered", "ended"].includes(one.came) && needsHim(job) && one.at !== standing(job);
+    return newer ? { ...one, text: OLDER } : one;
+  }
+
+  // What a change which wants nothing of him is doing, or waits for: "" for one which has ended.
+  function doing(job) {
+    if (job.stage === GOING_LIVE) return LIVE_NOW;
+    if (job.status === "running") return WORKING;
+    if (job.status === "queued") return ITS_TURN;
+    if (job.status !== "waiting") return "";
+    return job.needs ? `${FOR_THE_PLAN} ${carriesOn(job.needs.until)}` : FOR_SOMETHING;
+  }
+
+  // Draws the job which is open again, from what is known: after each answer from Nova, and each press.
+  function drawChange() {
+    const job = changed;
+    if (!job) return;
+    const { id } = job;
+    const open = isOpen(job);
+    const live = job.stage === GOING_LIVE;
+    const need = needsHim(job);
+    const acts = job.acts === true;
+    const line = lines.get(id) || "";
+    if (asking && (asking.id !== id || asking.at !== standing(job))) asking = null;
+    const said = saidOf(job);
+    const busy = stopping.has(id) || Boolean(said && said.came === "sending");
+    // Dealt with, though the job hasn't moved on yet: nothing which was for it can be pressed again.
+    const settled = Boolean(said) && said.at === standing(job) && SETTLED.includes(said.came);
+    const free = acts && !busy && !asking && !line;
+
+    drawNeed(job, need);
+    hide("question", need !== "question");
+    hide("card", need !== "card");
+    hide("question-answers", !free || settled);
+    hide("card-acts", busy || asking || line || settled);
+    hide("card-choices", !acts);
+    hide("why-box", !asking || asking.what !== "why");
+
+    // "It's being built again" says it already.
+    const again = said && said.what === "again" && said.came === "done";
+    notice(byId("waiting"), need || line || again ? "" : doing(job));
+
+    const ended = !open && Boolean(String(job.full || job.say || "").trim());
+    hide("ending", !ended);
+    if (ended) drawFound(job, byId("ending-text"));
+
+    const sure = asking && has(SURE, asking.what) ? SURE[asking.what] : null;
+    hide("sure", !sure);
+    if (sure) ["sure-text", "sure-yes", "sure-no"].forEach((name, index) => setText(byId(name), sure[index]));
+    byId("sure-yes").className = asking && asking.what === "drop" ? "button danger" : "button";
+    notice(byId("told"), said ? said.text : "");
+
+    // What can be done with it besides, and where it can't be done here, where it can.
+    const back = job.status === "done";
+    const over = open && !live;
+    notice(byId("elsewhere"), acts || !(back || over) ? "" : need === "card" ? CARD_ELSEWHERE : ELSEWHERE);
+    const gone = said && said.what === "put-back" && ["done", "nothing_live", "stopping"].includes(said.came);
+    hide("put-back-part", !back || !free || gone);
+    hide("claude-ask", !over || !free || settled);
+    hide("claude-box", !line);
+    hide("claude-part", byId("claude-ask").hidden && !line);
+    setText(byId("claude-line"), line);
+    // A card is dropped, which is the same: Stop is there with one only while it is under way.
+    const stops = stopping.has(id) || (over && free && need !== "card");
+    hide("job-actions", !open || !stops);
+
+    drawPlan(job);
+    drawCode();
+  }
+
+  function drawPlan(job) {
+    const plan = String(job.plan || "");
+    hide("plan-fold", !plan.trim());
+    const key = `${job.plan_cut === true}|${plan}`;
+    if (key === drawnPlan || !plan.trim()) return;
+    drawnPlan = key;
+    drawText(byId("plan-text"), plan, job.plan_cut === true ? PLAN_CUT : "");
+  }
+
+  // The code change, which can be long, so it is drawn only once it has been opened.
+  function drawCode() {
+    const code = changed ? String(changed.diff || "") : "";
+    hide("code-fold", !code.trim());
+    if (byId("code-fold").open) setText(byId("code-text"), code);
+    notice(byId("code-cut"), changed && changed.diff_cut === true ? CODE_CUT : "");
+  }
+
+  // The question or the card itself, drawn when it is another one than is drawn: a refresh leaves it, and what he
+  // is typing under it, alone.
+  function drawNeed(job, kind) {
+    const key = kind ? JSON.stringify(job.needs) : null;
+    if (key === drawnNeed) return;
+    drawnNeed = key;
+    if (!kind) return;
+    putAt = Date.now();
+    if (kind === "question") drawQuestion(job.needs);
+    else drawCard(job.id, job.needs);
+    const [box, button] = kind === "question" ? ["own-words", "own-send"] : ["why", "why-send"];
+    byId(box).value = drafts.get(`${job.id} ${job.needs.n}`) || "";
+    byId(button).disabled = !byId(box).value.trim();
+  }
+
+  function drawQuestion(needs) {
+    const options = Array.isArray(needs.options) ? needs.options : [];
+    setText(byId("question-text"), String(needs.text || "").trim() || NO_QUESTION);
+    byId("question-options").replaceChildren(...options.map((option) => {
+      const answer = String(option);
+      const button = make("button", "button quiet option", answer);
+      button.type = "button";
+      button.addEventListener("click", () => (tooSoon() ? null : tell("answer", { n: needs.n, answer }, answer)));
+      return button;
+    }));
+    setText(byId("own-label"), options.length ? "Or in your own words" : "In your own words");
+  }
+
+  // One of a card's lines: its name, and its text or its list.
+  function aboutRow(name, text) {
+    const row = make("div");
+    const value = make("dd", "", Array.isArray(text) ? undefined : text);
+    if (Array.isArray(text)) value.append(...text.map((one) => make("p", "one", one)));
+    row.append(make("dt", "", name), value);
+    return row;
+  }
+
+  function drawCard(id, needs) {
+    const words = (value) => String(value || "").trim();
+    const flags = (Array.isArray(needs.flags) ? needs.flags : []).map((flag) => {
+      const line = make("p");
+      line.append(make("strong", "", "Careful:"), make("span", "", ` ${CAREFUL[has(CAREFUL, flag) ? flag : "other"]}`));
+      return line;
+    });
+    byId("card-careful").replaceChildren(...flags);
+    hide("card-careful", !flags.length);
+
+    const rows = [["Project", words(needs.project)], ["Was", words(needs.was)],
+      ["Now", words(needs.now) || NO_CHANGE_SAID], ["Tests", words(needs.tests) || NO_TESTS_SAID]].filter(([, text]) => text);
+    const also = (Array.isArray(needs.also) ? needs.also : []).map(String);
+    if (needs.also_more > 0) also.push(`And ${needs.also_more} more, which this page can't show.`);
+    if (also.length) rows.push(["Also goes live", also]);
+    byId("card-about").replaceChildren(...rows.map(([name, text]) => aboutRow(name, text)));
+
+    const pictures = Array.isArray(needs.pictures) ? needs.pictures : [];
+    byId("card-pictures").replaceChildren(...pictures.map((name) => pictureOf(id, needs.n, String(name))));
+    hide("card-pictures", !pictures.length);
+
+    const link = liveLink(needs.link);
+    const live = byId("put-live");
+    if (link) live.href = link.href;
+    else live.removeAttribute("href");
+    hide("put-live", !link);
+    notice(byId("put-live-where"), link ? `This opens ${link.host}, where you give your OK.` : "");
+    // Where nothing can be pressed there's no Not right to press.
+    const bad = changed.acts === true ? `${BAD_LINK} Press Not right to get a new card.` : BAD_LINK;
+    notice(byId("put-live-bad"), link ? "" : bad);
+  }
+
+  // One picture, small, which opens by itself. The card's number is in its address only so that the browser doesn't
+  // show the one it kept from the card before, which may have had the same name.
+  function pictureOf(id, n, name) {
+    const item = make("li");
+    const words = pictureWords(name);
+    const link = make("a");
+    link.href = `${SAY}${id}/pictures/${encodeURIComponent(name)}?n=${n}`;
+    link.target = "_blank";
+    link.rel = "noopener";
+    const picture = make("img");
+    picture.alt = words;
+    picture.addEventListener("error", () => item.replaceChildren(make("p", "gone", `${words}: this picture can't be shown.`)));
+    picture.src = link.href;
+    link.append(picture, make("span", "", words));
+    item.append(link);
+    return item;
+  }
+
+  // Saying something about a change
+
+  // Sends something of his to Nova: the status and what came back as JSON, or a null for an answer which never came
+  // or made no sense, with whether it was given up on.
+  async function send(address, body, within) {
+    const controller = new AbortController();
+    const limit = setTimeout(() => controller.abort(), within);
+    try {
+      const response = await fetch(address, {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "X-Nova": "page" }, body: JSON.stringify(body),
+      });
+      return { status: response.status, result: await response.json(), unheard: false };
+    } catch {
+      return { status: 0, result: null, unheard: controller.signal.aborted };
+    } finally {
+      clearTimeout(limit);
+    }
+  }
+
+  // Nova's own words for what went wrong, or "" if she sent none.
+  const messageOf = (result) => (result && typeof result.message === "string" ? result.message : "");
+
+  // Whether something he said about a job is on its way: one at a time.
+  const onItsWay = (id) => (told.get(id) || {}).came === "sending";
+
+  // What became of one of them, as {came, text, result}: a word of Nova's and what the page says for it. Anything
+  // but a word it knows is an answer which wasn't heard, as it may well have got there.
+  async function sendWord(what, body) {
+    const { status, result } = await send(SAY + what, body, SAY_WITHIN[what]);
+    if (status === 401 || status === 403) return { came: "refused", text: messageOf(result) || NOT_LET_THROUGH, result };
+    const came = result && typeof result.came === "string" ? result.came : "";
+    if (came === "done" && result.success === true) return { came, text: DONE[what] || "", result };
+    const known = has(CAME, came) ? came : "no_answer";
+    return { came: known, text: CAME[known][what] || CAME[known].all, result };
+  }
+
+  // Tells the helper something about the change which is drawn, and says what became of it under that job, and under
+  // no other. `words` is what he answered.
+  async function tell(what, body, words) {
+    const job = changed;
+    if (!job || job.id !== wanted() || job.acts !== true || stopping.has(job.id) || onItsWay(job.id)) return null;
+    const { id } = job;
+    const at = standing(job);
+    asking = null;
+    told.set(id, { what, came: "sending", at, text: SENDING[what] });
+    drawChange();
+    // The button which was pressed has gone: what is said of it is in its place, for the eye and for the keyboard.
+    byId("told").focus({ preventScroll: true });
+    byId("told").scrollIntoView({ block: "nearest" });
+    const { came, text, result } = await sendWord(what, { id, ...body });
+    const answered = came === "done" && what === "answer";
+    told.set(id, { what, came, at, text: answered ? `You said: "${words}". It carries on now.` : text });
+    // Told to stop on another screen: Stop says so here too.
+    if (came === "stopping") stopping.add(id);
+    if (came === "done" && what === "take-over" && typeof result.line === "string") {
+      lines.set(id, result.line);
+      told.delete(id);
+    }
+    if (drawnJob === id) {
+      drawStop(id);
+      drawChange();
+    }
+    if (came === "done" && what === "put-back" && /^[0-9a-f]{32}$/.test(result.new)) {
+      told.delete(id);
+      told.set(result.new, { what: "new", came: "done", at: "", text: NEW_JOB });
+      if (wanted() === id) {
+        // The page goes to the job which puts it back, and asks for that as it does.
+        window.location.hash = `#${result.new}`;
+        return null;
+      }
+    }
+    return ask();
+  }
+
+  // The line for a job which had ended before it was opened: none, if it wasn't he who took it over.
+  async function fetchLine(id) {
+    const { came, result } = await sendWord("take-over", { id });
+    if (came === "done" && typeof result.line === "string") lines.set(id, result.line);
+    // Said only while the job is still open on the page: opening it again asks again.
+    if (drawnJob !== id) return;
+    if (lines.has(id)) {
+      if ((told.get(id) || {}).what === "line") told.delete(id);
+    } else if (["no_answer", "unreachable", "try_again"].includes(came)) {
+      told.set(id, { what: "line", came, at: standing(changed), text: LINE_UNHEARD });
+    }
+    drawChange();
+  }
+
+  // Opens what is asked before something is done, or the box for what isn't right.
+  function askFirst(what) {
+    const job = changed;
+    if (!job || job.id !== wanted()) return;
+    asking = { id: job.id, what, at: standing(job) };
+    putAt = Date.now();
+    told.delete(job.id);
+    drawChange();
+    const [box, first] = what === "why" ? ["why-box", "why"] : ["sure", "sure-no"];
+    if (what === "why") byId("why-send").disabled = !byId("why").value.trim();
+    byId(box).scrollIntoView({ block: "nearest" });
+    byId(first).focus();
+  }
+
+  // No, to what was asked: back to the button which asked it.
+  function neverMind() {
+    const button = asking && ASKED_BY[asking.what];
+    asking = null;
+    drawChange();
+    if (button) byId(button).focus();
+  }
+
+  // Yes, to what was asked: nothing, if the job has moved on under it.
+  function sure() {
+    return asking && has(SURE, asking.what) && !tooSoon() ? tell(asking.what, {}) : null;
+  }
+
+  const tooSoon = () => Date.now() - putAt < SEEN_AFTER;
+
+  // What he typed, kept as he types, and sent.
+  function typed(box, button) {
+    if (changed && changed.needs) drafts.set(`${changed.id} ${changed.needs.n}`, byId(box).value);
+    byId(button).disabled = !byId(box).value.trim();
+  }
+
+  function sendTyped(box, what, name) {
+    const words = byId(box).value.trim();
+    return words && changed && changed.needs && !tooSoon() ? tell(what, { n: changed.needs.n, [name]: words }, words) : null;
+  }
+
+  // Copies the line, or selects it where a page may not.
+  async function copyLine() {
+    const line = byId("claude-line");
+    try {
+      await navigator.clipboard.writeText(line.textContent);
+      byId("claude-copy").textContent = "Copied";
+      notice(byId("claude-said"), "");
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      notice(byId("claude-said"), NOT_COPIED);
+    }
   }
 
   // Takes the job's answer, if the address asks for one.
@@ -559,8 +1139,11 @@
     byId("job-actions").hidden = true;
     drawMeta(row || { status: "", about: OPENING }, "");
     if (!row) byId("job-meta").replaceChildren();
+    arrange(false);
     byId("job-found").replaceChildren(make("p", "nothing", OPENING));
     byId("steps-title").textContent = "Steps";
+    // A change has neither: what it has comes with the job itself.
+    if (row && row.change === true) for (const name of ["found-title", "steps-title"]) hide(name, true);
   }
 
   // What the address asks for: a job, or the list - changed on the page at once, and asked for straight away.
@@ -580,33 +1163,20 @@
   // is drawn, which is the one the address names.
   async function stop() {
     const id = drawnJob;
-    if (!id || id !== wanted() || stopping.has(id)) return null;
+    if (!id || id !== wanted() || stopping.has(id) || onItsWay(id)) return null;
+    const change = Boolean(changed);
     stopping.add(id);
     drawStop(id);
     byId("stop-said").textContent = "";
-    const controller = new AbortController();
-    const limit = setTimeout(() => controller.abort(), LOOK_WITHIN);
-    let result = null;
-    let unheard = false;
-    try {
-      const response = await fetch(STOP, {
-        method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
-        headers: { "Content-Type": "application/json", "X-Nova": "page" }, body: JSON.stringify({ id }),
-      });
-      result = await response.json();
-    } catch {
-      result = null;
-      unheard = controller.signal.aborted;
-    } finally {
-      clearTimeout(limit);
-    }
+    drawChange();
+    const { result, unheard } = await send(STOP, { id }, change ? STOP_CHANGE_WITHIN : LOOK_WITHIN);
     if (!result || result.success !== true) {
       stopping.delete(id);
       // Said only where the job it is about is still shown: never under another.
       if (drawnJob === id) {
-        const words = result && typeof result.message === "string" ? result.message : unheard ? STOP_UNHEARD : STOP_FAILED;
-        byId("stop-said").textContent = words;
+        byId("stop-said").textContent = messageOf(result) || (unheard || change ? STOP_UNHEARD : STOP_FAILED);
         drawStop(id);
+        drawChange();
       }
     }
     return ask();
@@ -628,7 +1198,16 @@
     window.addEventListener("hashchange", show);
     document.addEventListener("visibilitychange", visibilityChanged);
     byId("stop").addEventListener("click", stop);
+    byId("claude-open").href = CLAUDE;
+    const presses = [["own-send", () => sendTyped("own-words", "answer", "answer")],
+      ["why-send", () => sendTyped("why", "again", "why")], ["why-cancel", neverMind],
+      ["sure-yes", sure], ["sure-no", neverMind], ["claude-copy", copyLine],
+      ...Object.entries(ASKED_BY).map(([what, button]) => [button, () => askFirst(what)])];
+    for (const [name, press] of presses) byId(name).addEventListener("click", press);
+    byId("own-words").addEventListener("input", () => typed("own-words", "own-send"));
+    byId("why").addEventListener("input", () => typed("why", "why-send"));
+    byId("code-fold").addEventListener("toggle", drawCode);
   }
   const ready = inPage ? show() : Promise.resolve();
-  globalThis.NovaJobs = { money, when, statusWords, nameOf, show, refresh: ask, stop, ready };
+  globalThis.NovaJobs = { money, when, statusWords, standsAs, nameOf, show, refresh: ask, stop, ready };
 })();

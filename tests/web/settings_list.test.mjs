@@ -348,6 +348,11 @@ test("the Helper line is Working, Can't reach it as a warning, or Not set up", (
   assert.deepEqual(line("helper", { helper: { stands: "unreachable" } }), { text: "Can't reach it", warn: true });
   assert.deepEqual(line("helper", { helper: { stands: "notSetUp" } }), { text: "Not set up", warn: false });
   assert.equal(said("helper", { helper: null }), "");
+  // Jobs which wait for a word from him come first, as he may not have seen the phone's notification.
+  assert.deepEqual(line("helper", { helper: { stands: "working", needs: 0 } }), { text: "Working", warn: false });
+  assert.deepEqual(line("helper", { helper: { stands: "working", needs: 1 } }), { text: "1 job needs you", warn: true });
+  assert.deepEqual(line("helper", { helper: { stands: "working", needs: 3 } }), { text: "3 jobs need you", warn: true });
+  assert.deepEqual(line("helper", { helper: { stands: "unreachable", needs: 3 } }), { text: "Can't reach it", warn: true });
 });
 
 test("the Plans line says whether plans reach the vault", () => {

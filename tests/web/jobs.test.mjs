@@ -51,9 +51,14 @@ class Node {
     throw new Error(`innerHTML was set to ${String(value).slice(0, 40)}`);
   }
 
+  get parentNode() {
+    return this.parent;
+  }
+
   append(...nodes) {
     this.text = "";
     for (const node of nodes) {
+      if (node.parent) node.remove();
       node.parent = this;
       this.children.push(node);
     }
@@ -86,9 +91,25 @@ class Node {
     return this.attributes[name] ?? null;
   }
 
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
+  get href() {
+    return this.attributes.href ?? "";
+  }
+
+  set href(value) {
+    this.attributes.href = String(value);
+  }
+
   addEventListener(kind, listener) {
     (this.listeners[kind] ||= []).push(listener);
   }
+
+  focus() {}
+
+  scrollIntoView() {}
 
   fire(kind) {
     return Promise.all((this.listeners[kind] || []).map((listener) => listener()));
@@ -114,6 +135,7 @@ function standIn(answers, hash = "") {
   const timers = [];
   const calls = [];
   const parsed = [];
+  const copied = [];
   const documentListeners = {};
   const location = { hash };
   const sandbox = {
@@ -150,7 +172,8 @@ function standIn(answers, hash = "") {
       return timer;
     },
     clearTimeout: (timer) => { if (timer) timer.cleared = true; },
-    encodeURIComponent, decodeURIComponent, Array, String, Number, Promise, Object, Map, Set, Math, JSON, AbortController,
+    encodeURIComponent, decodeURIComponent, Array, String, Number, Promise, Object, Map, Set, Math, JSON, AbortController, URL,
+    navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
     // The page's own clock, held by the test: what the page calls today, and how long since it last asked.
     Date: class extends Date {
       constructor(...args) {
@@ -169,7 +192,7 @@ function standIn(answers, hash = "") {
   const live = () => timers.filter((timer) => !timer.cleared);
   // The one timer for the next ask, if there is one - not the time limit of an ask which is out.
   const polls = () => live().filter((timer) => timer.ms === 3000);
-  return { nodes, timers, live, polls, clock, calls, parsed, location, sandbox, page: sandbox.NovaJobs, documentListeners,
+  return { nodes, timers, live, polls, clock, calls, parsed, copied, location, sandbox, page: sandbox.NovaJobs, documentListeners,
            ready: sandbox.NovaJobs.ready };
 }
 
@@ -1099,4 +1122,866 @@ test("if the extra ask after the last job ends fails, the page tries again until
   assert.equal(page.nodes.notice.hidden, true);
   assert.equal(page.nodes.spent.textContent, "Spent today 40p · this month £1.24");
   assert.equal(page.live().length, 0);
+});
+
+// A change: what it needs, and what he does about it
+
+const change = (id, more = {}) => summary(id, { status: "running", say: "", finished_at: null, cost_pounds: 0.5,
+  change: true, stage: "building", needs: null, acts: true, plan: "", diff: "", ...more });
+const waits = (needs, more = {}) => change(ID, { status: "waiting", needs, ...more });
+const QUESTION = { kind: "question", n: 3, text: "Which of the two?", options: ["This one", "That one"] };
+const CARD = { kind: "card", n: 4, project: "Clock", was: "Dark at six.", now: "Dark at ten.", tests: "All passed.",
+  also: [], also_more: 0, flags: [], link: "https://door.example.test/p/1", pictures: [] };
+const LIMIT = { kind: "limit", n: 5, until: null };
+
+// What the page posts about a change, in the order it did.
+const said = (page) => page.calls.filter((call) => call.options.method === "POST")
+  .map((call) => [call.path, JSON.parse(call.options.body)]);
+
+// A helper whose job is state.jobs[ID], where what is posted does what state.on has for it, or is answered with a word.
+function changer(state) {
+  const look = helperAs(state);
+  return (path, options = {}) => {
+    if (options.method !== "POST" || path === "/api/jobs/stop") return look(path, options);
+    const on = (state.on || {})[path.split("/").pop()];
+    const came = typeof on === "function" ? on(JSON.parse(options.body)) : on;
+    return came && came.then ? came : typeof came === "object" && came !== null ? came
+      : { body: { success: came === "done", came: came || "no_such_job" } };
+  };
+}
+
+async function opened(job, more = {}) {
+  const state = stateOf([job, summary(OTHER)], { full: "", ...more });
+  const page = standIn(changer(state), `#${job.id}`);
+  await page.ready;
+  // He has had a moment to see it.
+  clock.now += 1000;
+  return Object.assign(page, { state });
+}
+
+// Whether he can see a node: it and everything it is in, by jobs.html, is shown.
+function shownIds(nodes) {
+  const shown = new Set();
+  const above = [];
+  for (const [tag, closing, name, rest] of HTML.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<(\/?)([a-z][a-z0-9]*)([^>]*)>/g)) {
+    if (closing) {
+      above.pop();
+      continue;
+    }
+    const id = (/ id="([^"]+)"/.exec(rest) || [])[1];
+    const seen = (!above.length || above.at(-1)) && !(id ? nodes[id].hidden : / hidden/.test(rest));
+    if (id && seen) shown.add(id);
+    if (!/^(meta|link|img|br|input)$/.test(name) && !tag.endsWith("/>")) above.push(seen);
+  }
+  return shown;
+}
+const sees = (page, id) => shownIds(page.nodes).has(id);
+
+const OF_A_CHANGE = ["needs-part", "others-title", "change", "question", "card", "why-box", "sure", "put-back-part", "claude-part",
+  "asked-fold", "plan-fold", "code-fold", "steps-fold", "told", "elsewhere"];
+
+test("with a helper which only looks nothing on the page is different", async () => {
+  const looks = ["queued", "running", "done", "failed", "limit", "stopped", "unknown"].map((status, at) => (
+    summary(String(at).repeat(32), { status })));
+  const state = stateOf(looks, { steps: { [looks[2].id]: [RUNNING({ output: "x" })] } });
+  const page = standIn(helperAs(state));
+  await page.ready;
+  assert.deepEqual(rowsOf(page.nodes), looks.map((job) => job.id));
+  assert.deepEqual(page.nodes.list.children.map((row) => row.children[0].children[1].children[0].textContent),
+    ["Waiting", "Looking into it", "Done", "Couldn't finish", "Reached its limit", "Stopped", "Unclear"]);
+  for (const job of looks) {
+    await hashTo(page, job.id);
+    for (const id of OF_A_CHANGE) assert.equal(sees(page, id), false, `${id} for ${job.status}`);
+    for (const id of ["job-title", "job-meta", "job-asked", "found-title", "job-found", "steps-title", "steps"]) {
+      assert.equal(sees(page, id), true, `${id} for ${job.status}`);
+    }
+    assert.equal(sees(page, "stop"), ["queued", "running"].includes(job.status), job.status);
+  }
+  // What it asks is what it always asked.
+  assert.ok(state.asked.every((path) => /^\/api\/jobs(\?spent=1|\/job\?id=\w+)?$/.test(path)), state.asked.join());
+  // Stop and the steps are where they were, for a look.
+  assert.equal(page.nodes["job-actions"].parentNode, page.nodes["look-actions"]);
+  assert.equal(page.nodes.steps.parentNode, page.nodes["look-steps"]);
+});
+
+test("jobs which need him stand at the top under Needs you, with a word of what for", async () => {
+  const jobs = [summary("0".repeat(32), { status: "running" }), change("1".repeat(32), { status: "waiting", needs: { kind: "card", n: 1 } }),
+    change("2".repeat(32), { status: "waiting", needs: { kind: "limit", n: 1, until: null } }),
+    change("3".repeat(32), { status: "waiting", needs: { kind: "question", n: 1 } })];
+  const state = stateOf(jobs);
+  const page = standIn(helperAs(state));
+  // The list's parts in their order, which says where what was spent stands: under those jobs, or over the list.
+  const parts = ["spent", "notice", "needs-part", "others-title", "list"];
+  const pane = page.nodes["list-pane"];
+  pane.append(...parts.map((id) => page.nodes[id]));
+  const order = () => pane.children.map((node) => parts.find((id) => page.nodes[id] === node));
+  await page.ready;
+  assert.deepEqual(order(), ["notice", "needs-part", "spent", "others-title", "list"]);
+  const words = (list) => page.nodes[list].children.map((row) => [row.dataset.id[0], row.children[0].children[1].children[0].textContent]);
+  assert.equal(sees(page, "needs-part"), true);
+  assert.deepEqual(words("needs"), [["1", "Ready"], ["3", "A question"]]);
+  assert.equal(sees(page, "others-title"), true);
+  assert.deepEqual(words("list"), [["0", "Looking into it"], ["2", "Waiting for your plan"]]);
+  assert.ok(HTML.indexOf('id="needs-part"') < HTML.indexOf('id="list"'));
+  // One which has been answered goes back among the others, and with none left the page is as it was.
+  for (const job of jobs) state.jobs[job.id] = { ...job, status: "running", needs: null };
+  await page.polls()[0].run();
+  assert.equal(sees(page, "needs-part"), false);
+  assert.equal(sees(page, "others-title"), false);
+  assert.equal(page.nodes.list.children.length, 4);
+  assert.deepEqual(order(), parts);
+});
+
+test("a running change says its stage in plain words, and one which waits what for", () => {
+  const { page } = standIn(() => ({ body: LISTED([]) }));
+  const words = (more) => page.standsAs(change(ID, more));
+  assert.deepEqual(["looking", "planning", "building", "checking", "going_live", ""].map((stage) => words({ stage })),
+    ["Looking into it", "Planning", "Building", "Checking", "Going live", "Working on it"]);
+  assert.equal(words({ status: "queued", stage: "" }), "Waiting");
+  assert.equal(words({ status: "waiting", needs: QUESTION }), "Needs you");
+  assert.equal(words({ status: "waiting", needs: CARD }), "Needs you");
+  assert.equal(words({ status: "waiting", needs: LIMIT }), "Waiting for your plan");
+  assert.equal(words({ status: "waiting", needs: null }), "Waiting");
+  assert.deepEqual(["done", "failed", "limit", "stopped"].map((status) => words({ status })),
+    ["Done", "Couldn't finish", "Reached its limit", "Stopped"]);
+});
+
+test("a change which goes on says that nothing goes live until he says yes, and one going live that it can't be stopped", async () => {
+  const page = await opened(change(ID));
+  assert.equal(page.nodes.waiting.textContent, "It's working on it. Nothing goes live until you say yes.");
+  assert.equal(sees(page, "stop"), true);
+  assert.equal(sees(page, "found-title") || sees(page, "job-found") || sees(page, "ending"), false);
+  page.state.jobs[ID] = change(ID, { status: "queued", stage: "" });
+  await page.polls()[0].run();
+  assert.equal(page.nodes.waiting.textContent, "It's waiting its turn. Nothing goes live until you say yes.");
+  page.state.jobs[ID] = change(ID, { stage: "going_live" });
+  await page.polls()[0].run();
+  assert.equal(page.nodes.waiting.textContent, "It's going live now, so it can't be stopped any more.");
+  for (const id of ["stop", "claude-ask", "put-live", "drop", "put-back", "question-answers"]) assert.equal(sees(page, id), false, id);
+});
+
+// The buttons of what a press has just opened, pressed as he would, once he has seen it.
+const later = (page, button) => {
+  clock.now += 1000;
+  return page.nodes[button].fire("click");
+};
+const yes = (page) => later(page, "sure-yes");
+const sendWhy = (page) => later(page, "why-send");
+
+// A question
+
+test("a question has its words, its options as buttons and a box for his own", async () => {
+  const page = await opened(waits(QUESTION));
+  assert.equal(page.nodes["question-text"].textContent, "Which of the two?");
+  const options = page.nodes["question-options"].children;
+  assert.deepEqual(options.map((one) => [one.tag, one.textContent]), [["button", "This one"], ["button", "That one"]]);
+  for (const id of ["question", "question-answers", "own-words", "own-send", "stop", "claude-ask"]) assert.equal(sees(page, id), true, id);
+  for (const id of ["card", "put-back-part", "waiting", "ending", "told"]) assert.equal(sees(page, id), false, id);
+  // Nothing to send yet.
+  assert.equal(page.nodes["own-send"].disabled, true);
+});
+
+test("a tap on an option sends it, and says what was sent until the job has moved on", async () => {
+  let answered;
+  const page = await opened(waits(QUESTION), { on: { answer: () => new Promise((resolve) => { answered = resolve; }) } });
+  const [option] = page.nodes["question-options"].children;
+  const tapping = option.fire("click");
+  assert.deepEqual(said(page), [["/api/jobs/answer", { id: ID, n: 3, answer: "This one" }]]);
+  assert.equal(page.nodes.told.textContent, "Sending your answer...");
+  // Nothing can be pressed meanwhile, nor by a refresh.
+  await page.page.refresh();
+  for (const id of ["question-answers", "claude-ask", "stop"]) assert.equal(sees(page, id), false, id);
+  await option.fire("click");
+  await page.page.stop();
+  assert.equal(said(page).length, 1);
+  answered({ body: { success: true, came: "done" } });
+  await tapping;
+  // The job hasn't moved on yet: what he said stands there, and the question can't be answered again.
+  assert.equal(page.nodes.told.textContent, 'You said: "This one". It carries on now.');
+  assert.equal(sees(page, "question-text"), true);
+  assert.equal(sees(page, "question-answers"), false);
+  page.state.jobs[ID] = change(ID);
+  await page.polls()[0].run();
+  assert.equal(sees(page, "told"), false);
+  assert.equal(sees(page, "question"), false);
+  assert.equal(page.nodes.waiting.textContent, "It's working on it. Nothing goes live until you say yes.");
+});
+
+test("his own words are sent as they are, and a refresh doesn't take them away as he types", async () => {
+  const page = await opened(waits(QUESTION), { on: { answer: "done" } });
+  const box = page.nodes["own-words"];
+  box.value = "   ";
+  await box.fire("input");
+  assert.equal(page.nodes["own-send"].disabled, true);
+  await page.nodes["own-send"].fire("click");
+  assert.deepEqual(said(page), []);
+  box.value = " Neither.\nA third ";
+  await box.fire("input");
+  assert.equal(page.nodes["own-send"].disabled, false);
+  const options = page.nodes["question-options"].children.slice();
+  await page.polls()[0].run();
+  assert.equal(box.value, " Neither.\nA third ");
+  assert.deepEqual(page.nodes["question-options"].children, options);
+  // Nor does a look at another job.
+  await hashTo(page, OTHER);
+  await hashTo(page, ID);
+  assert.equal(box.value, " Neither.\nA third ");
+  assert.equal(page.nodes["own-send"].disabled, false);
+  clock.now += 1000;
+  await page.nodes["own-send"].fire("click");
+  assert.deepEqual(said(page), [["/api/jobs/answer", { id: ID, n: 3, answer: "Neither.\nA third" }]]);
+  assert.ok(/<textarea id="own-words"[^>]* maxlength="2000"/.test(HTML) && /<textarea id="why"[^>]* maxlength="2000"/.test(HTML));
+  // The next question starts with an empty box.
+  page.state.jobs[ID] = waits({ ...QUESTION, n: 6 });
+  await page.polls()[0].run();
+  assert.equal(box.value, "");
+  assert.equal(page.nodes["own-send"].disabled, true);
+  assert.equal(sees(page, "question-answers"), true);
+});
+
+test("a second tap says it was answered", async () => {
+  const page = await opened(waits(QUESTION), { on: { answer: () => {
+    page.state.jobs[ID] = change(ID);
+    return "answered";
+  } } });
+  await page.nodes["question-options"].children[1].fire("click");
+  assert.equal(page.nodes.told.textContent, "This question isn't waiting any more. It was answered already, or the job has moved on.");
+  assert.equal(sees(page, "question"), false);
+  assert.equal(page.nodes["job-meta"].children[0].textContent, "Building");
+});
+
+test("a question with no words says so, and its box is still there", async () => {
+  const page = await opened(waits({ ...QUESTION, text: " ", options: [] }));
+  assert.equal(page.nodes["question-text"].textContent, "Your helper sent no words with it.");
+  assert.equal(sees(page, "own-words"), true);
+});
+
+// A card
+
+const partsOf = (page) => page.nodes["card-about"].children.map((row) => row.children.map((one) => (one.children.length
+  ? one.children.map((line) => line.textContent) : one.textContent)));
+
+test("a card has the project, what was, what will be and the tests, then what he can do", async () => {
+  const page = await opened(waits(CARD));
+  assert.deepEqual(partsOf(page), [["Project", "Clock"], ["Was", "Dark at six."], ["Now", "Dark at ten."], ["Tests", "All passed."]]);
+  assert.equal(page.nodes["put-live"].href, "https://door.example.test/p/1");
+  assert.equal(page.nodes["put-live-where"].textContent, "This opens door.example.test, where you give your OK.");
+  for (const id of ["card", "put-live", "put-live-where", "not-right", "drop", "claude-ask"]) assert.equal(sees(page, id), true, id);
+  // Dropping it ends it, so Stop beside that would only be another word for the same.
+  for (const id of ["card-careful", "card-pictures", "put-live-bad", "stop", "question", "why-box", "sure"]) assert.equal(sees(page, id), false, id);
+  const order = ["card-careful", "card-about", "card-pictures", "put-live", "not-right", "drop", "claude-part", "plan-fold", "code-fold", "steps-fold"];
+  assert.deepEqual([...order].sort((a, b) => HTML.indexOf(`id="${a}"`) - HTML.indexOf(`id="${b}"`)), order);
+  assert.ok(/<a [^>]*id="put-live"[^>]* target="_blank" rel="noopener noreferrer"/.test(HTML));
+});
+
+test("what else goes live is listed, and what there was no room for is counted", async () => {
+  const page = await opened(waits({ ...CARD, also: ["A smaller font", "The phone app"], also_more: 12 }));
+  assert.deepEqual(partsOf(page).at(-1), ["Also goes live", ["A smaller font", "The phone app", "And 12 more, which this page can't show."]]);
+});
+
+test("a card says to be careful in words, first, for its own rules, for his OK, and for what the page doesn't know", async () => {
+  const page = await opened(waits({ ...CARD, flags: ["rules", "approvals", "other"] }));
+  assert.equal(sees(page, "card-careful"), true);
+  assert.deepEqual(page.nodes["card-careful"].children.map((one) => one.textContent), [
+    "Careful: This changes your helper's own safety rules.", "Careful: This changes how Nova asks for your OK.",
+    "Careful: Your helper says to take care with this one."]);
+});
+
+test("a card with none of its words says that they are missing", async () => {
+  const page = await opened(waits({ ...CARD, project: "", was: "", now: " ", tests: "" }));
+  assert.deepEqual(partsOf(page), [["Now", "Your helper didn't say what changes."],
+    ["Tests", "Your helper didn't say how they went."]]);
+});
+
+test("a link which is not https with a plain host is no button", async () => {
+  for (const link of ["", "http://door.example.test/p/1", "javascript:alert(1)", "https://me@door.example.test/", "https://me:pw@door.example.test/",
+    "nonsense", "https://door.example.test:99999/", undefined]) {
+    const page = await opened(waits({ ...CARD, link }));
+    assert.equal(sees(page, "put-live"), false, link);
+    assert.equal(sees(page, "put-live-where"), false, link);
+    assert.equal(page.nodes["put-live-bad"].textContent, "The link to put it live doesn't look right. Press Not right to get a new card.");
+    assert.equal(sees(page, "put-live-bad"), true, link);
+    assert.equal(page.nodes["put-live"].getAttribute("href"), null, link);
+    assert.equal(sees(page, "not-right"), true, link);
+  }
+  // One which takes a good one's place takes its address away too.
+  const page = await opened(waits(CARD));
+  page.state.jobs[ID] = waits({ ...CARD, n: 5, link: "" });
+  await page.polls()[0].run();
+  assert.equal(page.nodes["put-live"].getAttribute("href"), null);
+  assert.equal(sees(page, "put-live"), false);
+});
+
+test("a picture comes through Nova, opens by itself on a tap, and says so if it can't be had", async () => {
+  const page = await opened(waits({ ...CARD, pictures: ["before.png", "after-2.png"] }));
+  assert.equal(sees(page, "card-pictures"), true);
+  const [first, second] = page.nodes["card-pictures"].children.map((item) => item.children[0]);
+  // The card's number is in the address, so that a new card's picture of the same name isn't the old one, kept.
+  assert.equal(first.href, `/api/jobs/${ID}/pictures/before.png?n=4`);
+  assert.deepEqual([first.target, first.rel], ["_blank", "noopener"]);
+  const [picture, name] = second.children;
+  assert.deepEqual([picture.tag, picture.src, picture.alt, name.textContent], ["img", `/api/jobs/${ID}/pictures/after-2.png?n=4`, "After 2", "After 2"]);
+  await picture.fire("error");
+  assert.equal(page.nodes["card-pictures"].children[1].textContent, "After 2: this picture can't be shown.");
+});
+
+test("Not right asks what isn't, sends it, and says what comes next", async () => {
+  const page = await opened(waits(CARD), { on: { again: "done" } });
+  await page.nodes["not-right"].fire("click");
+  for (const id of ["why-box", "why", "why-send", "why-cancel"]) assert.equal(sees(page, id), true, id);
+  // One thing at a time: the card stays to be read, and its other buttons go.
+  for (const id of ["put-live", "drop", "claude-ask"]) assert.equal(sees(page, id), false, id);
+  assert.equal(sees(page, "card-about"), true);
+  await sendWhy(page);
+  assert.deepEqual(said(page), []);
+  page.nodes.why.value = "It's too bright ";
+  await page.nodes.why.fire("input");
+  // What he has typed is still there after a refresh, and after Never mind.
+  await page.polls()[0].run();
+  assert.equal(sees(page, "why-box"), true);
+  await page.nodes["why-cancel"].fire("click");
+  assert.equal(sees(page, "why-box"), false);
+  assert.equal(sees(page, "put-live"), true);
+  await page.nodes["not-right"].fire("click");
+  assert.equal(page.nodes.why.value, "It's too bright ");
+  await sendWhy(page);
+  assert.deepEqual(said(page), [["/api/jobs/again", { id: ID, n: 4, why: "It's too bright" }]]);
+  const NEXT = "Sent. It's being built again, and you get a new card when it's ready.";
+  assert.equal(page.nodes.told.textContent, NEXT);
+  assert.equal(sees(page, "card-acts"), false);
+  // It says so while it's being built, and no longer once the new card is there.
+  page.state.jobs[ID] = change(ID);
+  await page.polls()[0].run();
+  assert.equal(page.nodes.told.textContent, NEXT);
+  // That is all it says: that it's working on it is in those words.
+  assert.equal(sees(page, "waiting"), false);
+  page.state.jobs[ID] = waits({ ...CARD, n: 6, now: "Dimmer." });
+  await page.polls()[0].run();
+  assert.equal(sees(page, "told"), false);
+  assert.equal(sees(page, "card-acts"), true);
+  assert.equal(partsOf(page)[2][1], "Dimmer.");
+  assert.equal(page.nodes.why.value, "");
+});
+
+test("a new card takes the place of the old one, whatever he had open of that", async () => {
+  const page = await opened(waits(CARD));
+  await page.nodes["not-right"].fire("click");
+  page.state.jobs[ID] = waits({ ...CARD, n: 5 });
+  await page.polls()[0].run();
+  assert.equal(sees(page, "why-box"), false);
+  assert.equal(sees(page, "put-live"), true);
+  await page.nodes.drop.fire("click");
+  page.state.jobs[ID] = change(ID, { stage: "going_live" });
+  await page.polls()[0].run();
+  assert.equal(sees(page, "sure"), false);
+  // Its yes, had it been under his thumb, does nothing.
+  await yes(page);
+  assert.deepEqual(said(page), []);
+});
+
+test("Drop it asks once, and says it's dropped only when it is", async () => {
+  const page = await opened(waits(CARD), { on: { drop: () => {
+    page.state.jobs[ID] = change(ID, { status: "stopped", stage: "", say: "You didn't want it." });
+    return "done";
+  } } });
+  await page.nodes.drop.fire("click");
+  assert.equal(page.nodes["sure-text"].textContent, "Drop it? Nothing goes live.");
+  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Drop it", "Keep it"]);
+  assert.equal(page.nodes["sure-yes"].className, "button danger");
+  for (const id of ["card-acts", "claude-ask"]) assert.equal(sees(page, id), false, id);
+  await page.nodes["sure-no"].fire("click");
+  assert.equal(sees(page, "sure"), false);
+  assert.equal(sees(page, "card-acts"), true);
+  assert.deepEqual(said(page), []);
+  await page.nodes.drop.fire("click");
+  await yes(page);
+  assert.deepEqual(said(page), [["/api/jobs/drop", { id: ID }]]);
+  assert.equal(page.nodes.told.textContent, "Dropped. Nothing goes live.");
+  assert.equal(page.nodes["job-meta"].children[0].textContent, "Stopped");
+  assert.equal(sees(page, "card"), false);
+  assert.equal(sees(page, "ending"), true);
+});
+
+test("a second tap which comes at once is not a yes to what the first one opened", async () => {
+  const page = await opened(waits(CARD), { on: { drop: "done", again: "done" } });
+  await page.nodes.drop.fire("click");
+  await page.nodes["sure-yes"].fire("click");
+  clock.now += 400;
+  await page.nodes["sure-yes"].fire("click");
+  assert.deepEqual(said(page), []);
+  assert.equal(sees(page, "sure"), true);
+  await page.nodes["sure-no"].fire("click");
+  // Nor does it send what he had typed before.
+  page.nodes.why.value = "Too bright";
+  await page.nodes["not-right"].fire("click");
+  await page.nodes["why-send"].fire("click");
+  assert.deepEqual(said(page), []);
+  await sendWhy(page);
+  assert.equal(said(page).length, 1);
+});
+
+test("a tap which was on its way as a question came is not an answer to it", async () => {
+  const page = await opened(waits(QUESTION), { on: { answer: "done" } });
+  page.state.jobs[ID] = waits({ ...QUESTION, n: 7, options: ["Delete it", "Keep it"] });
+  await page.polls()[0].run();
+  await page.nodes["question-options"].children[0].fire("click");
+  assert.deepEqual(said(page), []);
+  clock.now += 1000;
+  await page.nodes["question-options"].children[0].fire("click");
+  assert.deepEqual(said(page), [["/api/jobs/answer", { id: ID, n: 7, answer: "Delete it" }]]);
+});
+
+const EVERY_WORD = ["answered", "ended", "nothing_live", "busy", "stopping", "try_again", "no_answer", "unreachable", "no_such_job", "refused"];
+const DO = {
+  answer: { job: waits(QUESTION), press: (page) => page.nodes["question-options"].children[0].fire("click") },
+  again: { job: waits(CARD), press: async (page) => {
+    page.nodes.why.value = "No";
+    await page.nodes["not-right"].fire("click");
+    await sendWhy(page);
+  } },
+  drop: { job: waits(CARD), press: async (page) => {
+    await page.nodes.drop.fire("click");
+    await yes(page);
+  } },
+  "take-over": { job: change(ID), press: async (page) => {
+    await page.nodes["claude-ask"].fire("click");
+    await yes(page);
+  } },
+  "put-back": { job: change(ID, { status: "done", stage: "", say: "It stays lit." }), press: async (page) => {
+    await page.nodes["put-back"].fire("click");
+    await yes(page);
+  } },
+};
+
+test("every word which can come back has a sentence for everything he can do, and none claims what isn't known", async () => {
+  for (const [what, { job, press }] of Object.entries(DO)) {
+    const sentences = new Set();
+    for (const word of EVERY_WORD) {
+      const page = await opened(job, { on: { [what]: word } });
+      await press(page);
+      const words = page.nodes.told.textContent;
+      assert.ok(sees(page, "told") && /^[A-Z].*\.$/.test(words) && words.length < 160, `${what} ${word}: ${words}`);
+      assert.equal(/undefined|Dropped|Sent\.|You said|new job|didn't work|failed/.test(words), false, `${what} ${word}: ${words}`);
+      if (word === "no_answer") assert.match(words, /^No answer came back, so it may have .* or not\./);
+      if (["try_again", "no_answer", "unreachable"].includes(word)) assert.match(words, /again/, `${what} ${word}`);
+      sentences.add(words);
+      // Where the same can be sent again, its button is there for it.
+      const button = { answer: "question-answers", again: "card-acts", drop: "card-acts", "take-over": "claude-ask", "put-back": "put-back" }[what];
+      assert.equal(sees(page, button), !["answered", "ended", "nothing_live", "stopping"].includes(word)
+        || (what === "put-back" && word !== "nothing_live" && word !== "stopping"), `${what} ${word}`);
+    }
+    assert.equal(sentences.size, EVERY_WORD.length, what);
+  }
+});
+
+test("told to stop meanwhile, the page says so and waits for that", async () => {
+  const page = await opened(waits(QUESTION), { on: { answer: "stopping" } });
+  await DO.answer.press(page);
+  assert.equal(page.nodes.told.textContent, "You've told it to stop, so this wasn't sent.");
+  assert.equal(page.nodes.stop.textContent, "Stopping...");
+  assert.equal(page.nodes.stop.disabled, true);
+});
+
+test("an answer for an older card says so once there's a new one", async () => {
+  const page = await opened(waits(CARD), { on: { again: () => {
+    page.state.jobs[ID] = waits({ ...CARD, n: 9 });
+    return "answered";
+  } } });
+  await DO.again.press(page);
+  assert.equal(page.nodes.told.textContent, "That was for an older one, so it did nothing. This one is new.");
+  assert.equal(sees(page, "card-acts"), true);
+});
+
+test("the page waits longer than Nova may take, and then only says that it can't tell", async () => {
+  // Nova's own most, in seconds: the wait for its turn, the request, and what it may read or send once more after it.
+  const most = { answer: 10 + 5 + 5, again: 10 + 20 + 5, drop: 10 + 20 + 5, "take-over": 10 + 20 + 5 + 20, "put-back": 5 + 5 };
+  for (const [what, { job, press }] of Object.entries(DO)) {
+    const page = await opened(job, { on: { [what]: () => new Promise(() => {}) } });
+    const before = new Set(page.live());
+    const pressing = press(page);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const [limit] = page.live().filter((timer) => !before.has(timer) && timer.ms !== 3000 && timer.ms !== 8000);
+    assert.ok(limit.ms > most[what] * 1000 && limit.ms <= most[what] * 1000 + 15000, `${what}: ${limit.ms}`);
+    assert.match(page.nodes.told.textContent, /\.\.\./, what);
+    limit.run();
+    await pressing;
+    assert.match(page.nodes.told.textContent, /^No answer came back, so it may have .* or not\./, what);
+  }
+});
+
+test("an answer which makes no sense, or a fault of Nova's own, is not known to have done nothing", async () => {
+  for (const answer of [{ status: 500, body: { success: false, message: "Nova hit a problem." } }, { body: null }, { body: { success: true } },
+    { body: { success: true, came: "constructor" } }, { body: { success: false, came: "done" } }]) {
+    const page = await opened(waits(CARD), { on: { drop: () => answer } });
+    await DO.drop.press(page);
+    assert.match(page.nodes.told.textContent, /^No answer came back/);
+  }
+  const refused = await opened(waits(CARD), { on: { drop: () => ({ status: 403, body: { success: false, message: "Only at the other address." } }) } });
+  await DO.drop.press(refused);
+  assert.equal(refused.nodes.told.textContent, "Only at the other address.");
+});
+
+test("what he did about one job is never said of another", async () => {
+  let release;
+  const other = change(OTHER, { status: "waiting", needs: { ...CARD, n: 1 }, about: "another" });
+  const page = await opened(waits(CARD), { on: { drop: () => new Promise((resolve) => { release = resolve; }) } });
+  page.state.jobs[OTHER] = other;
+  const dropping = DO.drop.press(page);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await hashTo(page, OTHER);
+  assert.equal(sees(page, "told"), false);
+  assert.equal(sees(page, "card-acts"), true);
+  release({ body: { success: true, came: "done" } });
+  await dropping;
+  assert.equal(sees(page, "told"), false);
+  assert.equal(page.nodes["job-title"].textContent, "another");
+  assert.equal(sees(page, "card-acts"), true);
+});
+
+test("one which is still on its way is still so when the job is opened again, and what went wrong with it then isn't", async () => {
+  let release;
+  const page = await opened(waits(CARD), { on: { drop: () => new Promise((resolve) => { release = resolve; }) } });
+  const dropping = DO.drop.press(page);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await hashTo(page, OTHER);
+  // A change is opened from its row with none of the headings of a job which looks.
+  page.location.hash = `#${ID}`;
+  const showing = page.page.show();
+  for (const id of ["found-title", "steps-title"]) assert.equal(sees(page, id), false, id);
+  await showing;
+  assert.equal(page.nodes.told.textContent, "Dropping it...");
+  assert.equal(sees(page, "card-acts"), false);
+  release({ body: { success: false, came: "try_again" } });
+  await dropping;
+  assert.match(page.nodes.told.textContent, /^That didn't go through\./);
+  // Pressing it again takes those words away, and so does leaving the job; what was being asked goes with it.
+  await page.nodes.drop.fire("click");
+  assert.equal(sees(page, "told"), false);
+  await page.nodes["sure-no"].fire("click");
+  page.state.on.drop = "busy";
+  await DO.drop.press(page);
+  assert.equal(sees(page, "told"), true);
+  await hashTo(page, OTHER);
+  await hashTo(page, ID);
+  assert.equal(sees(page, "told"), false);
+  await page.nodes.drop.fire("click");
+  await hashTo(page, OTHER);
+  await hashTo(page, ID);
+  assert.equal(sees(page, "sure"), false);
+  assert.equal(sees(page, "card-acts"), true);
+});
+
+test("a job which can't be read again after an answer doesn't offer its question again", async () => {
+  let down = false;
+  const page = await opened(waits(QUESTION), { on: { answer: () => {
+    down = true;
+    return "done";
+  } } });
+  const look = page.sandbox.fetch;
+  page.sandbox.fetch = (path, options) => (down && options.method !== "POST" ? Promise.reject(new Error("away")) : look(path, options));
+  await DO.answer.press(page);
+  assert.equal(page.nodes["job-notice"].hidden, false);
+  assert.equal(page.nodes.told.textContent, 'You said: "This one". It carries on now.');
+  assert.equal(sees(page, "question-answers"), false);
+});
+
+// Waiting for Claude's limit
+
+test("a job which waits for his plan says when it carries on, by itself", async () => {
+  const at = (day, hour) => Date.parse(`2026-12-${day}T${hour}:00`) / 1000;
+  for (const [until, words] of [[at(23, "18:05"), "It carries on by itself at 18:05."], [at(24, "09:00"), "It carries on by itself on 24 Dec at 09:00."],
+    [null, "It carries on by itself when it can."], [at(23, "14:00"), "It carries on by itself when it can."]]) {
+    const page = await opened(waits({ ...LIMIT, until }));
+    assert.equal(page.nodes.waiting.textContent, `Waiting for your Claude plan. ${words}`);
+    assert.equal(page.nodes["job-meta"].children[0].textContent, "Waiting for your plan");
+    for (const id of ["question", "card"]) assert.equal(sees(page, id), false, id);
+    for (const id of ["stop", "claude-ask"]) assert.equal(sees(page, id), true, id);
+  }
+  const unknown = await opened(waits(null));
+  assert.equal(unknown.nodes.waiting.textContent, "It's waiting, but this page can't tell what for.");
+});
+
+// Putting one back
+
+test("a finished change can be put back, which makes a job of its own", async () => {
+  const done = change(ID, { status: "done", stage: "", say: "It stays lit until ten." });
+  const page = await opened(done, { full: "It stays lit.", on: { "put-back": () => ({ body: { success: true, came: "done", new: THIRD } }) } });
+  assert.equal(sees(page, "ending"), true);
+  assert.equal(page.nodes["ending-text"].textContent, "<p>It stays lit.</p>");
+  for (const id of ["stop", "claude-part", "waiting"]) assert.equal(sees(page, id), false, id);
+  await page.nodes["put-back"].fire("click");
+  assert.equal(page.nodes["sure-text"].textContent, "Put it back to how it was? You see a card first, and nothing changes until you say yes.");
+  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Put it back", "Leave it"]);
+  page.state.jobs[THIRD] = change(THIRD, { about: "the thing, put back" });
+  await yes(page);
+  assert.deepEqual(said(page), [["/api/jobs/put-back", { id: ID }]]);
+  assert.equal(page.location.hash, `#${THIRD}`);
+  await page.page.show();
+  assert.equal(page.nodes["job-title"].textContent, "the thing, put back");
+  assert.equal(page.nodes.told.textContent, "This is a new job, which puts it back.");
+  // The one it's from is as it was.
+  await hashTo(page, ID);
+  assert.equal(sees(page, "told"), false);
+  assert.equal(sees(page, "put-back"), true);
+});
+
+test("a put back which is answered once he has gone on to another job doesn't take him away from it", async () => {
+  let release;
+  const page = await opened(change(ID, { status: "done", stage: "" }), { on: { "put-back": () => new Promise((resolve) => { release = resolve; }) } });
+  const putting = DO["put-back"].press(page);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await hashTo(page, OTHER);
+  release({ body: { success: true, came: "done", new: THIRD } });
+  await putting;
+  assert.equal(page.location.hash, `#${OTHER}`);
+});
+
+test("only a change which is done can be put back", async () => {
+  for (const status of ["failed", "limit", "stopped", "running", "queued"]) {
+    const page = await opened(change(ID, { status, stage: "" }), { on: { "take-over": "ended" } });
+    assert.equal(sees(page, "put-back"), false, status);
+  }
+});
+
+// Carrying on in Claude
+
+const LINE = "Carry on Nova's job a1a1a1a1: <b>the clock</b>";
+
+test("Continue in Claude says what happens first, then gives the line to copy and the way there", async () => {
+  const page = await opened(change(ID), { on: { "take-over": () => {
+    page.state.jobs[ID] = change(ID, { status: "stopped", stage: "" });
+    return { body: { success: true, came: "done", line: LINE } };
+  } } });
+  await page.nodes["claude-ask"].fire("click");
+  assert.equal(page.nodes["sure-text"].textContent, "Nova stops working on this, and you carry on in Claude.");
+  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Yes, continue", "Not now"]);
+  assert.equal(sees(page, "stop"), false);
+  await yes(page);
+  assert.deepEqual(said(page), [["/api/jobs/take-over", { id: ID }]]);
+  assert.equal(page.nodes["claude-line"].textContent, LINE);
+  for (const id of ["claude-line", "claude-copy", "claude-open"]) assert.equal(sees(page, id), true, id);
+  for (const id of ["claude-ask", "stop", "told", "sure"]) assert.equal(sees(page, id), false, id);
+  assert.equal(page.nodes["claude-open"].href, "https://claude.ai/code");
+  assert.ok(/<a [^>]*id="claude-open"[^>]* target="_blank" rel="noopener noreferrer"/.test(HTML));
+  await page.nodes["claude-copy"].fire("click");
+  assert.deepEqual(page.copied, [LINE]);
+  assert.equal(page.nodes["claude-copy"].textContent, "Copied");
+});
+
+test("the line comes back as the job is opened again, asked for once, and one which was only stopped has none", async () => {
+  const stopped = change(ID, { status: "stopped", stage: "" });
+  const page = await opened(stopped, { on: { "take-over": () => ({ body: { success: true, came: "done", line: LINE } }) } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(page.nodes["claude-line"].textContent, LINE);
+  assert.equal(sees(page, "claude-line"), true);
+  await page.page.refresh();
+  assert.equal(said(page).length, 1);
+  // Opened again in the same page, it is still known.
+  await hashTo(page, OTHER);
+  assert.equal(sees(page, "claude-line"), false);
+  await hashTo(page, ID);
+  assert.equal(sees(page, "claude-line"), true);
+  assert.equal(said(page).length, 1);
+  const other = await opened(stopped, { on: { "take-over": "ended" } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await other.page.refresh();
+  assert.equal(said(other).length, 1);
+  assert.equal(sees(other, "claude-part"), false);
+  assert.equal(sees(other, "told"), false);
+  // A look which was stopped isn't asked about.
+  const look = await opened(summary(ID, { status: "stopped" }));
+  assert.deepEqual(said(look), []);
+});
+
+test("a line which was lost on its way is asked for again once the job is seen to have stopped", async () => {
+  let asked = 0;
+  const page = await opened(change(ID), { on: { "take-over": () => {
+    asked += 1;
+    if (asked === 1) return "no_answer";
+    return { body: { success: true, came: "done", line: LINE } };
+  } } });
+  await DO["take-over"].press(page);
+  assert.equal(page.nodes.told.textContent, "No answer came back, so it may have stopped or not. Press it again to get your line.");
+  page.state.jobs[ID] = change(ID, { status: "stopped", stage: "" });
+  await page.polls()[0].run();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(asked, 2);
+  assert.equal(page.nodes["claude-line"].textContent, LINE);
+  assert.equal(sees(page, "told"), false);
+});
+
+test("a line which can't be had says so without saying he took it over, and not once it is there", async () => {
+  const stopped = change(ID, { status: "stopped", stage: "" });
+  const page = await opened(stopped, { on: { "take-over": "unreachable" } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(page.nodes.told.textContent, "If you carried this on in Claude, its line can't be had just now. Open the job again to try once more.");
+  // Asked for again as the job is opened again; an answer which comes once he has left is kept for the next time.
+  let release;
+  page.state.on["take-over"] = () => new Promise((resolve) => { release = resolve; });
+  await hashTo(page, OTHER);
+  await hashTo(page, ID);
+  await hashTo(page, OTHER);
+  release({ body: { success: false, came: "unreachable" } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  page.state.on["take-over"] = () => ({ body: { success: true, came: "done", line: LINE } });
+  await hashTo(page, ID);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(sees(page, "claude-line"), true);
+  assert.equal(sees(page, "told"), false);
+});
+
+test("two asks for one line, crossing, leave the line and no word of the one which failed", async () => {
+  const held = [];
+  const page = await opened(change(ID, { status: "stopped", stage: "" }), { on: { "take-over": () => new Promise((resolve) => { held.push(resolve); }) } });
+  await hashTo(page, OTHER);
+  await hashTo(page, ID);
+  const [first, second] = held;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  first({ body: { success: false, came: "unreachable" } });
+  await settle();
+  assert.equal(sees(page, "told"), true);
+  second({ body: { success: true, came: "done", line: LINE } });
+  await settle();
+  assert.equal(sees(page, "told"), false);
+  assert.equal(sees(page, "claude-line"), true);
+});
+
+test("the keyboard goes to what was opened, and back to the button which opened it", async () => {
+  const page = await opened(waits(CARD), { on: { drop: "busy" } });
+  const focused = [];
+  for (const id of ["sure-no", "why", "drop", "not-right", "told"]) page.nodes[id].focus = () => focused.push(id);
+  await page.nodes.drop.fire("click");
+  await page.nodes["sure-no"].fire("click");
+  await page.nodes["not-right"].fire("click");
+  await page.nodes["why-cancel"].fire("click");
+  await DO.drop.press(page);
+  assert.deepEqual(focused, ["sure-no", "drop", "why", "not-right", "sure-no", "told"]);
+});
+
+test("a line which can't be copied is selected, and the page says so", async () => {
+  const page = await opened(change(ID, { status: "stopped", stage: "" }), { on: { "take-over": () => ({ body: { success: true, came: "done", line: LINE } }) } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const selected = [];
+  page.sandbox.navigator.clipboard.writeText = async () => { throw new Error("no"); };
+  page.sandbox.document.createRange = () => ({ selectNodeContents: (node) => selected.push(node) });
+  page.sandbox.window.getSelection = () => ({ removeAllRanges() {}, addRange() {} });
+  await page.nodes["claude-copy"].fire("click");
+  assert.deepEqual(selected, [page.nodes["claude-line"]]);
+  assert.equal(page.nodes["claude-said"].textContent, "Couldn't copy it, so it's selected. Copy it from there.");
+});
+
+// What is folded under a change
+
+test("what he asked, the plan, the code and the steps are folded, and a code change is drawn only when it's opened", async () => {
+  const job = waits(CARD, { job: "The clock goes dark at six", plan: "# First\n- look", diff: "-six\n+ten" });
+  const page = await opened(job, { steps: { [ID]: [RUNNING({ output: "x" })] } });
+  for (const id of ["asked-fold", "plan-fold", "code-fold", "steps-fold"]) {
+    assert.equal(sees(page, id), true, id);
+    assert.ok(new RegExp(`<details [^>]*id="${id}"`).test(HTML), id);
+  }
+  for (const id of ["job-asked", "steps-title"]) assert.equal(sees(page, id), false, id);
+  assert.equal(page.nodes["asked-text"].textContent, "The clock goes dark at six");
+  assert.ok(page.parsed.some((html) => html.includes("First") && html.includes("<li>look</li>")));
+  assert.equal(page.nodes["steps-fold-title"].textContent, "The steps it took (1)");
+  assert.equal(page.nodes.steps.parentNode, page.nodes["steps-fold"]);
+  assert.ok(HTML.includes("What changed in the code"));
+  assert.equal(page.nodes["code-text"].textContent, "");
+  page.nodes["code-fold"].open = true;
+  await page.nodes["code-fold"].fire("toggle");
+  assert.equal(page.nodes["code-text"].textContent, "-six\n+ten");
+  // Kept up to date while it's open.
+  page.state.jobs[ID] = { ...job, diff: "-six\n+eleven" };
+  await page.polls()[0].run();
+  assert.equal(page.nodes["code-text"].textContent, "-six\n+eleven");
+  // What isn't there has no fold, and another job starts with them shut.
+  page.state.jobs[OTHER] = change(OTHER);
+  await hashTo(page, OTHER);
+  assert.equal(page.nodes["code-fold"].open, false);
+  for (const id of ["plan-fold", "code-fold", "steps-fold"]) assert.equal(sees(page, id), false, id);
+  // And a look opened after a change has its parts back.
+  page.state.jobs[THIRD] = summary(THIRD);
+  await hashTo(page, THIRD);
+  assert.equal(sees(page, "change"), false);
+  assert.equal(page.nodes.steps.parentNode, page.nodes["look-steps"]);
+  for (const id of ["job-found", "steps-title"]) assert.equal(sees(page, id), true, id);
+});
+
+test("a plan or a code change which was cut says so", async () => {
+  const page = await opened(change(ID, { plan: "p", plan_cut: true, diff: "d", diff_cut: true }));
+  assert.match(page.nodes["plan-text"].children.at(-1).textContent, /first 20,000 characters/);
+  assert.match(page.nodes["code-cut"].textContent, /first 100,000 characters/);
+  assert.equal(sees(page, "code-cut"), true);
+});
+
+test("markup from the helper is drawn as text", async () => {
+  const markup = '<img src=x onerror="alert(1)"><script>1</script>';
+  const question = await opened(waits({ ...QUESTION, text: markup, options: [markup] }), { on: { answer: "done" } });
+  assert.equal(question.nodes["question-text"].textContent, markup);
+  assert.equal(question.nodes["question-options"].children[0].textContent, markup);
+  await question.nodes["question-options"].children[0].fire("click");
+  assert.equal(question.nodes.told.textContent, `You said: "${markup}". It carries on now.`);
+  const card = await opened(waits({ ...CARD, project: markup, was: markup, now: markup, tests: markup, also: [markup] },
+    { job: markup, about: markup, plan: markup, diff: markup }));
+  assert.deepEqual(partsOf(card), [["Project", markup], ["Was", markup], ["Now", markup], ["Tests", markup], ["Also goes live", [markup]]]);
+  assert.equal(card.nodes["asked-text"].textContent, markup);
+  card.nodes["code-fold"].open = true;
+  await card.nodes["code-fold"].fire("toggle");
+  assert.equal(card.nodes["code-text"].textContent, markup);
+  assert.ok(card.parsed.length && card.parsed.every((html) => !html.includes("<img") && !html.includes("<script")));
+});
+
+// Where it can only be read, and Stop
+
+test("at an address where nothing can be said of a change it can be read, and says where to go", async () => {
+  const page = await opened(waits(CARD, { acts: false }));
+  // Put it live is a link away from Nova, so it is there as well.
+  assert.equal(page.nodes.elsewhere.textContent, "To say it isn't right, or to drop it, open Nova's page at its Tailscale address.");
+  for (const id of ["elsewhere", "card-about", "put-live"]) assert.equal(sees(page, id), true, id);
+  for (const id of ["not-right", "drop", "claude-ask", "stop"]) assert.equal(sees(page, id), false, id);
+  const question = await opened(waits(QUESTION, { acts: false }));
+  assert.equal(sees(question, "question-text"), true);
+  assert.equal(sees(question, "question-answers"), false);
+  assert.equal(question.nodes.elsewhere.textContent, "You can read this here. To do something about it, open Nova's page at its Tailscale address.");
+  // Nor is the line asked for there.
+  const stopped = await opened(change(ID, { status: "stopped", stage: "", acts: false }));
+  assert.deepEqual(said(stopped), []);
+  assert.equal(sees(stopped, "elsewhere"), false);
+});
+
+test("the stop of a change is given longer than a look's, as it ends what is running first", async () => {
+  for (const [job, limit] of [[change(ID), 30000], [summary(ID, { status: "running" }), 8000]]) {
+    const page = await opened(job, { stop: () => new Promise(() => {}) });
+    const before = new Set(page.live());
+    page.nodes.stop.fire("click");
+    await Promise.resolve();
+    assert.deepEqual(page.live().filter((timer) => !before.has(timer)).map((timer) => timer.ms), [limit]);
+  }
+});
+
+test("while a change is being stopped nothing else can be said of it, and a stop which wasn't heard from isn't known", async () => {
+  let release;
+  const page = await opened(waits(QUESTION), { stop: () => new Promise((resolve, reject) => { release = reject; }) });
+  const stopped = page.nodes.stop.fire("click");
+  for (const id of ["question-answers", "claude-ask"]) assert.equal(sees(page, id), false, id);
+  assert.equal(sees(page, "stop"), true);
+  await page.nodes["question-options"].children[0].fire("click");
+  assert.deepEqual(said(page).map(([path]) => path), ["/api/jobs/stop"]);
+  release(new Error("gone"));
+  await stopped;
+  assert.equal(page.nodes["stop-said"].textContent, "Didn't hear back, so it may or may not have stopped.");
+  assert.equal(sees(page, "question-answers"), true);
+});
+
+test("coming back to the page asks how a card stands at once", async () => {
+  const page = await opened(waits(CARD));
+  page.sandbox.document.visibilityState = "hidden";
+  await Promise.all(page.documentListeners.visibilitychange.map((listener) => listener()));
+  assert.equal(page.live().length, 0);
+  page.state.jobs[ID] = change(ID, { stage: "going_live" });
+  page.sandbox.document.visibilityState = "visible";
+  await Promise.all(page.documentListeners.visibilitychange.map((listener) => listener()));
+  assert.equal(page.nodes["job-meta"].children[0].textContent, "Going live");
+  assert.equal(sees(page, "card"), false);
+  // It goes on asking while a job waits for him, as while one runs.
+  assert.equal(page.polls().length, 1);
 });
