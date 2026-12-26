@@ -110,7 +110,8 @@ body {
 
 .identity > div { min-width: 0; }
 
-.masthead .name { overflow-wrap: anywhere; }
+/* Unlike anywhere, it has the words count whole in how narrow the name can get. */
+.masthead .name { overflow-wrap: break-word; }
 
 /* The satellite looked after, beside Nova's name - smaller and quieter, and going
    under it where there's no room, so the time keeps its place on a phone. */
@@ -2524,11 +2525,14 @@ p.login { color: var(--moon); }
   }
 
   /* Whatever's left beside the time, rather than as wide as "Nova · living-room" -
-     which would push the time onto a line of its own. */
+     which would push the time onto a line of its own. It goes there only once the longest
+     word doesn't fit beside it, as with a phone's largest text. */
   .identity {
-    flex: 1 1 0;
+    flex: 1 1 min-content;
     gap: 12px;
   }
+
+  .now { margin-left: auto; }
 
   .star { --size: 56px; }
   .masthead .name { font-size: 44px; }

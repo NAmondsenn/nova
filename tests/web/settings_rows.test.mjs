@@ -1860,6 +1860,14 @@ test("every Remove is marked as taking something away, a team's too, and is embe
   assert.match(STYLE, /\n\.button\.quiet\.danger:not\(:disabled\) \{ color: var\(--ember\); \}\n/);
 });
 
+test("with a phone's largest text the time goes under Nova's name, whose words stay whole", () => {
+  // The name's width counted for nothing there, so it was left a strip beside the time: "N", "ov", "a".
+  const narrow = STYLE.split("@media (max-width: 719px) {\n  .page {")[1];
+  assert.match(narrow, /\n  \.masthead \{\n    flex-wrap: wrap;/);
+  assert.match(narrow, /\n  \.identity \{\n    flex: 1 1 min-content;/);
+  assert.match(STYLE, /\n\.masthead \.name \{ overflow-wrap: break-word; \}\n/);
+});
+
 test("each removal with no Undo asks the same way: what goes, that it can't be undone, and what is lost", async () => {
   // A routine asked only "Delete Good morning?", and was the one thing on the page deleted, not removed.
   const routine = { id: "r1", name: "Good morning", phrases: ["good morning"], at: "", repeat: "daily", steps: ["what's on today"],
