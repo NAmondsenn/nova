@@ -24,10 +24,10 @@ enum class LinkState {
      */
     NO_ANSWER,
 
-    /** The brain has no satellite of this phone's name. It isn't tried again until [Link.hurry]. */
+    /** The brain has no satellite of this phone's name. It isn't tried again until [Link.hurry], but on a drive. */
     UNKNOWN_NAME,
 
-    /** The brain has another password for this phone. It isn't tried again until [Link.hurry]. */
+    /** The brain has another password for this phone. It isn't tried again until [Link.hurry], but on a drive. */
     WRONG_PASSWORD,
 
     /** [Link.stop] was called, or a callback threw. */
@@ -157,7 +157,8 @@ class Link(
     private fun keepConnected() {
         try {
             while (state != LinkState.STOPPED) {
-                if (state != LinkState.NO_ANSWER) become(LinkState.CONNECTING)
+                // On a drive a refusal stays until there is another answer, as no answer does.
+                if (state != LinkState.NO_ANSWER && !(hello.drive != null && refused(state))) become(LinkState.CONNECTING)
                 rest(tryOnce())
             }
         } finally {
@@ -217,14 +218,17 @@ class Link(
             nextWait.also { nextWait = minOf(it * 2, longestWait) }
         }
         become(why)
-        // The brain would only refuse it again, until somebody has put right what is wrong.
-        val refused = why == LinkState.UNKNOWN_NAME || why == LinkState.WRONG_PASSWORD
+        // The brain would only refuse it again, until somebody has put right what is wrong. On a drive nobody has a
+        // hand free to say so here.
+        val until = if (!refused(why)) wait else if (hello.drive != null) longestWait else Duration.INFINITE
         lock.withLock {
-            var left = (if (refused) Duration.INFINITE else wait).inWholeNanoseconds
+            var left = until.inWholeNanoseconds
             while (resting && state != LinkState.STOPPED && left > 0) left = changed.awaitNanos(left)
             resting = false
         }
     }
+
+    private fun refused(state: LinkState) = state == LinkState.UNKNOWN_NAME || state == LinkState.WRONG_PASSWORD
 
     private fun become(now: LinkState) = tell {
         lock.withLock { if (state != LinkState.STOPPED) state = now }

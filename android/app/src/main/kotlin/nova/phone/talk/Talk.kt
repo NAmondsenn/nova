@@ -140,6 +140,9 @@ class Talk(
     private var taps = 0
     private var ownSounds = 0
 
+    // The number of the last sound which answered a tap or a wake word.
+    private var answer = ""
+
     // What onFace and onBusy were last given.
     private var face = Face.IDLE
     private var busy = false
@@ -199,6 +202,8 @@ class Talk(
         driving = on
         // The brain lets go of a mute as a drive begins, and says so once there is a link.
         muted = false
+        // What was said of that before this drive was to a tap, or to another one.
+        saidAway = false
         lookAtMap()
     }
 
@@ -249,6 +254,9 @@ class Talk(
         conversing = false
         thinking = false
         callShown = null
+        // Nothing of this link's will say when either is over, and the next brain would be neither heard nor woken.
+        quieted = null
+        sounds.allowAll()
         endAll()
     }
 
@@ -385,6 +393,8 @@ class Talk(
         if (recording == null) return
         recording = null
         ear.close()
+        // Still waiting for the map, it would say that Nova listens once nothing does.
+        if (direction != null) mouth.stop(answer)
         if (answered) thinking = true
         if (reason != null) tell("audio_end", "reason" to reason)
     }
@@ -454,9 +464,10 @@ class Talk(
 
     // Nova's own sounds, which the brain knows nothing of
 
-    /** The sound which answers a tap. It is over in a moment, so nothing keeps account of it. */
+    /** The sound which answers a tap. It is over in a moment, so nothing keeps account of it but for the map's sake. */
     private fun playTapped() {
-        mouth.sound("own-${++ownSounds}", "listening.wav", "reply", general, 0.0, null)
+        answer = "own-${++ownSounds}"
+        mouth.sound(answer, "listening.wav", "reply", general, 0.0, null)
     }
 
     private fun sayCantReach() {

@@ -101,19 +101,13 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
             onChanged()
         }
 
-    // Whether the map is watched for, and whether it speaks.
+    // Whether the map is watched for, and whether it speaks, which only Android's main thread sets.
     @Volatile private var watching = false
     @Volatile override var mapSpeaking = false
         private set
 
     private val playing = object : AudioManager.AudioPlaybackCallback() {
-        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
-            // One which was on its way as it was no longer watched for is of nothing which is waited for.
-            val now = watching && speaks(configs)
-            if (now == mapSpeaking) return
-            mapSpeaking = now
-            onChanged()
-        }
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) = lookForMap(configs)
     }
 
     @Volatile override var onChanged: () -> Unit = {}
@@ -143,11 +137,20 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
         if (on == watching) return
         watching = on
         if (on) audio.registerAudioPlaybackCallback(playing, main) else audio.unregisterAudioPlaybackCallback(playing)
-        mapSpeaking = on && speaks(audio.activePlaybackConfigurations)
+        // Android only says the changes, so as it is now is looked at here, in its turn among those.
+        main.post { lookForMap(audio.activePlaybackConfigurations) }
     }
 
-    private fun speaks(configs: List<AudioPlaybackConfiguration>) =
-        configs.any { it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE }
+    /** On Android's main thread alone, so that an older look never comes after a newer one. */
+    private fun lookForMap(configs: List<AudioPlaybackConfiguration>) {
+        // One which was on its way as it was no longer watched for is of nothing which is waited for.
+        val now = watching && configs.any {
+            it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+        }
+        if (now == mapSpeaking) return
+        mapSpeaking = now
+        onChanged()
+    }
 
     override fun quietOthers() {
         if (held != null) return

@@ -127,6 +127,9 @@ internal class Sounds(private val mouth: Mouth, private val tell: (String, Map<S
         silenced -= kind
     }
 
+    /** Refuses nothing any more, as the brain which would allow it has gone. */
+    fun allowAll() = silenced.clear()
+
     /** Pauses everything while another app speaks, and has it carry on afterwards. */
     fun interrupt(on: Boolean) {
         interrupted = on
@@ -137,7 +140,7 @@ internal class Sounds(private val mouth: Mouth, private val tell: (String, Map<S
 
     /** The brain is gone, and with it all it started. */
     fun forgetBrain() {
-        silenced.clear()
+        allowAll()
         stop { it.brains }
         // Their ends are nobody's to hear, and the next brain may use the same numbers.
         playing.values.removeAll { it.brains }

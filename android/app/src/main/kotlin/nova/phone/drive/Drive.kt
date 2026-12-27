@@ -9,6 +9,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Base64
 import kotlin.math.max
+import kotlin.math.min
 
 private const val MINUTE = 60_000L
 
@@ -27,6 +28,9 @@ private const val LONGEST_PARTING = 20_000L
 
 /** How long before a walk's end the user is asked whether to keep going. */
 private const val ASK_BEFORE = 5 * MINUTE
+
+/** How long a link can look alive after it has died: the 15 seconds of silence it takes, and the ping before them. */
+private const val UNSEEN = 20_000L
 
 /** The most minutes a limit may be: a day. */
 private const val MOST_MINUTES = 24 * 60
@@ -126,12 +130,12 @@ class Drive(
     private var startedAt = 0L
     private var fresh = false
 
-    // When the car went, and when the walk began, with how many times its length it has. Then whether he has been
-    // asked about the end it has now.
+    // When the car went, and when the walk began, with how many times its length it has. Then when he was
+    // asked about the end it has now, or null.
     private var stoppedAt = 0L
     private var walkFrom = 0L
     private var lengths = 1
-    private var asked = false
+    private var asked: Long? = null
 
     private var headset = false
 
@@ -168,7 +172,7 @@ class Drive(
         fresh = true
         walkFrom = startedAt
         lengths = 1
-        asked = false
+        asked = null
         go(if (carHere) Phase.CAR else Phase.WALK)
     }
 
@@ -224,6 +228,8 @@ class Drive(
     /** That connection has gone. */
     fun lost() {
         forgetConnection()
+        // It may never have got through. While the brain does ask, it passes a second one over.
+        if (asked.let { it != null && now() - it <= UNSEEN }) asked = null
         leave()
     }
 
@@ -337,10 +343,10 @@ class Drive(
         if (phase == Phase.WALK) {
             // Given longer since, he is asked again before that is over.
             if (left > ASK_BEFORE) {
-                asked = false
+                asked = null
                 wait = left - ASK_BEFORE
-            } else if (!asked) {
-                asked = send("drive_ending", emptyMap())
+            } else if (asked == null && send("drive_ending", emptyMap())) {
+                asked = at
             }
         }
         val new = Any()
@@ -434,7 +440,7 @@ class Drive(
         }
         val new = Any()
         partingTimer = new
-        later((if (talking) partAnyway else partBy) - at) { if (partingTimer === new) lookAtParting() }
+        later((if (talking) partAnyway else min(partBy, partAnyway)) - at) { if (partingTimer === new) lookAtParting() }
     }
 }
 
