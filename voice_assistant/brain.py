@@ -193,6 +193,8 @@ STOP_CHECK = 0.5
 # How often the brain looks at where it is on the tailnet, in seconds - see
 # Brain._listen_on_tailscale. Tailscale can start after it, restart, or be given a new address.
 TAILSCALE_CHECK = 60
+# How long its thread is waited for as the brain stops, in seconds.
+TAILSCALE_ENDS = 5.0
 
 # What a satellite says when it can't reach the brain, in the brain's own voice - see
 # fallback.Phrase.
@@ -1673,7 +1675,8 @@ class Brain:
                 self._server = None
             server.server_close()
             if on_tailscale.ident is not None:
-                on_tailscale.join()
+                # It ends within a second or so, unless its look at the address hangs. Nothing else here waits for that.
+                on_tailscale.join(TAILSCALE_ENDS)
 
     def _listen_on_tailscale(self, ended: threading.Event):
         """

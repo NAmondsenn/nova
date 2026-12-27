@@ -137,8 +137,8 @@ def main(argv: Optional[List[str]] = None):
     except paths.NotInstalled as e:
         not_started(e, "run 'bash setup.sh --brain' as root to install it")
     except PortTaken as e:
-        not_started(e, f"stop that program, or change backend.port in {paths.CONFIG_FILE} and the port "
-                       "'tailscale serve' passes on")
+        not_started(e, f"stop that program, or change backend.port in {paths.CONFIG_FILE}, the port in "
+                       "each satellite's backend.address and, where it's still used, the one 'tailscale serve' passes on")
     except Exception:
         # Anything else may not happen again, so it's left for systemd to start it again -
         # with the traceback in backend.log too, as setup_logging only catches other threads'.

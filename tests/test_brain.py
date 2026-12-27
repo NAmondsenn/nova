@@ -556,6 +556,22 @@ def test_the_brain_listens_on_its_tailscale_address_as_well_as_on_itself(brain, 
 
 
 @on_linux
+def test_a_look_at_tailscale_which_never_ends_doesnt_keep_the_brain_from_stopping(brain, monkeypatch):
+    # Or systemd would kill it, with nothing closed down.
+    looking, let_go = threading.Event(), threading.Event()
+    monkeypatch.setattr(network, "tailscale_place", lambda: looking.set() or let_go.wait(30) and None)
+    monkeypatch.setattr(brain_module, "TAILSCALE_ENDS", 0.1)
+    try:
+        serving(brain)
+        assert looking.wait(5)
+        brain.stop()
+        brain.serving_thread.join(3)
+        assert not brain.serving_thread.is_alive()
+    finally:
+        let_go.set()
+
+
+@on_linux
 def test_a_stop_signal_closes_both_listeners_before_anything_is_closed_down(brain, tailnet, monkeypatch):
     # A signal ends serve() with stop() not called until the very end of closing down: a satellite
     # let in meanwhile would be given a session by a brain which is going.

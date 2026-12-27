@@ -199,8 +199,8 @@ def test_a_port_another_program_holds_is_one_line_saying_what_to_do(monkeypatch,
     [record] = _logged(caplog)
     assert record.getMessage() == (
         "Port 10400 is already in use by another program, so satellites can't connect. Nova hasn't started: "
-        "stop that program, or change backend.port in /home/nova/.config/nova/config.yaml and the port "
-        "'tailscale serve' passes on, then start it again.")
+        "stop that program, or change backend.port in /home/nova/.config/nova/config.yaml, the port in "
+        "each satellite's backend.address and, where it's still used, the one 'tailscale serve' passes on, then start it again.")
     assert record.exc_info is None
 
 

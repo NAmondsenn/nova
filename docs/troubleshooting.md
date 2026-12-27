@@ -62,7 +62,7 @@ What the brain saw is under Recent problems: a line starting "Refused a satellit
 
 **Tailscale signed a machine out.** Run `tailscale status` on the brain and on the satellite. If it says the machine is logged out or its key has expired, run `tailscale up` again, and switch key expiry off for it ([Tailscale](install/tailscale.md), step 5). An expired key on the brain looks like every satellite failing at once and the settings page not opening.
 
-**After an installer's check.** The PC's and the Mac's installers try the address and the password before they finish. Each try that worked leaves one line under Recent problems, starting "Dropped 127.0.0.1, which didn't finish the handshake". It is the try itself, and harmless.
+**After an installer's check.** The PC's and the Mac's installers try the address and the password before they finish. Each try that worked leaves one line under Recent problems, which starts "Dropped" and that machine's address, then says "which didn't finish the handshake". It is the try itself, and harmless.
 
 ## Nova won't start
 

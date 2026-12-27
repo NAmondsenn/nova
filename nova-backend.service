@@ -14,7 +14,7 @@
 # setup.sh installs it together with nova-update.path, nova-update.service and
 # nova-takeback.service (see docs/decisions/0040).
 Description=Nova's brain
-# Tailscale passes the tailnet's connections on to it.
+# It listens on this machine's Tailscale address itself, which is there once Tailscale is.
 After=network-online.target tailscaled.service
 Wants=network-online.target
 # Five failed starts in ten minutes hand over to nova-takeback.service, which moves the
