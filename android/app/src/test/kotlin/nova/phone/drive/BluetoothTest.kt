@@ -175,7 +175,30 @@ class BluetoothTest {
     // Whether the car is there
 
     private val told = mutableListOf<Boolean>()
-    private val watch = CarWatch { told += it }
+
+    // A clock which only goes on as a test has it, with what is to run then, and whether no Bluetooth sound is connected.
+    private class Due(val at: Long, val what: () -> Unit)
+
+    private var now = 0L
+    private val due = mutableListOf<Due>()
+    private var unplugged = false
+    private val watch = CarWatch({ wait, what ->
+        val one = Due(now + wait, what)
+        due += one
+        val takeBack = { due -= one }
+        takeBack
+    }, { unplugged }) { told += it }
+
+    private fun pass(seconds: Int) {
+        val until = now + seconds * 1000
+        while (true) {
+            val next = due.filter { it.at <= until }.minByOrNull { it.at } ?: break
+            due -= next
+            now = next.at
+            next.what()
+        }
+        now = until
+    }
 
     // As which types Android lists it, if at all.
     private val classic = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
@@ -229,6 +252,111 @@ class BluetoothTest {
             assertEquals("$types", listOf(false), told)
             watch.sound(none)
         }
+    }
+
+    @Test fun `a car which had gone before the drive began is found out in ten seconds`() {
+        // Android still lists it, and its going was told to nobody.
+        unplugged = true
+        watch.begin()
+        watch.sound(classic)
+        pass(8)
+        assertEquals(listOf(true), told)
+        pass(4)
+        assertEquals(listOf(true, false), told)
+        assertEquals(0, due.size)
+    }
+
+    @Test fun `word that it plays which comes after it has gone is put right once that is off the list`() {
+        watch.begin()
+        pass(60)
+        watch.link(up = false, low = false)
+        unplugged = true
+        watch.sound(classic)
+        assertEquals(listOf(false, true), told)
+        watch.sound(none)
+        pass(12)
+        assertEquals(listOf(false, true, false), told)
+        assertEquals(0, due.size)
+    }
+
+    @Test fun `as long as something of Bluetooth plays it can't be told, and nothing is`() {
+        watch.begin()
+        watch.sound(classic)
+        // Earbuds have the sound now, or the car itself is back.
+        watch.sound(none)
+        pass(60)
+        assertEquals(listOf(true), told)
+        assertEquals(0, due.size)
+    }
+
+    @Test fun `an engine which starts gives no second pause`() {
+        watch.sound(classic)
+        watch.link(up = false, low = false)
+        unplugged = true
+        watch.sound(none)
+        pass(9)
+        // Its link is back, and what it plays by takes a while longer.
+        watch.link(up = true, low = false)
+        pass(3)
+        unplugged = false
+        pass(60)
+        assertEquals(listOf(true, false, true), told)
+    }
+
+    @Test fun `a car which plays over low energy is never taken for gone by that, as it has nothing else`() {
+        unplugged = true
+        watch.begin()
+        watch.sound(low)
+        pass(60)
+        assertEquals(listOf(true), told)
+    }
+
+    @Test fun `nothing is left to look at once the drive is over`() {
+        unplugged = true
+        watch.begin()
+        watch.sound(classic)
+        watch.sound(none)
+        assertEquals(1, due.size)
+        watch.over()
+        assertEquals(0, due.size)
+        pass(60)
+        assertEquals(listOf(true), told)
+    }
+
+    @Test fun `another car picked in the middle of a drive is there or not by itself`() {
+        for (types in listOf(classic, low)) {
+            watch.picked(classic)
+            told.clear()
+            // Or none, or one which stands elsewhere.
+            watch.picked(none)
+            assertEquals(listOf(false), told)
+            watch.picked(types)
+            assertEquals(listOf(false, true), told)
+            // Both of them are there.
+            watch.picked(types)
+            assertEquals(listOf(false, true, true), told)
+        }
+        // It is known by what it plays by itself, and looked at like the first.
+        watch.picked(classic)
+        unplugged = true
+        pass(12)
+        assertFalse(told.last())
+        assertEquals(0, due.size)
+    }
+
+    @Test fun `the address follows what he picks, and stays while it can't be told`() {
+        val cars = cars()
+        cars.connect()
+        val ids = ids(sent[0])
+        cars.picked(ids.getValue("Example Car"))
+        assertEquals(CAR, cars.addressAfter(null))
+        paired = null
+        assertEquals(CAR, cars.addressAfter(CAR))
+        paired = listOf(Paired(CAR, "Example Car"), Paired(BUDS, "Another Car"))
+        cars.picked(ids.values.first { it != ids["Example Car"] })
+        assertEquals(BUDS, cars.addressAfter(CAR))
+        cars.picked("")
+        assertNull(cars.addressAfter(BUDS))
     }
 
     @Test fun `a link of low energy says nothing by itself`() {

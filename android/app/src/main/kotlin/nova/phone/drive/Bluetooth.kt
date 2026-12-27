@@ -90,6 +90,9 @@ class Cars(
     /** The car's address, or null if there is none among the paired devices, or they can't be told now. */
     fun address(): String? = paired()?.firstOrNull { isCar(it.address) }?.address
 
+    /** The same where [last] was the car's before. */
+    fun addressAfter(last: String?): String? = address() ?: last
+
     /**
      * Whether there is a car to drive with. One which the phone is no longer paired with is none, or every drive would
      * be a walk without a word of why. While that can't be told, as with Bluetooth off, what he picked is believed.
@@ -167,11 +170,22 @@ private val LOW_ENERGY = setOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo
  *
  * For one thread.
  */
-class CarWatch(private val tell: (Boolean) -> Unit) {
+class CarWatch(
+    private val later: (Long, () -> Unit) -> (() -> Unit), private val unplugged: () -> Boolean, private val tell: (Boolean) -> Unit,
+) {
     private var plays = false
 
     // Whether it last did so over low energy alone.
     private var low = false
+
+    /** A drive starts. */
+    fun begin() {}
+
+    /** The user has picked another car, which the phone can play through as [types], or none. */
+    fun picked(types: Set<Int>) = sound(types)
+
+    /** The drive is over. */
+    fun over() {}
 
     /** The phone's Bluetooth is off, of which a link needn't say anything as it goes. */
     fun off() = tell(false)

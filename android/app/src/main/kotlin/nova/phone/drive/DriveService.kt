@@ -74,7 +74,7 @@ class DriveService : Service() {
             .apply { setReferenceCounted(false) }
     }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
-    private val watch = CarWatch { nova.switchboard.drive.car(it) }
+    private val watch = CarWatch({ _, _ -> {} }, { false }) { nova.switchboard.drive.car(it) }
 
     // The number of the last start, so that stopping can't undo one which is on its way.
     private var started = 0
