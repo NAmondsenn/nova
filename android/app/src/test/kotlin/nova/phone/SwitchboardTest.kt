@@ -1607,7 +1607,7 @@ class SwitchboardTest {
         // As at a Pi, the ring is quiet at once, and what he says goes to the brain: "stop", or "snooze".
         wake()
         assertEquals(1, wakes())
-        assertFalse("71" in voice.heard)
+        assertFalse(voice.heard.containsKey("71"))
         wake()
         assertEquals(1, wakes())
     }
