@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -85,9 +86,16 @@ class DriveService : Service() {
 
     private val changed = { mainExecutor.execute { show() } }
 
-    /** The car's Bluetooth. Its address goes no further than this. */
+    /** The car's Bluetooth, and the phone's own. The car's address goes no further than this. */
     private val links = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                if (state != BluetoothAdapter.STATE_TURNING_OFF && state != BluetoothAdapter.STATE_OFF) return
+                stayAwake(AWAKE_A_MOMENT)
+                watch.off()
+                return
+            }
             val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
             if (!nova.cars.isCar(device.address)) return
             // In a stop the phone could sleep again before anything of this has been done.
@@ -107,7 +115,10 @@ class DriveService : Service() {
 
     override fun onCreate() {
         nova.onDrive += changed
-        val what = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED).apply { addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED) }
+        val what = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED).apply {
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
         // From Bluetooth, which is an app of its own to Android. No other may send these.
         registerReceiver(links, what, RECEIVER_EXPORTED)
         audio.registerAudioDeviceCallback(sounds, Handler(Looper.getMainLooper()))

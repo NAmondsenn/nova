@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioDeviceInfo
 import nova.phone.writeWhole
 import org.json.JSONArray
 import org.json.JSONException
@@ -149,11 +150,16 @@ class Cars(
     }
 }
 
+/** Android's types of a device which plays over Bluetooth's low energy. */
+private val LOW_ENERGY = setOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST)
+
 /**
  * Whether the car is there, by the two things Android says of it: that its Bluetooth has connected or gone, and that
- * the phone can play through it. The first is the sooner. The second is known at the start of a drive as well, and is
- * all there is of a car which plays over Bluetooth's low energy: that kind of link comes and goes by itself, as with
- * a car which is parked outside, so on its own it says nothing.
+ * the phone can play through it. The first is the sooner. The second is known at the start of a drive as well, but a
+ * car which can't be played through needn't have gone: of all there is on Bluetooth Android lists only the one which
+ * plays, which is a passenger's earbuds as soon as they connect. So it says that a car has gone only of one which plays
+ * over low energy, of which there is nothing else: that kind of link comes and goes by itself, as with a car which is
+ * parked outside, so on its own it says nothing.
  *
  * What is told is passed on at once, by [tell]. A car can go and come within a second as its engine starts, and the
  * drive then pauses and carries on by itself, with what was unlocked as it was. Waiting to see whether the car
@@ -164,8 +170,11 @@ class Cars(
 class CarWatch(private val tell: (Boolean) -> Unit) {
     private var plays = false
 
-    /** The phone's Bluetooth is off. */
-    fun off() {}
+    // Whether it last did so over low energy alone.
+    private var low = false
+
+    /** The phone's Bluetooth is off, of which a link needn't say anything as it goes. */
+    fun off() = tell(false)
 
     /** The car's Bluetooth is [up] or gone, by a link which is of low energy or not. */
     fun link(up: Boolean, low: Boolean) {
@@ -173,14 +182,15 @@ class CarWatch(private val tell: (Boolean) -> Unit) {
     }
 
     /**
-     * Whether the phone can play through the car now. Only a change counts, as Android takes it off its list a while after
-     * the car has gone, and says what is on it whenever anything else comes or goes.
+     * As which of Android's [types] the phone can play through the car now, or none. Only a change counts, as Android
+     * takes it off its list a while after the car has gone, and says what is on it whenever anything else comes or goes.
      */
     fun sound(types: Set<Int>) {
         val here = types.isNotEmpty()
+        if (here) low = LOW_ENERGY.containsAll(types)
         if (here == plays) return
         plays = here
-        tell(here)
+        if (here || low) tell(here)
     }
 }
 
