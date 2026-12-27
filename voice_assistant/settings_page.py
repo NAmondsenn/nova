@@ -361,6 +361,11 @@ EDITABLE = [
     # After the new music's three, so the tall one of those sits beside a label and box like itself on a wide
     # screen, rather than beside this switch with a hole above it.
     ("spotify", "pause_while_speaking", "Pause Spotify while Nova talks", "now"),
+    # Sent to a phone with its state, so a save reaches it straight away - see brain.SENT_IN_STATE. Raising either
+    # time needs an approval - see _approve_raises.
+    ("phone", "stop_minutes", "Minutes a stop may last before driving mode ends", "now"),
+    ("phone", "walk_minutes", "Minutes a walk lasts before Nova asks", "now"),
+    ("phone", "wake_word_confidence", "How sure the phone must be it heard Hey Nova", "now"),
     # Read at each approval asked for - see approvals.py. Raising one needs an approval - see save_settings.
     ("approvals", "trust_minutes", "Minutes one approval lasts", "now"),
     ("approvals", "wait_minutes", "Minutes to wait for an answer", "now"),
@@ -595,6 +600,9 @@ KEYS_ARE_UNDER = {"The helper's": "Helper"}
 # an approvals setting does, as each loosens what the helper is held to. Lowering one is free.
 HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"), ("helper", "code_job_limit"),
                  ("helper", "code_day_limit"))
+# How long a drive on a phone may stand still, or go on: raising either needs an approval too, as big things stay
+# within a yes for as long.
+DRIVE_LIMITS = (("phone", "stop_minutes"), ("phone", "walk_minutes"))
 # The rate those are turned into the helper's dollars at: fewer pounds to the dollar makes the same limit more
 # dollars, so with a helper set up lowering it is a raise of them all.
 HELPER_RATE = ("usage", "pounds_per_dollar")
@@ -1247,7 +1255,8 @@ class SettingsPage:
         travels with the user, what machine it is (None if it hasn't said),
         whether it saves notes, the other names he has given it, what the brain calls it in a reply and, if Spotify is the
         player, the speaker it plays on. Never its password. Its shortcut, as written, and whether another
-        program has it, which only a connected computer can say.
+        program has it, which only a connected computer can say. Of a phone alone, the devices it's paired with,
+        which of them is the car, and whether its fingerprint is kept.
 
         A satellite which has said it opens things since the brain started, or is a PC,
         also has whether he lets it, how many apps it found and his short names for them. With more than one PC in Home
@@ -1275,6 +1284,7 @@ class SettingsPage:
         spoken = {name: name if list(spoken.values()).count(said) > 1 else said for name, said in spoken.items()}
         for name in names:
             session = self.brain.session_for(name)
+            phone = satellite_names.is_phone(name, rooms.machine(name))
             # One which doesn't say plays on the brain's own - see SpotifyController.
             speaker = (session.satellite.speaker_name or brains_speaker(self.brain.config)
                        if session is not None and spotify else None)
@@ -1309,7 +1319,11 @@ class SettingsPage:
                           "travels": journeys is not None and journeys.travels(name),
                           "machine": rooms.machine(name), "called": rooms.called(name),
                           # Told rather than left to the page, as one yet to connect has no machine.
-                          "phone": satellite_names.is_phone(name, rooms.machine(name)),
+                          "phone": phone,
+                          # What it's paired with, as it last said, which of those is the car, and whether its
+                          # fingerprint may unlock big things on a drive.
+                          **({"bluetooth": rooms.bluetooth(name), "car": rooms.car(name),
+                              "fingerprint": self.brain.driving.is_kept(name)} if phone else {}),
                           # The room Home Assistant has it in, or None - when the page says what it needs. Not sent
                           # where Home Assistant was never set up, where no satellite has a room to want.
                           **({"area": rooms.area(name)} if home_assistant else {}),
@@ -2681,7 +2695,8 @@ class SettingsPage:
         longer trust window or wait, or more albums before a download is big - as each
         loosens what approval guards, and of each of the helper's spending limits
         (HELPER_LIMITS), which loosen what the helper is held to, or the rate they're turned into dollars at
-        lowered, which does the same, of his key being picked to pay for code work, of the
+        lowered, which does the same, of a drive's two times (DRIVE_LIMITS), of his key
+        being picked to pay for code work, of the
         password address being let do everything, which opens all of this to a password, and
         of a change to the phone's ntfy topic or server, which could send his requests
         where he'd never see them. Lowering a limit
@@ -2748,7 +2763,7 @@ class SettingsPage:
                     raised.append(f"Change '{label}' to '{KEY_PAYS_WORDS}'")
                 continue
             rate = (section, name) == HELPER_RATE and helper is not None and helper.set_up
-            if section != "approvals" and (section, name) not in HELPER_LIMITS and not rate:
+            if section != "approvals" and (section, name) not in HELPER_LIMITS + DRIVE_LIMITS and not rate:
                 continue
             default = self.defaults[section][name]
             try:
@@ -3871,6 +3886,75 @@ class SettingsPage:
         return {"success": True,
                 "message": f"Saved. {self._named(name)} plays its music in {'Feishin' if value == 'feishin' else 'Nova'} now."}
 
+    def set_car(self, name, device, who: str) -> Dict:
+        """
+        Says which of the devices a phone is paired with is the user's car, which starts driving mode there,
+        and tells the phone at once if it's connected. What a device is called is his own business, so it is
+        said on the page and never logged. See SatelliteRooms.set_car.
+
+        Args:
+            name: The phone, as the page sent it.
+            device: The device's id, as the phone gave it, or "" for none.
+            who: The Tailscale login asking, for the log.
+
+        Returns:
+            Dict with 'success' and a 'message'.
+        """
+        if not (isinstance(name, str) and isinstance(device, str)):
+            return {"success": False, "message": "That didn't make sense."}
+        names = self._satellite_names()
+        if names is None:
+            return {"success": False, "message": SATELLITES_UNREADABLE}
+        if name not in names:
+            return {"success": False, "message": f"There's no satellite called {name}."}
+        rooms = self.brain.rooms
+        if not satellite_names.is_phone(name, rooms.machine(name)):
+            return {"success": False, "message": "Only a phone has a car."}
+        called = {each["id"]: each["name"] for each in rooms.bluetooth(name)}
+        if device and device not in called:
+            return {"success": False, "message": "That isn't one of the devices the phone is paired with."}
+        try:
+            rooms.set_car(name, device)
+        except OSError as e:
+            logger.error(f"Settings page: couldn't save which car is the {name} satellite's: {e}")
+            return {"success": False, "message": COULDNT_SAVE}
+        session = self.brain.session_for(name)
+        if session is not None:
+            session.send_state()
+        logger.info(f"Settings page: {who} {'chose' if device else 'cleared'} the {name} satellite's car")
+        return {"success": True,
+                "message": f"Saved. Your car is {called[device]}." if device else "Saved. No car is chosen."}
+
+    def forget_fingerprint(self, name, who: str) -> Dict:
+        """
+        Forgets a phone's driving key, so its fingerprint unlocks nothing until another is let in by an
+        approval. Needs none itself, as it only locks. See Brain.forget_driving_key.
+
+        Args:
+            name: The phone, as the page sent it.
+            who: The Tailscale login asking, for the log.
+
+        Returns:
+            Dict with 'success' and a 'message'.
+        """
+        if not isinstance(name, str):
+            return {"success": False, "message": "That didn't make sense."}
+        names = self._satellite_names()
+        if names is None:
+            return {"success": False, "message": SATELLITES_UNREADABLE}
+        if name not in names:
+            return {"success": False, "message": f"There's no satellite called {name}."}
+        if not self.brain.driving.is_kept(name):
+            return {"success": False, "message": f"There's no fingerprint kept for {self.brain.spoken_name(name)}."}
+        try:
+            self.brain.forget_driving_key(name)
+        except OSError as e:
+            logger.error(f"Settings page: couldn't save that the {name} satellite's fingerprint is forgotten: {e}")
+            return {"success": False, "message": COULDNT_SAVE}
+        logger.info(f"Settings page: {who} had the {name} satellite's fingerprint forgotten")
+        return {"success": True, "message": f"Forgotten. Your fingerprint on {self.brain.spoken_name(name)} unlocks "
+                                            "nothing in driving mode now."}
+
     def set_shortcut(self, name, text, who: str) -> Dict:
         """
         Sets the keys a computer listens on to start Nova listening, and sends it them at once.
@@ -4630,6 +4714,8 @@ ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
     "/api/satellites/opens": lambda page, body, who: page.set_opens(body["name"], body["on"], who),
     "/api/satellites/ready-sound": lambda page, body, who: page.set_ready_sound(body["name"], body["on"], who),
     "/api/satellites/music-in": lambda page, body, who: page.set_music_in(body["name"], body["value"], who),
+    "/api/satellites/car": lambda page, body, who: page.set_car(body["name"], body["device"], who),
+    "/api/satellites/forget-fingerprint": lambda page, body, who: page.forget_fingerprint(body["name"], who),
     "/api/satellites/shortcut": lambda page, body, who: page.set_shortcut(body["name"], body["text"], who),
     "/api/satellites/app-names": lambda page, body, who: page.set_app_names(body["name"], body["text"], who),
     "/api/satellites/pc": lambda page, body, who: page.set_pc(body["name"], body["device"], who),

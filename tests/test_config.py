@@ -441,6 +441,10 @@ IN_AND_OUT = {
     ("computer", "mic_mute_minutes"): ([1, 60, 1440], [0, 1441, 30.5, True]),
     ("computer", "home_network"): (["", "192.168.1.0/24", "10.0.0.0/8, 192.168.1.0/24"],
                                    ["home", "10.0.0.0/33", "2001:db8::/32", 24, None]),
+    # A stop of over an hour would leave a drive unlocked long after the car was parked.
+    ("phone", "stop_minutes"): ([1, 15, 60], [0, 61, 2.5, True]),
+    ("phone", "walk_minutes"): ([10, 60, 240], [9, 241, 60.5, True]),
+    ("phone", "wake_word_confidence"): ([0.3, 0.5, 0.95], [0, 0.29, 0.96, True]),
     # 0 minutes is asking every time; a wait under a minute can't be answered.
     ("approvals", "trust_minutes"): ([0, 5, 60], [-1, 61, 2.5, True]),
     ("approvals", "wait_minutes"): ([1, 2, 10], [0, 11, 1.5, True]),

@@ -226,7 +226,7 @@ class DriveMessages:
 
         def keep() -> Dict:
             if not driving.add_asked_key(name, request, spki):
-                return {"success": False, "message": "That phone was set up again, so I haven't kept its fingerprint."}
+                return {"success": False, "message": "That phone was set up again or its fingerprint forgotten, so I haven't kept it."}
             return {"success": True, "message": "Your fingerprint on that phone unlocks big things on a drive now."}
 
         def ended(note: Optional[str] = None) -> None:

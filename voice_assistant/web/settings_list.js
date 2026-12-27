@@ -44,6 +44,8 @@
     { id: "claude", name: "Claude", group: "nova", icon: "i-reply", starts: ["web_search.", "conversation.history_length", "conversation.history_max_age", "usage."] },
     { id: "helper", name: "Helper", group: "nova", icon: "i-server", starts: ["helper."] },
     { id: "conversation", name: "Conversation", group: "nova", icon: "i-voice", starts: ["conversation."] },
+    // The Nova app on a phone, in driving mode. Its car and its fingerprint are on its own row, under Satellites.
+    { id: "phone", name: "Phone", group: "nova", icon: "i-car", starts: ["phone."] },
     { id: "plans", name: "Plans", group: "nova", icon: "i-note", starts: ["plans."] },
     { id: "notifications", name: "Notifications", group: "nova", icon: "i-bell", starts: ["ntfy."] },
     { id: "memory", name: "Memory", group: "nova", icon: "i-memory", starts: [] },
@@ -275,6 +277,11 @@
       if (conversation.talkOver === "voice") return { text: "Conversations on, your voice cuts in anywhere" };
       if (conversation.talkOver === "wake_word_or_press") return { text: "Conversations on, the wake word or a press cuts in" };
       return { text: "Conversations on" };
+    },
+    phone: (view) => {
+      const phone = view.phone;
+      if (!phone) return { text: "" };
+      return { text: `${count(phone.stop, "minute", "minutes")} for a stop, ${phone.walk} for a walk` };
     },
     // Whether plans reach the vault: not set up, working, or some waiting with the last reason.
     plans: (view) => {

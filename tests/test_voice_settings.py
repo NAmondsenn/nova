@@ -220,6 +220,8 @@ def test_whether_the_users_words_name_a_setting(make, key, said, named):
 LOOSENED = [
     ("approvals.trust_minutes", "30", "Change 'Minutes one approval lasts' to 30"),
     ("approvals.album_count", "10", "Change 'Albums that make a download need approval' to 10"),
+    ("phone.stop_minutes", "30", "Change 'Minutes a stop may last before driving mode ends' to 30"),
+    ("phone.walk_minutes", "90", "Change 'Minutes a walk lasts before Nova asks' to 90"),
     ("helper.day_limit", "10", "Change 'Most your helper may spend in a day, in pounds' to 10"),
     ("helper.code_day_limit", "20", "Change 'Most all code work may cost in a day, in pounds' to 20"),
     ("helper.code_pays", "key", "Change 'Who pays for code work' to 'Your Claude key'"),

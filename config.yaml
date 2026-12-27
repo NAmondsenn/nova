@@ -306,11 +306,14 @@ computer:
 # straight away.
 phone:
   # Minutes the car can be gone from the phone, as at a petrol station, before the drive is
-  # over. A whole number above 0.
+  # over. A whole number from 1 to 60. Raising it on the settings page or by voice needs your
+  # OK, as raising the approval settings below does: big things unlock again after a stop with
+  # no fingerprint.
   stop_minutes: 15
-  # Minutes a walk lasts before it ends by itself. A whole number above 0.
+  # Minutes a walk lasts before Nova asks whether to keep going. A whole number from 10 to 240.
+  # Raising it needs your OK too.
   walk_minutes: 60
-  # How sure the phone must be that it heard "Hey Nova", from 0 to 1. Lower it if it misses you,
+  # How sure the phone must be that it heard "Hey Nova", from 0.3 to 0.95. Lower it if it misses you,
   # and raise it if it wakes when nobody called. The other satellites have their own, under
   # thresholds below.
   wake_word_confidence: 0.5

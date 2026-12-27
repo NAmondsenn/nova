@@ -18,7 +18,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Set, Tuple
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
@@ -111,6 +111,8 @@ class Driving:
         self._held: Dict[str, _Held] = {}
         # Per phone: which request for its key is waiting for an approval.
         self._asked: Dict[str, str] = {}
+        # The phones whose key is forgotten, and is still on the disk as that couldn't be saved.
+        self._left_on_disk: Set[str] = set()
         self._stored = self._load()
 
     # The keys.
@@ -139,6 +141,11 @@ class Driving:
         with self._lock:
             return satellite in self._stored
 
+    def is_kept(self, satellite: str) -> bool:
+        """Whether there's a key of a phone's to forget: one it has, or one still on the disk as forgetting it failed."""
+        with self._lock:
+            return satellite in self._stored or satellite in self._left_on_disk
+
     def add_key(self, satellite: str, spki: bytes) -> None:
         """
         Keeps a phone's key, in place of any it had. Only ever once he has approved it.
@@ -163,6 +170,7 @@ class Driving:
         save_json(self._path, kept, indent=2)
         with self._lock:
             self._stored = kept
+            self._left_on_disk.clear()
             self._lock_up(satellite)
         logger.info(f"The {satellite} satellite's driving key was added")
 
@@ -228,13 +236,17 @@ class Driving:
         with self._keys_lock:
             with self._lock:
                 kept = {name: each for name, each in self._stored.items() if name != satellite}
-                known = len(kept) < len(self._stored)
+                known = len(kept) < len(self._stored) or satellite in self._left_on_disk
                 self._stored = kept
                 self._asked.pop(satellite, None)
                 self._drives.pop(satellite, None)
                 self._lock_up(satellite)
+                if known:
+                    self._left_on_disk.add(satellite)
             if known:
                 save_json(self._path, kept, indent=2)
+                with self._lock:
+                    self._left_on_disk.clear()
                 logger.info(f"The {satellite} satellite's driving key was forgotten")
 
     # A drive.

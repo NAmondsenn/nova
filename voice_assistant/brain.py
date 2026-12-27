@@ -209,7 +209,8 @@ SENT_IN_STATE = (("thresholds", "recording_timeout"), ("thresholds", "wake_word_
                  ("thresholds", "media_wake_word_confidence"), ("thresholds", "voice_check"),
                  ("computer", "screen_orb"), ("computer", "screen_orb_place"), ("computer", "screen_orb_size"),
                  ("computer", "mic_mute_minutes"), ("computer", "home_network"), ("settings_page", "address"),
-                 ("wrapped", "link"))
+                 ("wrapped", "link"), ("phone", "stop_minutes"), ("phone", "walk_minutes"),
+                 ("phone", "wake_word_confidence"))
 
 
 def _speech_to_text(config, tts: TextToSpeech):
@@ -1002,6 +1003,27 @@ class Brain:
             # Again, for a key the old one sent in between: its request must not still be waiting.
             self.driving.forget(name)
         return password
+
+    def forget_driving_key(self, name: str):
+        """
+        Forgets a phone's driving key, as the settings page asks, so no fingerprint on it unlocks big
+        things until another is let in. A drive it's on goes on with them locked, and it's told so.
+
+        Args:
+            name: The phone.
+
+        Raises:
+            OSError: If the key couldn't be taken off the disk, so it would be back after a restart. It
+                is forgotten until then, and the phone told, all the same.
+        """
+        try:
+            self.driving.forget(name)
+        finally:
+            # Forgetting it ended the drive, which the phone would take for its end.
+            with self._lock:
+                if self._on_a_drive(name):
+                    self.driving.begin(name)
+            self.drive_messages.tell_now(name)
 
     def remove_satellite(self, name: str) -> Optional[bool]:
         """

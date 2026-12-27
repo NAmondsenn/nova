@@ -37,6 +37,7 @@ from tests.fake_approvals import FakeApprovals
 from tests.fake_phone_key import PhoneKey
 from voice_assistant import brain as brain_module
 from voice_assistant import clock as clock_module
+from voice_assistant import driving as driving_module
 from voice_assistant import helper_changes
 from voice_assistant import memory as memory_module
 from voice_assistant import network
@@ -6834,12 +6835,15 @@ class DrivingPhone:
 
     def fingerprint(self, how="car", **wrong):
         """Asks for a challenge and signs it, and gives the answer."""
+        return self.said("drive_start", how=how, signature=self.signed(how, **wrong))
+
+    def signed(self, how="car", **wrong):
+        """Asks for a challenge, and gives its signature as it's sent."""
         before = len(self.link.messages("drive_challenge"))
         self.link.say("drive_ask")
         assert wait_for(lambda: len(self.link.messages("drive_challenge")) > before)
         challenge = base64.b64decode(self.link.messages("drive_challenge")[-1]["challenge"])
-        signature = self.key.sign(challenge, how, **wrong)
-        return self.said("drive_start", how=how, signature=base64.b64encode(signature).decode())
+        return base64.b64encode(self.key.sign(challenge, how, **wrong)).decode()
 
     @property
     def session(self):
@@ -6954,6 +6958,61 @@ def test_a_new_password_forgets_the_phones_key_and_ends_its_drive(phone):
     assert not phone.covered() and not phone.brain.driving.has_key("phone")
     phone.on("car")
     assert phone.said("drive_ask") == {**SHUT, "why": "no_key"}
+
+
+def test_forgetting_the_fingerprint_on_a_drive_locks_big_things_and_tells_the_phone(phone):
+    phone.on("car")
+    phone.fingerprint()
+    told = len(phone.link.messages("drive"))
+    phone.brain.forget_driving_key("phone")
+    assert not phone.covered() and not phone.brain.driving.has_key("phone")
+    # The drive itself goes on: only big things are locked, until a fingerprint is let in again.
+    assert wait_for(lambda: len(phone.link.messages("drive")) == told + 1)
+    assert {key: value for key, value in phone.link.messages("drive")[-1].items() if key != "type"} == {
+        **SHUT, "why": "no_key"}
+    assert phone.said("drive_ask") == {**SHUT, "why": "no_key"}
+    assert phone.said("drive_resume", big=True)["big"] is False and not phone.covered()
+
+
+def test_a_challenge_given_before_the_fingerprint_was_forgotten_unlocks_nothing(phone):
+    phone.on("car")
+    signature = phone.signed()
+    phone.brain.forget_driving_key("phone")
+    assert phone.said("drive_start", how="car", signature=signature) == {**SHUT, "why": "no_key"}
+    assert not phone.covered()
+
+
+def test_a_fingerprint_which_cant_be_forgotten_for_good_locks_big_things_all_the_same(phone, monkeypatch):
+    phone.on("car")
+    phone.fingerprint()
+
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(driving_module, "save_json", full)
+    with pytest.raises(OSError):
+        phone.brain.forget_driving_key("phone")
+    assert not phone.covered()
+    assert wait_for(lambda: phone.link.messages("drive")[-1]["big"] is False)
+
+
+def test_forgetting_the_fingerprint_of_a_phone_on_no_drive_says_so_to_it_alone(phone):
+    phone.on(None)
+    phone.brain.forget_driving_key("phone")
+    assert not phone.brain.driving.has_key("phone")
+    assert wait_for(lambda: phone.link.messages("drive"))
+    assert phone.link.messages("drive")[-1]["on"] is False
+    # And one which isn't connected is only forgotten.
+    phone.brain.driving.add_key("phone", phone.key.spki)
+    phone.link.go()
+    assert wait_for(lambda: phone.brain.session_for("phone") is None)
+    phone.brain.forget_driving_key("phone")
+    assert not phone.brain.driving.has_key("phone")
+
+
+def test_saving_the_phones_settings_sends_the_state_again():
+    assert {("phone", "stop_minutes"), ("phone", "walk_minutes"),
+            ("phone", "wake_word_confidence")} <= set(brain_module.SENT_IN_STATE)
 
 
 def test_a_removed_phone_forgets_its_key_and_ends_its_drive(phone):

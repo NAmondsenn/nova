@@ -21,7 +21,7 @@ const STYLE = web("settings.css");
 
 const BLOCKS = [...HTML.matchAll(/<div class="settings-of" data-settings="([a-z]+)"/g)].map((one) => one[1]);
 const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football", "news", "article",
-                     "calendars", "routines", "satellites", "setup", "approvals", "updates", "sound", "claude", "helper", "conversation", "plans", "notifications", "memory", "keys",
+                     "calendars", "routines", "satellites", "setup", "approvals", "updates", "sound", "claude", "helper", "conversation", "phone", "plans", "notifications", "memory", "keys",
                      "else"];
 
 // What has the focus, and the top-level nodes of the page now being tested - which is what a node
@@ -624,6 +624,18 @@ test("Devices with nothing to show says the brain's own reason, and how to conne
   await shown.context.loadHome();
   assert.equal(shown.node("lights").textContent,
                "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys.");
+});
+
+test("the Phone line is read from the two times, and left empty when they can't be known", async () => {
+  const minutes = (key, value) => ({ key, label: key, used: "Used straight away", kind: "number", value });
+  const settings = [minutes("phone.stop_minutes", 20), minutes("phone.walk_minutes", 90)];
+  const shown = page({ state: { ...STATE, settings } });
+  await shown.context.load();
+  assert.equal(shown.line("phone"), "20 minutes for a stop, 90 for a walk");
+  shown.given.state = { ...STATE, settings_problem: "line 3 is wrong", settings };
+  await shown.context.load();
+  assert.equal(shown.view().phone, null);
+  assert.equal(shown.line("phone"), "");
 });
 
 test("the Conversation line is read from whether conversations are on and what cuts in, and left empty when they can't be known", async () => {
@@ -1693,6 +1705,62 @@ test("the music choice is sent as it is changed, and the rows drawn again", asyn
   select.value = "nova";
   for (const listener of select.listeners.change || []) await listener({});
   assert.equal(JSON.stringify(posts), JSON.stringify([{ path: "/api/satellites/music-in", name: "pc", value: "nova" }]));
+});
+
+// What a phone's row has for driving mode: which of its Bluetooth devices is the car, and forgetting its fingerprint.
+const PHONE = { name: "phone", spoken: "your phone", connected: true, default: true, travels: true, machine: "phone", phone: true,
+                called: [], saves_notes: false, push_to_talk: true, opens: false, music_in_offered: false,
+                bluetooth: [{ id: "00112233445566aa", name: "Example Car" }, { id: "00112233445566bb", name: "Example Buds" }],
+                car: "00112233445566aa", fingerprint: true };
+const carChoice = (row) => row.querySelectorAll("label").find((one) => one.textContent.startsWith("Your car"));
+const forgetButton = (row) => row.querySelectorAll("button").find((one) => one.textContent === "Forget its fingerprint");
+
+test("a phone's row has its car to choose, sent as it is changed", async () => {
+  const shown = page({ state: { ...STATE, satellites: [PHONE, MUSIC_IN[2]], satellite: "phone" } });
+  await shown.context.load();
+  const select = carChoice(satelliteRow(shown, "phone")).querySelector("select");
+  assert.equal(select.value, "00112233445566aa");
+  assert.equal(select.querySelectorAll("option").map((one) => `${one.value}=${one.textContent}`).join("|"),
+               "=Not chosen|00112233445566aa=Example Car|00112233445566bb=Example Buds");
+  assert.equal(carChoice(satelliteRow(shown, "pi")), undefined);
+  assert.equal(forgetButton(satelliteRow(shown, "pi")), undefined);
+  const posts = posting(shown);
+  select.value = "00112233445566bb";
+  for (const listener of select.listeners.change || []) await listener({});
+  assert.equal(JSON.stringify(posts),
+               JSON.stringify([{ path: "/api/satellites/car", name: "phone", device: "00112233445566bb" }]));
+});
+
+test("a phone which has said no devices has no car to choose, and a car no longer paired is said to be", async () => {
+  const none = page({ state: { ...STATE, satellites: [{ ...PHONE, bluetooth: [], car: "" }], satellite: "phone" } });
+  await none.context.load();
+  assert.equal(carChoice(satelliteRow(none, "phone")), undefined);
+  const gone = page({ state: { ...STATE, satellites: [{ ...PHONE, bluetooth: [PHONE.bluetooth[1]] }], satellite: "phone" } });
+  await gone.context.load();
+  const select = carChoice(satelliteRow(gone, "phone")).querySelector("select");
+  const chosen = select.querySelectorAll("option").find((one) => one.value === select.value);
+  assert.equal(`${chosen.textContent} ${chosen.disabled}`, "No longer paired true");
+});
+
+test("forgetting a phone's fingerprint asks first, and is there only while one is kept", async () => {
+  const shown = page({ state: { ...STATE, satellites: [PHONE], satellite: "phone" } });
+  await shown.context.load();
+  const posts = posting(shown);
+  const asked = [];
+  let answer = false;
+  shown.context.confirm = (question) => {
+    asked.push(question);
+    return answer;
+  };
+  await shown.click(forgetButton(satelliteRow(shown, "phone")));
+  assert.equal(`${asked.length} ${posts.length}`, "1 0");
+  assert.equal(asked[0], "Forget your phone's fingerprint? Big things in driving mode stay locked until you let it in again.");
+  answer = true;
+  await shown.click(forgetButton(satelliteRow(shown, "phone")));
+  assert.equal(JSON.stringify(posts), JSON.stringify([{ path: "/api/satellites/forget-fingerprint", name: "phone" }]));
+  const none = page({ state: { ...STATE, satellites: [{ ...PHONE, fingerprint: false }], satellite: "phone" } });
+  await none.context.load();
+  assert.equal(forgetButton(satelliteRow(none, "phone")), undefined);
 });
 
 // The shortcut a push-to-talk satellite listens on: its box, by its words, and the line which says another program has it.

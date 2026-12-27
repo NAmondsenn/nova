@@ -783,7 +783,7 @@ test("raising a helper limit needs his OK as raising an approval does, and lower
   const input = (name, value, saved) => ({ name, value, dataset: { saved } });
   const needs = shown.context.needsOk;
   for (const name of ["helper.job_limit", "helper.day_limit", "helper.code_job_limit", "helper.code_day_limit",
-                      "approvals.trust_minutes"]) {
+                      "approvals.trust_minutes", "phone.stop_minutes", "phone.walk_minutes"]) {
     assert.equal(needs(input(name, "5", "3")), true, `raising ${name}`);
     assert.equal(needs(input(name, "3", "5")), false, `lowering ${name}`);
     assert.equal(needs(input(name, "3", "3")), false, `leaving ${name}`);
@@ -794,6 +794,8 @@ test("raising a helper limit needs his OK as raising an approval does, and lower
   assert.equal(needs(input("helper.code_pays", "key", "key")), false);
   assert.equal(needs(input("helper.url", "http://x", "")), false);
   assert.equal(needs(input("football.kickoff_minutes", "30", "20")), false);
+  // How sure the phone must be of its wake word loosens nothing.
+  assert.equal(needs(input("phone.wake_word_confidence", "0.9", "0.5")), false);
   assert.equal(needs(input("ntfy.phone", "a", "b")), true);
   assert.ok(/changed\.some\(needsOk\)/.test(SCRIPT), "the save asks needsOk");
 });

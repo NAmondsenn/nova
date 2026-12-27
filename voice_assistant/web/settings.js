@@ -170,7 +170,7 @@ const AWAITED = {
     { list: "own-routines", hides: ["new-routine"] },
     { list: "updates-machines", hides: ["update-now"] },
     // The sections which hold only settings.
-    ...["journeys", "news", "article", "claude", "helper", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
+    ...["journeys", "news", "article", "claude", "helper", "conversation", "phone", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
   ],
   music: [{ note: "music-awaiting", hides: ["music"] }],
   clean: [{ note: "clean-awaiting", shows: ["clean-title"] }],
@@ -227,7 +227,10 @@ const USED_NOW = "Used straight away";
 const FOUND_FOR = 2000;
 
 // What is said under a section's settings, by the section's id.
-const SETTINGS_HINTS = { journeys: "Places are your zones in Home Assistant." };
+const SETTINGS_HINTS = {
+  journeys: "Places are your zones in Home Assistant.",
+  phone: "For driving mode in Nova's app. Your car and your fingerprint are on your phone's row, under Satellites.",
+};
 
 // The words a choice is shown in, by its setting and then its word in config.yaml, which is
 // still what is saved. A choice not here reads well as its word with a capital ("Navidrome").
@@ -1635,6 +1638,34 @@ function showSatellites(state) {
       actions.append(element("span",
         "Feishin needs its remote control turned on and its password in Nova's .env on that computer.", "detail"));
     }
+    // Which of the devices a phone is paired with is the car, which driving mode starts with. Nothing to choose
+    // from until its app has said them. One chosen which it's no longer paired with is still the one chosen.
+    const paired = satellite.bluetooth || [];
+    if (paired.length || satellite.car) {
+      const car = element("label", undefined, "choice");
+      const wrap = element("span", undefined, "select");
+      const select = element("select");
+      for (const each of [{ id: "", name: "Not chosen" }, ...paired]) {
+        const option = element("option", each.name);
+        option.value = each.id;
+        select.append(option);
+      }
+      if (satellite.car && !paired.some((each) => each.id === satellite.car)) {
+        const gone = element("option", "No longer paired");
+        gone.value = satellite.car;
+        gone.disabled = true;
+        select.append(gone);
+      }
+      select.value = satellite.car || "";
+      select.addEventListener("change", () =>
+        change("/api/satellites/car", { name: satellite.name, device: select.value }, () => {
+          delete drawn.satellites;
+          return load();
+        }));
+      wrap.append(select, icon("i-chevron"));
+      car.append(element("span", "Your car"), wrap);
+      actions.append(car);
+    }
     // The keys a push-to-talk computer listens on, typed as "Ctrl+Alt+N" and sent as it's left, as the
     // names are: the brain says why if it isn't one, and the rows are drawn again whatever it says. An
     // empty box is none. A wake-word satellite has no keys to press, so none is drawn for it, nor for a phone.
@@ -1739,6 +1770,18 @@ function showSatellites(state) {
       makeDefault.setAttribute("aria-label", `Make ${spokenOf(satellite)} the default`);
       makeDefault.addEventListener("click", () => change("/api/satellites/default", { name: satellite.name }));
       actions.append(makeDefault);
+    }
+    if (satellite.fingerprint) {
+      const forget = element("button", "Forget its fingerprint", "button quiet");
+      forget.type = "button";
+      forget.setAttribute("aria-label", `Forget the fingerprint on ${spokenOf(satellite)}`);
+      forget.addEventListener("click", () => {
+        if (confirm(`Forget ${spokenOf(satellite)}'s fingerprint? Big things in driving mode stay locked until you let it in again.`)) {
+          return change("/api/satellites/forget-fingerprint", { name: satellite.name });
+        }
+        return undefined;
+      });
+      actions.append(forget);
     }
     const renew = element("button", "New password", "button quiet");
     renew.type = "button";
@@ -5015,6 +5058,7 @@ function currentView() {
   const articleTimes = ["weekday_time", "weekend_time"].map((name) => setting(`article.${name}`));
   const talking = setting("conversation.enabled");
   const cutsIn = setting("conversation.talk_over");
+  const [stop, walk] = ["stop_minutes", "walk_minutes"].map((name) => setting(`phone.${name}`));
   const volume = state && state.volumes ? state.volumes.general : null;
   const reminder = / reminder$/;
   const lights = had("home") && home && home.available && home.success ? home.lights : null;
@@ -5056,6 +5100,7 @@ function currentView() {
     article: typeof writing === "boolean" && articleTimes.every((time) => typeof time === "string")
       ? { on: writing, weekday: articleTimes[0], weekend: articleTimes[1] } : null,
     conversation: typeof talking === "boolean" ? { on: talking, talkOver: typeof cutsIn === "string" ? cutsIn : null } : null,
+    phone: Number.isFinite(stop) && Number.isFinite(walk) ? { stop, walk } : null,
     plans: state && state.plans ? { setUp: Boolean(state.plans.set_up), waiting: (state.plans.waiting || []).length,
                                     error: state.plans.last_error || "", fetchFailed: Boolean(state.plans.fetch_failed),
                                     lastOk: state.plans.last_ok ? Date.parse(state.plans.last_ok) / 1000 : null } : null,
@@ -5421,13 +5466,15 @@ function followSaveBar() {
   }).observe(bar);
 }
 
-// Whether a changed setting needs his OK before Nova saves it: raising an approval setting or one of the
-// helper's spending limits, which loosens what each is held to, lowering the rate those limits are turned into
-// dollars at with a helper set up, which does the same, having his key pay for code work, letting the password
-// address do everything, which opens all of it to a password, or changing where the phone's approvals go.
+// Whether a changed setting needs his OK before Nova saves it: raising an approval setting, one of the
+// helper's spending limits or either of a drive's two times, which loosens what each is held to, lowering the
+// rate those limits are turned into dollars at with a helper set up, which does the same, having his key pay for
+// code work, letting the password address do everything, which opens all of it to a password, or changing where
+// the phone's approvals go.
 // The same ones voice_assistant/settings_page.py asks for (_approve_raises).
 const CODE_LIMITS = ["helper.code_job_limit", "helper.code_day_limit"];
 const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit", ...CODE_LIMITS];
+const DRIVE_LIMITS = ["phone.stop_minutes", "phone.walk_minutes"];
 const PROXY_EVERYTHING = "settings_page.proxy_everything";
 function needsOk(input) {
   if (input.name === PROXY_EVERYTHING) return input.checked && input.dataset.saved !== "true";
@@ -5436,7 +5483,8 @@ function needsOk(input) {
   if (input.name === "usage.pounds_per_dollar") {
     return Boolean(helper && helper.set_up) && Number(input.value) < Number(input.dataset.saved);
   }
-  const loosens = input.name.startsWith("approvals.") || HELPER_LIMITS.includes(input.name);
+  const loosens = input.name.startsWith("approvals.")
+    || HELPER_LIMITS.includes(input.name) || DRIVE_LIMITS.includes(input.name);
   return loosens && Number(input.value) > Number(input.dataset.saved);
 }
 

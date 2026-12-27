@@ -159,6 +159,13 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     # The home network the Mac is told, to say whether it's away: networks such as 192.168.1.0/24,
     # or blank for the brain's own. A word, or a length past 32, would leave it always away.
     ("computer", "home_network"): Limit("networks"),
+    # A drive on a phone. A stop at a petrol station takes over a minute, and one of over an hour is a drive which
+    # ended, whose big things would unlock again with no fingerprint. Under 10 minutes a walk would ask before it
+    # had begun, and past four hours a phone left in a pocket would listen all day.
+    ("phone", "stop_minutes"): Limit("number", 1, 60, True),
+    ("phone", "walk_minutes"): Limit("number", 10, 240, True),
+    # As the wake word's own, under thresholds.
+    ("phone", "wake_word_confidence"): Limit("number", 0.3, 0.95),
     # Approvals. One approval may cover what he asks for up to an hour after it, and 0 asks every time; a
     # longer window is a door left open. A wait under a minute is too short to find the phone, and one over
     # ten minutes leaves the action hanging long after he has moved on. A download of 1 album needing

@@ -214,6 +214,25 @@ def test_a_restarted_brain_covers_nobody(world):
     assert world.driving.start("phone", "car", phone.sign(world.driving.challenge("phone")))
 
 
+def test_a_key_which_couldnt_be_taken_off_the_disk_is_forgotten_there_by_another_go(world, monkeypatch):
+    # Told apart from one which is gone, or a second go would find nothing to do and it would be back after a restart.
+    world.unlocked()
+
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as full_disk:
+        full_disk.setattr("voice_assistant.driving.save_json", full)
+        for _ in range(2):
+            with pytest.raises(OSError):
+                world.driving.forget("phone")
+        assert not world.driving.has_key("phone") and world.driving.is_kept("phone")
+    world.driving.forget("phone")
+    assert not world.driving.is_kept("phone")
+    with open(world.path) as file:
+        assert json.load(file) == {}
+
+
 def test_a_new_password_or_a_removed_phone_forgets_its_key_and_ends_its_drive(world):
     phone = world.unlocked()
     world.unlocked(PhoneKey("phone-2"))

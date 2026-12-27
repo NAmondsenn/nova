@@ -48,6 +48,7 @@ const view = (changes = {}) => ({
   voice: 60,
   webSearch: true,
   conversation: { on: true, talkOver: "voice_at_computers" },
+  phone: { stop: 15, walk: 60 },
   quiet: { from: "23:00", until: "07:00" },
   memories: 12,
   keys: { set: 6, total: 11 },
@@ -64,7 +65,7 @@ test("the groups and sections are in the contract's order", () => {
   assert.equal(List.GROUPS.map((group) => `${group.id}:${group.name}`).join(" "), "now:Now home:Home daily:Daily nova:Nova");
   assert.equal(
     List.SECTIONS.map((section) => section.id).join(" "),
-    "status music clock devices batteries displays journeys football news article calendars routines satellites setup approvals updates sound claude helper conversation plans notifications memory keys else",
+    "status music clock devices batteries displays journeys football news article calendars routines satellites setup approvals updates sound claude helper conversation phone plans notifications memory keys else",
   );
   const section = (id) => List.SECTIONS.find((one) => one.id === id);
   assert.equal(section("status").name, "Status");
@@ -111,6 +112,8 @@ test("every key start in the table belongs to its section and sub-heading", () =
     ["conversation.bigger_model", "conversation", null],
     ["conversation.switch_itself", "conversation", null],
     ["conversation.history_exchanges", "conversation", null],
+    ["phone.stop_minutes", "phone", null],
+    ["phone.wake_word_confidence", "phone", null],
     ["usage.limit", "claude", null],
     ["plans.enabled", "plans", null],
     ["plans.repository", "plans", null],
@@ -371,6 +374,12 @@ test("the Plans line says whether plans reach the vault", () => {
   assert.equal(said("plans", plans({ fetchFailed: true })), "Can't fetch the vault");
   assert.equal(line("plans", plans({ fetchFailed: true })).warn, true);
   assert.equal(said("plans", plans({ fetchFailed: false })), "Working, last sent 09:05");
+});
+
+test("the Phone line says how long a stop and a walk last", () => {
+  assert.equal(said("phone"), "15 minutes for a stop, 60 for a walk");
+  assert.equal(said("phone", { phone: { stop: 1, walk: 10 } }), "1 minute for a stop, 10 for a walk");
+  assert.equal(said("phone", { phone: null }), "");
 });
 
 test("the Conversation line says whether conversations are on and what cuts in", () => {

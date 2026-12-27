@@ -316,6 +316,12 @@ class FakeRooms:
     def music_in(self, name):
         return "nova"
 
+    def bluetooth(self, name):
+        return []
+
+    def car(self, name):
+        return ""
+
     def app_names(self, name):
         return {}
 
@@ -324,6 +330,16 @@ class FakeRooms:
 
     def shortcut(self, name):
         return "ctrl+alt+n"
+
+
+class FakeDrivingKeys:
+    """Stands in for the brain's driving keys: the names of the phones it has one of."""
+
+    def __init__(self, *names):
+        self.names = set(names)
+
+    def is_kept(self, name):
+        return name in self.names
 
 
 class FakePlans:
@@ -355,6 +371,7 @@ class FakeBrain:
         self.displays, self.display_server = NoDisplays(), None
         self.rooms = FakeRooms()
         self.computers = Computers()
+        self.driving = FakeDrivingKeys()
         # Where the page was last opened at over Tailscale, for a test which gives one - see page_address.py.
         self.page_seen = None
         self._night = Ntfy("")
@@ -1492,6 +1509,96 @@ def test_the_page_is_told_which_satellite_is_a_phone_from_when_it_is_added(files
     # The page goes by whether there is a machine for whether it was ever heard from.
     assert [(one["name"], one["machine"], one["phone"]) for one in state["satellites"]] == [
         ("phone", None, True), ("garage", None, False)]
+
+
+CAR = {"id": "00112233445566aa", "name": "Example Car"}
+BUDS = {"id": "00112233445566bb", "name": "Example Buds"}
+
+
+def _a_phone(tmp_path, *keys):
+    """A page over a phone which has said what it is paired with, and a Pi."""
+    rooms = _rooms(tmp_path, ("phone", "phone", False), ("pi", "pi", False))
+    rooms.set_bluetooth("phone", [CAR, BUDS])
+    page = _page(sessions={"phone": FakeSession(push_to_talk=True), "pi": FakeSession()}, rooms=rooms,
+                 driving=FakeDrivingKeys(*keys))
+    page.brain.forget_driving_key = lambda name: page.brain.driving.names.discard(name)
+    return page
+
+
+def test_a_phones_row_has_its_paired_devices_its_car_and_whether_its_fingerprint_is_kept(files, tmp_path):
+    page = _a_phone(tmp_path, "phone")
+    phone, pi = page.state()["satellites"]
+    assert (phone["bluetooth"], phone["car"], phone["fingerprint"]) == ([CAR, BUDS], "", True)
+    # No other satellite has any of it.
+    assert not {"bluetooth", "car", "fingerprint"} & set(pi)
+    page.brain.driving.names.clear()
+    assert page.state()["satellites"][0]["fingerprint"] is False
+
+
+def test_choosing_the_car_is_saved_and_sent_to_the_phone_and_its_name_is_never_logged(files, tmp_path, caplog):
+    page = _a_phone(tmp_path)
+    with caplog.at_level(logging.DEBUG):
+        assert page.set_car("phone", CAR["id"], LOGIN) == {"success": True, "message": "Saved. Your car is Example Car."}
+        assert page.brain.rooms.car("phone") == CAR["id"] and page.state()["satellites"][0]["car"] == CAR["id"]
+        assert (page.brain.sessions["phone"].states_sent, page.brain.sessions["pi"].states_sent) == (1, 0)
+        assert page.set_car("phone", "", LOGIN) == {"success": True, "message": "Saved. No car is chosen."}
+    assert page.brain.rooms.car("phone") == "" and page.brain.sessions["phone"].states_sent == 2
+    assert LOGIN in caplog.text and "Example" not in caplog.text and CAR["id"] not in caplog.text
+    # One which isn't connected is sent it as it connects.
+    page.brain.sessions.pop("phone")
+    assert page.set_car("phone", BUDS["id"], LOGIN)["success"] and page.brain.rooms.car("phone") == BUDS["id"]
+
+
+def test_a_car_is_only_ever_one_the_phone_is_paired_with(files, tmp_path, caplog, monkeypatch):
+    page = _a_phone(tmp_path)
+    nonsense = {"success": False, "message": "That didn't make sense."}
+    for name, device in (("phone", None), ("phone", True), ("phone", [CAR["id"]]), (["phone"], CAR["id"]), (None, "")):
+        assert page.set_car(name, device, LOGIN) == nonsense
+    assert page.set_car("ghost", "", LOGIN) == {"success": False, "message": "There's no satellite called ghost."}
+    assert page.set_car("pi", "", LOGIN) == {"success": False, "message": "Only a phone has a car."}
+    assert page.set_car("phone", "ffffffffffffffff", LOGIN) == {
+        "success": False, "message": "That isn't one of the devices the phone is paired with."}
+    assert page.brain.rooms.car("phone") == "" and page.brain.sessions["phone"].states_sent == 0
+
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as full_disk, caplog.at_level(logging.ERROR):
+        full_disk.setattr(page.brain.rooms, "set_car", full)
+        assert page.set_car("phone", CAR["id"], LOGIN) == {"success": False, "message": COULDNT_SAVE}
+    assert "couldn't save" in caplog.text and "Example" not in caplog.text
+
+
+def test_a_phones_fingerprint_is_forgotten(files, tmp_path, caplog, monkeypatch):
+    page = _a_phone(tmp_path, "phone")
+    for name in (None, ["phone"], True):
+        assert page.forget_fingerprint(name, LOGIN) == {"success": False, "message": "That didn't make sense."}
+    assert page.forget_fingerprint("ghost", LOGIN) == {"success": False, "message": "There's no satellite called ghost."}
+    assert page.forget_fingerprint("pi", LOGIN) == {
+        "success": False, "message": "There's no fingerprint kept for the Pi."}
+    with caplog.at_level(logging.INFO):
+        assert page.forget_fingerprint("phone", LOGIN) == {
+            "success": True, "message": "Forgotten. Your fingerprint on your phone unlocks nothing in driving mode now."}
+    assert not page.brain.driving.is_kept("phone")
+    assert f"Settings page: {LOGIN} had the phone satellite's fingerprint forgotten" in caplog.text
+
+    def full(name):
+        raise OSError("No space left on device")
+
+    page.brain.driving.names.add("phone")
+    page.brain.forget_driving_key = full
+    # Forgotten as Nova runs, but back once she restarts, so he is told it wasn't done.
+    assert page.forget_fingerprint("phone", LOGIN) == {"success": False, "message": COULDNT_SAVE}
+
+
+@pytest.mark.parametrize("path, body", [("/api/satellites/car", {"name": "phone", "device": CAR["id"]}),
+                                        ("/api/satellites/forget-fingerprint", {"name": "phone"})])
+def test_a_phones_routes_need_the_pages_own_header(served, tmp_path, path, body):
+    page = _a_phone(tmp_path, "phone")
+    served.brain = page.brain
+    assert _ask(served, path, body)[0] == 403
+    assert page.brain.rooms.car("phone") == "" and page.brain.driving.is_kept("phone")
+    assert json.loads(_ask(served, path, body, X_Nova="page")[2])["success"] is True
 
 
 @pytest.mark.parametrize("drive, tapped", [("car", False), ("walk", True), (None, True)])
@@ -7355,6 +7462,24 @@ def test_letting_a_satellite_approve_when_the_phone_couldnt_be_asked_says_so_and
 
 def _trust_minutes_saved(files):
     return (yaml.safe_load((files / "config.yaml").read_text()) or {}).get("approvals", {}).get("trust_minutes")
+
+
+@pytest.mark.parametrize("name, label, raised, lowered", [
+    ("stop_minutes", "Minutes a stop may last before driving mode ends", 30, 5),
+    ("walk_minutes", "Minutes a walk lasts before Nova asks", 120, 20)])
+def test_raising_a_drives_times_needs_an_approval_of_its_own_and_lowering_doesnt(approving, name, label, raised, lowered):
+    was = approving.running.section("phone")[name]
+    changes = {"changes": {f"phone.{name}": raised}}
+    assert approving.asked("/api/settings", changes, approving.refuse) == (200, {"success": False, "message": NEEDS_OK})
+    assert approving.ntfy.sent[-1]["message"] == f"Change '{label}' to {raised}"
+    assert approving.running.section("phone")[name] == was
+    assert approving.asked("/api/settings", changes, approving.approve_with(approving.phones[0]))[1]["success"]
+    assert approving.running.section("phone")[name] == raised
+    # Lowering it, and how sure the phone must be of its wake word, ask nothing.
+    sent = len(approving.ntfy.sent)
+    assert approving.post("/api/settings", {"changes": {f"phone.{name}": lowered,
+                                                        "phone.wake_word_confidence": 0.7}})[1]["success"]
+    assert len(approving.ntfy.sent) == sent and approving.running.section("phone")[name] == lowered
 
 
 def test_raising_the_trust_minutes_needs_an_approval_and_lowering_doesnt(approving, files):
