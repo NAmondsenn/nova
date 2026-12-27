@@ -75,6 +75,13 @@ private const val LINE_GAP = 11f
 private const val UNLOCK_GAP = 16f
 private const val BUTTON_GAP = 16f
 
+// The size of the words and of the line under them, how tall a line of either is for that, and how many times as
+// large they get at most with the phone on its side, whatever letters the user has: there is no room for more.
+private const val WORDS_SIZE = 24f
+private const val LINE_SIZE = 17f
+private const val SPACING = 1.5f
+private const val SIDE_LARGEST = 1.4f
+
 /** Where the orb's [middle] and the top of its [words] are, in dp from the top, and the orb's [scale], 1 for its full size. */
 class Places(val middle: Float, val scale: Float, val words: Float)
 
@@ -129,14 +136,12 @@ fun sidePlacesFor(width: Float, height: Float, bar: Float, right: Float, words: 
  *
  * Until the phone has been added there is only the orb, and the [welcome] under it.
  */
-class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
+class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(context) {
     /** TalkBack says its new words without being asked, but for while the microphone is open. */
     val orb = OrbView(context).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
 
     private val words = TextView(context).apply {
         typeface = resources.getFont(R.font.outfit)
-        textSize = 24f
-        setLineHeight(TypedValue.COMPLEX_UNIT_SP, 36f)
         includeFontPadding = false
         gravity = Gravity.CENTER_HORIZONTAL
         // A finger may well go for "Tap to talk" itself. For TalkBack and a keyboard there is only the orb.
@@ -164,8 +169,7 @@ class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
         }
 
     /** What else there is to say, under the words, which TalkBack says as it comes. */
-    private val line = letters(context, "", 17f, FAINT).apply {
-        setLineHeight(TypedValue.COMPLEX_UNIT_SP, 25.5f)
+    private val line = letters(context, "", LINE_SIZE, FAINT).apply {
         gravity = Gravity.CENTER_HORIZONTAL
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -191,6 +195,9 @@ class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
     private var wordsTop = 0
     private var bigTop = 0
 
+    // How many times their usual size the words may be now, or 0 before that is known.
+    private var largest = 0f
+
     init {
         addView(orb)
         addView(words)
@@ -213,7 +220,7 @@ class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
         orb.importantForAccessibility = if (first) IMPORTANT_FOR_ACCESSIBILITY_NO else IMPORTANT_FOR_ACCESSIBILITY_YES
         welcome.visibility = if (first) VISIBLE else GONE
         words.visibility = if (first) GONE else VISIBLE
-        gear.visibility = words.visibility
+        gear.visibility = if (first || driving) GONE else VISIBLE
         // With the picture's apostrophe.
         words.text = look.words.replace('\'', '’')
         words.setTextColor(if (look.face == Face.NO_LINK) FAINT else PLAIN)
@@ -253,6 +260,7 @@ class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
     private fun measureUpright(width: Int, height: Int) {
         // The same on both sides, whichever the camera is on, or the words wouldn't be under the orb.
         val room = max(0, width - 2 * (max(bars.left, bars.right) + px(EDGE)))
+        size(Float.MAX_VALUE)
         big.measure(exactly(min(room, px(BIG_WIDEST))), any())
         val words = measureWords(room, room)
         // Upright there is room for it all as it is. In a low window the words and the orb make some.
@@ -275,6 +283,7 @@ class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
         // What is beside it doesn't depend on how tall anything is.
         val room = sidePlacesFor(dp(width), dp(height), bar, right, 0f, 0f)
         val widest = px(room.widest)
+        size(SIDE_LARGEST)
         big.measure(exactly(min(widest, px(room.widest * SIDE_BIG_WIDEST / SIDE_WIDEST))), any())
         // The words begin as high as the gear, and are kept clear of it.
         val clear = if (gear.visibility == VISIBLE) 2 * (gearLeft(width) - px(UNSEEN) - px(room.column)) else widest
@@ -302,6 +311,19 @@ class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
         if (line.visibility == VISIBLE) height += px(LINE_GAP) + line.measuredHeight
         if (unlock.visibility == VISIBLE) height += px(UNLOCK_GAP) + unlock.measuredHeight - 2 * px(UNSEEN)
         return height
+    }
+
+    /** Has the words and the line in the size the user has his letters, up to so many times their usual one. */
+    private fun size(most: Float) {
+        // It has the screen laid out once more, so only as it changes.
+        if (most == largest) return
+        largest = most
+        for ((text, usual) in listOf(words to WORDS_SIZE, line to LINE_SIZE)) {
+            fun of(sp: Float) =
+                min(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics), sp * most * resources.displayMetrics.density)
+            text.setTextSize(TypedValue.COMPLEX_UNIT_PX, of(usual))
+            text.setLineHeight(TypedValue.COMPLEX_UNIT_PX, of(usual * SPACING))
+        }
     }
 
     private fun measureOrb(scale: Float) = orb.measure(exactly(px(ORB * scale)), exactly(px(ORB * scale)))

@@ -217,8 +217,8 @@ class PageBridgeTest {
         val screens = tags("AndroidManifest.xml", "activity")
             .associate { it.getAttribute("android:name") to it.getAttribute("android:exported") }
         // Nor light the phone up as if something rang.
-        assertEquals(mapOf(".screen.MainActivity" to "true", ".screen.SettingsActivity" to "false",
-            ".screen.RingActivity" to "false"), screens)
+        assertEquals(mapOf(".screen.MainActivity" to "true", ".screen.DriveActivity" to "false",
+            ".screen.SettingsActivity" to "false", ".screen.RingActivity" to "false"), screens)
     }
 
     @Test fun `what is typed or kept in the page, and all else the app keeps, goes to no backup and no other phone`() {
