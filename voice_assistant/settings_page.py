@@ -1695,7 +1695,8 @@ class SettingsPage:
         if helper_changes.is_change(job):
             stage, needs = job.get("stage"), _job_needs(job)
             found.update(change=True, stage=stage if stage in JOB_STAGES else "",
-                         needs=needs and {part: needs[part] for part in ("kind", "n", "until") if part in needs})
+                         needs=needs and {part: needs[part] for part in ("kind", "n", "until") if part in needs},
+                         ready_at=_job_time(job.get("ready_at")))
             if status == helper_changes.WAITING:
                 found["status"] = status
         return found

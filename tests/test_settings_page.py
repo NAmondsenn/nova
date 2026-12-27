@@ -8309,13 +8309,20 @@ def test_only_the_fields_the_page_draws_are_passed_on(changing):
                 diff="-a\n+b")
     row = {"id": JOB_ID, "job": "the clock goes dark at six", "about": "the clock's light", "status": "waiting",
            "asked_at": 1_800_000_000, "started_at": 1_800_000_001, "finished_at": None, "cost_pounds": 0.25, "say": "",
-           "change": True, "stage": "building", "needs": {"kind": "card", "n": 3}}
+           "change": True, "stage": "building", "needs": {"kind": "card", "n": 3}, "ready_at": None}
     assert _json(_ask(changing, "/api/jobs"))[1]["jobs"] == [row]
     status, found = _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))
     assert status == 200 and found == {
         **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "stopping": False, "can_put_back": False,
         "full": "", "full_cut": False,
         "plan": "1. Look", "plan_cut": False, "diff": "-a\n+b", "diff_cut": False, "steps": [], "steps_total": 0}
+
+
+@pytest.mark.parametrize("sent,passed_on", [(1_800_000_600.5, 1_800_000_600.5), (None, None), ("soon", None), (True, None)])
+def test_when_a_change_is_likely_to_be_ready_is_passed_on_if_its_a_time(changing, sent, passed_on):
+    _add_change(changing.answers, JOB_ID, None, ready_at=sent)
+    assert _json(_ask(changing, "/api/jobs"))[1]["jobs"][0]["ready_at"] == passed_on
+    assert _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]["ready_at"] == passed_on
 
 
 def test_a_question_and_a_limit_are_passed_on_field_by_field(changing):

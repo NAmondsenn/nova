@@ -1252,6 +1252,24 @@ test("a running change says its stage in plain words, and one which waits what f
     ["Done", "Couldn't finish", "Reached its limit", "Stopped"]);
 });
 
+test("a running change says when it's likely to be ready or live, to five minutes, and nothing while nobody can tell", async () => {
+  const { page } = standIn(() => ({ body: LISTED([]) }));
+  const words = (more) => page.standsAs(change(ID, { stage: "building", ...more }));
+  const now = NOW / 1000;  // 15:00
+  assert.equal(words({ ready_at: now + 21 * 60 }), "Building, ready about 15:25");
+  assert.equal(words({ ready_at: now + 20 * 60 }), "Building, ready about 15:20");
+  assert.equal(words({ ready_at: now + 10 * 3600 }), "Building, ready about 24 Dec, 01:00");
+  assert.equal(words({ ready_at: now + 90 }), "Building, ready any minute");
+  assert.equal(words({ ready_at: now - 90 }), "Building, ready any minute");
+  assert.equal(words({ stage: "going_live", ready_at: now + 170 }), "Going live, live about 15:05");
+  for (const none of [null, undefined, "soon", NaN]) assert.equal(words({ ready_at: none }), "Building");
+  assert.equal(words({ status: "waiting", needs: CARD, ready_at: now + 600 }), "Needs you");
+  // On the list and on the job's own page.
+  const opens = await opened(change(ID, { ready_at: now + 21 * 60 }));
+  const said = [opens.nodes.list.children[0].children[0].children[1], opens.nodes["job-meta"]];
+  assert.deepEqual(said.map((detail) => detail.children[0].textContent), Array(2).fill("Building, ready about 15:25"));
+});
+
 const WORK = (what, more = {}) => ({ at: AT, what, source: "workshop", ok: true, output: "", going: false, ...more });
 const trailOf = (page) => page.nodes.trail.children.map((item) => [item.className,
   item.children[0].textContent, ...item.children[1].children.map((line) => line.textContent)]);

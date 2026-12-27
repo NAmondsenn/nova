@@ -18,7 +18,7 @@ It can be any job. Nova has no list of what it may be about: the helper says in 
 ## How a change goes
 
 1. **You ask.** "The clock on the wall goes dark at six, it should be ten." Nova first says back what it understood, in one short sentence, and then "I'll work on it." If Claude gave no such sentence, Nova names what the job is about instead: "About the clock's light: I'll work on it." If you only say "fix that", and nothing said before tells what's wrong, it asks "What's wrong with it?" first.
-2. **The helper works on it**: it looks into it, plans it, builds it and tries it out, apart from what you use. Nova says nothing meanwhile, as that can be hours. "How's that job going?" says where it is, and the job on the Jobs page shows each step with its time, how long the one under way has taken, and the newest thing done in it.
+2. **The helper works on it**: it looks into it, plans it, builds it and tries it out, apart from what you use. Nova says nothing meanwhile, as that can be hours. "How's that job going?" says where it is, and the Jobs page when it's likely to be ready, once a change to the same project has been through its tests before. The job's own page shows each step with its time, how long the one under way has taken, and the newest thing done in it.
 3. **It may have a question.** Your phone gets "A question about the clock's light", and the satellite you asked at says "I've a question about the clock's light. It's on your phone." You answer on the Jobs page.
 4. **It's ready.** Your phone gets "Ready: the clock's light", and the satellite says "The change for the clock's light is ready. It's on your phone." On the Jobs page is a card: what there was and what there will be, how it was tested, what else changes, and pictures if there are any. **Nothing is live yet.** The card leads to the helper's own page, where you put it live. You can also say what isn't right, and it's built again with another card, or drop it.
 5. **It goes live, and Nova says how that went**, once.
@@ -150,7 +150,7 @@ A job may also carry these, each sent only to a helper which lists it in `takes`
 
 A bad field is `400` with a word which names it, such as `bad_quoted`, `bad_answer` or `bad_code`, and one which isn't listed here is `400 malformed`.
 
-**A Summary** is `{"id", "job", "about", "from", "status", "asked_at", "started_at", "finished_at", "cost_usd", "say"}`, and for a change also `stage`, `needs` and `update`.
+**A Summary** is `{"id", "job", "about", "from", "status", "asked_at", "started_at", "finished_at", "cost_usd", "say"}`, and for a change also `stage`, `needs`, `update` and `ready_at`.
 
 - `status` is `queued`, `running`, `waiting`, `done`, `failed`, `stopped` or `limit` (it reached a limit). Only a change is ever `waiting`. Anything else is shown as unclear.
 - `started_at` and `finished_at` are null until they happen.
@@ -163,6 +163,8 @@ A bad field is `400` with a word which names it, such as `bad_quoted`, `bad_answ
 ### A helper which makes changes
 
 `stage` is where a change is: `looking`, `planning`, `building`, `checking` or `going_live`, and empty while it's queued and once it has ended. `update` is `true` when the change is to Nova's own code, is on its GitHub's `main`, and waits for Nova to be updated.
+
+`ready_at` is when a running change is likely to have its card, or to be live once its `stage` is `going_live`: seconds since 1970, or `null` while nobody can tell. It is a guess, which the helper makes by how long the last changes took, and the Jobs page says it to the next five minutes, or "any minute". A helper can leave it out.
 
 `needs` is `null` unless the change is `waiting`, and then says for what, by its `kind`:
 

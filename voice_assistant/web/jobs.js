@@ -233,12 +233,22 @@
     return has(NEED_WORDS, kind) ? kind : "";
   }
 
-  // How a job stands, in words. A change which runs says what it is at, and one which waits what for.
+  // When a change is likely to be ready for him, or live, to say behind what it is at: "" while the helper can't tell.
+  // It is a guess, so it is said to the next five minutes.
+  function readyBy(job) {
+    if (typeof job.ready_at !== "number" || !Number.isFinite(job.ready_at)) return "";
+    const what = job.stage === GOING_LIVE ? "live" : "ready";
+    if (job.ready_at - Date.now() / 1000 < 120) return `, ${what} any minute`;
+    return `, ${what} about ${when(Math.ceil(job.ready_at / 300) * 300)}`;
+  }
+
+  // How a job stands, in words. A change which runs says what it is at and when that's likely to be done, and one
+  // which waits what for.
   function standsAs(job) {
     if (job.change !== true) return statusWords(job.status);
     if (needsHim(job)) return "Needs you";
     if (job.status === "waiting") return job.needs && job.needs.kind === "limit" ? "Waiting for your plan" : "Waiting";
-    if (job.status === "running") return has(STAGE_WORDS, job.stage) ? STAGE_WORDS[job.stage] : "Working on it";
+    if (job.status === "running") return (has(STAGE_WORDS, job.stage) ? STAGE_WORDS[job.stage] : "Working on it") + readyBy(job);
     return statusWords(job.status);
   }
 
