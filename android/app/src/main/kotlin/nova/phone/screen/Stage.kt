@@ -226,7 +226,9 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         words.setTextColor(if (look.face == Face.NO_LINK) FAINT else PLAIN)
         big.visibility = words.visibility
         this.line.visibility = if (first || line == null) GONE else VISIBLE
-        this.line.text = line.orEmpty().replace('\'', '’')
+        val more = line.orEmpty().replace('\'', '’')
+        // Only as it changes, or TalkBack would say it again each time.
+        if (this.line.text.toString() != more) this.line.text = more
         this.unlock.visibility = if (first || !unlock) GONE else VISIBLE
         // It can wait for as long as there is something to be done, which may leave no room for it.
         newer.visibility = if (first || line != null || look.newer == null) GONE else VISIBLE
@@ -297,7 +299,10 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         measureOrb(places.scale)
     }
 
-    /** How tall the words are with all under them which isn't at the bottom, where they may be as wide as [room] and the rest as [wide]. */
+    /**
+     * How tall the words are with all under them which isn't at the bottom, where they and their line may be as wide as
+     * [room] and the buttons as [wide].
+     */
     private fun measureWords(room: Int, wide: Int): Int {
         // No wider than they are themselves, as they take a tap. With the phone on its side, one on the black
         // beside them isn't meant for Nova and does nothing. Upright it does count, as the orb's own square is as

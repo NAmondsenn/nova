@@ -150,7 +150,8 @@ class NovaApp : Application() {
     private fun joinDrives(unlocked: () -> Boolean) {
         val drive = switchboard.drive
         val work = worker("key")
-        val fingerprint = Fingerprint(PhoneKeys(), questions, name = { switchboard.name }, sendKey = drive::key, work = { work(0, it) })
+        val fingerprint = Fingerprint(PhoneKeys(), questions, name = { switchboard.name }, sendKey = drive::key,
+            work = { work(0, it) })
         drive.onChallenge = fingerprint::challenged
         drive.onNoKey = fingerprint::noKey
         cars = Cars(File(filesDir, "bluetooth.json"), unlocked, { pairedDevices(this) }, switchboard::tellPaired)

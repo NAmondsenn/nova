@@ -213,7 +213,10 @@ class Switchboard(
     /** Whether there is a drive, or the brain is still told that it is over, for which the app has to go on running. */
     val holding get() = drive.on || drive.parting != Parting.NONE
 
-    /** Called when [holding], [hearing], [waiting], [linked] or anything of the drive has changed. It may come from any thread, and mustn't wait. */
+    /**
+     * Called when [holding], [hearing], [waiting], [linked] or anything of the drive has changed. It may come from
+     * any thread, and mustn't wait.
+     */
     @Volatile var onDrive: () -> Unit = {}
 
     /** Called at each connection, on the link's thread, once something can be sent on it. It mustn't wait. */

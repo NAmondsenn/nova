@@ -79,6 +79,10 @@ class DriveService : Service() {
     // What the notification says, or null while there is none.
     private var shown: String? = null
 
+    // Whether this is over. What was handed over before that may still come, with another drive on by then, and
+    // would have the phone kept awake by one nobody ends any more.
+    private var gone = false
+
     private val changed = { mainExecutor.execute { show() } }
 
     /** The car's Bluetooth. Its address goes no further than this. */
@@ -88,8 +92,8 @@ class DriveService : Service() {
             if (!nova.cars.isCar(device.address)) return
             // In a stop the phone could sleep again before anything of this has been done.
             stayAwake(AWAKE_A_MOMENT)
-            watch.link(up = intent.action == BluetoothDevice.ACTION_ACL_CONNECTED,
-                low = intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_AUTO) == BluetoothDevice.TRANSPORT_LE)
+            val kind = intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_AUTO)
+            watch.link(up = intent.action == BluetoothDevice.ACTION_ACL_CONNECTED, low = kind == BluetoothDevice.TRANSPORT_LE)
         }
     }
 
@@ -126,6 +130,7 @@ class DriveService : Service() {
     }
 
     override fun onDestroy() {
+        gone = true
         nova.onDrive -= changed
         unregisterReceiver(links)
         audio.unregisterAudioDeviceCallback(sounds)
@@ -135,6 +140,7 @@ class DriveService : Service() {
     }
 
     private fun show() {
+        if (gone) return
         if (!nova.switchboard.holding) {
             stopSelf(started)
             return
@@ -167,7 +173,11 @@ class DriveService : Service() {
         if (wanted > 0) awake.acquire(wanted) else awake.release()
     }
 
-    private fun words() = noticeFor(nova.switchboard.drive.phase, nova.switchboard.waiting)
+    private fun words(): String {
+        val drive = nova.switchboard.drive
+        // The start is still on its way, and what there is before it is said of a drive which is over.
+        return if (drive.on && drive.phase == Phase.OFF) "Starting" else noticeFor(drive.phase, nova.switchboard.waiting)
+    }
 
     private fun hold(words: String) {
         startForeground(Notice.DRIVING.number, notification(words), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)

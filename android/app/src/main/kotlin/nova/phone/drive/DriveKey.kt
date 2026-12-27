@@ -1,8 +1,8 @@
 package nova.phone.drive
 
 import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import java.security.InvalidKeyException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -104,8 +104,9 @@ class PhoneKeys : Keys {
 
     override fun signer(): Signature? = try {
         (store.getKey(ALIAS, null) as? PrivateKey)?.let { key -> Signature.getInstance("SHA256withECDSA").apply { initSign(key) } }
-    } catch (e: KeyPermanentlyInvalidatedException) {
-        // The phone's lock has been taken off, say, or another fingerprint added.
+    } catch (e: InvalidKeyException) {
+        // The phone's lock has been taken off, say, or another fingerprint added: Android's KeyPermanentlyInvalidatedException
+        // is one of these.
         null
     } catch (e: UnrecoverableKeyException) {
         null

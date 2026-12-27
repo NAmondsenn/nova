@@ -14,7 +14,10 @@ data class Look(val face: Face, val words: String, val newer: String? = null) {
     val spoken get() = words.ifEmpty { if (face == Face.THINKING) "Thinking" else "Nova is speaking" }
 }
 
-/** What the phone waits for on a drive while nothing else goes on, in its [words]. The orb is [grey] while Nova can't be spoken to. */
+/**
+ * What the phone waits for on a drive while nothing else goes on, in its [words]. The orb is [grey] while Nova can't
+ * be spoken to.
+ */
 enum class Waiting(val words: String, val grey: Boolean = true) {
     FOR_WORD("Say Hey Nova", grey = false),
 
