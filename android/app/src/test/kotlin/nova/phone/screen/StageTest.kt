@@ -95,7 +95,7 @@ class StageTest {
     // What it says on a drive
 
     private fun onDrive(phase: Phase, link: LinkState? = LinkState.CONNECTED, face: Face = Face.IDLE, ready: Boolean = true, deaf: Boolean = false) =
-        lookFor(face, link, Added.YES, stops = false, refused = false, waiting = waitingFor(phase, ready, deaf))
+        lookFor(face, link, Added.YES, stops = false, refused = false, waiting = waitingFor(phase, ready, deaf, muted = false, inCall = false))
 
     @Test fun `each part of a drive has its words`() {
         assertEquals(Look(Face.IDLE, "Say Hey Nova"), onDrive(Phase.CAR))
