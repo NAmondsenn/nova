@@ -16,6 +16,9 @@ private const val MINUTE = 60_000L
 /** How soon after the start the link has to be there for a fingerprint to be asked for by itself, in milliseconds. */
 private const val JUST_STARTED = 5000L
 
+/** How soon after the start the car has to come for the question to be asked once more, as with the ignition turned on. */
+private const val STILL_PARKED = MINUTE
+
 /** How long the brain has for its challenge. One which comes later could have the user look at the phone as he drives. */
 private const val CHALLENGE_WAIT = 5000L
 
@@ -124,14 +127,14 @@ class Drive(
     /**
      * Asks the user for his fingerprint, to sign the brain's [challenge] for a drive which is "car" or "walk". It is
      * only called just after he has started the drive or pressed to unlock, and mustn't wait: the signature, which is
-     * DER, is given to answer, from any thread. Without one big things stay locked.
+     * DER, is given to answer, from any thread, or null once there will be none. Without one big things stay locked.
      */
     @Volatile var onChallenge: (how: String, challenge: ByteArray, answer: (ByteArray?) -> Unit) -> Unit = { _, _, _ -> }
 
     /** The brain was asked for a challenge, and has no [key] of this phone's to check the answer with. */
     @Volatile var onNoKey: () -> Unit = {}
 
-    /** Whether one of the app's screens is in front of the user now. */
+    /** Asked whether one of the app's screens is in front of the user now. Without, he is never asked anything again. */
     @Volatile var inFront: () -> Boolean = { false }
 
     /** Whether the last drive ended by itself, as its stop ran out. */
@@ -154,6 +157,10 @@ class Drive(
     private var walkFrom = 0L
     private var lengths = 1
     private var asked: Long? = null
+
+    // What he is being asked for his fingerprint for, or null, and when the car joined a walk in the middle of that.
+    private var question: Any? = null
+    private var joinedAt: Long? = null
 
     // Whether the brain has yet to say that it knows of the last drive's end.
     private var owed = false
@@ -195,6 +202,8 @@ class Drive(
         // The phone may have slept through the end of a stop.
         look()
         if (here) {
+            // He tapped before he turned the ignition on, and that takes the question away with the walk's link.
+            if (phase == Phase.WALK && (question != null || askedAt != null)) joinedAt = now()
             if (phase == Phase.STOPPED || phase == Phase.WALK) go(Phase.CAR)
         } else if (phase == Phase.CAR) {
             stoppedAt = now()
@@ -206,7 +215,9 @@ class Drive(
     /** The headphones have connected, or have gone. A walk which had none from its start isn't ended by that. */
     fun headset(here: Boolean) = hand {
         val gone = headset && !here
+        val changed = here != headset
         headset = here
+        if (changed) onChanged()
         look()
         // He may have taken them off anywhere, so nothing is said aloud.
         if (gone && phase == Phase.WALK) over(aloud = false)
@@ -232,9 +243,12 @@ class Drive(
         // Before all else, so that it can't end a drive which has begun since.
         if (owed) endTold = ask("drive_end", "aloud" to false)
         if (!driving || phase.how == null) return
-        val first = fresh
+        val since = now() - startedAt
+        val first = fresh && since <= JUST_STARTED
         fresh = false
-        if (first && now() - startedAt <= JUST_STARTED) askForChallenge() else ask("drive_resume", "big" to big)
+        val again = joinedAt.let { it != null && now() - it <= JUST_STARTED && since <= STILL_PARKED && inFront() }
+        joinedAt = null
+        if (first || again) askForChallenge() else ask("drive_resume", "big" to big)
         // The end of a walk may have come close with no link to ask on.
         look()
     }
@@ -312,6 +326,8 @@ class Drive(
         if (limits == null) limits = load()
         startedAt = now()
         fresh = true
+        joinedAt = null
+        ranOut = false
         walkFrom = startedAt
         lengths = 1
         asked = null
@@ -339,6 +355,8 @@ class Drive(
 
     private fun go(to: Phase) {
         phase = to
+        // Whoever asks it takes it away.
+        question = null
         if (to == Phase.OFF) big = false
         // Its link is another one, so nothing more is waited for on the last.
         if (to.how != null) parting = Parting.NONE
@@ -366,6 +384,7 @@ class Drive(
         timer = null
         if (left == null) return
         if (left <= 0) {
+            ranOut = phase == Phase.STOPPED
             over(aloud = phase == Phase.WALK)
             return
         }
@@ -431,9 +450,12 @@ class Drive(
         askedAt = null
         if (now() - at > CHALLENGE_WAIT) return
         val on = connection
+        val new = Any()
+        question = new
         var signed = false
         onChallenge(how, challenge) { signature ->
             hand {
+                if (question === new) question = null
                 // The brain takes one answer, for the phase it was asked in, and has locked everything on another connection.
                 if (signature != null && !signed && connection === on && phase.how == how) {
                     signed = true
