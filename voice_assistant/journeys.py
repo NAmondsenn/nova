@@ -91,6 +91,9 @@ AWAY_FOR = PASS_EVERY
 
 # "From here", as _zone_key leaves it, which names no place: where the satellite's journeys start anyway.
 HERE = ("here", "where i am", "current location")
+# What the user calls their own home, as _as_said leaves it, whose zone is Home Assistant's own.
+OWN_HOME = ("my house", "my place", "my flat", "our house", "our place", "our flat", "our home", "the house", "mine",
+            "ours")
 
 WHERE_TO = "Where to?"
 WHERE_FROM = "Where from?"
@@ -465,9 +468,10 @@ class Journeys:
         Finds the place said, among Home Assistant's zones by name.
 
         An entity's id is refused before anything is looked up. Then a zone is found by its name, else by its
-        name with or without the "house" of someone's ("my gran's house" is Gran's), else by the calendar's
-        word for the activity it is named as ("shift" is Work). Else words for one of the calendar's activities,
-        and words which begin "my ", are refused, and any others go to Google as said.
+        name with or without the "house" of someone's ("my gran's house" is Gran's), else as home by what the
+        user calls their own ("my house"), else by the calendar's word for the activity it is named as ("shift" is
+        Work). Else words for one of the calendar's activities, and words which begin "my ", are refused, and any
+        others go to Google as said.
 
         Args:
             words: The place, as it was said.
@@ -494,6 +498,9 @@ class Journeys:
             for zone in zones:
                 if _houseless(_zone_key(zone["name"])) == _houseless(tidy):
                     return zone["id"], zone["name"], zone["name"]
+            if _as_said(words) in OWN_HOME:
+                name = next((zone["name"] for zone in zones if zone["id"] == "zone.home"), "Home")
+                return "zone.home", name, name
             # No zone is named so: the calendar's word for an activity ("shift") is the zone named as that
             # activity ("Work"). A zone's own name was tried first, so it always wins over a word.
             activity = self._activity_for_word(words)

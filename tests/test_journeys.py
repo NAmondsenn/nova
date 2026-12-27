@@ -1063,6 +1063,25 @@ def test_a_house_which_is_no_ones_is_part_of_the_name(store):
     assert home.asked[0][0] == "the opera house"
 
 
+@pytest.mark.parametrize("said", ["my house", "My place", "our house", "my flat", "our home", "the house", "mine"])
+def test_the_users_own_house_is_home(store, said):
+    home = FakeHome()
+    journey = make(store, home)
+    journey.set_travels("laptop", True)
+    # Home even on a satellite which travels, as it was named, and at either end.
+    for satellite in ("kitchen", "laptop"):
+        answer = ask(journey, "work", start=said, satellite=satellite)
+        assert answer == {"success": True, "message": "The drive from Home to Work is 24 minutes, 6.4 miles."}
+    assert ask(journey, said, start="my gran's")["message"].startswith("The drive from Gran's to Home is ")
+    assert [asked[:2] for asked in home.asked] == [("zone.home", "zone.work")] * 2 + [("zone.grans", "zone.home")]
+
+
+def test_a_zone_named_as_the_users_house_wins_over_home(store):
+    home = FakeHome(zones=HOME_WORK + [{"id": "zone.flat", "name": "My flat"}])
+    ask(make(store, home), "work", start="my flat")
+    assert home.asked[0][0] == "zone.flat"
+
+
 def test_a_start_which_isnt_a_zone_goes_to_google_as_said(store):
     home = FakeHome()
     answer = ask(make(store, home), "work", start="1 High Street, Anytown")

@@ -70,6 +70,7 @@ A journey starts from home unless you name another start: "how long's the drive 
 - **A zone is found by its name.** Home Assistant always has a Home zone, and journeys start from it unless you name another start.
 - **A start is found the same way** as where you are going: a zone, or anything else as you said it.
 - **Someone's house is found with or without "house".** "My gran's house" finds a zone called Gran's, and "my gran's" one called Gran's house. If you have both, the exact name is used.
+- **Your own home** is the Home zone, whether you call it "home", "my house", "my place" or "our house".
 - **"Work" and "home" need a zone.** With a Work calendar and no Work zone, Nova does not guess: "I don't know where work is. Add it as a zone in Home Assistant." The same goes for anything said as "my ...", such as "my gran's".
 - **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
 - **Anything else**, such as a shop, an address or a postcode, goes to Google as you said it, and Nova says it back so a misheard one is caught by ear.
