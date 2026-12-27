@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import nova.phone.wake.Listener
 import kotlin.concurrent.thread
 
 /** The microphone. */
@@ -25,6 +26,31 @@ interface Ear {
 
     /** Closes it, if it is open. Nothing more is given to onPiece once this has returned. */
     fun close()
+}
+
+/**
+ * Talk's ear: the [phone]'s own microphone, or what listens for the wake word while that does. Only one of the two is
+ * ever open. All of it is for Talk's thread, so that neither can begin while the other is being closed.
+ */
+internal class Ears(private val phone: Ear, private val listener: Listener?) : Ear {
+    private var listening = false
+
+    /** Has the wake word listened for, or no longer. It waits until that has begun or ended, and ends a recording. */
+    fun listen(on: Boolean) {
+        val listener = listener ?: return
+        if (on == listening) return
+        close()
+        listening = on
+        if (on) listener.start() else listener.stop()
+    }
+
+    override fun open(onPiece: (ByteArray) -> Unit) =
+        if (listening) listener!!.openNow(onPiece) else phone.open(onPiece)
+
+    /** False once it isn't listened for any more: the wake was the last thing heard. */
+    override fun openWoken(onPiece: (ByteArray) -> Unit) = listening && listener!!.open(onPiece)
+
+    override fun close() = if (listening) listener!!.close() else phone.close()
 }
 
 /** A tenth of a second, in bytes. */

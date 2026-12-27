@@ -156,6 +156,7 @@ internal class Outgoing(private val rate: Int, private val channels: Int, frames
 class PhoneMouth(context: Context) : Mouth {
     private val assets = context.assets
     private val voices = ConcurrentHashMap<String, Voice>()
+    private var held = false
 
     @Volatile override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
 
@@ -185,6 +186,11 @@ class PhoneMouth(context: Context) : Mouth {
 
     override fun stop(id: String) { voices[id]?.stop() }
 
+    override fun hold(on: Boolean) {
+        held = on
+        for (voice in voices.values) voice.hold(on)
+    }
+
     private fun load(name: String): Wav? = try {
         assets.open(name).use { readWav(it.readBytes()) }
     } catch (e: IOException) {
@@ -193,7 +199,7 @@ class PhoneMouth(context: Context) : Mouth {
 
     private fun begin(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean): Boolean {
         val track = makeTrack(if (usageOf(kind) == AudioAttributes.USAGE_ALARM) ALARM else VOICE, rate, channels) ?: return false
-        val voice = Voice(track, volume, paused) { onPlayed }
+        val voice = Voice(track, volume, paused, held) { onPlayed }
         voices[id] = voice
         thread(name = "mouth-$id") {
             voice.play()
@@ -243,8 +249,12 @@ class PhoneMouth(context: Context) : Mouth {
  * more at a time than it has room for, so that whoever adds a long reply never waits for it.
  */
 private class Voice(
-    private val track: AudioTrack, private var volume: Float, private var paused: Boolean, private val onPlayed: () -> OnPlayed?,
+    private val track: AudioTrack, private var volume: Float, private var paused: Boolean, private var held: Boolean,
+    private val onPlayed: () -> OnPlayed?,
 ) {
+    // It only plays while neither has it wait.
+    private val waits get() = paused || held
+
     private val rate = track.sampleRate
     private val frame = track.channelCount * 2
 
@@ -279,7 +289,7 @@ private class Voice(
 
     init {
         track.setVolume(volume)
-        if (!paused) track.play()
+        if (!waits) track.play()
     }
 
     @Synchronized fun add(pcm: ByteArray) {
@@ -302,11 +312,20 @@ private class Voice(
             goal = to
             if (fade != null && fade > 0) speed = abs(to - volume) / (fade * 1000) else turnTo(to)
         }
-        if (pause != null && pause != paused) {
-            paused = pause
-            if (pause) track.pause() else track.play()
-            resumed = System.nanoTime()
-        }
+        if (pause != null) follow { paused = pause }
+    }
+
+    @Synchronized fun hold(on: Boolean) {
+        if (!stopped && !released) follow { held = on }
+    }
+
+    /** Pauses it or lets it go on, if [change] makes that different. */
+    private fun follow(change: () -> Unit) {
+        val before = waits
+        change()
+        if (waits == before) return
+        if (waits) track.pause() else track.play()
+        resumed = System.nanoTime()
     }
 
     @Synchronized fun stop() {
@@ -339,8 +358,8 @@ private class Voice(
         if (!give()) return false
         val head = head()
         // What is left as it is paused would otherwise be told as if it came after the pause.
-        tell(head, if (paused) 1 else rate / 10)
-        if (paused || head != reached) {
+        tell(head, if (waits) 1 else rate / 10)
+        if (waits || head != reached) {
             reached = head
             moved = now
         }

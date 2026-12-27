@@ -5,18 +5,28 @@ import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.RingState
 import nova.phone.alarms.Ringer
 import nova.phone.drive.Drive
+import nova.phone.drive.Parting
+import nova.phone.drive.Phase
+import nova.phone.drive.limitsIn
+import nova.phone.drive.readLimits
+import nova.phone.drive.writeLimits
 import nova.phone.link.Line
 import nova.phone.link.LinkState
 import nova.phone.link.Message
 import nova.phone.talk.Ear
+import nova.phone.talk.Ears
 import nova.phone.talk.Face
 import nova.phone.talk.Mouth
 import nova.phone.talk.Room
 import nova.phone.talk.Talk
+import nova.phone.talk.number
+import nova.phone.talk.text
 import nova.phone.wake.Listener
 import nova.phone.wake.USUAL_BAR
+import nova.phone.wake.WakeFiles
 import nova.phone.wake.WakeWord
 import nova.phone.wake.Woken
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -27,22 +37,30 @@ private const val LINGER = 30_000L
 /** What is waited beyond that before looking, as Android's two clocks can round a millisecond apart. */
 private const val MARGIN = 100L
 
+/** How sure the wake word may have to be, as satellite.py has it: near 0 any noise wakes it, and at 1 nothing does. */
+private val BARS = 0.05..0.99
+
 /**
- * Joins the link with the brain to [Talk], the [Ringer] and [Whereabouts], which know nothing of each
+ * Joins the link with the brain to [Talk], the [Ringer], [Whereabouts] and the [Drive], which know nothing of each
  * other. It decides when there is a link, passes what that says to them and what they send to it, in
  * the order each of them needs, and works out what a tap does and what the screen shows.
  *
  * There is a link while any of the app is in front and for 30 seconds after, while Talk is busy and for
  * 30 seconds after, and while the Ringer is. With the app closed and none of that, nothing runs.
  *
+ * On a drive there is one for all of it, but for a stop, in which it is as with none. What the phone is to the
+ * brain is settled as a link is made, so each phase of a drive which is another satellite has another link. The
+ * last one's has first to say what Drive has it say, and nothing of a talk goes on from one to the next.
+ *
  * **Which thread runs what**
- * - *The switchboard's own*, by [later]: all which decides whether there is a link. It alone makes,
- *   hurries and stops one.
+ * - *The switchboard's own*, by [later]: all which decides whether there is a link, and the Drive. It alone
+ *   makes, hurries and stops one.
  * - *The link's*, another for each: [stateIs] and [heard], in the order the brain said things.
- * - *Talk's*, by [talkLater]: everything of Talk's, taps, the service's start and end, and the look.
+ * - *Talk's*, by [talkLater]: everything of Talk's, taps, wake words, what listens for those, the service's
+ *   start and end, and the look.
  * - *The sender's*, by [sender]: writes to the link and does nothing else, as a write can be stuck for
  *   15 seconds on a signal which has died. The microphone closes and a ring is silenced meanwhile.
- * - *The Ringer's own, Android's main one and those of its callbacks* only hand things over here.
+ * - *The Ringer's own, the listening's, Android's main one and those of its callbacks* only hand things over here.
  *
  * **Which locks may be held when calling what**
  * Stopping a link waits for the callback it is in. That takes the Ringer's lock, then Whereabouts', and
@@ -76,8 +94,8 @@ class Switchboard(
     private val startService: () -> Boolean,
     private val stopService: () -> Unit,
 ) {
-    /** One connection, from CONNECTED until it is lost. A [line] makes one after another. */
-    private class Connection(val line: Line)
+    /** One connection, from CONNECTED until it is lost. A [line] makes one after another, all of them [driving] or not. */
+    private class Connection(val line: Line, val driving: Boolean)
 
     /** The [network] the phone uses, or null for none, and what carries it. */
     private class Way(val network: Any?, val carriers: Set<Int>)
@@ -91,6 +109,9 @@ class Switchboard(
         private set
     private lateinit var talk: Talk
     private lateinit var room: Room
+    private lateinit var ears: Ears
+    private lateinit var ringShows: () -> Boolean
+    private var wakeFiles: WakeFiles? = null
 
     // The connection there is. Set on the link's thread, and once that link is stopped by whoever stopped it.
     @Volatile private var up: Connection? = null
@@ -116,12 +137,25 @@ class Switchboard(
     private var rings = false
     private var until = 0L
 
+    // The connection the Drive has been told of, which is the only one it can send on.
+    private var drivesOn: Connection? = null
+
+    // What a link now is to tell the brain of a drive, and whether the one there is, and Talk, are still the last phase's.
+    private var how: String? = null
+    private var parting = false
+
     // From here on, for Talk's thread alone. The connection Talk has been told of, which is the only one
     // it can send on: what it still has to do as another comes was meant for the last.
     private var talksOn: Connection? = null
 
     // Whether Talk has quit and the link it had is still to be dropped, so that it hears no more of that.
     private var quitting = false
+
+    // Whether Talk is only there for what Nova says of a drive which is over.
+    private var lastWords = false
+
+    // What the listening there is now is known by, or null for none.
+    @Volatile private var listensAs: Any? = null
     private var busy = false
     private var ending: Any? = null
     private var face = Face.IDLE
@@ -152,9 +186,9 @@ class Switchboard(
 
     /**
      * Whether nothing goes on which the user could be here for, from any thread: no talk nor the thirty seconds
-     * after one, no word from Nova, and nothing which rings or is about to.
+     * after one, no word from Nova, nothing which rings or is about to, and no drive.
      */
-    val quiet get() = !serving && look.face in setOf(Face.IDLE, Face.NO_LINK) && ringer.state < RingState.WAITING
+    val quiet get() = !serving && !holding && look.face in setOf(Face.IDLE, Face.NO_LINK) && ringer.state < RingState.WAITING
 
     /** Whether what listens for the wake word hears anything, from any thread. */
     @Volatile var hearing = false
@@ -165,7 +199,7 @@ class Switchboard(
         private set
 
     /** Whether there is a drive, or the brain is still told that it is over, for which the app has to go on running. */
-    val holding get() = false
+    val holding get() = drive.phase != Phase.OFF || drive.parting != Parting.NONE
 
     /** Called when [holding], [hearing] or anything of the drive has changed. It may come from any thread, and mustn't wait. */
     @Volatile var onDrive: () -> Unit = {}
@@ -184,6 +218,10 @@ class Switchboard(
      * [ear], [voice] and [room] are Talk's. [bell], [bellsRoom], [now], [ringerLater], [wakeAt] and
      * [onMissed] are the Ringer's, with [alarms], and [onRing] is called as its state changes, from any
      * thread. It mustn't wait for anything.
+     *
+     * [listener] hears the wake word in the car, and calls [woken] and [hears]. [files] is the folder in which what
+     * it listens with and the brain's limits for a drive are kept, and [ringShows] says whether the ring's own screen
+     * is in front, from any thread. Without the first two there are only a drive's links.
      */
     fun join(
         ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
@@ -201,19 +239,46 @@ class Switchboard(
             onTalk {}
         }
         whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
-        talk = Talk(::send, ear, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
-        drive = Drive(running, later, { _, _ -> false }, {}, {}, { null }, {})
+        ears = Ears(ear, listener)
+        this.ringShows = ringShows
+        talk = Talk(::send, ears, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
+        wakeFiles = files?.let { WakeFiles(File(it, "wake")) { type, fields -> send(up, type, fields) } }
+        val limits = files?.let { File(it, "drive.json") }
+        drive = Drive(running, later, { type, fields -> send(drivesOn, type, fields) }, ::phaseIs, ::letGo,
+            load = { limits?.let(::readLimits) }, keep = { new -> limits?.let { writeLimits(it, new) } })
+        drive.onChanged = { onDrive() }
         event { read() }
     }
 
     /** What to listen for the wake word with, or null while there is nothing. It takes a moment. */
-    fun wakeWord(): WakeWord? = null
+    fun wakeWord(): WakeWord? = wakeFiles?.load()
 
-    /** The wake word was heard. From any thread, and it only hands over. */
-    fun woken(wake: Woken) {}
+    /**
+     * The wake word was heard. What rings is stopped by it as at a Pi: one the brain rings is quiet at once, and what
+     * the user says of it is the brain's to act on, and one the phone rings by itself is over.
+     */
+    fun woken(wake: Woken) {
+        val heardBy = listensAs
+        onTalk {
+            when {
+                // The drive has gone on to something else since. The microphone may have been closed and opened again.
+                drive.phase != Phase.CAR || heardBy == null || heardBy !== listensAs -> {}
+                // He is looking at a Stop, and a yes to somebody in the car isn't one.
+                ringShows() || !talk.hearsWake() -> {}
+                ringer.ringing -> ringer.dismiss()
+                else -> {
+                    talk.woken(wake.preRoll)
+                    if (!linked) event { hurry() }
+                }
+            }
+        }
+    }
 
-    /** Whether the wake word is listened for with something to hear. From any thread. */
-    fun hears(yes: Boolean) {}
+    /** Whether the wake word is listened for with something to hear. */
+    fun hears(yes: Boolean) {
+        hearing = yes
+        onDrive()
+    }
 
     // From the app and its screen
 
@@ -260,6 +325,9 @@ class Switchboard(
      * the user has said no since the app started.
      */
     fun tap(ask: (Boolean) -> Unit) = onTalk {
+        // What he says now is for the next link, which needn't wait for the last words on this one.
+        if (lastWords) quitTalk()
+        if (drive.parting != Parting.NONE) event { drive.leave() }
         when {
             tapStops() -> ringer.dismiss()
             added == Added.NO -> {}
@@ -267,8 +335,8 @@ class Switchboard(
             // Talk only says so. Nothing is recorded, so no notification is to say that the user is talking.
             room.inCall -> talk.tap()
             // Before the microphone is opened, as Android closes it to an app which is no longer in front
-            // and has no such service. One which can't be started has the user gone already.
-            serving || serve() -> {
+            // and has no such service. One which can't be started has the user gone already. A drive has its own.
+            serving || drive.phase.how != null || serve() -> {
                 talk.tap()
                 endLater()
                 val on = busy
@@ -286,19 +354,70 @@ class Switchboard(
 
     /** The user said stop on the talk's notification: all of it ends, here and at the brain. */
     fun quit() = onTalk {
+        quitTalk()
+        later(0) { dropTalk() }
+    }
+
+    private fun quitTalk() {
+        lastWords = false
         talk.quit()
         quitting = true
         end()
-        later(0) {
-            drop()
-            // Not even for 30 seconds more, unless the app is in front or something rings. What Talk has
-            // stopped takes a moment to be over, until when it goes on calling itself busy.
-            talking = false
-            until = 0
-            // Before anything of the next link's.
-            onTalk { quitting = false }
-            follow()
+    }
+
+    /** Drops the link of a talk which has quit, and makes another if there is still to be one. */
+    private fun dropTalk() {
+        drop()
+        // Not even for 30 seconds more, unless the app is in front or something rings. What Talk has
+        // stopped takes a moment to be over, until when it goes on calling itself busy.
+        talking = false
+        until = 0
+        // Before anything of the next link's.
+        onTalk { quitting = false }
+        follow()
+    }
+
+    // A drive's phases, on the switchboard's own thread
+
+    /** The drive is in another phase, and what the brain is to hear of it first is with the sender already. */
+    private fun phaseIs(now: Phase) {
+        // In a stop and with no drive the phone is the same satellite, so a talk goes on.
+        if (now.how != how) {
+            how = now.how
+            parting = true
+            val words = drive.parting
+            onTalk { turnTo(now, words) }
+            if (words == Parting.NONE) letGo()
         }
+        follow()
+    }
+
+    /** Has Talk and the microphone follow the phase, on Talk's thread. */
+    private fun turnTo(now: Phase, words: Parting) {
+        if (words == Parting.TO_SAY || words == Parting.SAID) {
+            lastWords = true
+            talk.lastWords(hush = words == Parting.TO_SAY)
+            end()
+        } else {
+            quitTalk()
+        }
+        // Null while it changes, as one heard until then is for what is over.
+        listensAs = null
+        // After all of the above, as this waits for the microphone.
+        ears.listen(now == Phase.CAR)
+        if (now == Phase.CAR) listensAs = Any()
+        room.watchMap(now.how != null)
+        talk.driving(now.how != null)
+    }
+
+    /** Nothing is left to be said on the last phase's link. */
+    private fun letGo() {
+        if (parting) {
+            parting = false
+            onTalk { if (lastWords) quitTalk() }
+            dropTalk()
+        }
+        follow()
     }
 
     // What the Ringer and Talk are made with
@@ -325,6 +444,7 @@ class Switchboard(
         event {
             if (talking && !on) linger()
             talking = on
+            drive.talking(on)
         }
         if (!on) endLater()
     }
@@ -364,7 +484,7 @@ class Switchboard(
 
     /** Brings the link into line with all the above. */
     private fun follow() {
-        val wanted = front || talking || rings || running() < until
+        val wanted = front || talking || rings || running() < until || how != null || drive.parting != Parting.NONE
         val use = account
         if (use == null || !wanted) drop() else if (line == null) connect(use)
     }
@@ -382,7 +502,8 @@ class Switchboard(
 
     private fun connect(account: Account) {
         lateinit var new: Line
-        new = makeLine(account, ::heard) { stateIs(new, it) }
+        val driving = how != null
+        new = makeLine(account, ::heard) { stateIs(new, driving, it) }
         line = new
         new.start()
     }
@@ -400,16 +521,23 @@ class Switchboard(
 
     // What the link says, on its own thread
 
-    private fun stateIs(from: Line, now: LinkState) {
+    private fun stateIs(from: Line, driving: Boolean, now: LinkState) {
         state = now
         if (now == LinkState.UNKNOWN_NAME || now == LinkState.WRONG_PASSWORD) stranger = true
         if (now == LinkState.CONNECTED) {
             stranger = false
-            val new = Connection(from)
+            val new = Connection(from, driving)
             up = new
             // The first thing on each connection, as the brain waits two seconds for it.
             send(new, "away", ringer.connected().fields())
             whereabouts.connected()
+            wakeFiles?.connected()
+            later(0) {
+                if (new === up) {
+                    drivesOn = new
+                    drive.connected(driving)
+                }
+            }
             onTalk {
                 // Gone already, it would have a tap which waits for the brain think that it can't be reached.
                 if (quitting || new !== up) return@onTalk
@@ -430,9 +558,25 @@ class Switchboard(
         val refused = ringer.take(message)
         whereabouts.take(message)
         // Shown by what is handed to Talk's thread below.
-        if (message.type == "state") newer = newerApp(message.fields, app)
+        if (message.type == "state") {
+            newer = newerApp(message.fields, app)
+            takeDrives(message.fields, on)
+        }
+        wakeFiles?.take(message)
+        if (message.type.startsWith("drive")) later(0) { if (on != null && on === up && on === drivesOn) drive.take(message) }
         // Nothing starts for a connection which is gone already, only to end again at once.
         onTalk { if (on === up) talk.take(message, refused) }
+    }
+
+    /** What a [state] of the brain's says that a drive needs, which it says with no drive too. */
+    private fun takeDrives(state: JSONObject, on: Connection?) {
+        // Off a drive that is a satellite's in a room, where a film may be playing.
+        val confidence = state.number("wake_confidence")
+        if (on?.driving == true && confidence != null && confidence in BARS) bar = confidence.toFloat()
+        val needs = state.optJSONObject("app")?.optJSONObject("drive") ?: return
+        wakeFiles?.wanted(needs.optJSONObject("wake"))
+        needs.text("car")?.let { onCar(it) }
+        limitsIn(needs)?.let { later(0) { drive.limits(it.stopMinutes, it.walkMinutes) } }
     }
 
     /**
@@ -445,6 +589,12 @@ class Switchboard(
         sending.withLock {}
         ringer.lost()
         whereabouts.lost()
+        later(0) {
+            if (drivesOn != null && drivesOn !== up) {
+                drivesOn = null
+                drive.lost()
+            }
+        }
     }
 
     // What is sent

@@ -9,6 +9,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationAttributes
@@ -70,8 +71,9 @@ interface Room {
  * Whether a device which plays sound is headphones, from Android's type for it and, for Bluetooth,
  * the class the device gives itself. A car and a Bluetooth speaker have the same type as headphones,
  * and only the class tells them apart. One taken for headphones would have Nova cut in on its own voice.
+ * Some cars give the class of headphones, so the one which the user says [isCar] never is, whatever it says.
  */
-fun isHeadphones(type: Int, bluetoothClass: Int?, isCar: Boolean = false): Boolean = when (type) {
+fun isHeadphones(type: Int, bluetoothClass: Int?, isCar: Boolean = false): Boolean = !isCar && when (type) {
     AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
     AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID -> true
     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> bluetoothClass == BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES ||
@@ -91,6 +93,28 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
 
     // What other apps are being asked to be quiet with.
     @Volatile private var held: AudioFocusRequest? = null
+
+    /** The Bluetooth address of the user's car, as Android has it, or null for none. From any thread. */
+    @Volatile var car: String? = null
+        set(new) {
+            field = new
+            onChanged()
+        }
+
+    // Whether the map is watched for, and whether it speaks.
+    @Volatile private var watching = false
+    @Volatile override var mapSpeaking = false
+        private set
+
+    private val playing = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+            // One which was on its way as it was no longer watched for is of nothing which is waited for.
+            val now = watching && speaks(configs)
+            if (now == mapSpeaking) return
+            mapSpeaking = now
+            onChanged()
+        }
+    }
 
     @Volatile override var onChanged: () -> Unit = {}
     @Volatile override var onInterrupted: (Boolean) -> Unit = {}
@@ -112,8 +136,18 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
     override val headphones: Boolean
         get() {
             val through = audio.getAudioDevicesForAttributes(attributes)
-            return through.isNotEmpty() && through.all { isHeadphones(it.type, classOf(it)) }
+            return through.isNotEmpty() && through.all { isHeadphones(it.type, classOf(it), isCar = it.address == car) }
         }
+
+    override fun watchMap(on: Boolean) {
+        if (on == watching) return
+        watching = on
+        if (on) audio.registerAudioPlaybackCallback(playing, main) else audio.unregisterAudioPlaybackCallback(playing)
+        mapSpeaking = on && speaks(audio.activePlaybackConfigurations)
+    }
+
+    private fun speaks(configs: List<AudioPlaybackConfiguration>) =
+        configs.any { it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE }
 
     override fun quietOthers() {
         if (held != null) return

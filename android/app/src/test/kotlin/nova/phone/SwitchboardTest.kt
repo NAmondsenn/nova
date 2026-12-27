@@ -1715,6 +1715,7 @@ class SwitchboardTest {
         // What was being recorded is over before that.
         say("listen", "recording" to "listen-1", "open" to true)
         assertNull(ear.open)
+        say("allow", "kind" to "announcement")
         say("play_stream", "id" to "20", "rate" to 22050, "kind" to "announcement")
         assertEquals(1, voice.heard.size)
         pass(7000)

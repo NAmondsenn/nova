@@ -76,9 +76,9 @@ interface Listener : Ear {
 
 /**
  * Hears the wake word, from [start] to [stop]. It is the one owner of the microphone meanwhile, so it is Talk's
- * [Ear] as well: a recording is of the same sound, and one which is opened within four seconds of a wake being
- * given has all of it from that wake on. A later one has only what is heard from then on. With no recording open
- * the sound goes nowhere, and is forgotten within seconds.
+ * [Ear] as well: a recording is of the same sound, and one which is opened by [open] within four seconds of a wake
+ * being given has all of it from that wake on. A later one has only what is heard from then on, and so has any
+ * which is opened by [openNow]. With no recording open the sound goes nowhere, and is forgotten within seconds.
  *
  * One thread reads the microphone and gives a recording its pieces, and another judges what was read. The
  * reading never waits for the judging. Judging which falls more than two seconds behind goes on from the newest,
@@ -92,8 +92,8 @@ interface Listener : Ear {
  * as it begins to hear and as it no longer does, from either thread: it hears while the microphone gives
  * something which can be sound and there is something to judge it with.
  *
- * [start] and [stop] are for one thread, and [open] and [close] are for one, which may be another. None of the
- * callbacks, nor a recording's, may wait for a thread which calls any of the four: they only hand things over.
+ * [start] and [stop] are for one thread, and [open], [openNow] and [close] are for one, which may be another. None of the
+ * callbacks, nor a recording's, may wait for a thread which calls any of them: they only hand things over.
  */
 class Listening(
     private val source: Source, private val load: () -> WakeWord?, private val bar: () -> Float,
@@ -159,7 +159,7 @@ class Listening(
         threads = emptyList()
     }
 
-    /** Begins a recording. False only if it isn't listening, as a microphone which has failed is soon opened again. */
+    /** Begins a recording, at the last wake if that was just now. False only if it isn't listening, as a microphone which has failed is soon opened again. */
     override fun open(onPiece: (ByteArray) -> Unit): Boolean = lock.withLock {
         if (!running) return false
         given = wokenAt?.takeIf { heard <= wokenUntil } ?: heard
@@ -168,7 +168,11 @@ class Listening(
         true
     }
 
-    override fun openNow(onPiece: (ByteArray) -> Unit): Boolean = open(onPiece)
+    override fun openNow(onPiece: (ByteArray) -> Unit): Boolean = lock.withLock {
+        // One which Talk did nothing about, that is, or it would have begun a recording already.
+        wokenAt = null
+        open(onPiece)
+    }
 
     /** Ends the recording. The microphone stays open. */
     override fun close() = lock.withLock { onPiece = null }

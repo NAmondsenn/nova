@@ -30,6 +30,10 @@ import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
 import nova.phone.talk.TalkService
 import nova.phone.talk.makeTalkChannel
+import nova.phone.wake.Listener
+import nova.phone.wake.Listening
+import nova.phone.wake.PhoneSource
+import nova.phone.wake.VoiceRemover
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -44,6 +48,10 @@ class NovaApp : Application() {
     lateinit var switchboard: Switchboard
         private set
     val ringer get() = switchboard.ringer
+
+    /** Which has to know the user's car, by its Bluetooth address. */
+    lateinit var room: PhoneRoom
+        private set
     private lateinit var accounts: Accounts
 
     /** Each is called when the Ringer's state has changed, from any thread, for its service and its screen. None may wait. */
@@ -51,6 +59,9 @@ class NovaApp : Application() {
 
     /** Called when the talk is over, on Talk's thread, for its service. */
     @Volatile var onTalkOver: () -> Unit = {}
+
+    // Whether the ring's own screen can be seen.
+    @Volatile private var ringShows = false
 
     /** Keeps the phone from sleeping while something rings, or is about to. */
     val awake: PowerManager.WakeLock by lazy {
@@ -70,7 +81,9 @@ class NovaApp : Application() {
         switchboard = Switchboard(
             // It never says that it stopped without being asked to, as Android ends apps all the time.
             makeLine = { account, onMessage, onState ->
-                Link({ dial(account.address) }, Hello(account.name, Build.MODEL, app), account.password, onMessage, onState)
+                // On the switchboard's own thread, which the phase is changed on as well.
+                val hello = Hello(account.name, Build.MODEL, app, drive = switchboard.drive.phase.how)
+                Link({ dial(account.address) }, hello, account.password, onMessage, onState)
             },
             app = app, load = accounts::load, running = SystemClock::elapsedRealtime,
             later = worker("switchboard"), talkLater = worker("talk"), sender = { sender(0, it) },
@@ -82,12 +95,16 @@ class NovaApp : Application() {
         registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = switchboard.unlocked()
         }, IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED)
-        switchboard.join(PhoneEar(this), PhoneMouth(this), PhoneRoom(this),
+        val voice = PhoneMouth(this)
+        val bell = PhoneMouth(this)
+        room = PhoneRoom(this)
+        switchboard.join(PhoneEar(this), voice, room,
             // Where it can be read before the first unlock, for what rings then. Nothing else is kept there.
             AlarmCopy(File(createDeviceProtectedStorageContext().filesDir, "alarms.json"), System::currentTimeMillis),
-            PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
+            bell, PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
             ringerLater = worker("ringer"), wakeAt = { wakeAt(this, it) }, onMissed = { showMissed(this, it) },
-            onRing = { for (each in onRing) each() })
+            onRing = { for (each in onRing) each() }, listener = listener(voice, bell), files = filesDir,
+            ringShows = { ringShows })
         ringer.set()
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)
@@ -101,6 +118,25 @@ class NovaApp : Application() {
     @Synchronized fun add(account: Account) {
         accounts.save(account)
         switchboard.use(account)
+    }
+
+    /** What hears the wake word in the car, without what the phone itself plays meanwhile. */
+    private fun listener(vararg mouths: PhoneMouth): Listener {
+        val remover = VoiceRemover()
+        val listening = Listening(PhoneSource(this), { switchboard.wakeWord() }, { switchboard.bar },
+            { switchboard.woken(it) }, { switchboard.hears(it) }, cleaner = remover)
+        // Only then, as what is played is copied for it.
+        return object : Listener by listening {
+            override fun start() {
+                for (mouth in mouths) mouth.onPlayed = remover::played
+                listening.start()
+            }
+
+            override fun stop() {
+                listening.stop()
+                for (mouth in mouths) mouth.onPlayed = null
+            }
+        }
     }
 
     /** False if Android won't have it, as the app is no longer in front. */
@@ -126,11 +162,11 @@ class NovaApp : Application() {
 
         // The next is started before the last is stopped, so that going from one to another isn't leaving.
         override fun onActivityStarted(activity: Activity) {
-            if (activity !is RingActivity && seen++ == 0) switchboard.front(true)
+            if (activity is RingActivity) ringShows = true else if (seen++ == 0) switchboard.front(true)
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (activity !is RingActivity && --seen == 0) switchboard.front(false)
+            if (activity is RingActivity) ringShows = false else if (--seen == 0) switchboard.front(false)
         }
 
         override fun onActivityCreated(activity: Activity, saved: Bundle?) {}

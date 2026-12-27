@@ -44,6 +44,9 @@ object Protocol {
     /** The most audio one message may carry, in bytes: the brain drops the connection over any more. */
     const val MAX_AUDIO = 320_000
 
+    /** What the phone listens for on a drive in the car. */
+    private const val WAKE_WORD = "Hey Nova"
+
     /** What the phone plays at, and so what the place it has got to in a sound is counted in. */
     const val SAMPLE_RATE = 48_000
 
@@ -113,13 +116,19 @@ object Protocol {
      * Throws [UnknownSatellite] when the brain doesn't know the name, and [WrongPassword] when the
      * brain's proof is wrong, in which case it has been given nothing made from the password, or
      * when it says the phone's is. [ProtocolError] and [EOFException] are as [read] throws them.
+     * In the car it is a satellite which listens for its wake word, and otherwise one which is pressed, a walk's too.
      * An empty [password] throws IllegalArgumentException, which is no IOException: Java makes no
      * key of nothing.
      */
     fun greet(input: InputStream, out: OutputStream, hello: Hello, password: String, nonce: String = newNonce()) {
+        val drive = when (hello.drive) {
+            null -> mapOf("push_to_talk" to true)
+            "car" -> mapOf("drive" to "car", "wake_word" to WAKE_WORD)
+            else -> mapOf("push_to_talk" to true, "drive" to hello.drive)
+        }
         write(out, "hello", mapOf("name" to hello.name, "hostname" to hello.hostname, "sample_rate" to SAMPLE_RATE,
-            "unclean" to hello.unclean, "nonce" to nonce, "push_to_talk" to true, "machine" to "phone",
-            "conversations" to true, "app" to hello.app))
+            "unclean" to hello.unclean, "nonce" to nonce, "machine" to "phone",
+            "conversations" to true, "app" to hello.app) + drive)
         // A hello is refused only for its name, as the brain has seen nothing of the password yet.
         val challenge = answer(input, "challenge", ::UnknownSatellite).fields
         val brainsNonce = challenge.opt("nonce")
