@@ -80,7 +80,8 @@ class LaidOutTest {
         val words = text.text.toString()
         val laid = text.layout
         for (line in 0 until laid.lineCount) {
-            assertTrue("$of: line $line of $words fits", laid.getLineWidth(line) <= text.width - text.paddingLeft - text.paddingRight + 1)
+            // But for the space it ends with, of which nothing is seen.
+            assertTrue("$of: line $line of $words fits", laid.getLineMax(line) <= text.width - text.paddingLeft - text.paddingRight + 1)
             val end = laid.getLineEnd(line)
             assertTrue("$of: $words is cut at $end", end == words.length || words[end - 1] == ' ')
         }

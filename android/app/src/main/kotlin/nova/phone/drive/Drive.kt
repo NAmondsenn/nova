@@ -203,7 +203,7 @@ class Drive(
         look()
         if (here) {
             // He tapped before he turned the ignition on, and that takes the question away with the walk's link.
-            if (phase == Phase.WALK && (question != null || askedAt != null)) joinedAt = now()
+            if (phase == Phase.WALK && !big && (question != null || askedAt != null)) joinedAt = now()
             if (phase == Phase.STOPPED || phase == Phase.WALK) go(Phase.CAR)
         } else if (phase == Phase.CAR) {
             stoppedAt = now()
