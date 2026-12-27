@@ -100,6 +100,9 @@ class Drive(
     @Volatile var phase = Phase.OFF
         private set
 
+    val on get() = phase != Phase.OFF
+    val keyWaits get() = false
+
     /** Whether the phone believes that big things are unlocked, which only the brain's word makes so. */
     @Volatile var big = false
         private set

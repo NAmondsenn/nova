@@ -1,5 +1,6 @@
 package nova.phone
 
+import nova.phone.drive.Phase
 import nova.phone.link.LinkState
 import nova.phone.talk.Face
 import org.json.JSONObject
@@ -13,12 +14,21 @@ data class Look(val face: Face, val words: String, val newer: String? = null) {
     val spoken get() = words.ifEmpty { if (face == Face.THINKING) "Thinking" else "Nova is speaking" }
 }
 
+enum class Waiting(val words: String) {
+    FOR_WORD("Say Hey Nova"),
+    FOR_FILES("Can't listen yet"),
+    TO_HEAR("Not hearing anything"),
+    FOR_CAR("Waiting for the car"),
+}
+
+fun waitingFor(phase: Phase, ready: Boolean, deaf: Boolean): Waiting? = null
+
 /**
  * What the screen shows for Talk's [face], and [link], which is what the link last said, or null while
  * there is none. [stops] is whether a tap would stop a ring, [refused] whether the user has said no to
  * the microphone, and [newer] is as [newerApp] has it.
  */
-fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean, newer: String? = null): Look {
+fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean, newer: String? = null, waiting: Waiting? = null): Look {
     val stranger = added == Added.NO || link == LinkState.UNKNOWN_NAME || link == LinkState.WRONG_PASSWORD
     val cantReach = added == Added.UNREADABLE || link == LinkState.NO_ANSWER
     val shown = when {

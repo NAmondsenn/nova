@@ -1,20 +1,28 @@
 package nova.phone.screen
 
+import nova.phone.Added
+import nova.phone.Look
+import nova.phone.drive.Phase
+import nova.phone.link.LinkState
+import nova.phone.lookFor
+import nova.phone.talk.Face
+import nova.phone.waitingFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StageTest {
     @Test fun `all is where the picture has it, in a window of the picture's size`() {
-        val places = placesFor(412f, 860f, bar = 24f, words = 30f)
-        assertEquals(387f, places.middle, 0.1f)
-        assertEquals(613f, places.words, 0.1f)
+        // The large button is 72 dp tall and stands 20 above the system's bar.
+        val places = placesFor(412f, 860f, bar = 24f + 92f, words = 30f)
+        assertEquals(370f, places.middle, 0.1f)
+        assertEquals(593f, places.words, 0.1f)
         assertEquals(1f, places.scale)
     }
 
     @Test fun `a taller phone has it as far down, and no larger`() {
         val places = placesFor(480f, 1040f, bar = 48f, words = 30f)
-        assertEquals(0.45f, places.middle / 1040, 0.001f)
+        assertEquals(0.43f, places.middle / 1040, 0.001f)
         assertEquals(1f, places.scale)
     }
 
@@ -36,14 +44,14 @@ class StageTest {
     }
 
     @Test fun `word of a newer app moves nothing upright, and on its side the words stand above it`() {
-        // It takes 72 dp on top of the bar.
-        val upright = placesFor(412f, 860f, bar = 24f + 72f, words = 30f)
-        assertEquals(387f, upright.middle, 0.1f)
-        assertEquals(613f, upright.words, 0.1f)
+        // It takes 64 dp on top of the large button.
+        val upright = placesFor(412f, 860f, bar = 24f + 92f + 64f, words = 30f)
+        assertEquals(370f, upright.middle, 0.1f)
+        assertEquals(593f, upright.words, 0.1f)
         assertEquals(1f, upright.scale)
-        val side = placesFor(915f, 412f, bar = 24f + 72f, words = 30f)
-        assertTrue("${side.words}", side.words + 30 <= 412 - 96 - 23.99f)
-        assertTrue("${side.scale}", side.scale > 0.5f)
+        val side = sidePlacesFor(915f, 412f, bar = 44f, right = 8f, words = 30f, buttons = 72f + 64f)
+        assertTrue("${side.words}", side.words + 30 <= side.buttons - 23.99f)
+        assertEquals(1f, side.scale)
     }
 
     @Test fun `the first opening is where its picture has it, and rises above the keyboard whole`() {
@@ -58,10 +66,62 @@ class StageTest {
         assertTrue("${above.middle}", above.middle + 150 * above.scale < above.words)
     }
 
-    @Test fun `on its side the orb is smaller, and still something to see and to press`() {
-        val places = placesFor(915f, 412f, bar = 24f, words = 30f)
-        assertTrue("${places.scale}", places.scale > 0.6f)
-        // At its smallest too, on a small phone with the largest letters.
-        assertTrue(300 * placesFor(640f, 360f, bar = 24f, words = 102f).scale > 100)
+    @Test fun `on its side all is where the picture has it, with the orb beside the words`() {
+        val places = sidePlacesFor(860f, 412f, bar = 44f, right = 8f, words = 30f, buttons = 72f)
+        assertEquals(214f, places.middle, 0.1f)
+        assertEquals(1f, places.scale)
+        assertEquals(630f, places.column, 0.1f)
+        assertEquals(380f, places.widest, 0.1f)
+        assertEquals(133f, places.words, 0.1f)
+        assertEquals(240f, places.buttons, 0.1f)
+    }
+
+    @Test fun `on its side the orb, the words and the buttons never meet, and stay in the window`() {
+        for (width in 480..1040 step 20) for (height in 220..460 step 20) for (bar in listOf(20f, 44f, 68f)) {
+            for (words in listOf(30f, 66f, 130f, 200f)) for (right in listOf(8f, 56f)) {
+                val buttons = 72f
+                if (height - bar - buttons < words + 40) continue
+                val places = sidePlacesFor(width.toFloat(), height.toFloat(), bar, right, words, buttons)
+                val of = "$width x $height, $bar, $words: ${places.scale}, ${places.words}, ${places.buttons}"
+                assertTrue(of, 150 * places.scale <= minOf(places.middle, height / 2f) + 0.01f && places.scale > 0.5f)
+                assertTrue(of, places.middle + 150 * places.scale <= places.column - places.widest / 2 + 0.01f)
+                assertTrue(of, places.column + places.widest / 2 <= width - right + 0.01f && places.widest > 0)
+                assertTrue(of, places.words >= 0 && places.words + words <= places.buttons - 23.99f)
+                assertTrue(of, places.buttons + buttons <= height - bar + 0.01f)
+            }
+        }
+    }
+
+    // What it says on a drive
+
+    private fun onDrive(phase: Phase, link: LinkState? = LinkState.CONNECTED, face: Face = Face.IDLE, ready: Boolean = true, deaf: Boolean = false) =
+        lookFor(face, link, Added.YES, stops = false, refused = false, waiting = waitingFor(phase, ready, deaf))
+
+    @Test fun `each part of a drive has its words`() {
+        assertEquals(Look(Face.IDLE, "Say Hey Nova"), onDrive(Phase.CAR))
+        // In this version a walk is as with no drive.
+        for (phase in listOf(Phase.WALK, Phase.OFF)) assertEquals(Look(Face.IDLE, "Tap to talk"), onDrive(phase, deaf = true, ready = false))
+        for (link in listOf(LinkState.CONNECTED, LinkState.NO_ANSWER, null)) {
+            assertEquals(Look(Face.NO_LINK, "Waiting for the car"), onDrive(Phase.STOPPED, link))
+        }
+    }
+
+    @Test fun `with nobody to hear him the orb is grey, and the words say why`() {
+        assertEquals(Look(Face.NO_LINK, "Not hearing anything"), onDrive(Phase.CAR, deaf = true))
+        assertEquals(Look(Face.NO_LINK, "Can't listen yet"), onDrive(Phase.CAR, ready = false, deaf = true))
+        for (phase in listOf(Phase.CAR, Phase.WALK)) {
+            assertEquals(Look(Face.NO_LINK, "Can't reach Nova"), onDrive(phase, LinkState.NO_ANSWER, ready = false, deaf = true))
+        }
+        // It hasn't been tried yet.
+        for (link in listOf(null, LinkState.CONNECTING)) assertEquals("Say Hey Nova", onDrive(Phase.CAR, link, Face.NO_LINK).words)
+        assertEquals("Nova doesn't know this phone. Add it again in settings.", onDrive(Phase.CAR, LinkState.UNKNOWN_NAME).words)
+    }
+
+    @Test fun `what Nova does is shown on a drive as ever`() {
+        for (phase in Phase.entries) {
+            assertEquals(Look(Face.LISTENING, "Listening"), onDrive(phase, face = Face.LISTENING, deaf = true))
+            assertEquals(Look(Face.SPEAKING, ""), onDrive(phase, face = Face.SPEAKING))
+            assertEquals(Look(Face.IN_CALL, "You're on a call"), onDrive(phase, face = Face.IN_CALL))
+        }
     }
 }

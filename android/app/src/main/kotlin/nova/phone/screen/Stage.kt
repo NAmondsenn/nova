@@ -72,11 +72,15 @@ fun placesFor(width: Float, height: Float, bar: Float, words: Float, first: Bool
     return Places(middle, (room / BODY).coerceIn(0f, 1f), top)
 }
 
+class SidePlaces(val middle: Float, val scale: Float, val column: Float, val widest: Float, val words: Float, val buttons: Float)
+
+fun sidePlacesFor(width: Float, height: Float, bar: Float, right: Float, words: Float, buttons: Float) = SidePlaces(0f, 0f, 0f, 0f, 0f, 0f)
+
 /**
  * All of the screen: the orb, its words under it, the gear in the corner and word of a newer app at the
  * bottom, on the window's black. Until the phone has been added there is only the orb, and the [welcome] under it.
  */
-class Stage(context: Context) : ViewGroup(context) {
+class Stage(context: Context, driving: Boolean = false) : ViewGroup(context) {
     /** TalkBack says its new words without being asked, but for while the microphone is open. */
     val orb = OrbView(context).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
 
@@ -102,6 +106,9 @@ class Stage(context: Context) : ViewGroup(context) {
     /** Only there while there is a newer app. It is quiet, as nothing depends on it, and stays while Nova talks. */
     val newer = pill(context, "New version", Color.TRANSPARENT, PLAIN, NEWER_EDGE).apply { minHeight = px(TOUCH) }
 
+    val big = goldButton(context, "")
+    val unlock = goldButton(context, "")
+
     /** The first opening. It is over the orb, whose square is wider and higher than the orb itself. */
     val welcome = Welcome(context)
 
@@ -118,7 +125,7 @@ class Stage(context: Context) : ViewGroup(context) {
     }
 
     /** Shows Nova as [look] has it, or for the [first] opening waiting, whatever it does. */
-    fun show(look: Look, first: Boolean) {
+    fun show(look: Look, first: Boolean = false, line: String? = null, unlock: Boolean = false) {
         orb.face = if (first) Face.IDLE else look.face
         orb.contentDescription = look.spoken
         // There it is no button, only something to see.

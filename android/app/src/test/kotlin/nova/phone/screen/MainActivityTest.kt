@@ -1,5 +1,6 @@
 package nova.phone.screen
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,5 +18,41 @@ class MainActivityTest {
 
     @Test fun `whoever opens the app for a ring or in a talk isn't led away from it`() {
         assertFalse(leadsToLight(on = false, quiet = false, installed = 200, led = 100))
+    }
+
+    private fun next(
+        microphone: Boolean = true, bluetooth: Boolean = true, notifications: Boolean = true, car: Boolean = true,
+        asked: Boolean = false, answered: Boolean = false,
+    ) = nextFor(microphone, bluetooth, notifications, car, asked, answered)
+
+    @Test fun `with nothing missing a drive starts`() {
+        assertEquals(Next.START, next())
+        assertEquals(Next.START, next(asked = true, answered = true))
+        assertEquals(Next.START, next(asked = true))
+    }
+
+    @Test fun `Android asks for whatever is missing first`() {
+        assertEquals(Next.ASK, next(microphone = false))
+        assertEquals(Next.ASK, next(bluetooth = false))
+        assertEquals(Next.ASK, next(notifications = false))
+        assertEquals(Next.ASK, next(microphone = false, bluetooth = false, notifications = false, car = false))
+    }
+
+    @Test fun `without the microphone or Bluetooth there is no drive, and the next press leads to where they are allowed`() {
+        for ((microphone, bluetooth) in listOf(true to false, false to true, false to false)) {
+            assertEquals(Next.REFUSED, next(microphone, bluetooth, asked = true, answered = true))
+            assertEquals(Next.ALLOW, next(microphone, bluetooth, asked = true))
+        }
+    }
+
+    @Test fun `a drive does without its notification, which is asked for once`() {
+        assertEquals(Next.START, next(notifications = false, asked = true, answered = true))
+        assertEquals(Next.START, next(notifications = false, asked = true))
+    }
+
+    @Test fun `with no car picked that comes first, once Android has nothing left to ask`() {
+        assertEquals(Next.PICK_CAR, next(car = false))
+        assertEquals(Next.PICK_CAR, next(car = false, asked = true, answered = true))
+        assertEquals(Next.ASK, next(car = false, bluetooth = false))
     }
 }

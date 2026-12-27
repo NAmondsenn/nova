@@ -29,6 +29,10 @@ private const val LED = "led"
  */
 fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on && quiet && installed != led
 
+enum class Next { ASK, REFUSED, ALLOW, PICK_CAR, START }
+
+fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car: Boolean, asked: Boolean, answered: Boolean) = Next.REFUSED
+
 /**
  * The app's first screen, which shows what the switchboard says and passes on the taps. [Stage] has its look.
  * Until the phone has been added it asks where Nova is instead, and opens the settings page there, which can

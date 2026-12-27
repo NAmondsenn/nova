@@ -635,4 +635,57 @@ class DriveTest {
         start(carHere = false)
         assertEquals(listOf(Phase.CAR), phases)
     }
+
+    @Test fun `there is a drive from the moment it is asked for, so that its service has something to run for`() {
+        assertFalse(drive.on)
+        drive.start(carHere = true)
+        assertTrue(drive.on)
+        assertEquals(Phase.OFF, drive.phase)
+        pass()
+        assertTrue(drive.on)
+        car(false)
+        assertTrue(drive.on)
+        // Pressed twice, it is the one drive all the same.
+        drive.start(carHere = true)
+        pass()
+        end()
+        assertFalse(drive.on)
+        // Ended and started again before either has been done.
+        drive.start(carHere = false)
+        drive.end()
+        drive.start(carHere = false)
+        assertTrue(drive.on)
+        pass()
+        assertEquals(Phase.WALK, drive.phase)
+        assertTrue(drive.on)
+    }
+
+    @Test fun `a key waits from when it was sent until he has settled it, or the link has gone`() {
+        var changes = 0
+        start(carHere = true)
+        drive.key(byteArrayOf(1))
+        pass()
+        assertFalse(drive.keyWaits)
+        connect()
+        say("drive", "on" to true, "big" to false, "why" to "no_key")
+        drive.onChanged = { changes++ }
+        drive.key(byteArrayOf(1))
+        pass()
+        assertTrue(drive.keyWaits)
+        assertEquals(1, changes)
+        // Said by himself of the drive, which settles nothing.
+        say("drive", "on" to true, "big" to false, "why" to "said")
+        assertTrue(drive.keyWaits)
+        for (why in listOf("no_key", null)) {
+            say("drive", "on" to true, "big" to false, "why" to why)
+            assertFalse(drive.keyWaits)
+            drive.key(byteArrayOf(1))
+            pass()
+            assertTrue(drive.keyWaits)
+        }
+        assertEquals(1, keyKept)
+        lose()
+        assertFalse(drive.keyWaits)
+        assertEquals(6, changes)
+    }
 }

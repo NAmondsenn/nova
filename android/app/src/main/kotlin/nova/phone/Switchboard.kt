@@ -190,6 +190,10 @@ class Switchboard(
      */
     val quiet get() = !serving && !holding && look.face in setOf(Face.IDLE, Face.NO_LINK) && ringer.state < RingState.WAITING
 
+    val waiting: Waiting? get() = null
+    @Volatile var onConnected: () -> Unit = {}
+    fun tellPaired(list: ByteArray): Boolean = false
+
     /** Whether what listens for the wake word hears anything, from any thread. */
     @Volatile var hearing = false
         private set

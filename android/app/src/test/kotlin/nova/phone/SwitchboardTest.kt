@@ -1879,4 +1879,102 @@ class SwitchboardTest {
         brainRings()
         assertEquals("alarm_sound.b.wav", voice.heard["71"])
     }
+
+    @Test fun `the screen says what the drive waits for`() {
+        begin()
+        startDrive()
+        connect()
+        // The brain has yet to give the phone what it listens with.
+        assertEquals(Look(Face.NO_LINK, "Can't listen yet"), switchboard.look)
+        assertEquals(Waiting.FOR_FILES, switchboard.waiting)
+        File(folder.root, "wake").mkdirs()
+        for (name in listOf("melspectrogram.onnx", "embedding_model.onnx", "hey_nova.onnx")) {
+            File(folder.root, "wake/$name").writeText("a model")
+        }
+        switchboard.hears(true)
+        pass()
+        assertEquals(Look(Face.IDLE, "Say Hey Nova"), switchboard.look)
+        wake()
+        assertEquals("Listening", switchboard.look.words)
+        endTurn()
+        voice.finish()
+        pass()
+        assertEquals("Say Hey Nova", switchboard.look.words)
+
+        // A microphone takes a moment to begin, and may fail for one.
+        switchboard.hears(false)
+        pass(2900)
+        assertEquals("Say Hey Nova", switchboard.look.words)
+        pass(300)
+        assertEquals(Look(Face.NO_LINK, "Not hearing anything"), switchboard.look)
+        assertEquals(Waiting.TO_HEAR, switchboard.waiting)
+        call(true)
+        assertEquals("You're on a call", switchboard.look.words)
+        call(false)
+        switchboard.hears(true)
+        pass()
+        assertEquals("Say Hey Nova", switchboard.look.words)
+
+        lose()
+        assertEquals(Look(Face.NO_LINK, "Can't reach Nova"), switchboard.look)
+        car(false)
+        assertEquals(Look(Face.NO_LINK, "Waiting for the car"), switchboard.look)
+        car(true)
+        connect()
+        assertEquals("Say Hey Nova", switchboard.look.words)
+        endDrive()
+        say("drive", "on" to false, "big" to false)
+        front()
+        connect()
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        assertNull(switchboard.waiting)
+        startDrive(carHere = false)
+        connect()
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+    }
+
+    @Test fun `a car which comes with the microphone never beginning is said to be deaf`() {
+        begin()
+        File(folder.root, "wake").mkdirs()
+        for (name in listOf("melspectrogram.onnx", "embedding_model.onnx", "hey_nova.onnx")) {
+            File(folder.root, "wake/$name").writeText("a model")
+        }
+        startDrive(carHere = false)
+        pass(MINUTE)
+        assertEquals("Tap to talk", switchboard.look.words)
+        car(true)
+        connect()
+        assertEquals("Say Hey Nova", switchboard.look.words)
+        pass(3200)
+        assertEquals("Not hearing anything", switchboard.look.words)
+    }
+
+    @Test fun `the paired devices go out on each connection, and none is told of without one`() {
+        assertFalse(switchboard.tellPaired(ByteArray(2)))
+        switchboard.onConnected = { assertTrue(switchboard.tellPaired(ByteArray(2))) }
+        begin()
+        // The brain hangs up on whoever says anything before the first.
+        assertEquals(listOf("away", "bluetooth", "echo_ready"), line.types())
+        repeat(3) { driveState(stop = 1, confidence = 0.75) }
+        assertEquals(1, line.types().count { it == "bluetooth" })
+        lose()
+        connect()
+        assertEquals(1, line.types().takeLast(3).count { it == "bluetooth" })
+    }
+
+    @Test fun `the driving screen hears of the link, and the service that there is a drive before there is one`() {
+        begin()
+        startDrive()
+        val links = mutableListOf<Boolean>()
+        switchboard.onDrive = { links += switchboard.linked }
+        connect()
+        lose()
+        assertEquals(listOf(true, false), links.distinct())
+        endDrive()
+        assertFalse(switchboard.holding)
+        switchboard.drive.start(carHere = true)
+        assertTrue(switchboard.holding)
+        pass()
+        assertTrue(switchboard.holding)
+    }
 }

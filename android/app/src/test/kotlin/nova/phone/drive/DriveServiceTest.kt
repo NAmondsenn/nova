@@ -1,0 +1,39 @@
+package nova.phone.drive
+
+import nova.phone.Waiting
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DriveServiceTest {
+    @Test fun `the phone is kept awake while there is something to hear or to time, and not through a stop`() {
+        for (parting in Parting.entries) {
+            assertTrue(awakeFor(Phase.CAR, parting) >= 12 * 60 * 60_000L)
+            assertTrue(awakeFor(Phase.WALK, parting) >= 12 * 60 * 60_000L)
+        }
+        assertEquals(0, awakeFor(Phase.STOPPED, Parting.NONE))
+        assertEquals(0, awakeFor(Phase.OFF, Parting.NONE))
+    }
+
+    @Test fun `it stays awake for what is said as a drive pauses or ends, and no longer`() {
+        for (phase in listOf(Phase.STOPPED, Phase.OFF)) for (parting in Parting.entries - Parting.NONE) {
+            // The most Drive gives that is twenty seconds.
+            assertTrue("$phase, $parting", awakeFor(phase, parting) in 20_000L..60_000L)
+        }
+    }
+
+    @Test fun `the notification says how the drive stands`() {
+        assertEquals("Listening for Hey Nova", noticeFor(Phase.CAR, Waiting.FOR_WORD))
+        assertEquals("Waiting for the car", noticeFor(Phase.STOPPED, Waiting.FOR_CAR))
+        assertEquals("Walking: tap to talk", noticeFor(Phase.WALK, null))
+        assertEquals("Driving mode off", noticeFor(Phase.OFF, null))
+    }
+
+    @Test fun `it doesn't say that it listens where it can't`() {
+        assertEquals("Can't listen yet", noticeFor(Phase.CAR, Waiting.FOR_FILES))
+        assertEquals("Not hearing anything", noticeFor(Phase.CAR, Waiting.TO_HEAR))
+        // Each comes from a thread of its own, and one of them may still be the last phase's.
+        for (last in listOf(null, Waiting.FOR_CAR)) assertEquals("Listening for Hey Nova", noticeFor(Phase.CAR, last))
+        assertEquals("Waiting for the car", noticeFor(Phase.STOPPED, Waiting.TO_HEAR))
+    }
+}
