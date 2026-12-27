@@ -118,7 +118,7 @@ class LaidOutTest {
             check(laid(width, height, driving = false) { show(Look(Face.IDLE, words)) }, "$of, $words", "Start driving", words)
         }
         for (words in listOf("Tap to talk", "Can't reach Nova")) {
-            for (line in listOf("Pick your car in Settings first", "Allow nearby devices so Nova knows your car")) {
+            for (line in listOf("Pick your car in Settings first", "Allow nearby devices so Nova knows your car", "Couldn't start. Try again.")) {
                 val stage = laid(width, height, driving = false) { show(Look(Face.IDLE, words, newer = "https://github.com/"), line = line) }
                 check(stage, "$of, $line", "Start driving", words, line)
             }
@@ -144,14 +144,22 @@ class LaidOutTest {
         }
     }
 
+    @Test fun `word of a newer app is left for after the drive`() = each { width, height, of ->
+        val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, "Say Hey Nova", newer = "https://github.com/")) }
+        check(stage, of, "End driving", "Say Hey Nova")
+        assertEquals(of, View.GONE, stage.newer.visibility)
+    }
+
     @Test fun `Unlock is easy to hit, and what he has to do for the key is there to be read`() = each { width, height, of ->
         for (words in listOf("Say Hey Nova", "Not hearing anything", "Listening", "You're on a call")) {
             val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, words), line = "Big things are locked", unlock = true) }
             check(stage, "$of, $words", "End driving", words, "Big things are locked", "Unlock")
             whole(stage.unlock, of)
             assertTrue("$of: Unlock is ${stage.unlock.height} high", stage.unlock.height >= 64 * density)
-            val approve = "Approve this phone's fingerprint in the notification"
-            check(laid(width, height, driving = true) { show(Look(Face.IDLE, words), line = approve) }, "$of, $words", "End driving", words, approve)
+            for (line in listOf("Approve this phone's fingerprint in the notification", "Set a screen lock to unlock big things",
+                "Your car isn't connected yet")) {
+                check(laid(width, height, driving = true) { show(Look(Face.IDLE, words), line = line) }, "$of, $words", "End driving", words, line)
+            }
         }
     }
 
@@ -183,28 +191,52 @@ class LaidOutTest {
         }
     }
 
+    private fun line(drive: Drive, linked: Boolean = true, secure: Boolean = true) = driveLine(drive, linked, secure)
+
     @Test fun `it says that big things are locked while they are, on a drive with a link`() {
-        for (carHere in listOf(true, false)) {
-            val on = drive(carHere)
-            assertEquals("Big things are locked", lockedLine(on.drive, linked = true))
-            assertNull(lockedLine(on.drive, linked = false))
-            on.say(null)
-            assertNull(lockedLine(on.drive, linked = true))
-        }
+        val inCar = drive()
+        val walk = drive(carHere = false)
+        for (on in listOf(inCar, walk)) assertEquals("Big things are locked", line(on.drive))
+        assertNull(line(inCar.drive, linked = false))
+        inCar.say(null)
+        assertNull(line(inCar.drive))
         val stopped = drive().drive
         stopped.car(false)
-        assertNull(lockedLine(stopped, linked = true))
+        assertNull(line(stopped))
         stopped.end()
-        assertNull(lockedLine(stopped, linked = true))
+        assertNull(line(stopped))
     }
 
     @Test fun `until he has approved the phone's key it says where to`() {
         val on = drive()
         on.say("no_key")
         on.drive.key(byteArrayOf(1))
-        assertEquals("Approve this phone's fingerprint in the notification", lockedLine(on.drive, linked = true))
+        // Which comes before all else there is to say.
+        for (secure in listOf(true, false)) assertEquals("Approve this phone's fingerprint in the notification", line(on.drive, secure = secure))
         on.say("no_key")
-        assertEquals("Big things are locked", lockedLine(on.drive, linked = true))
+        assertEquals("Big things are locked", line(on.drive))
+    }
+
+    @Test fun `with no screen lock on the phone it says to set one, as nothing else can unlock them`() {
+        for (carHere in listOf(true, false)) {
+            val on = drive(carHere)
+            assertEquals("Set a screen lock to unlock big things", line(on.drive, secure = false))
+            assertFalse(line(on.drive, linked = false, secure = false) == "Set a screen lock to unlock big things")
+        }
+    }
+
+    @Test fun `on a walk nobody meant it says that the car isn't there, until it is or there are headphones`() {
+        val on = drive(carHere = false)
+        assertEquals("Your car isn't connected yet", line(on.drive, linked = false))
+        // Big things come first.
+        assertEquals("Big things are locked", line(on.drive))
+        on.say(null)
+        assertEquals("Your car isn't connected yet", line(on.drive))
+        on.drive.headset(true)
+        assertNull(line(on.drive))
+        val joined = drive(carHere = false).drive
+        joined.car(true)
+        assertNull(line(joined, linked = false))
     }
 
     private fun ViewGroup.all(): List<View> = (0 until childCount).map(::getChildAt)

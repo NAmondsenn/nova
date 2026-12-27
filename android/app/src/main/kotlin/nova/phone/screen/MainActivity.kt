@@ -59,6 +59,16 @@ fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car
     else -> Next.START
 }
 
+/**
+ * What stands under Nova's words on the first screen, or null for nothing: that Bluetooth is [refused], that he was
+ * sent to [pick] his car and hasn't, or that Android wouldn't have the last drive, which [failed] to start.
+ */
+fun firstLine(refused: Boolean, pick: Boolean, failed: Boolean): String? = when {
+    refused -> "Allow nearby devices so Nova knows your car"
+    pick -> "Pick your car in Settings first"
+    else -> null
+}
+
 // What the two questions for permissions are known by: a tap's, and that of "Start driving".
 private const val FOR_TAP = 0
 private const val FOR_DRIVE = 1

@@ -94,6 +94,51 @@ class MouthTest {
         assertEquals(1018L, told.pieces.single().second)
     }
 
+    /** One look at a sound at 1000 samples a second, of which there is one every 10 ms. */
+    private fun Told.look(sound: Outgoing, head: Long, atMillis: Long) {
+        if (sound.due(head, all = false)) by(sound, head, atMillis)
+    }
+
+    @Test fun `it is told every 30 ms at the latest, which is sooner than a car plays it`() {
+        val sound = Outgoing(1000, 1, 1000)
+        val told = Told()
+        sound.gave(0, pcm(*IntArray(200) { it }), 0, 200)
+        for (at in 10L..200L step 10) {
+            told.look(sound, at, at)
+            assertTrue("${sound.untold(at)} at $at", sound.untold(at) < 30)
+        }
+        assertEquals((0 until 180).toList(), told.pieces.flatMap { it.first })
+        for ((pcm, at) in told.pieces) assertEquals(pcm.first().toLong(), at)
+    }
+
+    @Test fun `what is left as a reply runs dry is told before the gap and not after it`() {
+        val sound = Outgoing(1000, 1, 1000)
+        val told = Told()
+        sound.gave(0, pcm(*IntArray(70) { it }), 0, 70)
+        for (at in 10L..500L step 10) told.look(sound, minOf(at, 70), at)
+        assertEquals((0 until 70).toList(), told.pieces.flatMap { it.first })
+        // Up to the one look later than it was heard.
+        assertTrue("${told.pieces.last()}", told.pieces.last().let { (pcm, at) -> at - pcm.first() in 0..10 })
+        told.pieces.clear()
+        // The rest of it comes.
+        sound.gave(70, pcm(*IntArray(100) { 70 + it }), 0, 100)
+        for (at in 510L..600L step 10) told.look(sound, at - 430, at)
+        assertEquals(500L, told.pieces.first().second)
+        assertEquals(70, told.pieces.first().first.first())
+    }
+
+    @Test fun `a new sound begins as late as the last one was heard`() {
+        val told = Told()
+        val first = Outgoing(1000, 1, 10)
+        first.gave(0, pcm(1, 2, 3, 4), 0, 4)
+        first.stamped(1, 1119 * MILLISECOND, 2, 1000 * MILLISECOND)
+        assertEquals(120 * MILLISECOND, first.late)
+        val next = Outgoing(1000, 1, 10, first.late)
+        next.gave(0, pcm(5, 6), 0, 2)
+        told.by(next, 2, 2000)
+        assertEquals(listOf(5, 6) to 2118L, told.pieces.single())
+    }
+
     @Test fun `one who begins to listen in the middle of a sound is told of what is given from then on`() {
         val sound = Outgoing(1000, 1, 4)
         val told = Told()

@@ -32,6 +32,8 @@ class DriveServiceTest {
     @Test fun `it doesn't say that it listens where it can't`() {
         assertEquals("Can't listen yet", noticeFor(Phase.CAR, Waiting.FOR_FILES))
         assertEquals("Not hearing anything", noticeFor(Phase.CAR, Waiting.TO_HEAR))
+        assertEquals("Muted", noticeFor(Phase.CAR, Waiting.MUTED))
+        assertEquals("You're on a call", noticeFor(Phase.CAR, Waiting.IN_CALL))
         // Each comes from a thread of its own, and one of them may still be the last phase's.
         for (last in listOf(null, Waiting.FOR_CAR)) assertEquals("Listening for Hey Nova", noticeFor(Phase.CAR, last))
         assertEquals("Waiting for the car", noticeFor(Phase.STOPPED, Waiting.TO_HEAR))

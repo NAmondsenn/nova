@@ -2,6 +2,7 @@ package nova.phone.screen
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,6 +49,13 @@ class MainActivityTest {
     @Test fun `a drive does without its notification, which is asked for once`() {
         assertEquals(Next.START, next(notifications = false, asked = true, answered = true))
         assertEquals(Next.START, next(notifications = false, asked = true))
+    }
+
+    @Test fun `why a drive didn't start is said, the first thing to put right first`() {
+        assertNull(firstLine(refused = false, pick = false, failed = false))
+        assertEquals("Couldn't start. Try again.", firstLine(refused = false, pick = false, failed = true))
+        assertEquals("Pick your car in Settings first", firstLine(refused = false, pick = true, failed = true))
+        assertEquals("Allow nearby devices so Nova knows your car", firstLine(refused = true, pick = true, failed = true))
     }
 
     @Test fun `with no car picked that comes first, once Android has nothing left to ask`() {

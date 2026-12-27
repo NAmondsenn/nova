@@ -1,5 +1,6 @@
 package nova.phone.drive
 
+import android.media.AudioDeviceInfo
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -176,39 +177,68 @@ class BluetoothTest {
     private val told = mutableListOf<Boolean>()
     private val watch = CarWatch { told += it }
 
+    // As which types Android lists it, if at all.
+    private val classic = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+    private val low = setOf(AudioDeviceInfo.TYPE_BLE_HEADSET)
+    private val none = emptySet<Int>()
+
     @Test fun `the car is there and gone as its Bluetooth says, however soon after one another`() {
         watch.link(up = true, low = false)
-        watch.sound(true)
+        watch.sound(classic)
         told.clear()
         // The engine starts, and Android takes a while to have it off its list of what plays.
         watch.link(up = false, low = false)
-        watch.sound(true)
+        watch.sound(classic)
         watch.link(up = true, low = false)
         assertEquals(listOf(false, true), told)
     }
 
-    @Test fun `what plays only counts as it changes`() {
-        watch.sound(false)
+    @Test fun `that it plays only counts as it changes, and that it no longer does isn't its going`() {
+        watch.sound(none)
         assertEquals(0, told.size)
-        watch.sound(true)
-        watch.sound(true)
+        watch.sound(classic)
+        watch.sound(setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
         assertEquals(listOf(true), told)
         // It has gone, and something else is plugged in before Android has noticed.
         watch.link(up = false, low = false)
-        watch.sound(true)
+        watch.sound(classic)
+        watch.sound(none)
         assertEquals(listOf(true, false), told)
-        watch.sound(false)
-        assertFalse(told.last())
+        watch.sound(classic)
+        assertEquals(listOf(true, false, true), told)
+    }
+
+    @Test fun `earbuds which take the sound over leave the car where it is`() {
+        for (types in listOf(classic, setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO), classic + low)) {
+            watch.link(up = true, low = false)
+            watch.sound(types)
+            told.clear()
+            // Android only lists the one which plays, and the car's link is still up.
+            watch.sound(none)
+            assertEquals("$types", 0, told.size)
+            watch.link(up = false, low = false)
+            assertEquals("$types", listOf(false), told)
+        }
+    }
+
+    @Test fun `with Bluetooth turned off the car has gone, whatever it plays by`() {
+        for (types in listOf(classic, low)) {
+            watch.sound(types)
+            told.clear()
+            watch.off()
+            assertEquals("$types", listOf(false), told)
+            watch.sound(none)
+        }
     }
 
     @Test fun `a link of low energy says nothing by itself`() {
         watch.link(up = true, low = true)
         assertEquals(0, told.size)
-        watch.sound(true)
+        watch.sound(low)
         watch.link(up = false, low = true)
         assertEquals(listOf(true), told)
         // What such a car plays with does.
-        watch.sound(false)
+        watch.sound(none)
         assertEquals(listOf(true, false), told)
     }
 }

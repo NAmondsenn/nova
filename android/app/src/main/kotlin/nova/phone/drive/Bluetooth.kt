@@ -164,6 +164,9 @@ class Cars(
 class CarWatch(private val tell: (Boolean) -> Unit) {
     private var plays = false
 
+    /** The phone's Bluetooth is off. */
+    fun off() {}
+
     /** The car's Bluetooth is [up] or gone, by a link which is of low energy or not. */
     fun link(up: Boolean, low: Boolean) {
         if (!low) tell(up)
@@ -173,7 +176,8 @@ class CarWatch(private val tell: (Boolean) -> Unit) {
      * Whether the phone can play through the car now. Only a change counts, as Android takes it off its list a while after
      * the car has gone, and says what is on it whenever anything else comes or goes.
      */
-    fun sound(here: Boolean) {
+    fun sound(types: Set<Int>) {
+        val here = types.isNotEmpty()
         if (here == plays) return
         plays = here
         tell(here)

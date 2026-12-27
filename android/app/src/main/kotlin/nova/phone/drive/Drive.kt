@@ -114,6 +114,10 @@ class Drive(
     @Volatile var parting = Parting.NONE
         private set
 
+    /** Whether headphones are connected, as far as it has been told. */
+    @Volatile var headset = false
+        private set
+
     /** Called when any of those has changed. */
     @Volatile var onChanged: () -> Unit = {}
 
@@ -122,13 +126,17 @@ class Drive(
      * only called just after he has started the drive or pressed to unlock, and mustn't wait: the signature, which is
      * DER, is given to answer, from any thread. Without one big things stay locked.
      */
-    @Volatile var onChallenge: (how: String, challenge: ByteArray, answer: (ByteArray) -> Unit) -> Unit = { _, _, _ -> }
+    @Volatile var onChallenge: (how: String, challenge: ByteArray, answer: (ByteArray?) -> Unit) -> Unit = { _, _, _ -> }
 
     /** The brain was asked for a challenge, and has no [key] of this phone's to check the answer with. */
     @Volatile var onNoKey: () -> Unit = {}
 
-    /** The [key] which was sent has been approved. Nothing is unlocked by it until the user presses for that. */
-    @Volatile var onKeyKept: () -> Unit = {}
+    /** Whether one of the app's screens is in front of the user now. */
+    @Volatile var inFront: () -> Boolean = { false }
+
+    /** Whether the last drive ended by itself, as its stop ran out. */
+    @Volatile var ranOut = false
+        private set
 
     // The last start which was asked for, until it has been dealt with.
     @Volatile private var starting: Any? = null
@@ -146,8 +154,6 @@ class Drive(
     private var walkFrom = 0L
     private var lengths = 1
     private var asked: Long? = null
-
-    private var headset = false
 
     // Whether the brain has yet to say that it knows of the last drive's end.
     private var owed = false
@@ -392,7 +398,6 @@ class Drive(
         // Whatever else it says unasked while a key waits is that the user has settled that.
         if (!answer && !said && keyWaits) {
             waitForKey(false)
-            if (why == null) onKeyKept()
         }
         if (!on && endTold) {
             // The answer to the end it was told of, which isn't that of a drive which has begun since.
@@ -430,7 +435,7 @@ class Drive(
         onChallenge(how, challenge) { signature ->
             hand {
                 // The brain takes one answer, for the phase it was asked in, and has locked everything on another connection.
-                if (!signed && connection === on && phase.how == how) {
+                if (signature != null && !signed && connection === on && phase.how == how) {
                     signed = true
                     ask("drive_start", "how" to how, "signature" to Base64.getEncoder().encodeToString(signature))
                 }

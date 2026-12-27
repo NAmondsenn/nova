@@ -21,13 +21,16 @@ class DriveKeyTest {
         var dropped = false
         var broken = false
 
+        // For how many more times it can't begin a signature.
+        var failsFor = 0
+
         override fun signer(): Signature? {
-            check(!broken) { "Android's keystore is out of order" }
+            check(!broken && failsFor-- <= 0) { "Android's keystore is out of order" }
             val key = pair?.private?.takeIf { !dropped } ?: return null
             return Signature.getInstance("SHA256withECDSA").apply { initSign(key) }
         }
 
-        override fun public() = pair?.public?.encoded?.takeIf { signer() != null }
+        override fun public() = pair?.public?.encoded
 
         override fun make(): ByteArray {
             check(!broken) { "Android's keystore is out of order" }
@@ -59,10 +62,13 @@ class DriveKeyTest {
     private val prompt = PretendPrompt()
     private val sent = mutableListOf<ByteArray>()
     private val answers = mutableListOf<ByteArray>()
+
+    // How often it was said that there will be no answer.
+    private var refusals = 0
     private val fingerprint = Fingerprint(keys, prompt, { "phone" }, { sent += it }, { it() })
 
     private fun challenge(how: String = "car", bytes: ByteArray = CHALLENGE) =
-        fingerprint.challenged(how, bytes) { answers += it }
+        fingerprint.challenged(how, bytes) { if (it == null) refusals++ else answers += it }
 
     /** What the brain does with an answer, as driving.py has it. */
     private fun brainTakes(answer: ByteArray, how: String = "car", challenge: ByteArray = CHALLENGE) =
@@ -94,6 +100,7 @@ class DriveKeyTest {
         // This one was never begun with a key, and says so as it is to sign, much as Android's does with no fingerprint.
         prompt.asked.last().second(Signature.getInstance("SHA256withECDSA"))
         assertEquals(0, answers.size)
+        assertEquals(2, refusals)
         challenge()
         prompt.touch()
         assertEquals(1, answers.size)
@@ -133,6 +140,32 @@ class DriveKeyTest {
         fingerprint.noKey()
         assertEquals(3, keys.made)
         assertArrayEquals(keys.pair!!.public.encoded, sent.last())
+    }
+
+    @Test fun `a passing fault of the keystore leaves an approved key alone, and a second in a row doesn't`() {
+        val approved = keys.make()
+        repeat(3) {
+            keys.failsFor = 1
+            challenge()
+            assertEquals(0, prompt.asked.size)
+            assertEquals(it + 1, refusals)
+            // It was only for a moment.
+            challenge()
+            prompt.touch()
+            prompt.asked.clear()
+        }
+        assertEquals(1, keys.made)
+        assertEquals(3, answers.size)
+        assertEquals(0, sent.size)
+        keys.failsFor = 2
+        challenge()
+        challenge()
+        assertEquals(2, keys.made)
+        assertTrue(!approved.contentEquals(sent.single()))
+        // The brain asks for it as well, with the key only out of order for now.
+        keys.failsFor = 1
+        fingerprint.noKey()
+        assertEquals(2, keys.made)
     }
 
     @Test fun `the question goes with the drive it was asked for`() {

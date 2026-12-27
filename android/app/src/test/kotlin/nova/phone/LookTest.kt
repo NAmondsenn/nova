@@ -1,5 +1,6 @@
 package nova.phone
 
+import nova.phone.drive.Phase
 import nova.phone.link.LinkState
 import nova.phone.talk.Face
 import org.json.JSONObject
@@ -75,6 +76,24 @@ class LookTest {
     /** What the brain says for an app in its state, if anything. */
     private fun state(vararg app: Pair<String, Any?>) =
         JSONObject().put("app", JSONObject().apply { for ((name, value) in app) put(name, value) })
+
+    @Test fun `on a drive the car waits for the wake word only if it can hear and heed one`() {
+        fun car(ready: Boolean = true, deaf: Boolean = false, muted: Boolean = false, inCall: Boolean = false) =
+            waitingFor(Phase.CAR, ready, deaf, muted, inCall)
+        assertEquals(Waiting.FOR_WORD, car())
+        assertEquals(Waiting.TO_HEAR, car(deaf = true))
+        assertEquals(Waiting.MUTED, car(muted = true))
+        assertEquals(Waiting.MUTED, car(muted = true, deaf = true))
+        assertEquals(Waiting.FOR_FILES, car(ready = false, muted = true))
+        // A call has the microphone, so nothing is heard as it should be.
+        assertEquals(Waiting.IN_CALL, car(ready = false, deaf = true, muted = true, inCall = true))
+        for (phase in listOf(Phase.OFF, Phase.WALK)) assertNull(waitingFor(phase, ready = false, deaf = true, muted = true, inCall = true))
+        assertEquals(Waiting.FOR_CAR, waitingFor(Phase.STOPPED, ready = false, deaf = true, muted = true, inCall = true))
+        assertEquals(Look(Face.NO_LINK, "Muted"),
+            lookFor(Face.IDLE, LinkState.CONNECTED, Added.YES, stops = false, refused = false, waiting = Waiting.MUTED))
+        assertEquals("Can't reach Nova",
+            lookFor(Face.NO_LINK, LinkState.NO_ANSWER, Added.YES, stops = false, refused = false, waiting = Waiting.MUTED).words)
+    }
 
     @Test fun `a newer app is one whose number is above this one's`() {
         assertEquals(APK, newerApp(state("newest" to 2, "get" to APK), app = 1))

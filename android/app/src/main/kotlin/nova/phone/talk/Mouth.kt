@@ -108,15 +108,19 @@ private const val LATEST = 3 * NANOS
  * One sound at [rate] as it comes out. It keeps what Android was given of it, for up to [frames] of its samples,
  * until those are due. All places are in samples from the sound's start.
  */
-internal class Outgoing(private val rate: Int, private val channels: Int, frames: Int) {
+internal class Outgoing(private val rate: Int, private val channels: Int, frames: Int, late: Long = 0) {
     private val kept = ShortArray(frames)
 
     // Up to where it was given, and up to where it has been told.
     private var end = 0L
     private var told = 0L
 
-    // How much later a sample is heard than Android's own playing gets to it.
-    private var late = 0L
+    // Up to where Android's playing had got at the last look.
+    private var seen = 0L
+
+    /** How much later a sample is heard than Android's own playing gets to it, in nanoseconds. */
+    var late = 0L
+        private set
 
     /** Android was given [count] samples of each channel, which are in [pcm] from byte [from] on, and in the sound from [at]. */
     fun gave(at: Long, pcm: ByteArray, from: Int, count: Int) {
@@ -142,6 +146,9 @@ internal class Outgoing(private val rate: Int, private val channels: Int, frames
 
     /** How much has come out and hasn't been told, once Android's playing has got to [head]. */
     fun untold(head: Long) = min(head, end) - told
+
+    /** Whether to tell of that now, as the playing has got to [head] at this look. */
+    fun due(head: Long, all: Boolean): Boolean = untold(head) >= if (all) 1 else rate / 10
 
     /** Tells all of that, as loud as its [volume] makes it. */
     fun tell(head: Long, now: Long, volume: Float, onPlayed: OnPlayed) {
@@ -342,7 +349,7 @@ private class Voice(
     /** Gives Android back what played it, and says how much was played, in samples at 48 kHz. */
     @Synchronized fun finish(): Long {
         val head = head()
-        tell(head, 1)
+        tell(head, all = true)
         val position = min(head, added) * Protocol.SAMPLE_RATE / rate
         released = true
         track.release()
@@ -358,7 +365,7 @@ private class Voice(
         if (!give()) return false
         val head = head()
         // What is left as it is paused would otherwise be told as if it came after the pause.
-        tell(head, if (waits) 1 else rate / 10)
+        tell(head, all = waits)
         if (waits || head != reached) {
             reached = head
             moved = now
@@ -391,15 +398,15 @@ private class Voice(
         return true
     }
 
-    /** Tells [onPlayed] what has come out since the last time, if that is [least] samples or more. */
-    private fun tell(head: Long, least: Int) {
+    /** Tells [onPlayed] what has come out since the last time, if [Outgoing.due]. */
+    private fun tell(head: Long, all: Boolean) {
         val from = outgoing ?: return
         val onPlayed = onPlayed()
         if (onPlayed == null) {
             outgoing = null
             return
         }
-        if (from.untold(head) < least) return
+        if (!from.due(head, all)) return
         val now = System.nanoTime()
         // One from before a pause knows nothing of it. Until there is a first, a sample comes out as Android takes it.
         if (track.getTimestamp(stamp) && stamp.nanoTime > resumed) from.stamped(stamp.framePosition, stamp.nanoTime, head, now)

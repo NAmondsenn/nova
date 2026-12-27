@@ -39,9 +39,11 @@ class DriveTest {
     private var keeps = 0
 
     // What came of the brain's challenges: whose, and how to answer.
-    private val challenges = mutableListOf<Triple<String, ByteArray, (ByteArray) -> Unit>>()
+    private val challenges = mutableListOf<Triple<String, ByteArray, (ByteArray?) -> Unit>>()
     private var noKey = 0
-    private var keyKept = 0
+
+    // Whether one of the app's screens is in front.
+    private var inFront = true
 
     private lateinit var drive: Drive
 
@@ -56,7 +58,7 @@ class DriveTest {
         })
         drive.onChallenge = { how, challenge, answer -> challenges += Triple(how, challenge, answer) }
         drive.onNoKey = { noKey++ }
-        drive.onKeyKept = { keyKept++ }
+        drive.inFront = { inFront }
     }
 
     private fun pass(milliseconds: Long = 0) {
@@ -191,6 +193,109 @@ class DriveTest {
         headset(false)
         pass(3 * 60 * MINUTE)
         assertEquals(Phase.CAR, drive.phase)
+    }
+
+    /** He taps Start driving with the car still off, and is asked for his finger, and then the ignition comes on. */
+    private fun ignition(after: Long, link: Long = 0, before: () -> Unit) {
+        sent.clear()
+        start(carHere = false)
+        connect()
+        assertEquals(listOf(ask), sentNow())
+        before()
+        pass(after)
+        sent.clear()
+        car(true)
+        lose()
+        pass(link)
+        connect()
+    }
+
+    @Test fun `the ignition coming on in the middle of the question has it asked once more`() {
+        ignition(after = 20 * SECOND) { challenge() }
+        assertEquals(listOf(ask), sentNow())
+        // What he answers the first with now is for a link which has gone.
+        challenges.last().third(byteArrayOf(1))
+        pass()
+        assertEquals(emptyList<Any>(), sentNow())
+        challenge()
+        assertEquals("car", challenges.last().first)
+        // Only the once.
+        lose()
+        connect()
+        assertEquals(listOf(resume(big = false)), sentNow())
+    }
+
+    @Test fun `it is asked once more too if the brain hadn't answered yet`() {
+        ignition(after = 2 * SECOND) {}
+        assertEquals(listOf(ask), sentNow())
+    }
+
+    @Test fun `it isn't once he has answered, or there was nothing to ask with`() {
+        ignition(after = 10 * SECOND) {
+            challenge()
+            challenges.last().third(null)
+        }
+        assertEquals(listOf(resume(big = false)), sentNow())
+        end()
+        say("drive", "on" to false, "big" to false)
+        ignition(after = 10 * SECOND) {
+            challenge()
+            challenges.last().third(byteArrayOf(1))
+            pass()
+            say("drive", "on" to true, "big" to true)
+        }
+        assertEquals(listOf(resume(big = true)), sentNow())
+        end()
+        say("drive", "on" to false, "big" to false)
+        ignition(after = 10 * SECOND) { say("drive", "on" to true, "big" to false, "why" to "no_key") }
+        assertEquals(listOf(resume(big = false)), sentNow())
+    }
+
+    @Test fun `nor is it once he may be driving, or with none of the app's screens in front`() {
+        fun over() {
+            assertEquals(listOf(resume(big = false)), sentNow())
+            end()
+            say("drive", "on" to false, "big" to false)
+        }
+        // A minute after his tap, or once the link has taken its time.
+        ignition(after = 61 * SECOND) { challenge() }
+        over()
+        ignition(after = 58 * SECOND, link = 3 * SECOND) { challenge() }
+        over()
+        ignition(after = 10 * SECOND, link = 6 * SECOND) { challenge() }
+        over()
+        inFront = false
+        ignition(after = 10 * SECOND) { challenge() }
+        over()
+    }
+
+    @Test fun `only a stop which ran out is said to have ended by itself`() {
+        unlocked()
+        car(false)
+        assertFalse(drive.ranOut)
+        pass(15 * MINUTE)
+        assertEquals(Phase.OFF, drive.phase)
+        assertTrue(drive.ranOut)
+        start(carHere = false)
+        assertFalse(drive.ranOut)
+        // Its time runs out as well, which Nova says aloud.
+        pass(60 * MINUTE)
+        assertEquals(Phase.OFF, drive.phase)
+        assertFalse(drive.ranOut)
+        start(carHere = true)
+        car(false)
+        end()
+        assertFalse(drive.ranOut)
+    }
+
+    @Test fun `whoever shows it hears of the headphones`() {
+        start(carHere = false)
+        val seen = mutableListOf<Boolean>()
+        drive.onChanged = { seen += drive.headset }
+        headset(false)
+        headset(true)
+        headset(true)
+        assertEquals(listOf(true), seen)
     }
 
     @Test fun `a walk ends as the headphones go, or at its time, and asks five minutes before`() {
@@ -606,16 +711,16 @@ class DriveTest {
         drive.key(byteArrayOf(1, 2, 3))
         pass()
         assertEquals(listOf("drive_key" to mapOf<String, Any?>("key" to "AQID")), sentNow())
-        assertEquals(0, keyKept)
+        assertTrue(drive.keyWaits)
         pass(10 * MINUTE)
         say("drive", "on" to true, "big" to false)
-        assertEquals(1, keyKept)
+        assertFalse(drive.keyWaits)
         assertEquals(emptyList<Any>(), sentNow())
         // One which he turned down.
         drive.key(byteArrayOf(1, 2, 3))
         pass()
         say("drive", "on" to true, "big" to false, "why" to "no_key")
-        assertEquals(1, keyKept)
+        assertFalse(drive.keyWaits)
         assertEquals(1, noKey)
     }
 
@@ -683,7 +788,6 @@ class DriveTest {
             pass()
             assertTrue(drive.keyWaits)
         }
-        assertEquals(1, keyKept)
         lose()
         assertFalse(drive.keyWaits)
         assertEquals(6, changes)

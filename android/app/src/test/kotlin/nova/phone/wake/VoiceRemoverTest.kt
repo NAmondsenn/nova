@@ -1,5 +1,6 @@
 package nova.phone.wake
 
+import nova.phone.talk.Outgoing
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -55,9 +56,9 @@ private fun rounded(sample: Double) = floor(sample + 0.5).toInt().toShort()
 
 private fun sound(at: (Double) -> Double) = ShortArray(LENGTH * RATE) { rounded(at(it.toDouble() / RATE)) }
 
-/** A tenth of a second at a time, as Mouth tells of it. */
-private fun pieces(sound: ShortArray, rate: Int = RATE) = (sound.indices step rate / 10).map {
-    Piece(sound.copyOfRange(it, minOf(it + rate / 10, sound.size)), rate, START + it * 1_000_000_000L / rate)
+/** [every] so many milliseconds of it at a time. */
+private fun pieces(sound: ShortArray, rate: Int = RATE, every: Int = 100) = (sound.indices step rate * every / 1000).map {
+    Piece(sound.copyOfRange(it, minOf(it + rate * every / 1000, sound.size)), rate, START + it * 1_000_000_000L / rate)
 }
 
 private fun noise(seed: Long, count: Int): DoubleArray {
@@ -221,6 +222,61 @@ class VoiceRemoverTest {
         // The phone was busy for the eighth second, and then reads all there is.
         val left = clean(heard, pieces(NOVA)) { START + (if (it in 88..99) 100 else it) * CHUNK * SAMPLE }
         val gone = quieter(whole(left, heard), heard, 7 * RATE until 10 * RATE)
+        assertTrue("$gone dB", gone > 12)
+    }
+
+    @Test fun `a car which plays her a tenth of a second after the phone does is soon enough for what Mouth tells`() {
+        val heard = sound { car(it, 0.0, ::hers, lag = 0.1) + road[(it * RATE + 0.5).toInt()] }
+        // Android is given it all, and plays it, and is looked at every 10 ms, about.
+        val playing = Outgoing(RATE, 1, NOVA.size)
+        playing.gave(0, ByteArray(NOVA.size * 2) { (NOVA[it / 2].toInt() shr (8 * (it % 2))).toByte() }, 0, NOVA.size)
+        var looked = 0L
+        val left = whole(List(heard.size / CHUNK) { index ->
+            val read = START + (index + 1) * CHUNK * SAMPLE
+            while (START + looked < read) {
+                val head = looked / SAMPLE
+                if (playing.due(head, all = false)) playing.tell(head, START + looked, 1f, remover::played)
+                looked += 10_300_000
+            }
+            remover.clean(part(heard, index), START + index * CHUNK * SAMPLE)
+        }, heard)
+        val gone = quieter(left, heard, 3 * RATE until 14 * RATE)
+        assertTrue("$gone dB", gone > 12)
+    }
+
+    @Test fun `none of what Mouth tells is lost while the phone is too busy to listen`() {
+        val heard = inTheCar()
+        // Five seconds of it, as short as the pieces of any of Nova's sounds get.
+        val (first, rest) = pieces(NOVA, every = 10).partition { it.atNanos < START + 5 * RATE * SAMPLE }
+        for (piece in first) remover.played(piece.pcm, piece.rate, piece.atNanos)
+        val gone = quieter(left(heard, rest), heard, 3 * RATE until 14 * RATE)
+        assertTrue("$gone dB", gone > 12)
+    }
+
+    @Test fun `she is taken out as well after a long while of nothing but the road`() {
+        // So long that what is kept of either sound begins again at its start while she speaks.
+        val quiet = 12
+        val heard = ShortArray((quiet + LENGTH) * RATE) { rounded(car(it.toDouble() / RATE - quiet, 0.0, ::hers) + road[it % road.size]) }
+        val left = left(heard, pieces(NOVA).map { Piece(it.pcm, it.rate, it.atNanos + quiet * RATE * SAMPLE) })
+        val gone = quieter(left, heard, (quiet + 3) * RATE until (quiet + 14) * RATE)
+        assertTrue("$gone dB", gone > 12)
+    }
+
+    @Test fun `a reset while a filter is being worked out leaves nothing of it to what is heard after`() {
+        val waiting = mutableListOf<() -> Unit>()
+        var held = true
+        val remover = VoiceRemover { if (held) waiting += it else it() }
+        val heard = inTheCar()
+        // Another car, whose filter would be wrong in this one.
+        clean(sound { car(it, 0.0, ::hers, lag = 0.4) }.copyOf(3 * RATE), pieces(NOVA), remover)
+        assertEquals(1, waiting.size)
+        remover.reset()
+        held = false
+        val left = clean(heard, pieces(NOVA), remover) {
+            if (it == 60) waiting.single()()
+            START + it * CHUNK * SAMPLE
+        }
+        val gone = quieter(whole(left, heard), heard, 3 * RATE until 14 * RATE)
         assertTrue("$gone dB", gone > 12)
     }
 

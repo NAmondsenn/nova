@@ -162,7 +162,7 @@ class DriveService : Service() {
     private fun lookAtSounds() {
         val room = nova.room
         nova.switchboard.drive.headset(room.headphonesThere)
-        watch.sound(room.carThere)
+        watch.sound(room.carTypes)
     }
 
     /** As [awakeFor] has it, and for [least] milliseconds in any case. */

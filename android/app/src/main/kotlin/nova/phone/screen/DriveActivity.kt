@@ -13,7 +13,7 @@ import nova.phone.drive.Drive
  * What stands under Nova's words on a drive, or null for nothing: that big things are locked, or that the phone's key
  * waits for his approval. With no link neither is said, as nothing could be done about it.
  */
-fun lockedLine(drive: Drive, linked: Boolean): String? = when {
+fun driveLine(drive: Drive, linked: Boolean, secure: Boolean): String? = when {
     drive.phase.how == null || drive.big || !linked -> null
     drive.keyWaits -> "Approve this phone's fingerprint in the notification"
     else -> "Big things are locked"
@@ -67,7 +67,7 @@ class DriveActivity : Activity() {
             finish()
             return
         }
-        val line = lockedLine(drive, switchboard.linked)
+        val line = driveLine(drive, switchboard.linked, secure = true)
         stage.show(switchboard.look, line = line, unlock = line != null && !drive.keyWaits)
     }
 }

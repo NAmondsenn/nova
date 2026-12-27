@@ -257,6 +257,9 @@ class SwitchboardTest {
 
     // Whether the ring's own screen is in front.
     private var ringShows = false
+
+    // How often that screen was told of a change.
+    private var rang = 0
     private val voice = PretendMouth()
     private val bell = PretendMouth()
     private val room = PretendRoom()
@@ -307,7 +310,7 @@ class SwitchboardTest {
             },
         )
         switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json")) { now }, bell, PretendRoom(), { now },
-            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = {}, listener = listener, files = folder.root,
+            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = { rang++ }, listener = listener, files = folder.root,
             ringShows = { ringShows })
     }
 
@@ -1591,25 +1594,27 @@ class SwitchboardTest {
         assertFalse(service)
     }
 
-    @Test fun `a wake during a call, a ring's own screen or a recording does nothing`() {
+    @Test fun `a wake during a call or a recording does nothing, and over a ring of the brain's is for the brain`() {
         drive()
         call(true)
         wake()
         call(false)
         assertEquals(0, wakes())
         brainRings()
+        // With the phone locked its own screen is up, which nobody can touch as he drives.
         ringShows = true
-        wake()
-        assertEquals(0, wakes())
-        assertEquals(RingState.BRAINS_ALARM, ringer.state)
-        assertEquals(1, voice.heard.size)
-        ringShows = false
         // As at a Pi, the ring is quiet at once, and what he says goes to the brain: "stop", or "snooze".
         wake()
         assertEquals(1, wakes())
         assertFalse(voice.heard.containsKey("71"))
         wake()
         assertEquals(1, wakes())
+        endTurn()
+        // Which has it over here as well, and its screen closes.
+        val before = rang
+        copy()
+        assertNull(ringer.state.rings)
+        assertTrue(rang > before)
     }
 
     @Test fun `a ring of the phone's own is stopped by a wake, and nothing is recorded`() {
@@ -1622,15 +1627,16 @@ class SwitchboardTest {
         pass(8000)
         assertEquals(RingState.ALARM, ringer.state)
         ringShows = true
-        wake()
-        assertTrue(ringer.ringing)
-        ringShows = false
         call(true)
         wake()
         call(false)
         assertTrue(ringer.ringing)
+        val before = rang
         wake()
         assertFalse(ringer.ringing)
+        // Its own screen closes with it.
+        assertNull(ringer.state.rings)
+        assertTrue(rang > before)
         pass(2000)
         assertNull(listener.open)
         assertEquals(0, voice.heard.size)
@@ -1910,10 +1916,21 @@ class SwitchboardTest {
         assertEquals(Waiting.TO_HEAR, switchboard.waiting)
         call(true)
         assertEquals("You're on a call", switchboard.look.words)
+        // The notification says the same.
+        assertEquals(Waiting.IN_CALL, switchboard.waiting)
         call(false)
         switchboard.hears(true)
         pass()
         assertEquals("Say Hey Nova", switchboard.look.words)
+
+        // Muted at the brain, it leaves "Hey Nova" alone, and he is to know.
+        say("state", "muted" to true)
+        assertEquals(Look(Face.NO_LINK, "Muted"), switchboard.look)
+        assertEquals(Waiting.MUTED, switchboard.waiting)
+        wake()
+        assertEquals("Muted", switchboard.look.words)
+        say("state", "muted" to false)
+        assertEquals(Look(Face.IDLE, "Say Hey Nova"), switchboard.look)
 
         lose()
         assertEquals(Look(Face.NO_LINK, "Can't reach Nova"), switchboard.look)

@@ -53,7 +53,7 @@ class Fingerprint(
     private var askedFor: String? = null
 
     /** The brain's [challenge], for a drive which is [how]. The signature goes to [answer]. */
-    fun challenged(how: String, challenge: ByteArray, answer: (ByteArray) -> Unit) = trying {
+    fun challenged(how: String, challenge: ByteArray, answer: (ByteArray?) -> Unit) = trying {
         val signer = keys.signer()
         if (signer == null) {
             // Android has dropped it, and the brain still has its other half.
