@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -90,8 +91,8 @@ class Cars(
     /** The car's address, or null if there is none among the paired devices, or they can't be told now. */
     fun address(): String? = paired()?.firstOrNull { isCar(it.address) }?.address
 
-    /** The same where [last] was the car's before. */
-    fun addressAfter(last: String?): String? = address() ?: last
+    /** The same, where [last] was the car's before, which it stays while that can't be told. */
+    fun addressAfter(last: String?): String? = address() ?: last.takeIf { any() }
 
     /**
      * Whether there is a car to drive with. One which the phone is no longer paired with is none, or every drive would
@@ -156,6 +157,9 @@ class Cars(
 /** Android's types of a device which plays over Bluetooth's low energy. */
 private val LOW_ENERGY = setOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST)
 
+/** How long after the start of a drive, and after the car is off Android's list, that is looked at, in milliseconds. */
+private const val LOOK = 10_000L
+
 /**
  * Whether the car is there, by the two things Android says of it: that its Bluetooth has connected or gone, and that
  * the phone can play through it. The first is the sooner. The second is known at the start of a drive as well, but a
@@ -168,7 +172,11 @@ private val LOW_ENERGY = setOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo
  * drive then pauses and carries on by itself, with what was unlocked as it was. Waiting to see whether the car
  * comes back would keep the microphone open after the user has got out.
  *
- * For one thread.
+ * It may have gone with nobody told: in the moment before the drive began, or with word that it plays coming after that
+ * of its going. So [LOOK] after either could show, it is looked at whether anything which plays is connected by
+ * Bluetooth at all, as [unplugged] says, by when an engine has long started. With earbuds connected that can't tell.
+ *
+ * For one thread, on which [later] runs something after so many milliseconds. It gives what takes that back.
  */
 class CarWatch(
     private val later: (Long, () -> Unit) -> (() -> Unit), private val unplugged: () -> Boolean, private val tell: (Boolean) -> Unit,
@@ -178,21 +186,43 @@ class CarWatch(
     // Whether it last did so over low energy alone.
     private var low = false
 
+    // Takes back the look which is to come.
+    private var takeBack: () -> Unit = {}
+
     /** A drive starts. */
-    fun begin() {}
+    fun begin() = lookLater()
 
-    /** The user has picked another car, which the phone can play through as [types], or none. */
-    fun picked(types: Set<Int>) = sound(types)
+    /**
+     * The user has picked another car, which the phone can play through as [types], or none at all. Nobody says any
+     * more of the last one that it goes, so whether there is a car is told anew.
+     */
+    fun picked(types: Set<Int>) {
+        plays = types.isNotEmpty()
+        low = plays && LOW_ENERGY.containsAll(types)
+        tell(plays)
+        lookLater()
+    }
 
-    /** The drive is over. */
-    fun over() {}
+    /** The drive is over, and nothing is looked at any more. */
+    fun over() = takeBack()
+
+    private fun lookLater() {
+        takeBack()
+        takeBack = later(LOOK) {
+            // A car which plays over low energy isn't among what that knows of, and is off the list as it goes.
+            if (!low && unplugged()) tell(false)
+        }
+    }
 
     /** The phone's Bluetooth is off, of which a link needn't say anything as it goes. */
     fun off() = tell(false)
 
     /** The car's Bluetooth is [up] or gone, by a link which is of low energy or not. */
     fun link(up: Boolean, low: Boolean) {
-        if (!low) tell(up)
+        if (low) return
+        // Its going will be heard from here on, and what it plays by may take longer than its link to be back.
+        if (up) takeBack()
+        tell(up)
     }
 
     /**
@@ -204,7 +234,7 @@ class CarWatch(
         if (here) low = LOW_ENERGY.containsAll(types)
         if (here == plays) return
         plays = here
-        if (here || low) tell(here)
+        if (here || low) tell(here) else lookLater()
     }
 }
 
@@ -217,6 +247,17 @@ fun pairedDevices(context: Context): List<Paired>? = try {
     else adapter.bondedDevices?.map { Paired(it.address, it.alias ?: it.name ?: "") }
 } catch (e: SecurityException) {
     null
+}
+
+/** Whether nothing which plays or hears is connected by the usual kind of Bluetooth. False if that can't be told. */
+@SuppressLint("MissingPermission")
+fun nothingPlugged(context: Context): Boolean = try {
+    val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    adapter != null && listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET).all {
+        adapter.getProfileConnectionState(it) == BluetoothProfile.STATE_DISCONNECTED
+    }
+} catch (e: SecurityException) {
+    false
 }
 
 /** Has [changed] called on Android's main thread when any of that may have changed, for as long as the app runs. */

@@ -74,7 +74,13 @@ class DriveService : Service() {
             .apply { setReferenceCounted(false) }
     }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
-    private val watch = CarWatch({ _, _ -> {} }, { false }) { nova.switchboard.drive.car(it) }
+    private val main = Handler(Looper.getMainLooper())
+    private val watch = CarWatch({ wait, what ->
+        val look = Runnable(what)
+        main.postDelayed(look, wait)
+        val takeBack = { main.removeCallbacks(look) }
+        takeBack
+    }, { nothingPlugged(this) }) { nova.switchboard.drive.car(it) }
 
     // The number of the last start, so that stopping can't undo one which is on its way.
     private var started = 0
@@ -123,7 +129,7 @@ class DriveService : Service() {
         }
         // From Bluetooth, which is an app of its own to Android. No other may send these.
         registerReceiver(links, what, RECEIVER_EXPORTED)
-        audio.registerAudioDeviceCallback(sounds, Handler(Looper.getMainLooper()))
+        audio.registerAudioDeviceCallback(sounds, main)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -137,6 +143,7 @@ class DriveService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        watch.begin()
         // It may be over already, of which nobody will say more.
         show()
         // The microphone can't be had again without the user, so there is nothing to start this again for.
@@ -145,6 +152,7 @@ class DriveService : Service() {
 
     override fun onDestroy() {
         gone = true
+        watch.over()
         nova.onDrive -= changed
         unregisterReceiver(links)
         audio.unregisterAudioDeviceCallback(sounds)
@@ -156,15 +164,17 @@ class DriveService : Service() {
     private fun show() {
         if (gone) return
         if (!nova.switchboard.holding) {
+            watch.over()
             // Nobody was there to be told, and he may think that it still waits for the car.
             if (nova.switchboard.drive.ranOut) showOver()
             stopSelf(started)
             return
         }
-        // He may have picked another, or turned Bluetooth on only now.
-        val car = nova.cars.address()
-        if (car != null && car != nova.room.car) {
+        // He may have picked another or none, or turned Bluetooth on only now.
+        val car = nova.cars.addressAfter(nova.room.car)
+        if (car != nova.room.car) {
             nova.room.car = car
+            watch.picked(nova.room.carTypes)
             lookAtSounds()
         }
         stayAwake()
