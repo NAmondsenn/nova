@@ -1021,6 +1021,133 @@ def test_an_unknown_way_of_travelling_is_refused_without_asking(store):
     assert not answer["success"] and home.asked == []
 
 
+# A start which was named
+
+HOME_WORK = [{"id": "zone.home", "name": "Home"}, {"id": "zone.work", "name": "Work"}]
+
+
+@pytest.mark.parametrize("mode,words", [
+    ("driving", "The drive from Gran's to Work is 24 minutes, 6.4 miles."),
+    ("walking", "The walk from Gran's to Work is 24 minutes, 6.4 miles."),
+    ("transit", "Public transport from Gran's to Work takes 24 minutes."),
+])
+def test_a_journey_starts_from_the_place_named_and_says_it_back(store, mode, words):
+    home = FakeHome({"seconds": 1440, "clear_seconds": None, "metres": 10300})
+    answer = ask(make(store, home), "work", mode, start="my gran's", satellite="kitchen")
+    assert answer == {"success": True, "message": words}
+    assert [asked[:2] for asked in home.asked] == [("zone.grans", "zone.work")]
+
+
+@pytest.mark.parametrize("zone,said", [
+    ("Gran's", "my gran's house"), ("Gran's", "grans house"), ("Gran's house", "my gran's"),
+    ("Gran\u2019s House", "my grans"),
+])
+def test_someones_house_is_their_place_said_either_way(store, zone, said):
+    home = FakeHome(zones=HOME_WORK + [{"id": "zone.grans", "name": zone}])
+    assert f"from {zone} to Work" in ask(make(store, home), "work", start=said)["message"]
+    assert f"to {zone} is" in ask(make(store, home), said)["message"]
+    assert [asked[:2] for asked in home.asked] == [("zone.grans", "zone.work"), ("zone.home", "zone.grans")]
+
+
+def test_a_zones_exact_name_wins_over_the_one_with_house(store):
+    home = FakeHome(zones=HOME_WORK + [{"id": "zone.house", "name": "Gran's house"},
+                                       {"id": "zone.grans", "name": "Gran's"}])
+    ask(make(store, home), "work", start="my gran's")
+    ask(make(store, home), "work", start="my gran's house")
+    assert [asked[0] for asked in home.asked] == ["zone.grans", "zone.house"]
+
+
+def test_a_house_which_is_no_ones_is_part_of_the_name(store):
+    home = FakeHome(zones=HOME_WORK + [{"id": "zone.opera", "name": "Opera"}])
+    ask(make(store, home), "work", start="the opera house")
+    assert home.asked[0][0] == "the opera house"
+
+
+def test_a_start_which_isnt_a_zone_goes_to_google_as_said(store):
+    home = FakeHome()
+    answer = ask(make(store, home), "work", start="1 High Street, Anytown")
+    assert answer["message"].startswith("The drive from 1 High Street, Anytown to Work is ")
+    assert home.asked[0][:2] == ("1 High Street, Anytown", "zone.work")
+
+
+@pytest.mark.parametrize("said,words", [
+    ("my aunt's", "I don't know where my aunt's is. Add it as a zone in Home Assistant."),
+    ("person.sam", "I didn't catch where from."), ("Zone.Work", "I didn't catch where from."),
+    # What is cut from around an id before it goes to Google mustn't let it through.
+    ('"person.sam"', "I didn't catch where from."), ("(light.lamp)", "I didn't catch where from."),
+    ("?!", "Where from?"),
+])
+def test_a_start_which_cant_be_told_is_refused_and_never_taken_as_home(store, said, words):
+    home = FakeHome()
+    assert ask(make(store, home), "work", start=said) == {"success": False, "message": words}
+    assert home.asked == []
+
+
+@pytest.mark.parametrize("said", ["here", "where I am", "my current location"])
+def test_from_here_is_as_no_start_named(store, said):
+    home = FakeHome()
+    journey = make(store, home)
+    journey.set_travels("laptop", True)
+    assert ask(journey, "work", start=said, satellite="kitchen") == ask(journey, "work", satellite="kitchen")
+    assert ask(journey, "work", start=said, satellite="laptop")["private"] is True
+    assert [asked[0] for asked in home.asked] == ["zone.home", "zone.home", "person.sam"]
+
+
+@pytest.mark.parametrize("start,place", [("my gran's house", "gran's"), ("the Metrocentre", "The metrocentre")])
+def test_a_start_which_is_the_end_too_says_so_and_asks_nothing(store, start, place):
+    home = FakeHome()
+    answer = ask(make(store, home), place, start=start)
+    assert answer == {"success": True, "message": "That starts and ends at the same place."} and home.asked == []
+
+
+def test_a_start_named_on_a_satellite_which_travels_is_used_and_isnt_private(store):
+    # The user's own place isn't asked for: no person could be read here.
+    home = FakeHome(people=[])
+    journey = make(store, home)
+    journey.set_travels("laptop", True)
+    for start in ("my gran's", "home"):
+        answer = ask(journey, "work", start=start, satellite="laptop")
+        assert answer["success"] and "private" not in answer
+    assert [asked[0] for asked in home.asked] == ["zone.grans", "zone.home"]
+
+
+def test_no_way_from_a_start_named_says_both_ends(store):
+    assert ask(make(store, FakeHome([None])), "work", start="uni")["message"] == "I couldn't find a way from Uni to Work."
+
+
+def test_when_to_leave_a_start_named_says_it_and_offers_an_unwatched_reminder(store):
+    home = FakeHome({"seconds": 1440, "clear_seconds": None, "metres": 10300})
+    journey = make(store, home, work_at(at(2026, 11, 18, 9)))
+    answer = ask(journey, "work", leave=True, start="my gran's")
+    assert answer["message"] == ("Work starts at 9:00 AM. The drive from Gran's is 24 minutes, so leave by 8:26 AM. "
+                                 "Want a reminder?")
+    params = answer["ask_first"].params
+    assert (params["origin"], params["start"], params["watch"]) == ("zone.grans", "Gran's", False)
+    # A time said, and the forecast asked for a time to leave far off, are from there too.
+    answer = ask(journey, "work", leave=True, start="my gran's", arrive_at="12:00")
+    assert answer["message"].startswith("The drive from Gran's to Work is about 24 minutes, so leave by 11:26 AM")
+    assert {asked[0] for asked in home.asked} == {"zone.grans"}
+
+
+def test_home_named_as_the_start_is_the_reminder_for_leaving_home(store):
+    journey = make(store, calendar=work_at(at(2026, 11, 18, 9)))
+    named = ask(journey, "work", leave=True, start="home")["ask_first"]
+    assert named == ask(journey, "work", leave=True)["ask_first"] and named.params["watch"] is True
+
+
+def test_a_reminder_to_leave_a_start_named_is_kept_apart_from_one_to_leave_home(store, real_clock, monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: EIGHT.timestamp())
+    journey = Journeys(FakeHome(), work_at(at(2026, 11, 18, 9)), real_clock, store, lambda: SETTINGS)
+    offered = ask(journey, "work", leave=True, start="my gran's")["ask_first"]
+    assert journey.remind(**offered.params, satellite="kitchen", now=EIGHT)["success"]
+    assert [timer["label"] for timer in real_clock._timers.values()] == ["Leave Gran's for Work"]
+    assert store.get("watches") == {}
+    # Leaving home for it is another reminder, still offered; this one is told and not offered again.
+    assert "ask_first" in ask(journey, "work", leave=True)
+    again = ask(journey, "work", leave=True, start="my gran's")
+    assert "ask_first" not in again and "Your reminder's set for" in again["message"]
+
+
 # Setting the reminder, on a yes
 
 @pytest.fixture

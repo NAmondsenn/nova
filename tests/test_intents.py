@@ -1072,6 +1072,9 @@ def test_how_long_a_journey_takes_is_heard_without_claude(text, place, mode):
     "What time do I leave for work tomorrow?", "What time do I leave for work today?",
     "When should I leave for work on Monday?", "When should I set off for my gran's this afternoon?",
     "How long is the drive to work right now?", "How long to drive to the Metrocentre from work?",
+    # A start named, which Claude gives the tool: never the drive from home.
+    "How long is the drive from my gran's to work?", "How long is the drive from my gran's house to work?",
+    "How long is the drive to work from my gran's?", "When do I leave my gran's for work?",
     "How long to walk to uni with the dog?",
     # Not a place at all - a thing said instead of one.
     "When should I leave for it?", "How long is the drive to there?",

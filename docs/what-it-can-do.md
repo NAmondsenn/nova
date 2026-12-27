@@ -42,7 +42,7 @@ When Nova asks you something, just answer: there is no need to say "Hey Nova" ag
 
 ## The calendar and journeys
 
-"What have I got on Thursday?", "put the dentist on Thursday at 3", "move the dentist to Friday at 4", "what time do I leave for work?", "how long is the walk to the station?" Removing an event waits for your yes. Needs a Google account, and for journeys Home Assistant's Google Maps travel time: see [The calendar and journeys](calendar-and-journeys.md).
+"What have I got on Thursday?", "put the dentist on Thursday at 3", "move the dentist to Friday at 4", "what time do I leave for work?", "how long is the walk to the station?", "how long is the drive from my gran's to work?" Removing an event waits for your yes. Needs a Google account, and for journeys Home Assistant's Google Maps travel time: see [The calendar and journeys](calendar-and-journeys.md).
 
 ## Your phone and notifications
 

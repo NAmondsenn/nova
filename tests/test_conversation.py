@@ -1997,11 +1997,13 @@ class FakeJourneys:
     def __init__(self):
         self.reminded = []
 
-    def ask(self, place, mode="driving", leave=False, arrive_at=None, satellite=None, now=None, day=None):
+    def ask(self, place, mode="driving", leave=False, arrive_at=None, satellite=None, now=None, day=None,
+            start=None):
         return {"success": True, "message": "The drive to Work is 24 minutes, so leave by 8:15 AM. Want a reminder?",
                 "ask_first": Action("set_leave_reminder", dict(self.PARAMS))}
 
-    def remind(self, place, destination, origin, mode, arrive, leave_by, watch, satellite=None, now=None):
+    def remind(self, place, destination, origin, mode, arrive, leave_by, watch, satellite=None, now=None,
+               start=""):
         self.reminded.append({"place": place, "destination": destination, "origin": origin, "mode": mode,
                               "arrive": arrive, "leave_by": leave_by, "watch": watch})
         return {"success": True, "message": "I'll remind you at 8:10 AM."}

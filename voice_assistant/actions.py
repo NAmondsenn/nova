@@ -3888,13 +3888,17 @@ class ActionExecutor:
     @tool(
         "Say how long a journey takes, or when to leave for one - 'how long's the drive to work?', 'how long to "
         "walk to the station?', 'what time do I leave for uni?', 'when should I set off to be at my gran's "
-        "for 6?'. Give the place as the user said it, never a guess at an address. Leave mode out for driving. "
+        "for 6?', 'how long's the drive from my gran's to work?'. Give each place as the user said it, never a "
+        "guess at an address. It can start from any place: whenever they name one, always give it as start, as "
+        "without it the answer is for a different journey. Leave mode out for driving. "
         "Set leave when they ask when to leave or set off, and arrive_at only when they say a time to be there. "
         "What's found is said for you, so just reply 'Okay.' If it asks 'When do you need to be there?', call "
-        "this again with leave and arrive_at once they've said.",
+        "this again with leave and arrive_at, and the same start if there was one, once they've said.",
         needs="journeys",
         required=["place"],
         place={"type": "string", "description": "Where to, as the user said it - 'work', 'my gran's', 'the station'."},
+        start={"type": "string", "description": "Where from, as the user said it - 'my gran's', 'home', a postcode - "
+               "whenever they name where it starts. Leave it out if they don't, or say 'from here'."},
         mode={"type": "string", "enum": ["driving", "walking", "cycling", "transit"],
               "description": "How they're travelling; left out for driving."},
         leave={"type": "boolean", "description": "True when they ask when to leave or set off."},
@@ -3903,9 +3907,9 @@ class ActionExecutor:
         day={"type": "string", "description": "The day asked about, as YYYY-MM-DD, worked out from today's date - "
              "only when the user names a day, e.g. tomorrow. Leave it out otherwise."},
     )
-    def journey(self, place=None, mode=None, leave=None, arrive_at=None, day=None):
+    def journey(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None):
         return self.journeys.ask(place or "", mode or "driving", bool(leave), arrive_at or None,
-                                 satellite=self.satellite, day=day or None)
+                                 satellite=self.satellite, day=day or None, start=start or None)
 
     # Only ever run by the conversation, on the user's yes to journey's "Want a reminder?" - so Claude,
     # which isn't offered it, can't set one without a yes.
@@ -3921,9 +3925,10 @@ class ActionExecutor:
         arrive={"type": "number", "description": "When they need to be there, in epoch seconds."},
         leave_by={"type": "number", "description": "When they need to leave, in epoch seconds."},
         watch={"type": "boolean", "description": "Whether the traffic is watched until then."},
+        start={"type": "string", "description": "What the place it starts from is called, if one was named."},
     )
     def set_leave_reminder(self, place=None, destination=None, origin=None, mode=None, arrive=None, leave_by=None,
-                           watch=None):
+                           watch=None, start=None):
         # A reminder like any other, so one set at a push-to-talk satellite rings, and the traffic's changes are
         # said, on the always-on one it's handed to.
         ring = self._ring_on_satellite()
@@ -3931,7 +3936,8 @@ class ActionExecutor:
         self.just_set = []
         return self._say_where_it_rings(
             self.journeys.remind(place or "", destination or "", origin or "zone.home", mode or "driving",
-                                 float(arrive or 0), float(leave_by or 0), bool(watch), satellite=ring), ring)
+                                 float(arrive or 0), float(leave_by or 0), bool(watch), satellite=ring,
+                                 start=start or ""), ring)
 
     # Notifications
 

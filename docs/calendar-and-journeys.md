@@ -56,6 +56,8 @@ Every extra calendar starts as an activity. Your own main calendar, Google's own
 
 With Home Assistant connected, Nova works out journeys with Google Maps through Home Assistant: "how long's the drive to Work?", "how long to walk to the station?", and "what time do I leave for work?", which takes the start of your next work event from the calendar. A leaving time ends with "Want a reminder?", and a yes sets one.
 
+A journey starts from home unless you name another start: "how long's the drive from my gran's to Work?", or "when do I leave my gran's to be at Work for 9?" Nova says the start back.
+
 1. In [Google Cloud's console](https://console.cloud.google.com/), in a project with **billing switched on**, switch on the Routes API and make an API key. Google's free allowance was 5,000 requests a month at the time of writing. Nova counts its own and stops at 3,000 a month ("Most journeys Nova asks Google for in a month", on the settings page under Journeys).
 2. In Home Assistant, add the [Google Maps Travel Time](https://www.home-assistant.io/integrations/google_travel_time/) integration with that key (Settings > Devices & services > Add integration). It asks for an origin and a destination: any will do, such as `zone.home` for both, because Nova gives its own each time.
 3. Switch off polling for that integration (its three-dot menu > System options). Left on, its sensor asks Google every few minutes and uses up most of the free requests. Nova does not need the sensor.
@@ -65,7 +67,9 @@ With Home Assistant connected, Nova works out journeys with Google Maps through 
 
 ### Places
 
-- **A zone is found by its name.** Home Assistant always has a Home zone, and journeys start from it.
+- **A zone is found by its name.** Home Assistant always has a Home zone, and journeys start from it unless you name another start.
+- **A start is found the same way** as where you are going: a zone, or anything else as you said it.
+- **Someone's house is found with or without "house".** "My gran's house" finds a zone called Gran's, and "my gran's" one called Gran's house. If you have both, the exact name is used.
 - **"Work" and "home" need a zone.** With a Work calendar and no Work zone, Nova does not guess: "I don't know where work is. Add it as a zone in Home Assistant." The same goes for anything said as "my ...", such as "my gran's".
 - **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
 - **Anything else**, such as a shop, an address or a postcode, goes to Google as you said it, and Nova says it back so a misheard one is caught by ear.
@@ -76,7 +80,7 @@ Nova takes the first person Home Assistant lists as you. That person's place dec
 
 ### Travels with me
 
-On the settings page, under Satellites, "Travels with me" beside a satellite makes journeys asked from it start from where you are, not from home. This is for a laptop that leaves the house. Home Assistant works out your position from your person there. Nova never reads, keeps or logs it: it tells Home Assistant only which person to start from.
+On the settings page, under Satellites, "Travels with me" beside a satellite makes journeys asked from it start from where you are, not from home, unless you name a start. This is for a laptop that leaves the house. Home Assistant works out your position from your person there. Nova never reads, keeps or logs it: it tells Home Assistant only which person to start from.
 
 An answer worked out from where you are says how far you are from somewhere, so it is kept from Claude: Claude is told only that a journey time was said, or that one could not be worked out, and a leave reminder set this way is known to Claude by its name and not its time.
 
@@ -84,6 +88,7 @@ An answer worked out from where you are says how far you are from somewhere, so 
 
 - Distances are said in miles. "Distances said in", on the settings page under Journeys, changes that to kilometres. Other units are British for everyone: see [What it can do](what-it-can-do.md).
 - The leaving time has ten minutes to spare taken off, and the reminder rings five minutes before it. Both are settings under Journeys.
+- A reminder to leave somewhere other than home is called by its start, "Leave Gran's for Work", and is not moved when the traffic changes.
 - For a drive from home, Nova looks at the traffic through the 45 minutes before the time to leave, and if the time moves by five minutes or more it moves the reminder and tells you, on the satellite and on your phone.
 - Public transport gets a journey time only. Google does not say which one to catch, so Nova gives no time to leave.
 - Nova cannot name an accident or roadworks: Google through Home Assistant gives only times.

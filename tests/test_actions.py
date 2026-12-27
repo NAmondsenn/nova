@@ -1120,7 +1120,7 @@ def test_put_that_on_the_pi_after_a_reminder_to_leave_moves_no_older_timer():
     # Its traffic is spoken where it rings, so it stays there - and "that" isn't the timer set before it.
     clock = PlacingClock()
     phone = a_phone(clock)
-    phone.journeys = SimpleNamespace(remind=lambda *args, satellite: {"success": True, "message": "I'll remind you at 8:15."})
+    phone.journeys = SimpleNamespace(remind=lambda *args, satellite, start: {"success": True, "message": "I'll remind you at 8:15."})
     phone.execute(Action("set_timer", {"duration_seconds": 600, "where": "here"}))
     assert phone.execute(Action("set_leave_reminder", {"place": "Work"})).ok
     assert phone.execute(Action("ring_elsewhere", {"where": "bedroom"}, from_model=True)).say == CANT_MOVE
@@ -3955,15 +3955,17 @@ class FakeJourneys:
     """Journeys as far as the tools go: what each was asked, and an answer which offers a reminder."""
 
     def __init__(self):
-        self.asked, self.reminded = [], []
+        self.asked, self.reminded, self.starts = [], [], []
 
-    def ask(self, place, mode="driving", leave=False, arrive_at=None, satellite=None, now=None, day=None):
+    def ask(self, place, mode="driving", leave=False, arrive_at=None, satellite=None, now=None, day=None, start=None):
         self.asked.append((place, mode, leave, arrive_at, satellite, day))
+        self.starts.append(start)
         return {"success": True, "message": "The drive to Work is 24 minutes. Want a reminder?",
                 "ask_first": Action("set_leave_reminder", {"place": place})}
 
-    def remind(self, place, destination, origin, mode, arrive, leave_by, watch, satellite=None, now=None):
+    def remind(self, place, destination, origin, mode, arrive, leave_by, watch, satellite=None, now=None, start=""):
         self.reminded.append((place, destination, origin, mode, arrive, leave_by, watch, satellite))
+        self.starts.append(start)
         return {"success": True, "message": "I'll remind you at 8:15 AM."}
 
 
@@ -3984,15 +3986,28 @@ def test_the_journey_tool_asks_for_the_satellite_it_was_said_on():
     assert journeys.asked[3][5] is None
 
 
+def test_the_journey_tool_passes_on_the_start_which_was_named():
+    journeys = FakeJourneys()
+    executor = ActionExecutor(journeys=journeys, satellite="kitchen")
+    for params in ({"start": "my gran's"}, {"start": ""}, {}):
+        executor.execute(Action("journey", {"place": "work", **params}, from_model=True))
+    assert journeys.starts == ["my gran's", None, None]
+    executor.execute(Action("set_leave_reminder", {
+        "place": "Work", "destination": "zone.work", "origin": "zone.grans", "mode": "driving", "arrive": 1000.5,
+        "leave_by": 900.5, "watch": False, "start": "Gran's"}))
+    assert journeys.starts[3] == "Gran's"
+
+
 def test_the_journey_tool_is_described_for_claude():
     schema = {tool["name"]: tool for tool in ActionExecutor(journeys=FakeJourneys()).tool_schemas()}["journey"]
     assert schema["input_schema"]["required"] == ["place"]
     properties = schema["input_schema"]["properties"]
     assert properties["mode"]["enum"] == ["driving", "walking", "cycling", "transit"]
-    assert set(properties) == {"place", "mode", "leave", "arrive_at", "day"}
+    assert set(properties) == {"place", "start", "mode", "leave", "arrive_at", "day"}
     assert properties["day"]["description"] == ("The day asked about, as YYYY-MM-DD, worked out from today's date - "
                                                 "only when the user names a day, e.g. tomorrow. Leave it out otherwise.")
     for words in ("how long's the drive to work?", "what time do I leave for uni?", "never a guess at an address",
+                  "how long's the drive from my gran's to work?", "always give it as start",
                   "just reply 'Okay.'", "When do you need to be there?"):
         assert words in schema["description"]
 

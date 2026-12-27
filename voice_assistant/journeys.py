@@ -15,6 +15,9 @@ the zone is named as ("shift" for a Work zone). A place which only a zone could 
 one of the calendar's activities - and which no zone is, is refused rather than sent to Google, and so is an
 entity's id said as a place: a zone is only ever found by its name.
 
+A journey starts from the place the user names, found in the same way, else from home, or from the user on a
+satellite which travels with them. A start which was named is said back with the answer.
+
 Nova never reads, keeps or logs a position. A place is a zone's entity id and name, or the
 words the user said, and the user's own place is their person's entity id, which Home
 Assistant turns into a position itself. A journey's answer holds a time and a distance, so
@@ -86,8 +89,14 @@ MOVE_AT_LEAST = 60
 # reminder he asked for, without a word.
 AWAY_FOR = PASS_EVERY
 
+# "From here", as _zone_key leaves it, which names no place: where the satellite's journeys start anyway.
+HERE = ("here", "where i am", "current location")
+
 WHERE_TO = "Where to?"
+WHERE_FROM = "Where from?"
 NOT_CAUGHT_WHERE = "I didn't catch where to."
+NOT_CAUGHT_FROM = "I didn't catch where from."
+SAME_PLACE = "That starts and ends at the same place."
 ALREADY_THERE = "You're already there."
 NO_DAY = "I didn't catch which day."
 NEEDS_GOOGLE_MAPS = "Journeys need Google Maps Travel Time, which isn't set up in Home Assistant."
@@ -186,14 +195,30 @@ def _zone_key(words: str) -> str:
     return _tidy(words).replace("'", "")
 
 
+def _houseless(key: str) -> str:
+    """
+    A _zone_key with the "house" dropped from someone's: "mums house" is "mums", as either is said of the one
+    place. Only after an s, as the apostrophe is gone: "opera house" isn't "opera".
+    """
+    return re.sub(r"(?<=s) house$", "", key)
+
+
 def _unknown(words: str) -> str:
     """What's said of a place which only a zone could be, and which no zone is - the words as they were said."""
     return f"I don't know where {' '.join(words.split())} is. Add it as a zone in Home Assistant."
 
 
-def _label(place: str) -> str:
-    """What the reminder to leave for a place is called, which is how one already set is found."""
-    return f"Leave for {place}"
+def _label(place: str, start: str = "") -> str:
+    """
+    What the reminder to leave for a place is called, which is how one already set is found. One to leave a
+    start which was named, home apart, has it too, so neither is taken for the other.
+    """
+    return f"Leave {start} for {place}" if start else f"Leave for {place}"
+
+
+def _way(place: str, start: str = "") -> str:
+    """Where a journey goes, as it's said: "to Work", or "from Uni to Work" if the start was named."""
+    return f"from {start} to {place}" if start else f"to {place}"
 
 
 def _minutes(seconds: int) -> int:
@@ -367,7 +392,7 @@ class Journeys:
 
     def ask(self, place: str, mode: str = "driving", leave: bool = False, arrive_at: Optional[str] = None,
             satellite: Optional[str] = None, now: Optional[datetime] = None, day: Optional[str] = None,
-            offer: bool = True) -> Dict:
+            offer: bool = True, start: Optional[str] = None) -> Dict:
         """
         How long a journey takes, or when to leave for it.
 
@@ -384,6 +409,8 @@ class Journeys:
                 already says its day.
             offer: Whether a time to leave may offer a reminder or say one is set. False for a caller
                 which only reads the answer, as the daily article does.
+            start: Where from, as it was said - a zone's name, or any place - or None if none was named, to
+                start from home, or from the user on a satellite which travels.
 
         Returns:
             Dict with 'success' and the 'message' to say - never a time to leave unless it was
@@ -396,17 +423,24 @@ class Journeys:
             if mode not in HOME_MODES:
                 raise _Refused("I can only work out journeys by car, on foot, by bike or by public transport.")
             destination, place_said, name = self._place(place or "")
-            origin = self._origin(satellite)
-            if destination == origin:
+            start_said = ""
+            if start is None or _zone_key(start) in HERE:
+                origin = self._origin(satellite)
+            else:
+                origin, start_said, _ = self._place(start, WHERE_FROM, NOT_CAUGHT_FROM)
+            way = _way(place_said, start_said)
+            if start_said and destination.casefold() == origin.casefold():
+                answer = {"success": True, "message": SAME_PLACE}
+            elif destination == origin:
                 # "How long to get home?" from home: there's nothing to ask Google.
                 answer = {"success": True, "message": ALREADY_THERE}
             elif not leave or mode == "transit":
-                found = self._google(origin, destination, mode, place_said)
-                words = self._time_words(found, mode, place_said)
+                found = self._google(origin, destination, mode, way)
+                words = self._time_words(found, mode, way)
                 answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
             else:
                 answer = self._leave(origin, destination, place_said, name, mode, arrive_at, day, satellite, now,
-                                     offer)
+                                     offer, start_said)
         except _Refused as refused:
             answer = refused.answer
         if origin is not None and origin.startswith("person."):
@@ -426,13 +460,19 @@ class Journeys:
             return _Refused(NO_JOURNEY_TIME)
         return _Refused(HomeAssistant.failure_message(error))
 
-    def _place(self, words: str) -> Tuple[str, str, str]:
+    def _place(self, words: str, none_said: str = WHERE_TO, not_caught: str = NOT_CAUGHT_WHERE) -> Tuple[str, str, str]:
         """
         Finds the place said, among Home Assistant's zones by name.
 
-        An entity's id is refused before anything is looked up. Then a zone is found by its name, else by the
-        calendar's word for the activity it is named as ("shift" is Work). Else words for one of the calendar's
-        activities, and words which begin "my ", are refused, and any others go to Google as said.
+        An entity's id is refused before anything is looked up. Then a zone is found by its name, else by its
+        name with or without the "house" of someone's ("my gran's house" is Gran's), else by the calendar's
+        word for the activity it is named as ("shift" is Work). Else words for one of the calendar's activities,
+        and words which begin "my ", are refused, and any others go to Google as said.
+
+        Args:
+            words: The place, as it was said.
+            none_said: What to answer if there is no place in the words.
+            not_caught: What to answer if they are an entity's id.
 
         Returns:
             What to ask Google for - a zone's id, else the words cleaned of what mustn't go to it -
@@ -441,7 +481,7 @@ class Journeys:
         if ANY_ENTITY.fullmatch(words.strip().lower()):
             # "person.kit" or "zone.work" from Claude: a zone is only ever found by its name, and a person - whose
             # id Home Assistant would turn into where their phone is - is never where to.
-            raise _Refused(NOT_CAUGHT_WHERE)
+            raise _Refused(not_caught)
         tidy = _zone_key(words)
         if tidy:
             try:
@@ -450,6 +490,9 @@ class Journeys:
                 raise self._failure(e) from e
             for zone in zones:
                 if _zone_key(zone["name"]) == tidy:
+                    return zone["id"], zone["name"], zone["name"]
+            for zone in zones:
+                if _houseless(_zone_key(zone["name"])) == _houseless(tidy):
                     return zone["id"], zone["name"], zone["name"]
             # No zone is named so: the calendar's word for an activity ("shift") is the zone named as that
             # activity ("Work"). A zone's own name was tried first, so it always wins over a word.
@@ -467,7 +510,11 @@ class Journeys:
             raise _Refused(_unknown(words))
         sent = journey_place(words)
         if not sent:
-            raise _Refused(WHERE_TO)
+            raise _Refused(none_said)
+        if ANY_ENTITY.fullmatch(sent.lower()):
+            # An entity's id once what mustn't go to Google was cut from around it. Home Assistant's guard lets
+            # a person's through as a start, for the user's own, so it is stopped here.
+            raise _Refused(not_caught)
         return sent, sent, sent
 
     def _activity_for_word(self, words: str) -> Optional[str]:
@@ -502,15 +549,15 @@ class Journeys:
             logger.warning(f"Couldn't tell where the user is: {type(e).__name__}")
             raise _Refused(WHERE_ARE_YOU) from e
 
-    def _google(self, origin: str, destination: str, mode: str, place: str, departure: Optional[str] = None,
+    def _google(self, origin: str, destination: str, mode: str, way: str, departure: Optional[str] = None,
                 none_is_refused: bool = True) -> Optional[Dict]:
-        """A journey through look, its failures made into the answers which say so."""
+        """A journey through look, its failures made into the answers which say so - way is _way's words for it."""
         try:
             found = self.look(origin, destination, mode, departure)
         except (OverCap, NoJourneys, NotAllowed, ValueError, requests.RequestException) as e:
             raise self._failure(e) from e
         if found is None and none_is_refused:
-            raise _Refused(f"I couldn't find a way to {place}.")
+            raise _Refused(f"I couldn't find a way {way}.")
         return found
 
     def _distance(self, metres: int) -> str:
@@ -522,12 +569,12 @@ class Journeys:
         number = f"{far:.0f}" if far == int(far) else f"{far:.1f}"
         return f"{number} {singular if far == 1 else plural}"
 
-    def _time_words(self, found: Dict, mode: str, place: str) -> str:
+    def _time_words(self, found: Dict, mode: str, way: str) -> str:
         """A journey's time, its distance, and if the traffic's heavy, which it was said as it is now."""
         duration = format_duration(_minutes(found["seconds"]) * 60)
         if mode == "transit":
-            return f"Public transport to {place} takes {duration}."
-        return f"The {NOUNS[mode]} to {place} is {duration}, {self._distance(found['metres'])}." \
+            return f"Public transport {way} takes {duration}."
+        return f"The {NOUNS[mode]} {way} is {duration}, {self._distance(found['metres'])}." \
             + self._heavy(found, mode)
 
     def _heavy(self, found: Dict, mode: str) -> str:
@@ -580,8 +627,13 @@ class Journeys:
         return word, calendar.get("name") or word.capitalize(), min(starts) if starts else None
 
     def _leave(self, origin: str, destination: str, place: str, name: str, mode: str, arrive_at: Optional[str],
-               day: Optional[str], satellite: Optional[str], now: datetime, offer: bool = True) -> Dict:
-        """When to leave: the arrival time less the journey and the buffer, and the offer of a reminder."""
+               day: Optional[str], satellite: Optional[str], now: datetime, offer: bool = True,
+               start: str = "") -> Dict:
+        """
+        When to leave: the arrival time less the journey and the buffer, and the offer of a reminder. The start is
+        what to say back of one which was named, and is empty for one which wasn't.
+        """
+        way = _way(place, start)
         before, after, activity, arrival = "", "", None, None
         if arrive_at:
             arrival = _arrival(arrive_at, now)
@@ -608,9 +660,9 @@ class Journeys:
                     before = f"You've no {found[0]} {'in the next day' if on is None else _day_said(on, now)}. "
                 else:
                     activity, arrival = found[1], found[2]
-        found = self._google(origin, destination, mode, place)
+        found = self._google(origin, destination, mode, way)
         if arrival is None:
-            return {"success": True, "message": before + self._time_words(found, mode, place) + after}
+            return {"success": True, "message": before + self._time_words(found, mode, way) + after}
         minutes, buffer = _minutes(found["seconds"]), timedelta(minutes=self._setting("buffer_minutes"))
         # Made local again after the sum, which keeps the arrival's offset: across a clock change that is an hour out
         # of what the clock will show, so the time said, and asked of Google, would be one which doesn't come.
@@ -618,14 +670,15 @@ class Journeys:
         about = ""
         if mode == "driving" and leave_by - now >= timedelta(minutes=self._setting("watch_minutes")):
             # Too far off for the traffic now to say much: how it's expected to be at the time of leaving.
-            forecast = self._google(origin, destination, mode, place, f"{leave_by:%H:%M}", none_is_refused=False)
+            forecast = self._google(origin, destination, mode, way, f"{leave_by:%H:%M}", none_is_refused=False)
             if forecast is not None:
                 found, about = forecast, "about "
                 minutes = _minutes(found["seconds"])
                 leave_by = (arrival - timedelta(minutes=minutes) - buffer).astimezone().replace(second=0, microsecond=0)
         duration = about + format_duration(minutes * 60)
-        sentence = f"{activity} starts at {_when(arrival, now)}. The {NOUNS[mode]} is {duration}, " if activity \
-            else f"The {NOUNS[mode]} to {place} is {duration}, "
+        leaving_from = f" from {start}" if start else ""
+        sentence = f"{activity} starts at {_when(arrival, now)}. The {NOUNS[mode]}{leaving_from} is {duration}, " \
+            if activity else f"The {NOUNS[mode]} {way} is {duration}, "
         later = leave_by - now >= LEAVE_NOW
         if not later:
             sentence += "so you need to leave now."
@@ -638,7 +691,8 @@ class Journeys:
         if later and offer and self.clock is not None:
             # One reminder for one arrival: asked again, it's told when the one already set rings, not offered
             # another. One which rings after this arrival is for a later one.
-            rings = self.clock.reminder_due(_label(place))
+            leaving = "" if origin == "zone.home" else start
+            rings = self.clock.reminder_due(_label(place, leaving))
             if rings is not None and rings <= arrival.timestamp():
                 set_for = _when(datetime.fromtimestamp(rings).astimezone(), now)
                 answer["message"] += f" Your reminder's set for {set_for}."
@@ -646,12 +700,14 @@ class Journeys:
             params = {"place": place, "destination": destination, "origin": origin, "mode": mode,
                       "arrive": arrival.timestamp(), "leave_by": leave_by.timestamp(),
                       "watch": mode == "driving" and origin == "zone.home"}
+            if leaving:
+                params["start"] = leaving
             answer["message"] += OFFER
             answer["ask_first"] = Action("set_leave_reminder", params)
         return answer
 
     def remind(self, place: str, destination: str, origin: str, mode: str, arrive: float, leave_by: float,
-               watch: bool, satellite: Optional[str] = None, now: Optional[datetime] = None) -> Dict:
+               watch: bool, satellite: Optional[str] = None, now: Optional[datetime] = None, start: str = "") -> Dict:
         """
         Sets the reminder to leave, on the user's yes to "Want a reminder?" - the params of the
         Action ask offered - and, for a drive from home, keeps it to be watched for the traffic.
@@ -659,13 +715,14 @@ class Journeys:
         Args:
             place: What the place is called, for "Leave for Work" and for saying it back.
             destination: What was asked of Google - a zone's id or the words.
-            origin: Where from - zone.home, or the user's person.
+            origin: Where from - zone.home, the user's person, or the place they named, as destination is.
             mode: How they travel.
             arrive: When they need to be there, in epoch seconds.
             leave_by: When they need to leave, in epoch seconds.
             watch: Whether the traffic is looked at as the time to leave nears - see the watcher.
             satellite: The satellite it rings on, the one it was asked on.
             now: The time now, local - only given by the tests.
+            start: What the place it starts from is called, if one other than home was named.
 
         Returns:
             Dict with 'success' and the 'message' to say: "I'll remind you at 8:15." - or the
@@ -680,7 +737,7 @@ class Journeys:
         # Rounded up: the time to leave is on a whole minute and now isn't, so rounding down could ring a moment
         # before the minute, and say the one before.
         seconds = max(60, math.ceil(rings - now.timestamp()))
-        reply = self.clock.set_timer(duration_seconds=seconds, label=_label(place), is_reminder=True,
+        reply = self.clock.set_timer(duration_seconds=seconds, label=_label(place, start), is_reminder=True,
                                      satellite=satellite, private=private)
         if not reply.get("success"):
             return reply
