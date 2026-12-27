@@ -236,6 +236,17 @@ class VoiceRemoverTest {
         assertTrue("$gone dB", gone > 12)
     }
 
+    @Test fun `on a thread of its own the fitting is found too, however far that has got`() {
+        val heard = inTheCar()
+        val left = clean(heard, pieces(NOVA), VoiceRemover()) {
+            // Eight times as fast as it is heard, which leaves out some of the fits.
+            Thread.sleep(10)
+            START + it * CHUNK * SAMPLE
+        }
+        val gone = quieter(whole(left, heard), heard, 10 * RATE until 14 * RATE)
+        assertTrue("$gone dB", gone > 6)
+    }
+
     @Test fun `half a second takes under 50 ms to work out on the build machine`() {
         val heard = inTheCar()
         val times = mutableListOf<Double>()
@@ -251,7 +262,7 @@ class VoiceRemoverTest {
         // The best of those with six seconds to look back at, as the machine does other work at the same time.
         val best = times.drop(15).sorted()
         assertTrue("%.1f ms at best, %.1f in the middle and %.1f at worst".format(best.first(), best[best.size / 2], best.last()),
-            best.first() < 1)
+            best.first() < 50)
     }
 
     private fun inTheCar() = sound { car(it, 0.0, ::hers) + road[(it * RATE + 0.5).toInt()] }
