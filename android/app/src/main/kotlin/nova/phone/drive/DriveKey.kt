@@ -1,13 +1,12 @@
 package nova.phone.drive
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
-import java.security.InvalidKeyException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.Signature
-import java.security.UnrecoverableKeyException
 import java.security.spec.ECGenParameterSpec
 
 private const val ALIAS = "drive"
@@ -15,10 +14,13 @@ private const val ANDROIDS = "AndroidKeyStore"
 
 /** The key which signs for a drive, wherever it is kept. */
 interface Keys {
-    /** A signature begun with it, which only his fingerprint lets it finish, or null if there is no key which can be used. */
+    /**
+     * A signature begun with it, which only his fingerprint lets it finish, or null if there is no key, or one which
+     * Android will never let sign again. It throws if there is something else wrong, which may pass.
+     */
     fun signer(): Signature?
 
-    /** Its public half, as DER, or null in the same case. */
+    /** Its public half, as DER, or null if there is none. */
     fun public(): ByteArray?
 
     /** Makes another in its place, and gives its public half. */
@@ -52,22 +54,20 @@ class Fingerprint(
     private var asked: Any? = null
     private var askedFor: String? = null
 
-    /** The brain's [challenge], for a drive which is [how]. The signature goes to [answer]. */
-    fun challenged(how: String, challenge: ByteArray, answer: (ByteArray?) -> Unit) = trying {
-        val signer = keys.signer()
-        if (signer == null) {
-            // Android has dropped it, and the brain still has its other half.
-            offer()
-            return@trying
-        }
+    // How many times in a row the key couldn't be used, for that thread too.
+    private var faults = 0
+
+    /** The brain's [challenge], for a drive which is [how]. The signature goes to [answer], or null once there will be none. */
+    fun challenged(how: String, challenge: ByteArray, answer: (ByteArray?) -> Unit) = trying({ answer(null) }) {
+        val signer = signer() ?: return@trying answer(null)
         val question = Any()
         asked = question
         askedFor = how
         prompt.show(signer) { signed ->
-            trying {
+            trying({ answer(null) }) {
                 if (asked !== question) return@trying
                 asked = null
-                if (signed == null) return@trying
+                if (signed == null) return@trying answer(null)
                 signed.update("nova-drive|${name()}|$how|".toByteArray() + challenge)
                 answer(signed.sign())
             }
@@ -75,7 +75,7 @@ class Fingerprint(
     }
 
     /** The brain has no key of this phone's. */
-    fun noKey() = trying { offer() }
+    fun noKey() = trying { if (signer() != null) sendKey(keys.public() ?: keys.make()) }
 
     /** What kind of drive there is now, or null for none: one which is over isn't unlocked any more. */
     fun drives(how: String?) = trying {
@@ -84,13 +84,29 @@ class Fingerprint(
         prompt.close()
     }
 
-    private fun offer() = sendKey(keys.public() ?: keys.make())
+    /**
+     * A signature begun with the key, or null for none now. Where there is no such key any more another is made and
+     * given to the brain, which may still have the last one's other half. He has to approve that one too, so a fault
+     * which may pass is only taken for the end of the key once there is a second straight after it.
+     */
+    private fun signer(): Signature? {
+        val signer = try {
+            keys.signer()
+        } catch (e: Exception) {
+            if (++faults < 2) return null
+            null
+        }
+        faults = 0
+        if (signer == null) sendKey(keys.make())
+        return signer
+    }
 
-    private fun trying(what: () -> Unit) = work {
+    private fun trying(failed: () -> Unit = {}, what: () -> Unit) = work {
         try {
             what()
         } catch (e: Exception) {
             // Android's keystore has passing faults of many kinds, and a phone with no screen lock can't have the key.
+            failed()
         }
     }
 }
@@ -104,16 +120,12 @@ class PhoneKeys : Keys {
 
     override fun signer(): Signature? = try {
         (store.getKey(ALIAS, null) as? PrivateKey)?.let { key -> Signature.getInstance("SHA256withECDSA").apply { initSign(key) } }
-    } catch (e: InvalidKeyException) {
-        // The phone's lock has been taken off, say, or another fingerprint added: Android's KeyPermanentlyInvalidatedException
-        // is one of these.
-        null
-    } catch (e: UnrecoverableKeyException) {
+    } catch (e: KeyPermanentlyInvalidatedException) {
+        // The phone's screen lock has been taken off. Another finger doesn't do this, as the PIN may sign as well.
         null
     }
 
-    // One which can't sign any more still has a public half, which would only have him approve it for nothing.
-    override fun public(): ByteArray? = if (signer() == null) null else store.getCertificate(ALIAS)?.publicKey?.encoded
+    override fun public(): ByteArray? = store.getCertificate(ALIAS)?.publicKey?.encoded
 
     override fun make(): ByteArray {
         val maker = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROIDS)
