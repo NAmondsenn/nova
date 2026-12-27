@@ -65,6 +65,10 @@ logger = logging.getLogger(__name__)
 # as config.yaml starts them.
 DEFAULT_SCREEN_ORB = {"on": True, "place": "bottom centre", "size": "medium"}
 
+# How long a phone's drive waits for a car which has gone, and how long a walk lasts, in minutes.
+DEFAULT_STOP_MINUTES = 15
+DEFAULT_WALK_MINUTES = 60
+
 # What a recording at a computer ends on if config.yaml has been left without these two
 # settings, the same as config.yaml starts them.
 DEFAULT_PRESS_VOICE_DROP_DB = 18
@@ -263,6 +267,21 @@ def _kept_for(what: str, satellite: str) -> str:
     return os.path.join(paths.DATA_DIR, f"{what}-{re.sub(r'[^A-Za-z0-9_.-]', '_', satellite)}.json")
 
 
+def _minutes(value, default: int) -> int:
+    """
+    A setting as whole minutes from 1 up, or its default when it isn't that - written by hand in
+    config.yaml or left empty there, say.
+
+    Args:
+        value: The setting as read.
+        default: What to use in its place.
+
+    Returns:
+        The value if it's an int of at least 1 (not a bool), else the default.
+    """
+    return default if isinstance(value, bool) or not isinstance(value, int) or value < 1 else value
+
+
 def _number(value, default: float) -> float:
     """
     A setting as a number, or its default when it isn't one - left empty in config.yaml
@@ -405,6 +424,9 @@ class Session:
         self._saying: Set[str] = set()
         self._saying_lock = threading.Lock()
         satellite.on_say = self._say_for_satellite
+        # What a phone was last told of the files it listens for its wake word with - see _wake_file_asked.
+        self._wake_told: Optional[Dict] = None
+        satellite.on_wake_file = self._wake_file_asked
         # Held while the conversation works out a reply - to the user, or for a routine
         # running by itself, which mustn't do so at the same time. See run_routine.
         self._conversation_lock = threading.Lock()
@@ -749,7 +771,8 @@ class Session:
         it in the same way - see Brain.apply_settings - as can something starting or
         stopping in its room. A push-to-talk satellite is also sent how to show Nova's
         orb on its screen, the only kind which has one, and what its app needs: its
-        shortcut, this page's address and how long its microphone stays muted.
+        shortcut, this page's address and how long its microphone stays muted. A phone
+        is always sent what its app needs, on a drive too.
 
         Returns:
             Whether it was sent.
@@ -802,31 +825,70 @@ class Session:
         Returns:
             What the satellite's app needs - {"shortcut", "page", "mic_mute_minutes",
             "home_network", "feishin"} - as the settings are now so a save reaches it with no restart, or
-            None for a satellite which listens for a wake word, which has no app. The shortcut
+            None for a satellite which listens for a wake word, which has no app - unless it's a
+            phone on a drive, which has the one it has everywhere. The shortcut
             is as shortcut.written gives it, "" for none, and the page is the brain's address for
             the settings page, set or worked out (see page_address.py), "" while none is known. The
             home network is computer.home_network, or while that's blank the brain's own networks:
             only the Mac reads it, to say when it's away. Feishin is always there, true
             or false: the app leaves what it has when a state says nothing of it, so a false left out
             could never stop a remote which is running. A phone is given only the page and the home
-            network, with the newest app there is for it - see Updates.phone_app: it has no shortcut, no
-            microphone to auto-mute and no Feishin.
+            network, with the newest app there is for it - see Updates.phone_app - and what it needs for
+            a drive, see _drive: it has no shortcut, no microphone to auto-mute and no Feishin.
         """
-        if not self.satellite.push_to_talk:
+        phone = self.brain.rooms.machine(self.satellite.name) == "phone"
+        if not self.satellite.push_to_talk and not phone:
             return None
         page = self.brain.page_address()
-        minutes = self.brain.config.section("computer").get("mic_mute_minutes")
-        # config.yaml takes a whole number from 1 up, but one written by hand or left empty is the default.
-        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
-            minutes = MIC_MUTE_MINUTES
+        minutes = _minutes(self.brain.config.section("computer").get("mic_mute_minutes"), MIC_MUTE_MINUTES)
         home = self.brain.config.section("computer").get("home_network")
         home = home.strip() if isinstance(home, str) else ""
-        if self.brain.rooms.machine(self.satellite.name) == "phone":
+        if phone:
             return {"page": page.strip() if isinstance(page, str) else "", "home_network": home or self.brain.own_networks,
-                    **self.brain.updates.phone_app()}
+                    **self.brain.updates.phone_app(), "drive": self._drive()}
         return {"shortcut": self.brain.rooms.shortcut(self.satellite.name),
                 "page": page.strip() if isinstance(page, str) else "", "mic_mute_minutes": minutes,
                 "home_network": home or self.brain.own_networks, "feishin": plays_in_feishin(self.brain, self.satellite.name)}
+
+    def _drive(self) -> Dict:
+        """
+        Returns:
+            What a phone needs for a drive, on one or not, as protocol.py has it: {"car", "stop_minutes",
+            "walk_minutes", "wake"}.
+        """
+        settings = self.brain.config.section("phone")
+        self._wake_told = self.brain.wake_files.listed()
+        return {"car": self.brain.rooms.car(self.satellite.name),
+                "stop_minutes": _minutes(settings.get("stop_minutes"), DEFAULT_STOP_MINUTES),
+                "walk_minutes": _minutes(settings.get("walk_minutes"), DEFAULT_WALK_MINUTES),
+                "wake": self._wake_told}
+
+    def _wake_file_asked(self, name: str, start: int):
+        """
+        Answers a phone asking for a piece of what it listens for its wake word with, on a thread of
+        its own: it is asked on the one which reads the phone, which a slow link would hold up.
+
+        Args:
+            name: The file's name, as the phone has it.
+            start: How many bytes into it the piece starts.
+        """
+        threading.Thread(target=self._give_wake_file, args=(name, start), daemon=True,
+                         name=f"wake-file-{self.satellite.name}").start()
+
+    def _give_wake_file(self, name: str, start: int):
+        """
+        Gives a phone the piece it asked for. If the files aren't those this phone was told of, it's
+        told the piece is gone and then what there is now, so it starts again on those: another phone
+        may have been told of the new ones meanwhile, so the brain having listed them isn't enough.
+
+        Args:
+            name: The file's name, as the phone has it.
+            start: How many bytes into it the piece starts.
+        """
+        changed = self.brain.wake_files.listed() != self._wake_told
+        self.satellite.send_wake_file(name, start, None if changed else self.brain.wake_files.piece(name, start))
+        if changed:
+            self.send_state()
 
     @property
     def shortcut_taken(self) -> bool:
@@ -842,7 +904,10 @@ class Session:
             How sure, from 0 to 1, the satellite must be that it heard its wake word: the
             usual setting, or the media one while anything plays in its room - but never
             less sure then, so a media setting saved below the usual one changes nothing.
+            On a drive, the phone's own setting: its model and its microphone are its own.
         """
+        if self.satellite.drive is not None:
+            return _number(self.brain.config.section("phone").get("wake_word_confidence"), 0.5)
         thresholds = self.thresholds
         usual = _number(thresholds.get("wake_word_confidence"), 0.5)
         if not playing:
@@ -866,8 +931,10 @@ class Session:
                 # Said to Claude, not to the user, so "your phone" is the user's.
                 return self.brain.spoken_name(each).replace("your phone", "the user's phone")
 
-            phone = self.brain.rooms.machine(name) == "phone"
-            kind = "tap to talk" if phone else "push-to-talk" if self.brain.rooms.push_to_talk(name) else "wake word"
+            if self.satellite.drive == "car" or not self.brain.rooms.push_to_talk(name):
+                kind = "wake word"
+            else:
+                kind = "tap to talk" if self.brain.rooms.machine(name) == "phone" else "push-to-talk"
             device = f"{told(name)} ({kind})"
             if self._typing:
                 here = f"The user typed this in Home Assistant's Ask Nova box, and the reply is said through {device}."
@@ -893,9 +960,9 @@ class Session:
             player has shown by a computer's own media player - isn't counted. Nor is a
             computer's own media player while its sound is in its user's ears - see
             _in_ears. Empty with no watcher, no Home Assistant, or while this satellite's
-            room isn't known.
+            room isn't known, and for a phone on a drive, which is in no room of the house.
         """
-        if self.brain.media is None or self.home is None:
+        if self.brain.media is None or self.home is None or self.satellite.drive is not None:
             return []
         # This one too, in case it asks while the brain is still letting it in.
         sessions = {*self.brain.connected_sessions(), self}
@@ -1812,7 +1879,8 @@ class Session:
             "Microphone muted.", "The Pi's microphone is muted." for another, after "Stopped,
             and" if what rang there was stopped first. A failure says why not, when the
             words name none, or one which isn't connected or which only listens on a press
-            of its key.
+            of its key. In the car it says how to end the drive, as that's what stops a phone
+            listening: muted, it would sit there deaf with nothing to touch.
         """
         here = self.satellite.name
         if where:
@@ -1824,13 +1892,16 @@ class Session:
         # As said mid-sentence ("the Pi"), and to start one ("The Pi").
         spoken = self.brain.spoken_name(name)
         starting = spoken[:1].upper() + spoken[1:]
-        if self.brain.rooms.push_to_talk(name):
+        session = self.brain.session_for(name)
+        in_car = session is not None and session.satellite.drive == "car"
+        if in_car and muted and name == here:
+            return {"success": False, "message": "Say end driving mode, and I'll stop listening."}
+        if self.brain.rooms.push_to_talk(name) and not in_car:
             # A press works whatever the mute (0026), so muting it would change nothing.
             how = ("when you tap it" if self.brain.rooms.machine(name) == "phone"
                    else "while you hold the key")
             return {"success": False, "message": f"{starting} only listens {how}, so there's "
                                                  f"nothing to {'mute' if muted else 'unmute'}."}
-        session = self.brain.session_for(name)
         if session is None:
             return {"success": False, "message": self.brain.not_connected(name)}
         # Muted while something rings there, it couldn't hear "stop", and a timer would climb
@@ -2399,12 +2470,13 @@ class Session:
         # words while the user is still saying them - see speech_to_text.py.
         listening = self.brain.stt.listen()
 
-        # Two more ways to end a recording, for a computer only: its microphone is close, and
-        # a game or a video playing nearby can be taken for speech by the voice activity model
-        # for as long as it plays, so the quiet which ends a recording may never come. A wake
-        # word satellite's recordings go on as they always have.
+        # Two more ways to end a recording, for a computer or a phone only: its microphone is
+        # close, and a game, a video or a car's radio playing nearby can be taken for speech by
+        # the voice activity model for as long as it plays, so the quiet which ends a recording
+        # may never come. A room's satellite's recordings go on as they always have.
+        close = self.satellite.push_to_talk or self.satellite.drive is not None
         voice_drop = words_quiet = None
-        if self.satellite.push_to_talk:
+        if close:
             drop_db = _number(thresholds.get("press_voice_drop_db"), DEFAULT_PRESS_VOICE_DROP_DB)
             voice_drop = 10 ** (-drop_db / 20)
             # A listener which can't say how long its words have been still - a stand-in for
@@ -2538,7 +2610,7 @@ class Session:
         text = strip_wake_word((transcription or {}).get("text", ""), self.wake_word, misheard)
         if over:
             text = after_own_words(text, over)
-        if self.satellite.push_to_talk:
+        if close:
             self._note_if_long(report, timeline, text, stt_error="error" in (transcription or {}))
         if not text.strip():
             timeline.note(outcome="nothing_transcribed")
@@ -3804,8 +3876,8 @@ class Session:
                              if player and hasattr(player, "playlist_covers") else None),
             # Only a wake-word satellite - the room's own speaker, whose Nova view shows them - gets
             # playlist tiles; a push-to-talk one like the PC doesn't, so the two devices, both named
-            # Nova, never race for a new tile's entity id.
-            playlist_tiles=not self.satellite.push_to_talk,
+            # Nova, never race for a new tile's entity id. Nor does a phone on a drive.
+            playlist_tiles=not self.satellite.push_to_talk and self.satellite.drive is None,
             playback=self._playback_from_home_assistant if player else None,
             play_playlist=self._playlist_from_home_assistant if player else None,
             # The Ask Nova box, whose replies are said here and never sent back.

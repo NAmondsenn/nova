@@ -612,3 +612,78 @@ def test_with_a_rooms_file_which_cant_be_read_no_satellite_is_taken_as_new_to_ho
     rooms = _rooms(tmp_path)
     rooms.seen("bedroom", False, "pi")
     assert rooms.own_entity_ids("bedroom") is False and _rooms(tmp_path).own_entity_ids("bedroom") is False
+
+
+# A phone which listens for its wake word only on a drive (27 Dec)
+
+def test_a_phone_is_kept_as_pressed_to_talk_whatever_it_says_on_a_drive(tmp_path):
+    rooms = _rooms(tmp_path)
+    rooms.seen("phone", False, "phone")
+    rooms.seen("pi", False, "pi")
+    # A drive may end with nothing said - a flat battery - so it isn't kept as one which is always on.
+    assert rooms.push_to_talk("phone") is True and rooms.push_to_talk("pi") is False
+    assert _rooms(tmp_path).push_to_talk("phone") is True
+
+
+def test_a_phone_on_a_drive_is_never_the_rooms_always_on_satellite(tmp_path):
+    rooms = _rooms(tmp_path)
+    rooms.seen("pc", True, "pc")
+    rooms.seen("phone", False, "phone")
+    for name in ("pc", "phone"):
+        rooms.set_area(name, "Study")
+    assert rooms.always_on_in_room("pc", ["phone", "pc"]) is None
+    rooms.seen("pi", False, "pi")
+    rooms.set_area("pi", "Study")
+    assert rooms.always_on_in_room("pc", ["phone", "pi", "pc"]) == "pi"
+
+
+CAR = {"id": "00112233445566aa", "name": "Example Car"}
+
+
+def test_a_phones_bluetooth_devices_and_the_car_chosen_are_kept(tmp_path):
+    rooms = _rooms(tmp_path)
+    assert rooms.bluetooth("phone") == [] and rooms.car("phone") == ""
+    rooms.set_bluetooth("phone", [CAR])
+    rooms.set_car("phone", CAR["id"])
+
+    again = _rooms(tmp_path)
+    assert again.bluetooth("phone") == [CAR] and again.car("phone") == CAR["id"]
+    assert again.bluetooth("pi") == [] and again.car("pi") == ""
+    # Unpaired for a moment, or sent with Bluetooth off, the choice stands until another is made.
+    again.set_bluetooth("phone", [])
+    assert again.bluetooth("phone") == [] and again.car("phone") == CAR["id"]
+    again.set_car("phone", "")
+    assert _rooms(tmp_path).car("phone") == ""
+
+
+def test_bluetooth_devices_are_given_as_a_copy_and_saved_only_when_they_change(tmp_path):
+    rooms = _rooms(tmp_path)
+    rooms.set_bluetooth("phone", [CAR])
+    rooms.bluetooth("phone")[0]["name"] = "Another"
+    assert rooms.bluetooth("phone") == [CAR]
+    path = tmp_path / "satellite_rooms.json"
+    path.unlink()
+    rooms.set_bluetooth("phone", [CAR])
+    assert not path.exists()
+
+
+def test_bluetooth_devices_which_cant_be_saved_are_logged_without_their_names(tmp_path, monkeypatch, caplog):
+    rooms = _rooms(tmp_path)
+
+    def full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("voice_assistant.satellite_rooms.save_json", full)
+    with caplog.at_level(logging.DEBUG):
+        rooms.set_bluetooth("phone", [CAR])
+    assert "disk full" in caplog.text and "Example" not in caplog.text
+    # Kept meanwhile, as the phone only says it as it connects.
+    assert rooms.bluetooth("phone") == [CAR]
+
+
+@pytest.mark.parametrize("odd", [None, "x", 7, {"id": "a"}, [7], [{"id": "a"}], [{"id": 1, "name": "x"}]])
+def test_odd_bluetooth_devices_or_car_in_the_file_are_none_not_a_lost_file(tmp_path, odd):
+    (tmp_path / "satellite_rooms.json").write_text(json.dumps(
+        {"phone": {"push_to_talk": True, "area": "Hall", "bluetooth": odd, "car": [odd]}}))
+    rooms = _rooms(tmp_path)
+    assert (rooms.bluetooth("phone"), rooms.car("phone"), rooms.area("phone")) == ([], "", "Hall")

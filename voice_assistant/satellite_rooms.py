@@ -7,7 +7,9 @@ notes, and the room Home Assistant has it in - so a satellite is still known onc
 has gone, and across a restart. All but the room come in the satellite's hello, and the
 room from Home Assistant, which only a session's lookup finds out. It is kept in
 satellite_rooms.json in Nova's data folder. The other names he has given a satellite on
-the settings page are kept with them: they aren't the satellite's to say.
+the settings page are kept with them: they aren't the satellite's to say. So are the
+Bluetooth devices a phone is paired with and which of them is the user's car, whose names
+are the user's own and so are never logged.
 
 Every entry keeps push_to_talk and area, as the brain before the machine, notes and
 names were kept needs to read the file - it throws the whole of it away otherwise.
@@ -37,7 +39,7 @@ def _blank(own_entity_ids: bool = True) -> Dict:
     return {"push_to_talk": False, "area": None, "machine": None, "saves_notes": False, "called": [],
             "opens_things": True, "ready_sound": True, "music_in": "nova", "app_names": {}, "pc_device": None,
             "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT, "own_entity_ids": own_entity_ids,
-            "own_device_id": False, "device_id": None}
+            "own_device_id": False, "device_id": None, "bluetooth": [], "car": ""}
 
 
 def _shortcut(stored: Any) -> str:
@@ -64,6 +66,14 @@ def _aliases(stored: Any) -> Dict[str, str]:
     if isinstance(stored, dict) and all(isinstance(key, str) and isinstance(each, str) for key, each in stored.items()):
         return dict(stored)
     return {}
+
+
+def _devices(stored: Any) -> List[Dict[str, str]]:
+    """Returns the Bluetooth devices read from the file, or none if what's there isn't a list of ids and names."""
+    if isinstance(stored, list) and all(isinstance(each, dict) and isinstance(each.get("id"), str)
+                                        and isinstance(each.get("name"), str) for each in stored):
+        return [{"id": each["id"], "name": each["name"]} for each in stored]
+    return []
 
 
 class SatelliteRooms:
@@ -122,7 +132,9 @@ class SatelliteRooms:
                               # Not there before either: one an earlier brain knew keeps the shared ids.
                               "own_entity_ids": each.get("own_entity_ids") is True,
                               "own_device_id": each.get("own_device_id") is True,
-                              "device_id": each.get("device_id") if isinstance(each.get("device_id"), str) else None}
+                              "device_id": each.get("device_id") if isinstance(each.get("device_id"), str) else None,
+                              "bluetooth": _devices(each.get("bluetooth")),
+                              "car": each.get("car") if isinstance(each.get("car"), str) else ""}
                        for name, each in stored.items()}
 
     def _new_entry(self) -> Dict:
@@ -150,7 +162,9 @@ class SatelliteRooms:
 
         Args:
             name: The satellite's name.
-            push_to_talk: Whether it records on a press of a key, not a wake word.
+            push_to_talk: Whether it records on a press of a key, not a wake word. A phone is kept as
+                one which does even as it listens for one on a drive: that may end with nothing said,
+                as its battery goes flat, and it's never the satellite of its room which is always on.
             machine: What kind of computer it runs on, one of machine.MACHINES - None if
                 it doesn't say.
             saves_notes: Whether it saves notes in a Downloads folder.
@@ -158,7 +172,7 @@ class SatelliteRooms:
             guarded: Whether a way to approve is set up already - see Approvals.guarded.
                 Taken as yes unless the caller says, so a "Can approve" is never on by mistake.
         """
-        said = {"push_to_talk": push_to_talk, "machine": machine, "saves_notes": saves_notes,
+        said = {"push_to_talk": push_to_talk or machine == "phone", "machine": machine, "saves_notes": saves_notes,
                 "approves": approves}
         with self._lock:
             each = self._known.get(name)
@@ -382,8 +396,47 @@ class SatelliteRooms:
         """
         self._set_field(name, "shortcut", text)
 
+    def set_bluetooth(self, name: str, devices: List[Dict[str, str]]):
+        """
+        Notes the Bluetooth devices a phone is paired with, as it sends them. Ones which can't be
+        saved are logged, without their names, and kept in memory.
+
+        Args:
+            name: The satellite's name.
+            devices: Each device's {"id", "name"}.
+        """
+        with self._lock:
+            each = self._known.setdefault(name, self._new_entry())
+            if each["bluetooth"] == devices:
+                return
+            each["bluetooth"] = [dict(device) for device in devices]
+            self._save()
+
+    def set_car(self, name: str, device: str):
+        """
+        Notes which of a phone's Bluetooth devices is the user's car.
+
+        Args:
+            name: The satellite's name.
+            device: The device's id, or "" for none chosen.
+
+        Raises:
+            OSError: If it couldn't be saved.
+        """
+        self._set_field(name, "car", device)
+
+    def bluetooth(self, name: str) -> List[Dict[str, str]]:
+        """Returns the Bluetooth devices a phone last said it is paired with, as {"id", "name"} - none for one which never has."""
+        with self._lock:
+            return [dict(device) for device in self._known.get(name, {}).get("bluetooth", [])]
+
+    def car(self, name: str) -> str:
+        """Returns the id of the Bluetooth device which is the user's car - "" until one is chosen."""
+        with self._lock:
+            return self._known.get(name, {}).get("car", "")
+
     def push_to_talk(self, name: str) -> bool:
-        """Returns whether a satellite records on a press of a key - False for one not known."""
+        """Returns whether a satellite records on a press of a key - so for a phone always, see seen - False for one not known."""
         with self._lock:
             return self._known.get(name, {}).get("push_to_talk", False)
 

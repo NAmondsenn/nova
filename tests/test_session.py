@@ -51,6 +51,7 @@ from voice_assistant.routines import Routines
 from voice_assistant.satellite_rooms import SatelliteRooms
 from voice_assistant.undo import LastChange
 from voice_assistant.vad import LoudnessDetector
+from voice_assistant.wake_files import WakeFiles
 
 
 def wait_for(condition, seconds=5):
@@ -335,6 +336,8 @@ def brain(tmp_path, monkeypatch, make_config):
                            open_conversation=None, plans=None, own_networks="192.0.2.0/24",
                            # No newer app for a phone, unless a test gives one.
                            updates=SimpleNamespace(phone_app=lambda: {}),
+                           # Nor a wake word model for it, as on most installs.
+                           wake_files=WakeFiles(str(tmp_path / "phone-wake"), None),
                            # From the settings alone, as no passkey or page opened is kept here.
                            page_address=lambda: page_address.address(config),
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
@@ -2235,11 +2238,11 @@ def test_my_phone_is_no_computer_to_a_request(brain, connect, make_session):
         assert [each.params for each in found["actions"]] == [action], place
 
 
-def test_a_phone_is_told_only_its_page_and_home_network_and_has_no_orb(make_session, connect, brain):
+def test_a_phone_is_told_only_its_page_home_network_and_drive_and_has_no_orb(make_session, connect, brain):
     brain.rooms.seen("phone", True, "phone")
     phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
     assert phone._screen_orb() is None
-    assert set(phone._app()) == {"page", "home_network"}
+    assert set(phone._app()) == {"page", "home_network", "drive"}
 
 
 def test_only_a_phone_is_told_the_newest_app_and_where_it_is(make_session, connect, brain):
@@ -2251,6 +2254,201 @@ def test_only_a_phone_is_told_the_newest_app_and_where_it_is(make_session, conne
     assert (phone._app()["newest"], phone._app()["get"]) == (2, apk)
     pc = make_session(connect("pc", machine="pc", push_to_talk=True)[0])
     assert not {"newest", "get"} & set(pc._app())
+
+
+# A phone on a drive (27 Dec): a satellite which listens for its wake word, but in no room of the house
+
+def _on_a_drive(brain, connect, how="car"):
+    """A phone the brain has let in on a drive, and its far end."""
+    said = {"push_to_talk": True} if how == "walk" else {"wake_word": "Hey Nova"}
+    brain.rooms.seen("phone", how == "walk", "phone")
+    return connect("phone", hostname="phone", machine="phone", drive=how, **said)
+
+
+@pytest.fixture(params=["car", "walk"])
+def on_a_drive(request, pi_and_phone, brain, connect, make_session):
+    """As pi_and_phone, still on the home network, but with the phone just off on a drive."""
+    pi_and_phone.phone = brain.sessions["phone"] = make_session(_on_a_drive(brain, connect, request.param)[0])
+    return pi_and_phone
+
+
+def test_a_wake_on_a_drive_is_answered_as_a_pis_is(brain, connect, make_session):
+    satellite, far = _on_a_drive(brain, connect)
+    brain.stt.texts = ["Hey Nova, what time is it?"]
+    running(make_session(satellite))
+
+    far.wake(said())
+    assert wait_for(lambda: far.messages("allow"))
+    kinds = [message["type"] for message, _ in far.received if message["type"] != "stream_audio"]
+    # The listening sound is the brain's to play, as no press has already answered.
+    assert kinds == ["silence", "play_sound", "stop_listening", "play_stream", "stream_end", "allow"]
+    assert far.messages("play_sound")[0]["name"] == "listening.wav"
+    assert len(brain.tts.said) == 1 and brain.tts.said[0].startswith("It's ")
+
+
+def test_a_timer_set_on_a_drive_goes_to_the_phones_own_alarms_and_asks_nothing(on_a_drive):
+    phone, clock = on_a_drive.phone, on_a_drive.clock
+    reply = phone.conversation.handle("Set a timer for ten minutes.")
+    assert (reply.say, reply.listen_again) == ("Timer set for 10 minutes.", False)
+    assert _rings_on(clock) == {"bedroom": 0, "phone": 1}
+    # Which is the copy the phone rings from by itself.
+    assert [entry["kind"] for entry in clock.copy_for("phone")] == ["timer"] and clock.copy_for("bedroom") == []
+    # And a "stop" there stops nothing in the house.
+    assert phone.actions.stop_reaches() == ["phone"]
+
+
+@pytest.mark.parametrize("where", [None, "my phone"])
+def test_mute_the_microphone_on_a_drive_says_how_to_end_it(pi_and_phone, brain, connect, make_session, where):
+    phone = brain.sessions["phone"] = make_session(_on_a_drive(brain, connect)[0])
+    params = {"muted": True, **({"where": where} if where else {})}
+    result = phone.actions.execute(Action("mute_microphone", params))
+    assert (result.ok, result.say) == (False, "Say end driving mode, and I'll stop listening.")
+    assert not phone.muted and not pi_and_phone.pi.muted
+
+
+def test_a_phone_muted_before_a_drive_can_be_unmuted_on_it(pi_and_phone, brain, connect, make_session):
+    # Muted, it hears no wake word in the car, so what turns that back on has to work: said at the Pi, say.
+    phone = brain.sessions["phone"] = make_session(_on_a_drive(brain, connect)[0])
+    phone.set_muted(True)
+    result = pi_and_phone.pi.actions.execute(Action("mute_microphone", {"muted": False, "where": "my phone"}))
+    assert (result.ok, result.say) == (True, "Your phone's microphone is on.")
+    assert not phone.muted
+
+
+def test_mute_the_microphone_on_a_walk_says_it_only_listens_when_tapped(pi_and_phone, brain, connect, make_session):
+    phone = brain.sessions["phone"] = make_session(_on_a_drive(brain, connect, "walk")[0])
+    result = phone.actions.execute(Action("mute_microphone", {"muted": True}))
+    assert result.say == "Your phone only listens when you tap it, so there's nothing to mute."
+    assert not pi_and_phone.pi.muted
+
+
+@pytest.mark.parametrize("how", ["car", "walk"])
+def test_nothing_of_the_houses_is_playing_where_a_phone_on_a_drive_is(brain, connect, make_session, how):
+    # Home Assistant has it in the bedroom wherever it goes, and a film there had it need a surer wake word.
+    phone = _in_room(make_session(_on_a_drive(brain, connect, how)[0]), "Bedroom", "devphone")
+    pi = _in_room(make_session(connect("bedroom")[0]), "Bedroom", "devbedroom")
+    brain.connected_sessions = lambda: [phone, pi]
+    brain.media = _playing(("media_player.bedroom_tv", "Bedroom TV", "Bedroom", "devtv", None))
+    assert phone.playing_here() == [] and pi.playing_here() == ["Bedroom TV"]
+
+
+def test_on_a_drive_the_phone_has_its_own_bar_for_its_wake_word(brain, connect, make_session):
+    brain.config.apply({("thresholds", "wake_word_confidence"): 0.7, ("phone", "wake_word_confidence"): 0.4})
+    satellite, far = _on_a_drive(brain, connect)
+    assert make_session(satellite).send_state()
+    assert wait_for(lambda: far.messages("state"))
+    state = far.messages("state")[-1]
+    assert (state["wake_confidence"], state["usual_wake_confidence"]) == (0.4, 0.4)
+    # Every other satellite's is as it was, a phone's which isn't on a drive too.
+    satellite, far = connect("phone-2", machine="phone", push_to_talk=True)
+    assert make_session(satellite).send_state()
+    assert wait_for(lambda: far.messages("state"))
+    assert far.messages("state")[-1]["wake_confidence"] == 0.7
+
+
+@pytest.mark.parametrize("how", [None, "car", "walk"])
+def test_a_phone_is_told_what_it_needs_for_a_drive_before_and_on_one(brain, connect, make_session, how):
+    apk = "https://github.com/example/nova/releases/download/phone-6/nova-phone.apk"
+    brain.updates.phone_app = lambda: {"newest": 6, "get": apk}
+    brain.page_address = lambda: "https://nova.example"
+    if how is None:
+        brain.rooms.seen("phone", True, "phone")
+        satellite, _ = connect("phone", machine="phone", push_to_talk=True)
+    else:
+        satellite, _ = _on_a_drive(brain, connect, how)
+    phone = make_session(satellite)
+    app = {"page": "https://nova.example", "home_network": "192.0.2.0/24", "newest": 6, "get": apk}
+    assert phone._app() == {**app, "drive": {"car": "", "stop_minutes": 15, "walk_minutes": 60, "wake": None}}
+    assert phone._screen_orb() is None
+
+    brain.rooms.set_car("phone", "00112233445566aa")
+    brain.config.apply({("phone", "stop_minutes"): 20, ("phone", "walk_minutes"): 90})
+    listed = {"word": "Hey Nova", "files": []}
+    brain.wake_files = SimpleNamespace(listed=lambda: listed)
+    assert phone._app() == {**app, "drive": {"car": "00112233445566aa", "stop_minutes": 20, "walk_minutes": 90,
+                                             "wake": listed}}
+
+
+@pytest.mark.parametrize("written", [None, 0, -5, True, "ten", 2.5])
+def test_minutes_of_a_drive_which_make_no_sense_are_the_default(brain, connect, make_session, written):
+    brain.config.apply({("phone", "stop_minutes"): written, ("phone", "walk_minutes"): written})
+    drive = make_session(_on_a_drive(brain, connect)[0])._app()["drive"]
+    assert (drive["stop_minutes"], drive["walk_minutes"]) == (15, 60)
+
+
+@pytest.fixture
+def wake_model(brain, tmp_path):
+    """All three of the files a phone listens with, made up, on the brain - and the folder they're in."""
+    folder = tmp_path / "models"
+    folder.mkdir()
+    for name in ("melspectrogram.onnx", "embedding_model.onnx", "hey_nova.onnx"):
+        (folder / name).write_bytes(name.encode())
+    brain.wake_files = WakeFiles(str(folder), str(folder))
+    return folder
+
+
+def test_a_phone_is_given_the_wake_word_files_it_was_told_of(brain, connect, make_session, wake_model):
+    satellite, far = _on_a_drive(brain, connect)
+    assert make_session(satellite).send_state()
+    far.say("wake_file", name="hey_nova.onnx", **{"from": 4})
+    assert wait_for(lambda: far.messages("wake_file"))
+    assert [(message["from"], payload) for message, payload in far.received if message["type"] == "wake_file"] == [
+        (4, b"nova.onnx")]
+    # One it was never told of is only gone, and nothing new comes of asking.
+    far.say("wake_file", name="satellites.json", **{"from": 0})
+    assert wait_for(lambda: len(far.messages("wake_file")) == 2)
+    assert far.messages("wake_file")[1] == {"type": "wake_file", "name": "satellites.json", "problem": "gone"}
+    assert len(far.messages("state")) == 1
+
+
+def test_a_phone_part_way_through_a_file_which_changed_is_told_and_given_the_new_list(brain, connect, make_session,
+                                                                                      wake_model):
+    satellite, far = _on_a_drive(brain, connect)
+    assert make_session(satellite).send_state()
+    (wake_model / "hey_nova.onnx").write_bytes(b"another model altogether")
+    # Told of the new one, but not this phone: the rest of it mustn't be added to the first half of the old.
+    brain.wake_files.listed()
+    far.say("wake_file", name="hey_nova.onnx", **{"from": 4})
+    assert wait_for(lambda: len(far.messages("state")) == 2)
+    assert far.messages("wake_file") == [{"type": "wake_file", "name": "hey_nova.onnx", "problem": "gone"}]
+    kinds = [message["type"] for message, _ in far.received]
+    assert kinds.index("wake_file") < len(kinds) - 1 - kinds[::-1].index("state")
+    assert far.messages("state")[1]["app"]["drive"]["wake"]["files"][2]["size"] == 24
+    far.say("wake_file", name="hey_nova.onnx", **{"from": 0})
+    assert wait_for(lambda: len(far.messages("wake_file")) == 2)
+    assert [payload for message, payload in far.received if message["type"] == "wake_file"][1] == \
+        b"another model altogether"
+
+
+def test_in_the_car_only_the_wake_word_cuts_in_whatever_the_car_calls_itself(brain, connect, make_session):
+    # A car's Bluetooth says it is headphones, which nothing of Nova's voice comes back from, and it isn't.
+    for how, cuts_in in (("car", False), ("walk", True)):
+        satellite, _ = _on_a_drive(brain, connect, how)
+        satellite.echo_ready = satellite.echo_unheard = True
+        assert make_session(satellite)._voice_cuts_in_here() is cuts_in
+
+
+@pytest.mark.parametrize("how, kind", [("car", "wake word"), ("walk", "tap to talk")])
+def test_a_phone_on_a_drive_is_said_to_claude_as_it_listens(brain, connect, make_session, how, kind):
+    phone = make_session(_on_a_drive(brain, connect, how)[0])
+    brain.spoken_name = {"phone": "your phone"}.get
+    assert phone._here() == f"You're speaking through the user's phone ({kind})."
+
+
+@pytest.mark.parametrize("how", ["car", "walk"])
+def test_a_recording_on_a_drive_ends_by_the_rules_a_phones_do(brain, connect, make_session, monkeypatch, how):
+    # The radio is taken for speech for as long as it plays, as a game beside a computer is.
+    asked = _recordings(monkeypatch)
+    listener = QuietWordsTranscription("What time is it?")
+    _record(make_session(_on_a_drive(brain, connect, how)[0]), brain, listener)
+    (kwargs,) = asked
+    assert kwargs["voice_drop"] == pytest.approx(0.126, abs=0.001)
+    assert kwargs["words_quiet"] == listener.quiet_words
+
+
+@pytest.mark.parametrize("how", ["car", "walk"])
+def test_a_phone_on_a_drive_gets_no_playlist_tiles(brain, connect, make_session, how):
+    assert make_session(_on_a_drive(brain, connect, how)[0])._device_controls().playlist_tiles is False
 
 
 def test_a_phone_has_no_player_and_its_answer_for_music_is_its_own(make_session, connect, brain):

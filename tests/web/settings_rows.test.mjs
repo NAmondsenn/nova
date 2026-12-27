@@ -1236,6 +1236,16 @@ test("a phone's row is called Your phone, is tapped to talk, and has no shortcut
   assert.equal(shown.node("mute-detail").textContent, "Your phone only listens when you tap it, so there's nothing to mute");
 });
 
+test("a phone in the car is listening for its wake word, not tapped to talk", async () => {
+  const phone = { name: "phone", spoken: "your phone", connected: true, default: false, travels: false, machine: "phone",
+                  called: [], saves_notes: false, push_to_talk: false, wake_word: "Hey Nova", wake_stand_in: false };
+  const shown = page({ state: { ...STATE, satellites: [phone], satellite: "phone" } });
+  await shown.context.load();
+  const row = satelliteRow(shown, "phone");
+  assert.equal(badgesOf(row).join("|"), "");
+  assert.equal(detailsOf(row)[0], "Listening for “Hey Nova”");
+});
+
 test("a phone not heard from yet is only called Phone", async () => {
   const phone = { name: "phone", connected: false, default: false, travels: false, machine: "phone", called: [],
                   saves_notes: false, push_to_talk: true };

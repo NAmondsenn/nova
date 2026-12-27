@@ -223,13 +223,13 @@ class FakeSession:
     """Stands in for one connected satellite's session: its volumes, music, lights and mute."""
 
     def __init__(self, music=None, actions=None, home=None, activity="idle", speaker=None, wake_word=None,
-                 stand_in=False, checks_voice=None, push_to_talk=False):
+                 stand_in=False, checks_voice=None, push_to_talk=False, drive=None):
         self.volume = FakeVolume()
         # The Spotify speaker its satellite said as it connected - None for one which didn't -
         # and what it said it listens for, None for one which didn't either.
         self.satellite = SimpleNamespace(speaker_name=speaker, feishin=False, wake_word=wake_word,
                                          wake_stand_in=stand_in, checks_voice=checks_voice,
-                                         push_to_talk=push_to_talk, mic_problem=None)
+                                         push_to_talk=push_to_talk, mic_problem=None, drive=drive)
         # As Session has it: what the satellite said, else the brain's own.
         self.wake_word = wake_word or "Hey Nova"
         self.music_player, self.actions, self.home = music, actions, home
@@ -1492,6 +1492,18 @@ def test_the_page_is_told_which_satellite_is_a_phone_from_when_it_is_added(files
     # The page goes by whether there is a machine for whether it was ever heard from.
     assert [(one["name"], one["machine"], one["phone"]) for one in state["satellites"]] == [
         ("phone", None, True), ("garage", None, False)]
+
+
+@pytest.mark.parametrize("drive, tapped", [("car", False), ("walk", True), (None, True)])
+def test_the_page_shows_a_phone_as_it_listens_now(files, tmp_path, drive, tapped):
+    phone = FakeSession(push_to_talk=tapped, wake_word=None if tapped else "Hey Nova", drive=drive)
+    rooms = SatelliteRooms(str(tmp_path / "satellite_rooms.json"))
+    rooms.seen("phone", tapped, "phone")
+    page = _page(sessions={"phone": phone}, known=["phone"], rooms=rooms)
+    assert page.state()["satellites"][0]["push_to_talk"] is tapped
+    said = page.set_muted(True, LOGIN, "phone")["message"]
+    assert said == ("Muted, but it still listens when you tap it." if tapped
+                    else "Muted. Nova won't hear \"Hey Nova\" until it's unmuted.")
 
 
 def test_a_phone_muted_is_told_it_still_listens_when_tapped(files):
@@ -3195,6 +3207,13 @@ def test_the_voice_check_setting_says_when_no_connected_satellite_has_a_check(fi
     # Nor has a computer on its own, or nothing at all.
     assert _voice_check_note(FakeSession(push_to_talk=True)) == note
     assert _voice_check_note() == note
+
+
+def test_a_phone_on_a_drive_has_no_voice_check_to_be_unsure_of(files):
+    # It says nothing of one, as an older satellite does, and no phone has any.
+    driving = FakeSession(wake_word="Hey Nova", drive="car")
+    assert _voice_check_note(driving) == _voice_check_note() is not None
+    assert _voice_check_note(FakeSession(checks_voice=True), driving) is None
 
 
 def test_the_voice_check_setting_says_nothing_more_once_a_satellite_has_a_check(files):

@@ -122,7 +122,8 @@ def test_the_handshake_admits_a_satellite_which_knows_its_password():
                                 "approves": False, "conversations": False, "fresh": False,
                                 "slept": False, "wake_word": None, "wake_stand_in": False,
                                 "checks_voice": None,
-                                "feishin": False, "app": None, "version": None, "updates": False,
+                                "feishin": False, "app": None, "drive": None, "version": None,
+                                "updates": False,
                                 "update_format": None, "nonces": outcome["brain"]["nonces"]}
     assert len(outcome["brain"]["nonces"]) == 2
     assert outcome["satellite"] == outcome["brain"]["nonces"]
@@ -469,6 +470,28 @@ def test_an_app_number_which_makes_no_sense_is_unknown_not_refused(said):
     assert _admitted(app=said)["app"] is None
 
 
+@pytest.mark.parametrize("drive", ["car", "walk"])
+def test_a_phone_says_which_drive_it_is_on(drive):
+    assert _admitted(machine="phone", drive=drive)["drive"] == drive
+    assert _admitted(machine="phone")["drive"] is None
+
+
+@pytest.mark.parametrize("machine", ["pc", "mac", "pi", "linux", None, "toaster"])
+def test_a_computer_which_says_drive_is_taken_as_not_having_said_it(machine, caplog):
+    # It would be out of the house, where the user is not: a "stop" there would no longer reach the room.
+    said = {} if machine is None else {"machine": machine}
+    plain, driving = _admitted(**said), _admitted(**said, drive="car")
+    for admitted in (plain, driving):
+        admitted.pop("nonces")
+    assert driving == plain and driving["drive"] is None
+    assert "is on a drive" in caplog.text
+
+
+@pytest.mark.parametrize("said", ["bus", "", "Car", 1, True, ["car"], {"car": 1}])
+def test_a_drive_which_isnt_one_is_taken_as_not_said(said):
+    assert _admitted(machine="phone", drive=said)["drive"] is None
+
+
 def _feishin_state(**changes):
     """Feishin's state as a satellite would send it, with these changed."""
     state = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
@@ -577,7 +600,7 @@ def test_a_hello_without_a_speaker_still_connects():
                                               "system_volume": False, "approves": False,
                                               "conversations": False, "fresh": False, "slept": False,
                                               "wake_word": None, "wake_stand_in": False, "checks_voice": None,
-                                              "feishin": False, "app": None, "version": None, "updates": False,
+                                              "feishin": False, "app": None, "drive": None, "version": None, "updates": False,
                                               "update_format": None}
     # Up to 64 characters, of any language.
     assert _admitted(speaker="x" * 64)["speaker"] == "x" * 64
@@ -908,6 +931,11 @@ def _example(kind):
     return next(one for one in EXAMPLES["messages"] if one["type"] == kind)
 
 
+def _example_from(side, kind):
+    """The first example of a message which both sides send, as this one sends it."""
+    return next(one for one in EXAMPLES["messages"] if (one["from"], one["type"]) == (side, kind))
+
+
 def _phone(stream):
     """The brain's view of a phone which has connected."""
     pytest.importorskip("numpy")
@@ -963,7 +991,11 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone.speaker.stop()
     phone.speaker.silence("announcement")
     phone.speaker.allow("announcement")
-    phone.set_state(**_example("state")["fields"])
+    for one in FROM_BRAIN:
+        if one["type"] == "state":
+            phone.set_state(**one["fields"])
+    phone.send_wake_file("hey_nova.onnx", 0, bytes.fromhex(_example_from("brain", "wake_file")["payload_hex"]))
+    phone.send_wake_file("hey_nova.onnx", 0, None)
     phone.send_alarms(**_example("alarms")["fields"])
     phone.settle_away()
     phone.send_phrase(bytes.fromhex(_example("phrase")["payload_hex"]), **_example("phrase")["fields"])
@@ -994,6 +1026,22 @@ def test_the_examples_handshake_lets_the_phone_in(monkeypatch, caplog):
     assert (admitted["machine"], admitted["push_to_talk"], admitted["conversations"]) == ("phone", True, True)
     assert (admitted["hostname"], admitted["app"]) == ("Beyoncé's phone", 1)
     assert [record.message for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def test_the_examples_hello_of_a_drive_is_a_phone_which_listens_and_of_a_walk_one_which_is_tapped():
+    # What _admitted says for itself.
+    its_own = ("name", "hostname", "nonce", "sample_rate", "unclean")
+    car, walk = (one["fields"] for one in FROM_PHONE if one["type"] == "hello" and "drive" in one["fields"])
+    said = {name: value for name, value in car.items() if name not in its_own}
+    admitted = _admitted(**said)
+    assert (admitted["drive"], admitted["push_to_talk"], admitted["wake_word"]) == ("car", False, "Hey Nova")
+    said = {name: value for name, value in walk.items() if name not in its_own}
+    admitted = _admitted(**said)
+    assert (admitted["drive"], admitted["push_to_talk"], admitted["wake_word"]) == ("walk", True, None)
+
+
+def test_a_piece_of_a_wake_word_file_fits_in_one_message():
+    assert protocol.WAKE_PIECE == 256 * 1024 < protocol.MAX_AUDIO
 
 
 def test_the_examples_proofs_are_the_ones_the_brain_makes():

@@ -301,6 +301,20 @@ computer:
   # Used straight away.
   screen_orb_size: medium
 
+# The Nova app on a phone, on a drive: in the car it listens for "Hey Nova", and on a walk it
+# listens on a press of its headphones. All three are sent to the phone, so a change reaches it
+# straight away.
+phone:
+  # Minutes the car can be gone from the phone, as at a petrol station, before the drive is
+  # over. A whole number above 0.
+  stop_minutes: 15
+  # Minutes a walk lasts before it ends by itself. A whole number above 0.
+  walk_minutes: 60
+  # How sure the phone must be that it heard "Hey Nova", from 0 to 1. Lower it if it misses you,
+  # and raise it if it wakes when nobody called. The other satellites have their own, under
+  # thresholds below.
+  wake_word_confidence: 0.5
+
 # Big actions (removing a calendar event, a big music download, updating Nova by voice,
 # and changing these settings upwards) need your OK first, from a passkey on your phone or
 # Windows Hello at the PC. Lowering any of these needs no OK. All of it is used straight away.

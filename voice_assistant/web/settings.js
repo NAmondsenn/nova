@@ -1541,8 +1541,8 @@ function showSatellites(state) {
       what.append(" ", element("small", satellite.name, "machine"));
     }
     if (MACHINES[satellite.machine]) what.append(element("span", MACHINES[satellite.machine], "badge"));
-    // A phone is tapped rather than pressed, so it says that instead.
-    if (satellite.machine === "phone") what.append(element("span", "tap to talk", "badge"));
+    // A phone is tapped rather than pressed, so it says that instead - and in the car it's neither.
+    if (satellite.machine === "phone" && satellite.push_to_talk) what.append(element("span", "tap to talk", "badge"));
     else if (satellite.push_to_talk) what.append(element("span", "push-to-talk", "badge"));
     // What belongs to no satellite - ntfy's alerts, say - goes to this one.
     if (satellite.default) what.append(element("span", "Default", "badge"));

@@ -2328,3 +2328,78 @@ def test_installing_reaches_the_brain(pair):
     fake.say("update_installing", version=VERSION)
     assert wait_for(lambda: got)
     assert got == [("bedroom", VERSION)]
+
+
+# What a phone needs for a drive
+
+def test_the_satellite_says_whether_it_is_on_a_drive():
+    for said, drive in (({"machine": "phone", "drive": "car"}, "car"), ({"machine": "phone"}, None)):
+        made = connect(**said)
+        try:
+            assert made[0].drive == drive
+        finally:
+            disconnect(*made)
+
+
+@pytest.fixture
+def phone():
+    made = connect(machine="phone")
+    yield made
+    disconnect(*made)
+
+
+def test_a_wake_word_file_asked_for_is_passed_on_and_answered_a_piece_at_a_time(phone):
+    satellite, fake, _ = phone
+    # The most there is in one, which takes many writes.
+    piece = bytes(range(256)) * 1024
+    satellite.on_wake_file = lambda name, start: satellite.send_wake_file(name, start, piece if start == 0 else None)
+    fake.say("wake_file", name="hey_nova.onnx", **{"from": 0})
+    fake.say("wake_file", name="hey_nova.onnx", **{"from": 5})
+    assert wait_for(lambda: len(fake.messages("wake_file")) == 2)
+    assert fake.messages("wake_file") == [
+        {"type": "wake_file", "name": "hey_nova.onnx", "from": 0, "bytes": len(piece)},
+        {"type": "wake_file", "name": "hey_nova.onnx", "problem": "gone"}]
+    assert fake.payloads("wake_file") == [piece, b""]
+
+
+@pytest.mark.parametrize("fields", [{}, {"name": "a"}, {"from": 0}, {"name": 7, "from": 0}, {"name": "a", "from": "0"},
+                                    {"name": "a", "from": True}, {"name": "a", "from": 1.5}, {"name": "a" * 201, "from": 0}])
+def test_a_wake_word_file_asked_for_senselessly_is_dropped(phone, caplog, fields):
+    satellite, fake, _ = phone
+    asked = []
+    satellite.on_wake_file = lambda *said: asked.append(said)
+    fake.say("wake_file", **fields)
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert asked == [] and "makes no sense" in caplog.text
+
+
+def test_only_a_phone_is_given_wake_word_files_or_heard_on_bluetooth(pair):
+    satellite, fake, _ = pair
+    heard = []
+    satellite.on_wake_file = satellite.on_bluetooth = lambda *said: heard.append(said)
+    fake.say("wake_file", name="hey_nova.onnx", **{"from": 0})
+    say_json(fake, "bluetooth", [{"id": "00112233445566aa", "name": "Example Car"}])
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert heard == []
+
+
+def test_a_phones_bluetooth_devices_are_passed_on_and_never_logged(phone, caplog):
+    satellite, fake, _ = phone
+    got = []
+    satellite.on_bluetooth = lambda name, devices: got.append((name, devices))
+    good = {"id": "00112233445566aa", "name": "Example Car"}
+    with caplog.at_level(logging.DEBUG):
+        say_json(fake, "bluetooth", [{**good, "address": "x"}, {"id": "00:11:22:33:44:55", "name": "Example Address"},
+                                     {"id": "00112233445566AA", "name": "Example Capitals"},
+                                     {"id": good["id"], "name": ""}, {"id": good["id"], "name": 7}, "Example Text"])
+        fake.say("bluetooth", b"Example rubbish")
+        say_json(fake, "bluetooth", {"Example": "map"})
+        say_json(fake, "bluetooth", [{"id": f"{number:016x}", "name": f"Example {number}"} for number in range(60)])
+        fake.say("ping")
+        assert wait_for(lambda: fake.messages("pong"))
+    assert got[0] == ("bedroom", [good])
+    # No more than the fifty there may be, and neither of the two which weren't lists.
+    assert len(got) == 2 and len(got[1][1]) == 50
+    assert "Example" not in caplog.text

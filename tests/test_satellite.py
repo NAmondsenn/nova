@@ -1489,7 +1489,8 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "media_controls": False, "opens": False, "system_volume": False,
                              "approves": False, "conversations": True, "fresh": True, "slept": False,
                              "wake_word": "Hey Nova", "wake_stand_in": False, "checks_voice": True,
-                             "feishin": False, "app": None, "version": None, "updates": False, "update_format": None}]
+                             "feishin": False, "app": None, "drive": None, "version": None, "updates": False,
+                             "update_format": None}]
 
 
 def test_the_satellite_says_what_its_wake_word_really_is(brain, make, monkeypatch):
@@ -8534,8 +8535,10 @@ def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make
 
 
 def test_a_satellite_knows_every_message_of_the_examples_a_phone_is_held_to(make):
-    # tests/test_protocol.py holds the brain to the same file. The handshake and pong are the link's own.
+    # tests/test_protocol.py holds the brain to the same file. The handshake and pong are the link's own, and
+    # only a phone asks for a wake_file: a Pi has its wake word's model beside it.
     with open(os.path.join(os.path.dirname(__file__), "fixtures", "protocol_examples.json"), encoding="utf-8") as file:
         messages = json.load(file)["messages"]
-    kinds = {one["type"] for one in messages if one["from"] == "brain"} - {"challenge", "ready", "refused", "pong"}
+    kinds = {one["type"] for one in messages if one["from"] == "brain"} - {
+        "challenge", "ready", "refused", "pong", "wake_file"}
     assert kinds and kinds <= set(make(start=False)._handlers)

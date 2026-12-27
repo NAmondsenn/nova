@@ -1293,7 +1293,10 @@ class SettingsPage:
                           "away": self.brain.away(name),
                           "activity": session.activity if session is not None else "idle",
                           "muted": session is not None and session.muted, "default": name == default,
-                          "spotify_speaker": speaker, "push_to_talk": rooms.push_to_talk(name),
+                          "spotify_speaker": speaker,
+                          # Kept of a phone always, but in the car it's listening for its wake word.
+                          "push_to_talk": rooms.push_to_talk(name)
+                          and not (session is not None and session.satellite.drive == "car"),
                           # What it said it listens for, and whether that's openWakeWord's stand-in for a
                           # wake word it has no model of - None and False for one which doesn't say, or
                           # isn't connected.
@@ -1501,12 +1504,13 @@ class SettingsPage:
         Returns:
             True while no connected satellite has a trained voice check. False once one has -
             or while one which listens for a wake word doesn't say either way, an older one,
-            which may well have one.
+            which may well have one. A phone on a drive never says, and has none.
         """
         satellites = [session.satellite for session in self.brain.connected_sessions()]
         if any(satellite.checks_voice for satellite in satellites):
             return False
-        return not any(satellite.checks_voice is None and not satellite.push_to_talk for satellite in satellites)
+        return not any(satellite.checks_voice is None and not satellite.push_to_talk and satellite.drive is None
+                       for satellite in satellites)
 
     def _wake_word(self, session) -> str:
         """

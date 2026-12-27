@@ -101,6 +101,7 @@ from voice_assistant.usage import UsageLog
 from voice_assistant.vault import Vault
 from voice_assistant.usage_device import UsageDevice
 from voice_assistant.voice_settings import VoiceSettings
+from voice_assistant import wake_files
 from voice_assistant.weather import Weather
 from voice_assistant.wrapped import WrappedStore, WrappedWatcher
 
@@ -395,6 +396,8 @@ class Brain:
         # Home Assistant - which outlasts its connection. Made before any session, as
         # each says its room to it.
         self.rooms = SatelliteRooms(os.path.join(paths.DATA_DIR, "satellite_rooms.json"))
+        # What a phone listens for its wake word with on a drive, where this brain has it.
+        self.wake_files = wake_files.WakeFiles(os.path.join(paths.DATA_DIR, "phone-wake"), wake_files.package_folder())
         # One listener for every satellite, as listeners are never taken off: it finds the
         # session by name each time.
         self.rooms.on_music_in_change(self._music_in_changed)
@@ -1066,20 +1069,23 @@ class Brain:
         """
         Whether a satellite is away from home, as it last said on this connection - see
         whereabouts.py. Away, what's set at it rings on it, and its room is itself alone.
+        A phone on a drive is away from the start of it: it's in the user's car or pocket and
+        off out, though it says it is on the home network until it's past the end of the road.
         Read without _lock, as callers may hold it: a dict's get is safe as it is.
 
         Args:
             name: A satellite's name.
 
         Returns:
-            True only for a connected satellite which said it is away; False for one at home,
+            True only for a connected satellite which said it is away or on a drive; False for one at home,
             one which never says (a Pi, the PC), or one not connected - whose session may
             outlast its connection for a moment.
         """
         session = self.sessions.get(name)
         # A session a test puts in by hand may have no such satellite.
         satellite = getattr(session, "satellite", None)
-        return getattr(satellite, "connected", False) is True and getattr(satellite, "away", False) is True
+        return (getattr(satellite, "connected", False) is True
+                and (getattr(satellite, "away", False) is True or getattr(satellite, "drive", None) is not None))
 
     def _named_satellites(self) -> Dict[str, Tuple[Optional[str], List[str]]]:
         """
@@ -1732,6 +1738,7 @@ class Brain:
         satellite.on_windows = self.computers.set_windows
         # Headphones found on or off at a computer change what counts as playing in its room.
         satellite.on_speaker_unheard = self._satellites_changed
+        satellite.on_bluetooth = self.rooms.set_bluetooth
         satellite.on_update_result = self._update_result
         satellite.on_update_installing = self._update_installing
         # Read from the start, so the satellite's pings are answered while its session is made.
@@ -2134,9 +2141,10 @@ class Brain:
         goes, or leaves home or comes back, or an open conversation starts or ends, and every
         QUIET_RENEW seconds besides.
         The others which may hear an open conversation are told to be quiet for the whole of
-        it, whoever is speaking. The one thread works from who is speaking now, so nothing
-        heard in the wrong order is acted on, and a satellite slow to take a message holds up
-        only this, never what Nova is saying.
+        it, whoever is speaking. A phone on a drive is left out of all of it: it doesn't hear the
+        house, nor the house it, so neither should stop the other listening. The one thread
+        works from who is speaking now, so nothing heard in the wrong order is acted on, and a
+        satellite slow to take a message holds up only this, never what Nova is saying.
         """
         while not self._stopped.is_set():
             self._quiet_nudge.wait(quiet_others_module.QUIET_RENEW)
@@ -2145,7 +2153,8 @@ class Brain:
                 return
             try:
                 speaking = {session.satellite: session.satellite.speaker.speaking
-                            for session in self.connected_sessions() if session.satellite.connected}
+                            for session in self.connected_sessions()
+                            if session.satellite.connected and session.satellite.drive is None}
                 changes = self.quiet_others.tell(speaking, time.monotonic(), self._kept_quiet())
             except Exception as e:
                 logger.error(f"Couldn't work out which satellites to quiet: {e}")

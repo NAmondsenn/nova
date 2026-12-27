@@ -326,6 +326,20 @@ def serving(brain):
     assert wait_for(lambda: brain.port)
 
 
+class SaysDrive:
+    """A phone's connection whose hello says the drive it's on - which only the app says, so protocol.greet can't."""
+
+    def __init__(self, stream, drive):
+        self._stream = stream
+        self._hello = b'{"type": "hello", "drive": "' + drive.encode() + b'"'
+
+    def write(self, data):
+        return self._stream.write(data.replace(b'{"type": "hello"', self._hello, 1))
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 class Satellite:
     """
     A satellite at the far end of a real connection to the brain: it shakes hands as
@@ -337,7 +351,7 @@ class Satellite:
     def __init__(self, brain, name="bedroom", password=BEDROOM, unclean=False, away=NOTHING_AWAY, push_to_talk=False,
                  machine=None, saves_notes=False, media_controls=False, opens=False, approves=False,
                  version=None, update_format=None, fresh=False, feishin=False, hostname=None, slept=False,
-                 address="127.0.0.1"):
+                 address="127.0.0.1", drive=None):
         self.socket = socket.create_connection((address, brain.port), timeout=5)
         self.stream = self.socket.makefile("rwb")
         self.lock = threading.Lock()
@@ -346,7 +360,8 @@ class Satellite:
         self.gone = threading.Event()
         try:
             # Kept, as an update's proof is bound to them.
-            self.nonces = protocol.greet(self.stream, name, hostname or f"{name}-pi", password, 48000, unclean,
+            stream = self.stream if drive is None else SaysDrive(self.stream, drive)
+            self.nonces = protocol.greet(stream, name, hostname or f"{name}-pi", password, 48000, unclean,
                                          push_to_talk=push_to_talk, machine=machine, saves_notes=saves_notes,
                                          media_controls=media_controls, opens=opens, approves=approves,
                                          version=version, update_format=update_format, fresh=fresh,
@@ -6662,6 +6677,110 @@ def test_a_phone_at_home_may_ring_on_any_always_on_satellite_there_is(named, con
     assert named.ring_choices("phone") == {}
     # A computer's go to the Pi with no question, and a Pi's ring on it.
     assert named.ring_choices("pc") is None and named.ring_choices("bedroom") is None
+
+
+# A phone on a drive (27 Dec): it listens for its wake word, but it's in no room of the house
+
+def off_on_a_drive(named, connect, passwords, how="car"):
+    """
+    A phone just off on a drive, still on the home network and in the bedroom as far as Home Assistant
+    knows - with the Pi, the PC and another phone there too. Gives each one's end, by its name.
+    """
+    for name in ("phone", "phone-2"):
+        passwords.add(name, f"password-of-{name}")
+    for name in ("bedroom", "pc", "phone", "phone-2"):
+        named.rooms.set_area(name, "Bedroom")
+    serving(named)
+    ends = {"bedroom": connect(named, "bedroom", BEDROOM, machine="pi"),
+            "pc": connect(named, "pc", "the-pcs-password", machine="pc", push_to_talk=True),
+            "phone-2": connect(named, "phone-2", "password-of-phone-2", machine="phone", push_to_talk=True),
+            "phone": connect(named, "phone", "password-of-phone", machine="phone", push_to_talk=how == "walk",
+                             drive=how)}
+    for name in ends:
+        connected(named, name)
+    ends["phone"].say("at_home", home=True)
+    return ends
+
+
+@pytest.mark.parametrize("how", ["car", "walk"])
+@pytest.mark.parametrize("ask, answer", [
+    (lambda brain: brain.default_satellite(), "bedroom"),
+    # The Pi in the room, and with none there the default: never the phone, first though it is.
+    (lambda brain: brain.rooms.always_on_in_room("pc", ["phone", "bedroom", "pc"]), "bedroom"),
+    (lambda brain: brain.rooms.always_on_in_room("pc", ["phone", "pc"]), None),
+    (lambda brain: brain.ring_on("pc"), "bedroom"),
+    # What's set at another phone may go off on the Pi, and isn't offered this one.
+    (lambda brain: list(brain.ring_choices("phone-2")), ["bedroom", "phone-2"]),
+    # A "stop" at the Pi doesn't reach it, nor its own the house.
+    (lambda brain: brain.room_of("bedroom"), ["bedroom", "pc", "phone-2"]),
+    (lambda brain: brain.room_of("phone"), ["phone"]),
+    (lambda brain: brain.ring_on("phone"), "phone"),
+    (lambda brain: brain.ring_choices("phone"), {}),
+], ids=["default", "always on", "always on, no other", "rings on", "another phone's choices", "the pi's room",
+        "its own room", "its own rings", "its own choices"])
+def test_a_phone_on_a_drive_is_never_taken_for_the_rooms_always_on_satellite(named, connect, passwords, how, ask, answer):
+    off_on_a_drive(named, connect, passwords, how)
+    assert ask(named) == answer
+
+
+def test_a_phone_whose_drive_ended_unsaid_is_as_it_was_before(named, connect, passwords):
+    phone = off_on_a_drive(named, connect, passwords)["phone"]
+    assert named.away("phone") is True
+    phone.go()
+    assert wait_for(lambda: named.session_for("phone") is None)
+    assert named.away("phone") is False and named.rooms.push_to_talk("phone") is True
+    assert named.rooms.always_on_in_room("pc", ["phone", "pc"]) is None
+
+
+def test_nova_speaking_in_the_house_leaves_a_phone_on_a_drive_listening(named, connect, passwords):
+    ends = off_on_a_drive(named, connect, passwords)
+    release = threading.Event()
+    named.session_for("bedroom").satellite.speaker.play_stream(held_speech(release), kind="reply")
+    # All of them are told in one go, so once these have been told twice the phone has been left out twice.
+    for name in ("pc", "phone-2"):
+        assert wait_for(lambda: ends[name].messages("quiet"))
+    release.set()
+    for name in ("pc", "phone-2"):
+        assert wait_for(lambda: ends[name].messages("quiet")[-1]["on"] is False)
+    assert ends["phone"].messages("quiet") == []
+
+
+def test_nova_speaking_on_a_drive_leaves_the_house_listening(named, connect, passwords):
+    ends = off_on_a_drive(named, connect, passwords)
+    release = threading.Event()
+    named.session_for("phone").satellite.speaker.play_stream(held_speech(release), kind="reply")
+    time.sleep(0.3)
+    assert ends["bedroom"].messages("quiet") == []
+    release.set()
+
+
+@pytest.mark.parametrize("talking, listening", [("phone", "bedroom"), ("bedroom", "phone")])
+def test_a_conversation_on_a_drive_and_one_in_the_house_leave_each_other_be(named, connect, passwords, talking, listening):
+    ends = off_on_a_drive(named, connect, passwords)
+    assert named.open_conversation.start(talking) == "started"
+    time.sleep(0.3)
+    assert ends[listening].messages("quiet") == []
+
+
+def test_a_phones_paired_devices_are_kept_with_its_other_details(named, connect, passwords):
+    phone = off_on_a_drive(named, connect, passwords)["phone"]
+    phone.say("bluetooth", json.dumps([{"id": "00112233445566aa", "name": "Example Car"}]).encode())
+    assert wait_for(lambda: named.rooms.bluetooth("phone") == [{"id": "00112233445566aa", "name": "Example Car"}])
+
+
+def test_the_brain_looks_for_the_phones_wake_word_in_the_data_folder(make_brain, tmp_path, monkeypatch):
+    package = tmp_path / "package"
+    package.mkdir()
+    monkeypatch.setattr(brain_module.wake_files, "package_folder", lambda: str(package))
+    brain = make_brain()
+    assert brain.wake_files.listed() is None
+    (tmp_path / "phone-wake").mkdir()
+    (tmp_path / "phone-wake" / "hey_nova.onnx").write_bytes(b"made up")
+    for name in ("melspectrogram.onnx", "embedding_model.onnx"):
+        (package / name).write_bytes(b"made up too")
+    # Seen without a restart, at the next state a phone is sent.
+    assert [each["name"] for each in brain.wake_files.listed()["files"]] == [
+        "melspectrogram.onnx", "embedding_model.onnx", "hey_nova.onnx"]
 
 
 def test_a_place_to_go_off_is_one_which_is_connected(named, connect):

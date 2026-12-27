@@ -81,6 +81,11 @@ After the handshake, what a satellite sends the brain:
         a recording is given up for want of any audio, mic_live once for each microphone which
         becomes the computer's default during Nova's mute of it and can't be muted. Never the
         words themselves; a brain which doesn't know the kind says nothing)
+    wake_file  {"name": ..., "from": ...}  (a phone asks for a piece of one of the files in its state's
+        app.drive.wake, from this many bytes in, which it listens for its wake word with on a drive)
+    bluetooth  {}  (payload: a JSON list of at most MOST_BLUETOOTH {"id": ..., "name": ...}, the devices a
+        phone is paired with, for the user to choose their car from. The id is what the phone made of the
+        device's address and a salt of its own, 16 hex digits, so no address ever leaves the phone)
 
 and what the brain sends a satellite:
 
@@ -108,15 +113,19 @@ and what the brain sends a satellite:
             "screen_orb"?: {"on": ..., "place": ..., "size": ...}  (a push-to-talk satellite only: whether
             and where on its screen to show Nova's orb, and how big),
             "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...,
-            "feishin"?: ..., "newest"?: ..., "get"?: ...}  (a
-            push-to-talk satellite only: the keys its app listens on as "ctrl+alt+n", "" for none; the
+            "feishin"?: ..., "newest"?: ..., "get"?: ..., "drive"?: ...}  (a
+            push-to-talk satellite or a phone only: the keys its app listens on as "ctrl+alt+n", "" for none; the
             settings page's address, "" for none; how long its microphone stays muted; the home
             network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known;
             feishin, true when this satellite is set to play its music in Feishin - see
             docs/decisions/0046 - false or left out when it plays Nova's own; newest, the number of
             the newest app there is for a phone; and get, the https address that is fetched from. A
             computer is given all but the last two. A phone is given the page and the home network,
-            with the last two or neither)}
+            with the last two or neither, and drive, what it needs for a drive: {"car": the id of the
+            user's car, as bluetooth gave it, "" for none chosen, "stop_minutes": how long the car may
+            be gone before the drive is over, "walk_minutes": how long a walk lasts, "wake": {"word":
+            the wake word, "files": [{"name": ..., "size": bytes, "sha256": hex}]} or null while the
+            brain hasn't all of them}. On a drive its wake_confidence is the phone's own setting)}
     alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ..., "snoozed_from"?: ...}],
         "snooze_minutes"?: ...}  (snoozed_from: the id of the one which was snoozed on the satellite
         itself, which this now stands for. snooze_minutes: how long a snooze there is to last)
@@ -155,6 +164,9 @@ and what the brain sends a satellite:
     approval  {"id": ..., "description": ...}  (ask for the user's OK to a big action, from
         a satellite which said it approves)
     approval_withdraw  {"id": ...}  (the request is settled or given up, so stop asking)
+    wake_file  {"name": ..., "from": ...}  (payload: the next WAKE_PIECE bytes of the file from there, or
+        what is left of it) or {"name": ..., "problem": "gone"}  (there is no such piece now - a file which
+        has changed since the phone was told of it, say, when a state with the new ones comes after)
     restart
 
 The handshake comes first, and proves the satellite's password to the brain and the
@@ -163,14 +175,16 @@ brain's to the satellite, without the password itself ever being sent:
     hello  {name, hostname, sample_rate, unclean, nonce, speaker?, push_to_talk?, machine?,
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
             conversations?, fresh?, slept?, wake_word?, wake_stand_in?, checks_voice?, feishin?,
-            app?, version?, updates?, update_format?}    (satellite; slept:
+            app?, drive?, version?, updates?, update_format?}    (satellite; slept:
             true when its computer has slept since the brain last let it in; wake_word: what
             it is listening for, e.g. "Hey Jarvis", said only by one which listens for a wake
             word, with wake_stand_in: true when that is openWakeWord's stand-in for a wake
             word it has no model of, and checks_voice: true or false, whether it has a trained
             voice check, said either way by one which listens for a wake word; feishin:
             true when its app can drive Feishin on its computer; app: the number of a phone's own
-            app, a whole number from 1; version: the
+            app, a whole number from 1; drive: one of DRIVES, said only by a phone and only on a
+            drive - in the car it listens for its wake word, so it says that and not push_to_talk,
+            and on a walk it is pressed to talk as ever; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
             only together with a version; the version is said alone by a satellite which can't update)
     challenge  {nonce, proof}    (brain; or refused, and the connection is closed)
@@ -248,6 +262,16 @@ MIC_PROBLEMS = ("mic_refused", "mic_silent")
 
 # The power words a Mac does itself, as computer's kind with the action "power".
 POWER_KINDS = ("sleep", "lock", "screen_off", "off", "restart")
+
+# How the user is travelling with a phone on a drive, as its hello's drive.
+DRIVES = ("car", "walk")
+
+# How much of a file one wake_file carries - well inside MAX_AUDIO, which caps every payload.
+WAKE_PIECE = 256 * 1024
+
+# The most devices a bluetooth may list, far more than a phone is paired with, and what each one's id is.
+MOST_BLUETOOTH = 50
+BLUETOOTH_ID = re.compile(r"[0-9a-f]{16}")
 
 # The kinds of thing a satellite can open, as the kind of each entry in its apps.
 APP_KINDS = ("app", "epic", "steam")
@@ -573,6 +597,8 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         that is a stand-in (wake_stand_in), False in the same cases and with no wake word.
         Whether it has a trained voice check (checks_voice), None if it doesn't say either way.
         The number of its app (app), None if it doesn't say or says what can't be one.
+        How the user is travelling with it (drive), one of DRIVES, None if it doesn't say, says
+        anything else or isn't a phone.
         Also its version (None unless it
         is a commit id), whether it updates (False unless it has a version and an
         update_format), its update_format (one of UPDATE_FORMATS, else None) and the
@@ -645,6 +671,11 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         logger.warning(f"{name} said a number for its app which can't be one, so it's taken as not said: "
                        f"{ascii(app)[:80]}")
         app = None
+    drive = hello.get("drive")
+    if drive is not None and (machine != "phone" or drive not in DRIVES):
+        logger.warning(f"{name} said it is on a drive which the brain doesn't know, or which only a phone goes "
+                       f"on, so it's taken as not said: {ascii(drive)[:80]}")
+        drive = None
     version = hello.get("version")
     if version is not None and not (isinstance(version, str) and COMMIT.fullmatch(version)):
         logger.warning(f"{name} said a version which isn't a commit, so it's taken as unknown: "
@@ -663,7 +694,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
             "media_controls": media_controls, "opens": opens, "system_volume": system_volume,
             "approves": approves, "conversations": conversations, "fresh": fresh, "slept": slept,
             "wake_word": wake_word, "wake_stand_in": wake_stand_in, "checks_voice": checks_voice,
-            "feishin": feishin, "app": app,
+            "feishin": feishin, "app": app, "drive": drive,
             "version": version,
             "updates": updates, "update_format": update_format, "nonces": (nonce, brain_nonce)}
 

@@ -1130,6 +1130,11 @@ def test_mic_mute_minutes_is_an_hour_by_default(tmp_path):
     assert limit_problem("computer", "mic_mute_minutes", 90) is None
 
 
+def test_the_phones_settings_are_there_by_default(tmp_path):
+    phone = Config(path=str(tmp_path / "none.yaml")).section("phone")
+    assert phone == {"stop_minutes": 15, "walk_minutes": 60, "wake_word_confidence": 0.5}
+
+
 def test_the_screen_orbs_place_and_size_are_choices(tmp_path):
     places = "bottom centre, bottom left, bottom right, top centre, top left, top right"
     (tmp_path / "config.yaml").write_text("computer:\n  screen_orb_place: middle\n")

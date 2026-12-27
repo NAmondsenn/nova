@@ -681,6 +681,9 @@ class RemoteSatellite:
         # The number of the app a phone runs, which is updated by itself and not with Nova's code -
         # None from a satellite which doesn't say, as only a phone does.
         self.app: Optional[int] = hello.get("app")
+        # How the user is travelling with it, one of protocol.DRIVES, for a phone on a drive - None for
+        # any other. The phone connects afresh as a drive starts and ends, so it holds for the connection.
+        self.drive: Optional[str] = hello.get("drive")
         # What it said of its code and updates, as admit passes them on: the commit it runs
         # (40 hex digits), whether it takes an update, in what format ("zip" or "bundle"),
         # and the (its nonce, the brain's nonce) of this connection, which an update's proof
@@ -731,6 +734,12 @@ class RemoteSatellite:
         # Set by its session: called with the kind of each thing the satellite asks Nova to say
         # for it - see protocol's say.
         self.on_say: Optional[Callable[[str], None]] = None
+        # Set by its session: called with a file's name and how many bytes in, each time a phone asks for
+        # a piece of what it listens for its wake word with. Answered by send_wake_file.
+        self.on_wake_file: Optional[Callable[[str, int], None]] = None
+        # Set by the brain: called with (this satellite's name, the devices as [{"id", "name"}]) each time
+        # a phone sends what it's paired with.
+        self.on_bluetooth: Optional[Callable[[str, List[Dict]], None]] = None
         self._stream = stream
         # Guards writing to the stream, so messages sent from several threads at once
         # can't be interleaved.
@@ -775,6 +784,8 @@ class RemoteSatellite:
             "update_result": self._update_result,
             "update_installing": self._update_installing,
             "quitting": self._quitting,
+            "wake_file": self._wake_file,
+            "bluetooth": self._bluetooth,
         }
 
     @property
@@ -933,8 +944,8 @@ class RemoteSatellite:
                 a satellite with a screen to show it on is given it, and one which doesn't
                 know it ignores it.
             app: What its app needs, as protocol.py has it for a computer and for a phone, or
-                None to leave it as it is. Only a push-to-talk satellite is given it, and one
-                which doesn't know it ignores it.
+                None to leave it as it is. Only a push-to-talk satellite or a phone is given it,
+                and one which doesn't know it ignores it.
             usual_wake_confidence: How sure it must usually be that it heard its wake word,
                 beside wake_confidence, which is higher while something plays in its room -
                 for it to log a wake which only the higher one dropped. None to send none,
@@ -1207,6 +1218,23 @@ class RemoteSatellite:
             if not self.send("update_chunk", piece, _sliced=True, id=id, index=index):
                 return False
         return self.send("update_end", id=id)
+
+    def send_wake_file(self, name: str, start: int, piece: Optional[bytes]) -> bool:
+        """
+        Answers a phone which asked for a piece of what it listens for its wake word with. In slices,
+        as an update is (see UPDATE_SLICE): the phone may be out on a slow link.
+
+        Args:
+            name: The file's name, as the phone asked for it.
+            start: How many bytes into the file the piece starts.
+            piece: At most protocol.WAKE_PIECE bytes, or None if there is no such piece now.
+
+        Returns:
+            Whether it was sent.
+        """
+        if piece is None:
+            return self.send("wake_file", name=name, problem="gone")
+        return self.send("wake_file", piece, _sliced=True, name=name, **{"from": start})
 
     def restart(self) -> bool:
         """
@@ -1489,6 +1517,38 @@ class RemoteSatellite:
             logger.warning(f"The {self.name} satellite sent a say without saying what: {ascii(what)[:40]}")
         elif self.on_say is not None:
             self.on_say(what)
+
+    def _wake_file(self, message: Dict, payload: bytes):
+        """A phone asking for a piece of what it listens for its wake word with - passed to its session, which answers."""
+        name, start = message.get("name"), message.get("from")
+        if (self.machine != "phone" or not isinstance(name, str) or len(name) > MOST_NAME
+                or isinstance(start, bool) or not isinstance(start, int)):
+            logger.warning(f"The {self.name} satellite asked for a wake word file in a way which makes no sense")
+        elif self.on_wake_file is not None:
+            self.on_wake_file(name, start)
+
+    def _bluetooth(self, message: Dict, payload: bytes):
+        """
+        The devices a phone is paired with, for the user to choose their car from. Their names are the
+        user's own, so nothing of them is ever logged.
+        """
+        try:
+            sent = json.loads(payload.decode("utf-8"))
+        except ValueError:
+            sent = None
+        if self.machine != "phone" or not isinstance(sent, list):
+            logger.warning(f"The {self.name} satellite sent Bluetooth devices which were dropped: it isn't a "
+                           f"phone, or they aren't a list")
+            return
+        devices = [{"id": each["id"], "name": each["name"]} for each in sent[:protocol.MOST_BLUETOOTH]
+                   if isinstance(each, dict) and isinstance(each.get("id"), str)
+                   and protocol.BLUETOOTH_ID.fullmatch(each["id"])
+                   and isinstance(each.get("name"), str) and 1 <= len(each["name"]) <= MOST_NAME]
+        if len(devices) < len(sent):
+            logger.warning(f"The {self.name} satellite sent {len(sent) - len(devices)} Bluetooth devices which were "
+                           f"dropped")
+        if self.on_bluetooth is not None:
+            self.on_bluetooth(self.name, devices)
 
     def _at_home(self, message: Dict, payload: bytes):
         """Whether the satellite is on the home network, as it says on connecting and each time that changes."""
