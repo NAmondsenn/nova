@@ -5330,6 +5330,8 @@ def test_an_article_said_late_lets_tell_me_more_read_the_rest(brain, monkeypatch
 
 def test_an_article_said_late_is_listened_after_once_tell_me_more_is_about_it(brain, monkeypatch):
     # Brought up to date and said when ready, it ended "Say tell me more for the rest." with the microphone shut.
+    # Pinned, so the real clock's quiet hours, in which nothing is listened after, can't shut it here.
+    monkeypatch.setattr(brain._night, "quiet", lambda: False)
     put_in_session(brain, "kitchen")
     kitchen = brain.sessions["kitchen"]
     order = []
