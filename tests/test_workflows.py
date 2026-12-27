@@ -528,6 +528,23 @@ def test_the_phones_app_is_tested_and_built_by_a_gradle_checked_before_it_is_ope
     assert not re.search(r"\bgh |upload|\bgit ", runs(found))
 
 
+def test_the_wake_words_models_are_checked_before_the_phones_tests_and_the_release_has_none():
+    found = job("phone-app.yml", "build")
+    names = [one.get("name") for one in steps(found)]
+    fetch = "Fetch the models the wake word's tests listen with, and check they are the ones meant"
+    assert names.index(fetch) < names.index("Test and build")
+    command = step(found, fetch)["run"]
+    models = re.search(r"for model in (.*); do", command)[1].split()
+    listed = [line.split("  ") for line in (ROOT / "android/models.sha256").read_text().splitlines()]
+    # Each is held to a checksum of its own, once all of them are there.
+    assert [name for _, name in listed] == [f"{model}.onnx" for model in models]
+    assert all(re.fullmatch(r"[0-9a-f]{64}", checksum) for checksum, _ in listed)
+    assert command.rstrip().endswith("sha256sum -c ../../models.sha256")
+    assert not re.search("onnx|models", yaml.safe_dump(job(*PHONE_RELEASE)))
+    # Nor is any of them, or anybody's own, in the repository.
+    assert not [path for path in (ROOT / "android").rglob("*.onnx") if "build" not in path.parts]
+
+
 def _phones_notices(folder, results="", log=None):
     """What the phone's last step says for a test's results, as Gradle writes them, and the build's log."""
     tested = folder / "app/build/test-results/testDebugUnitTest"

@@ -17,8 +17,9 @@
 #
 # When to start it is in docs/release-checklist.md, under Releasing: before Update Nova.
 #
-# Nova is never started. The only action is checks.yml's own checkout at its pin, nothing is cached,
-# and Gradle is fetched from its makers and held to its checksum.
+# Nova is never started. The only action is checks.yml's own checkout at its pin, and nothing is cached.
+# Gradle is fetched from its makers and held to its checksum, and so are three of openWakeWord's own models,
+# for the tests of the build job alone: they aren't in the app, and the release job has none of them.
 name: Phone app
 
 on:
@@ -70,6 +71,19 @@ jobs:
           curl -fsSL -o build/gradle.zip "https://services.gradle.org/distributions/gradle-$GRADLE-bin.zip"
           echo "$GRADLE_SHA  build/gradle.zip" | sha256sum -c
           unzip -q build/gradle.zip -d build
+
+      # The two models every wake word needs, and "Hey Jarvis", which anyone may have. Whoever trains a wake
+      # word of their own gives it to their brain, and the app gets all three from there.
+      - name: Fetch the models the wake word's tests listen with, and check they are the ones meant
+        timeout-minutes: 5
+        run: |
+          mkdir -p build/models
+          for model in melspectrogram embedding_model hey_jarvis_v0.1; do
+              curl -fsSL -o "build/models/$model.onnx" \
+                  "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/$model.onnx"
+          done
+          cd build/models
+          sha256sum -c ../../models.sha256
 
       # The release is built too, with no signature as there is no key here, so that what would keep one
       # from being made is found at a push.

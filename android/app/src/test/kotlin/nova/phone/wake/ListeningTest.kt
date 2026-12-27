@@ -1,0 +1,324 @@
+package nova.phone.wake
+
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
+
+/** How long to wait for what should happen, in seconds: far longer than it takes, as GitHub's machines are slow and shared. */
+private const val LIMIT = 10L
+
+private const val CHUNK = WakeWord.CHUNK
+
+/** A bar no score reaches. With one of 0 whatever is judged is a wake, so a test says when there is one. */
+private const val NEVER = 2f
+
+private val PAUSE = 20.milliseconds
+
+/**
+ * Each test plays the microphone, a chunk at a time, on Listening's own two threads. The models are
+ * openWakeWord's own, and the bar decides what is a wake, as no recording of anyone is kept here.
+ */
+class ListeningTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    // One which hangs fails its test and not the whole build.
+    @get:Rule val longest: Timeout = Timeout.seconds(120)
+
+    /** What the microphone hears at this place, which is another at each for two seconds, and never silence. */
+    private fun sample(at: Int) = (at % 30_000 + 1).toShort()
+
+    /** That from one place to another, as it is sent. */
+    private fun heard(from: Int, to: Int) = ByteArray((to - from) * 2) { byte ->
+        (sample(from + byte / 2).toInt() shr (8 * (byte % 2))).toByte()
+    }
+
+    private class PretendMicrophone : Source {
+        // What each read is to give, and null for one which fails.
+        class Next(val sound: ShortArray?)
+
+        val next = LinkedBlockingQueue<Next>()
+
+        // One for each read which has begun. The one before it has then been seen to.
+        val reads = Semaphore(0)
+        val opened = AtomicInteger()
+        @Volatile var open = false
+
+        // How many times opening it is still to fail, and whether it always does.
+        val refusals = AtomicInteger()
+        @Volatile var gone = false
+        @Volatile override var silenced = false
+
+        override fun open(): Boolean {
+            assertFalse("The microphone was opened twice", open)
+            if (gone) return false
+            opened.incrementAndGet()
+            if (refusals.getAndUpdate { maxOf(0, it - 1) } > 0) return false
+            open = true
+            return true
+        }
+
+        override fun read(into: ShortArray): Boolean {
+            reads.release()
+            val sound = next.take().sound ?: return false
+            sound.copyInto(into)
+            return true
+        }
+
+        override fun close() {
+            assertTrue("The microphone was closed twice", open)
+            open = false
+        }
+    }
+
+    private val microphone = PretendMicrophone()
+    private var at = 0
+    @Volatile private var usable = true
+    private val loads = Semaphore(0)
+
+    // How many scores there have been but for those which don't count, and which of them is a wake.
+    private val scores = AtomicInteger()
+    private val judged = Semaphore(0)
+    @Volatile private var wakeAt = 0
+    @Volatile private var onScore: () -> Unit = {}
+
+    private val wakes = LinkedBlockingQueue<Woken>()
+    private val hearing = LinkedBlockingQueue<Boolean>()
+    private val pieces = LinkedBlockingQueue<ByteArray>()
+
+    private fun word(): WakeWord? {
+        loads.release()
+        return if (usable) WakeWord(model("melspectrogram"), model("embedding_model"), model("hey_jarvis_v0.1")) else null
+    }
+
+    private fun made(load: () -> WakeWord?) = Listening(microphone, load, {
+        val bar = if (scores.incrementAndGet() == wakeAt) 0f else NEVER
+        judged.release()
+        onScore()
+        bar
+    }, wakes::add, hearing::add, PAUSE)
+
+    private lateinit var listening: Listening
+
+    @Before fun make() {
+        listening = made(::word)
+    }
+
+    @After fun end() = stop()
+
+    private fun start() {
+        microphone.gone = false
+        listening.start()
+        awaitRead()
+    }
+
+    private fun stop() {
+        // A real microphone gives something within a moment, which lets the reading end. This one fails instead.
+        microphone.gone = true
+        microphone.next.put(PretendMicrophone.Next(null))
+        listening.stop()
+        microphone.next.clear()
+    }
+
+    private fun awaitRead() = assertTrue("Nothing more was read", microphone.reads.tryAcquire(LIMIT, TimeUnit.SECONDS))
+
+    /** Has the microphone hear so many chunks. All of each has been taken by the time this returns, if not judged. */
+    private fun hear(chunks: Int, sound: (Int) -> Short = ::sample) = repeat(chunks) {
+        val from = at
+        at += CHUNK
+        microphone.next.put(PretendMicrophone.Next(ShortArray(CHUNK) { sound(from + it) }))
+        awaitRead()
+    }
+
+    private fun awaitJudged(chunks: Int) =
+        assertTrue("Not all was judged", judged.tryAcquire(chunks, LIMIT, TimeUnit.SECONDS))
+
+    private fun <T> LinkedBlockingQueue<T>.next(): T? = poll(LIMIT, TimeUnit.SECONDS)
+
+    /** Starts it, and waits until it hears. */
+    private fun begin() {
+        start()
+        hear(1)
+        assertEquals(true, hearing.next())
+    }
+
+    /** All the recording was given so far. */
+    private fun recorded() = pieces.fold(ByteArray(0)) { all, piece ->
+        assertEquals(3200, piece.size)
+        all + piece
+    }
+
+    @Test fun `what is given to Talk begins 300 ms before the wake`() {
+        wakeAt = 20
+        begin()
+        hear(19)
+        val woken = wakes.next()!!
+        assertArrayEquals(heard(20 * CHUNK - 4800, 20 * CHUNK), woken.preRoll)
+        assertTrue("${woken.score}", woken.score in 0f..1f)
+    }
+
+    @Test fun `while a recording is open its pieces are what the same microphone hears, with nothing lost between`() {
+        wakeAt = 20
+        begin()
+        hear(19)
+        assertNotNull(wakes.next())
+        // What is said while Talk is still getting to it.
+        hear(3)
+        assertTrue(listening.open(pieces::add))
+        hear(5)
+        // Eight chunks since the wake are six whole pieces, and the start of another.
+        assertArrayEquals(heard(20 * CHUNK, 20 * CHUNK + 6 * 1600), recorded())
+        hear(2)
+        assertArrayEquals(heard(20 * CHUNK, 28 * CHUNK + 2 * CHUNK), recorded())
+        assertEquals(1, microphone.opened.get())
+
+        listening.close()
+        hear(5)
+        assertEquals(8, pieces.size)
+    }
+
+    @Test fun `a recording which no wake has just begun has only what is heard from then on`() {
+        wakeAt = 5
+        begin()
+        hear(4)
+        // One which Talk did nothing about.
+        assertNotNull(wakes.next())
+        hear(26)
+        assertTrue(listening.open(pieces::add))
+        hear(5)
+        assertArrayEquals(heard(31 * CHUNK, 36 * CHUNK), recorded())
+    }
+
+    @Test fun `a wake during a recording leaves it as it is, and has the next begin no earlier`() {
+        wakeAt = 10
+        begin()
+        awaitJudged(1)
+        assertTrue(listening.open(pieces::add))
+        hear(9)
+        assertNotNull(wakes.next())
+        hear(1)
+        assertArrayEquals(heard(CHUNK, 11 * CHUNK), recorded())
+        listening.close()
+        pieces.clear()
+        assertTrue(listening.open(pieces::add))
+        hear(5)
+        assertArrayEquals(heard(11 * CHUNK, 16 * CHUNK), recorded())
+    }
+
+    @Test fun `judging which falls behind never holds up the microphone, and goes on from what is heard now`() {
+        val hold = Semaphore(0)
+        onScore = { hold.acquire() }
+        wakeAt = 2
+        begin()
+        awaitJudged(1)
+        assertTrue(listening.open(pieces::add))
+        hear(60)
+        assertArrayEquals(heard(CHUNK, 61 * CHUNK), recorded())
+        hold.release(2)
+        assertArrayEquals(heard(61 * CHUNK - 4800, 61 * CHUNK), wakes.next()!!.preRoll)
+        onScore = {}
+    }
+
+    @Test fun `a microphone which fails is opened again each second, and hearing is false meanwhile`() {
+        begin()
+        microphone.refusals.set(3)
+        val failed = System.nanoTime()
+        microphone.next.put(PretendMicrophone.Next(null))
+        assertEquals(false, hearing.next())
+        awaitRead()
+        assertEquals(1 + 3 + 1, microphone.opened.get())
+        // Each after a pause, which is a second on a phone.
+        assertTrue(System.nanoTime() - failed >= 4 * PAUSE.inWholeNanoseconds)
+        // Only what it hears says that it does.
+        assertNull(hearing.poll())
+        hear(1)
+        assertEquals(true, hearing.next())
+    }
+
+    @Test fun `three seconds of zeros is not hearing`() {
+        begin()
+        hear(37) { 0 }
+        assertNull(hearing.poll())
+        hear(1) { 0 }
+        assertEquals(false, hearing.poll())
+        hear(1) { 0 }
+        assertNull(hearing.poll())
+        hear(1)
+        assertEquals(true, hearing.poll())
+    }
+
+    @Test fun `silence which Android gives instead of the microphone is not hearing`() {
+        begin()
+        microphone.silenced = true
+        hear(1)
+        assertEquals(false, hearing.poll())
+        microphone.silenced = false
+        hear(1)
+        assertEquals(true, hearing.poll())
+    }
+
+    @Test fun `with no files at all it never says it hears, and begins by itself once they have come`() {
+        usable = false
+        start()
+        hear(1)
+        assertTrue(loads.tryAcquire(LIMIT, TimeUnit.SECONDS))
+        // A second later it looks again. A tap is recorded all the same.
+        assertTrue(listening.open(pieces::add))
+        hear(13)
+        assertTrue(loads.tryAcquire(LIMIT, TimeUnit.SECONDS))
+        assertEquals(10, pieces.size)
+        assertNull(hearing.poll())
+        usable = true
+        hear(13)
+        assertEquals(true, hearing.next())
+        assertEquals(1, microphone.opened.get())
+    }
+
+    @Test fun `with the files kept from before it listens with no link`() {
+        for ((name, of) in listOf("melspectrogram" to "melspectrogram", "embedding_model" to "embedding_model",
+                "hey_nova" to "hey_jarvis_v0.1")) {
+            File(folder.root, "$name.onnx").writeBytes(model(of))
+        }
+        val files = WakeFiles(folder.root) { _, _ -> throw AssertionError("There is nobody to ask") }
+        assertTrue(files.ready)
+        listening = made(files::load)
+        wakeAt = 2
+        begin()
+        hear(1)
+        assertNotNull(wakes.next())
+    }
+
+    @Test fun `once stopped the microphone is closed and nothing more is said, and it can start again`() {
+        assertFalse(listening.open(pieces::add))
+        begin()
+        assertTrue(listening.open(pieces::add))
+        stop()
+        assertFalse(microphone.open)
+        assertEquals(false, hearing.poll())
+        assertFalse(listening.open(pieces::add))
+        assertEquals(0, pieces.size)
+
+        // From the start, with nothing left of what it heard before.
+        at = 0
+        scores.set(0)
+        wakeAt = 1
+        begin()
+        assertArrayEquals(heard(0, CHUNK), wakes.next()!!.preRoll)
+        assertEquals(2, microphone.opened.get())
+        assertEquals(0, pieces.size)
+    }
+}
