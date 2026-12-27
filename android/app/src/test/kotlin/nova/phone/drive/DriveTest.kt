@@ -36,6 +36,7 @@ class DriveTest {
     private val phases = mutableListOf<Phase>()
     private var parted = 0
     private var kept: Limits? = null
+    private var keeps = 0
 
     // What came of the brain's challenges: whose, and how to answer.
     private val challenges = mutableListOf<Triple<String, ByteArray, (ByteArray) -> Unit>>()
@@ -49,7 +50,10 @@ class DriveTest {
         drive = Drive({ now }, { wait, what -> due += Due(now + wait, what) }, { type, fields ->
             if (linked) sent += type to fields
             linked
-        }, phases::add, { parted++ }, { kept }, { kept = it })
+        }, phases::add, { parted++ }, { kept }, {
+            kept = it
+            keeps++
+        })
         drive.onChallenge = { how, challenge, answer -> challenges += Triple(how, challenge, answer) }
         drive.onNoKey = { noKey++ }
         drive.onKeyKept = { keyKept++ }
@@ -542,6 +546,9 @@ class DriveTest {
         make()
         start(carHere = false)
         pass(20 * MINUTE - 1)
+        // Which the brain says again and again.
+        drive.limits(stopMinutes = 12, walkMinutes = 20)
+        assertEquals(1, keeps)
         assertEquals(Phase.WALK, drive.phase)
         drive.limits(stopMinutes = 12, walkMinutes = 30)
         connect()

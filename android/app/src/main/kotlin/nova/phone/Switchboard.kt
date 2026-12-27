@@ -401,11 +401,10 @@ class Switchboard(
         } else {
             quitTalk()
         }
-        // Null while it changes, as one heard until then is for what is over.
-        listensAs = null
+        // Before the microphone is closed or opened, as what was heard until then is for what is over.
+        listensAs = if (now == Phase.CAR) Any() else null
         // After all of the above, as this waits for the microphone.
         ears.listen(now == Phase.CAR)
-        if (now == Phase.CAR) listensAs = Any()
         room.watchMap(now.how != null)
         talk.driving(now.how != null)
     }

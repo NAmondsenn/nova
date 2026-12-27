@@ -119,7 +119,7 @@ class Drive(
     /** The [key] which was sent has been approved. Nothing is unlocked by it until the user presses for that. */
     @Volatile var onKeyKept: () -> Unit = {}
 
-    // Null until they were loaded or the brain has said.
+    // Null until they are loaded, and while there are none.
     private var limits: Limits? = null
 
     // When the drive started, and whether it has yet to have a connection.
@@ -248,6 +248,7 @@ class Drive(
     /** The brain's limits, as it has them now. They count for the drive which is on as well. */
     fun limits(stopMinutes: Int, walkMinutes: Int) {
         val new = Limits(stopMinutes, walkMinutes)
+        if (limits == null) limits = load()
         if (new == limits) return
         limits = new
         keep(new)
