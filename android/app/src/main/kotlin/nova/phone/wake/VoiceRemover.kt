@@ -62,8 +62,8 @@ private const val SOONEST = 2 * RATE
 /** How much of either sound is kept: what is looked back at, and what Mouth tells of before it is heard. */
 private const val KEPT = 1 shl 18
 
-/** How many pieces may wait for the next chunk: six seconds of them, as Mouth gives them. */
-private const val WAITING = 64
+/** How many pieces may wait for the next chunk: six seconds of them, as Mouth gives no more than one every 10 ms. */
+private const val WAITING = 600
 
 /** What a filter is transformed as, and the most it is put to at once, as the filter's length has to go in too. */
 private const val BLOCK = 4_096

@@ -106,7 +106,7 @@ private const val LATEST = 3 * NANOS
 
 /**
  * One sound at [rate] as it comes out. It keeps what Android was given of it, for up to [frames] of its samples,
- * until those are due. All places are in samples from the sound's start.
+ * until those are due. All places are in samples from the sound's start. [late] is how late the last sound was heard.
  */
 internal class Outgoing(private val rate: Int, private val channels: Int, frames: Int, late: Long = 0) {
     private val kept = ShortArray(frames)
@@ -119,7 +119,7 @@ internal class Outgoing(private val rate: Int, private val channels: Int, frames
     private var seen = 0L
 
     /** How much later a sample is heard than Android's own playing gets to it, in nanoseconds. */
-    var late = 0L
+    var late = late
         private set
 
     /** Android was given [count] samples of each channel, which are in [pcm] from byte [from] on, and in the sound from [at]. */
@@ -147,8 +147,17 @@ internal class Outgoing(private val rate: Int, private val channels: Int, frames
     /** How much has come out and hasn't been told, once Android's playing has got to [head]. */
     fun untold(head: Long) = min(head, end) - told
 
-    /** Whether to tell of that now, as the playing has got to [head] at this look. */
-    fun due(head: Long, all: Boolean): Boolean = untold(head) >= if (all) 1 else rate / 10
+    /**
+     * Whether to tell of that now, as the playing has got to [head] at this look, of which there is one every 10 ms.
+     * It is every 30 ms or so, as the user's car may play it no more than a tenth of a second after Android has, and it
+     * is of no use once the microphone has heard it. [all] is whether to tell however little there is. So it is too
+     * once the playing stands still: with a reply which has run dry, that would else be told as if it came after the gap.
+     */
+    fun due(head: Long, all: Boolean): Boolean {
+        val stands = head == seen
+        seen = head
+        return untold(head) >= if (all || stands) 1 else rate / 40
+    }
 
     /** Tells all of that, as loud as its [volume] makes it. */
     fun tell(head: Long, now: Long, volume: Float, onPlayed: OnPlayed) {
@@ -168,10 +177,14 @@ class PhoneMouth(context: Context) : Mouth {
     @Volatile override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
 
     /**
-     * Told all which comes out of here, each tenth of a second just after it has, for whoever listens meanwhile.
+     * Told all which comes out of here, every 30 ms or so just after it has, for whoever listens meanwhile.
      * It is called on the thread which plays the sound, so it may only hand over. Null for nobody, any time.
      */
     @Volatile var onPlayed: OnPlayed? = null
+
+    // How late the last sound was heard, in nanoseconds. Android only says it of one a while after that has begun, and
+    // the next is most likely heard through the same loudspeaker.
+    @Volatile private var late = 0L
 
     override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
         val wav = load(name) ?: return false
@@ -206,12 +219,13 @@ class PhoneMouth(context: Context) : Mouth {
 
     private fun begin(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean): Boolean {
         val track = makeTrack(if (usageOf(kind) == AudioAttributes.USAGE_ALARM) ALARM else VOICE, rate, channels) ?: return false
-        val voice = Voice(track, volume, paused, held) { onPlayed }
+        val voice = Voice(track, volume, paused, held, late) { onPlayed }
         voices[id] = voice
         thread(name = "mouth-$id") {
             voice.play()
             val position = voice.finish()
             voices.remove(id, voice)
+            late = voice.late
             onEnded(id, voice.stopped, position)
         }
         return true
@@ -253,12 +267,17 @@ class PhoneMouth(context: Context) : Mouth {
 
 /**
  * One sound being played. A thread of its own runs [play] and then [finish], and gives Android no
- * more at a time than it has room for, so that whoever adds a long reply never waits for it.
+ * more at a time than it has room for, so that whoever adds a long reply never waits for it. [late] is as [Outgoing]
+ * has it.
  */
 private class Voice(
     private val track: AudioTrack, private var volume: Float, private var paused: Boolean, private var held: Boolean,
-    private val onPlayed: () -> OnPlayed?,
+    late: Long, private val onPlayed: () -> OnPlayed?,
 ) {
+    /** How late it was last heard, for the sound after it. */
+    @Volatile var late = late
+        private set
+
     // It only plays while neither has it wait.
     private val waits get() = paused || held
 
@@ -385,7 +404,7 @@ private class Voice(
             if (took == 0) return true
             if (onPlayed() != null) {
                 // All which Android has room for, and a second more for a step which is late.
-                val to = outgoing ?: Outgoing(rate, track.channelCount, track.bufferSizeInFrames + rate).also { outgoing = it }
+                val to = outgoing ?: Outgoing(rate, track.channelCount, track.bufferSizeInFrames + rate, late).also { outgoing = it }
                 to.gave(given, piece, taken, took / frame)
             }
             given += took / frame
@@ -410,6 +429,7 @@ private class Voice(
         val now = System.nanoTime()
         // One from before a pause knows nothing of it. Until there is a first, a sample comes out as Android takes it.
         if (track.getTimestamp(stamp) && stamp.nanoTime > resumed) from.stamped(stamp.framePosition, stamp.nanoTime, head, now)
+        late = from.late
         from.tell(head, now, volume, onPlayed)
     }
 
