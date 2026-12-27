@@ -27,7 +27,12 @@ class WakeWordTest {
     @Test fun `it makes of a sound what openWakeWord makes of it`() {
         val scores = chunks.map { wake.score(it) }
         val wanted = expected.getJSONArray("scores")
-        for (i in 30 until 50) assertEquals("score $i", wanted.getDouble(i).toFloat(), scores[i], 0.001f)
+        // To a share of each, as nothing here is like the wake word: the highest is 0.0001. With its features the
+        // wrong way round, the model gives some of them a twentieth of what they are, and others three times that.
+        for (i in 30 until 50) {
+            val score = wanted.getDouble(i).toFloat()
+            assertEquals("score $i", score, scores[i], score / 20)
+        }
         val features = wake.features()
         assertEquals(16, features.size)
         for (row in 0 until 16) {

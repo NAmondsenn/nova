@@ -203,14 +203,39 @@ class WakeFilesTest {
         assertNull(files.load())
     }
 
-    @Test fun `it listens with the files once they are there, and never with some which aren't models`() {
-        assertNull(files.load())
-        files.wanted(listed())
-        answerAll()
-        assertNull(files.load())
-        assertFalse(files.ready)
+    /** One thing of an ONNX file, by its number: a small one, or what others make up. */
+    private fun field(number: Int, value: Int) = byteArrayOf((number shl 3).toByte(), value.toByte())
+    private fun field(number: Int, vararg parts: ByteArray): ByteArray {
+        val all = parts.fold(ByteArray(0)) { before, part -> before + part }
+        check(all.size < 128)
+        return byteArrayOf((number shl 3 or 2).toByte(), all.size.toByte()) + all
+    }
 
-        brains = mapOf(MEL to model("melspectrogram"), EMBEDDING to model("embedding_model"), WORD to model("hey_jarvis_v0.1"))
+    /** A model which takes what a wake word's does, and gives how big that was, in whole numbers. */
+    private fun counting(): ByteArray {
+        fun value(name: String, type: Int, vararg sizes: Int) = arrayOf(field(1, name.toByteArray()),
+            field(2, field(1, field(1, type), field(2, *sizes.map { field(1, field(1, it)) }.toTypedArray()))))
+        val node = field(1, field(1, "x".toByteArray()), field(2, "y".toByteArray()), field(4, "Shape".toByteArray()))
+        val graph = field(7, node, field(2, "g".toByteArray()), field(11, *value("x", 1, 1, 16, 96)),
+            field(12, *value("y", 7, 3)))
+        return field(1, 8) + graph + field(8, field(2, 13))
+    }
+
+    @Test fun `it listens with the files once they are there, and never with some which can't be used`() {
+        assertNull(files.load())
+        val models = mapOf(MEL to model("melspectrogram"), EMBEDDING to model("embedding_model"), WORD to model("hey_jarvis_v0.1"))
+        // No models at all, no wake word's, one which takes something else, and one which gives something else.
+        for (bad in listOf(brains, models + (WORD to some(3, 30)), models + (WORD to model("embedding_model")),
+                models + (WORD to counting()))) {
+            brains = bad
+            files.wanted(listed())
+            answerAll()
+            assertHas(bad)
+            assertNull("${bad.getValue(WORD).size}", files.load())
+            assertFalse(files.ready)
+        }
+
+        brains = models
         files.wanted(listed())
         answerAll()
         assertTrue(files.ready)

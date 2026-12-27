@@ -191,16 +191,49 @@ class ListeningTest {
         assertEquals(8, pieces.size)
     }
 
+    @Test fun `a recording has all since its wake, with the judging two seconds late and Talk nearly four`() {
+        val hold = Semaphore(0)
+        onScore = { hold.acquire() }
+        wakeAt = 2
+        begin()
+        awaitJudged(1)
+        hear(24)
+        onScore = {}
+        hold.release()
+        assertArrayEquals(heard(0, 2 * CHUNK), wakes.next()!!.preRoll)
+        hear(49)
+        assertTrue(listening.open(pieces::add))
+        hear(7)
+        // 79 chunks, and the start of another piece.
+        assertArrayEquals(heard(2 * CHUNK, 2 * CHUNK + 63 * 1600), recorded())
+    }
+
     @Test fun `a recording which no wake has just begun has only what is heard from then on`() {
         wakeAt = 5
         begin()
         hear(4)
         // One which Talk did nothing about.
         assertNotNull(wakes.next())
-        hear(26)
+        hear(51)
         assertTrue(listening.open(pieces::add))
         hear(5)
-        assertArrayEquals(heard(31 * CHUNK, 36 * CHUNK), recorded())
+        assertArrayEquals(heard(56 * CHUNK, 61 * CHUNK), recorded())
+    }
+
+    @Test fun `what is given is whole wherever the sound is kept`() {
+        // It is kept in the same seven seconds again and again, which end within this wake's 300 ms, and
+        // for the second time within the recording.
+        wakeAt = 88
+        begin()
+        awaitJudged(1)
+        for (chunks in listOf(20, 20, 20, 20, 7)) {
+            hear(chunks)
+            awaitJudged(chunks)
+        }
+        assertArrayEquals(heard(88 * CHUNK - 4800, 88 * CHUNK), wakes.next()!!.preRoll)
+        assertTrue(listening.open(pieces::add))
+        hear(95)
+        assertArrayEquals(heard(88 * CHUNK, 183 * CHUNK), recorded())
     }
 
     @Test fun `a wake during a recording leaves it as it is, and has the next begin no earlier`() {
