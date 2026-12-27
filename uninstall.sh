@@ -140,8 +140,8 @@ if [ "$ROLE" = "brain" ]; then
     fi
 
     step "Tailscale"
-    echo "  Setup left the two lines which let the tailnet reach Nova to you, so they're yours to"
-    echo "  undo, if you ran them:"
+    echo "  Setup left the lines which let the tailnet reach Nova to you, so they're yours to"
+    echo "  undo, if you ran them (only an older setup gave the first):"
     echo "      tailscale serve --tcp=10400 off"
     echo "      tailscale serve --https=443 off"
 

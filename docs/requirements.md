@@ -17,6 +17,7 @@ The brain is the one machine that hears, thinks and speaks for the whole house. 
 - **Room for the speech models.** Set-up wants about 1.5 GB free for the model Nova hears with and about 400 MB for a second, smaller one. It says so if there is less.
 - **No graphics card.** Hearing and speaking run on the processor.
 - **Its time zone set to yours.** Every alarm and spoken time uses the brain's own clock. Set-up says which zone it found and, on a machine still on UTC, asks for yours.
+- **Linux 5.7 or later, and Tailscale with a network interface of its own.** The brain listens for satellites on that interface alone. Debian 13 has both as they come. In a container the kernel is the host's. Without either, satellites come in through `tailscale serve`: [How satellites reach the brain](install/brain.md#how-satellites-reach-the-brain).
 - **The internet.** Set-up downloads the models, and Nova reaches Claude over it afterwards.
 
 The steps are in [The brain](install/brain.md).

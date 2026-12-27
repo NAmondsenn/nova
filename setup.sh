@@ -1231,17 +1231,17 @@ offer_to_disable_brain() {
 
 # Says, at the end of the brain's setup, how the tailnet reaches it: the satellites and the
 # settings page both come in through Tailscale, and the page lets in only the logins in
-# settings_page.allow. The two serve lines are given, never run: each changes what this
-# machine offers the network.
+# settings_page.allow. The brain listens for the satellites on its Tailscale address itself.
+# The page's serve line is given, never run: it changes what this machine offers the network.
 say_how_to_reach_the_brain() {
     local sudo="" name=""
     [ "$(id -u)" = 0 ] || sudo="sudo "
     if ! command -v tailscale > /dev/null || ! tailscale status > /dev/null 2>&1; then
         problem "Tailscale isn't set up on this machine yet, so nothing can reach the brain until it is. Install it and sign in (https://tailscale.com/download), then run this again for what's next."
     else
-        echo "Let the tailnet reach Nova: run these two, which setup leaves to you (the second needs"
+        echo "Satellites reach the brain at its Tailscale address, with nothing more to run."
+        echo "Let the tailnet reach the settings page: run this, which setup leaves to you (it needs"
         echo "HTTPS certificates on, in Tailscale's admin page, under DNS):"
-        echo "                            ${sudo}tailscale serve --bg --tcp 10400 tcp://localhost:10400"
         echo "                            ${sudo}tailscale serve --bg --https=443 http://127.0.0.1:8765"
         # The machine's full name on the tailnet, which the page's certificate is for - only
         # as Tailscale gives it.

@@ -12,11 +12,22 @@ on straight away.
 
 The same table says which networks the brain is on itself, which the Mac is told as its
 home network.
+
+And where this machine is on the tailnet, which the brain listens at itself - see
+Brain._listen_on_tailscale.
 """
 
 import ipaddress
 import os
-from typing import Callable, List, Optional
+import socket
+import struct
+from typing import Callable, List, Optional, Tuple
+
+try:
+    import fcntl
+except ImportError:
+    # Windows has none, and its satellites load this module as well. Only a brain needs it.
+    fcntl = None
 
 ROUTE_FILE = "/proc/net/route"
 IPV6_ROUTE_FILE = "/proc/net/ipv6_route"
@@ -24,6 +35,11 @@ IPV6_ROUTE_FILE = "/proc/net/ipv6_route"
 # Route flags, from the kernel's route.h.
 RTF_UP = 0x0001
 RTF_REJECT = 0x0200
+
+# The network interface Tailscale makes on Linux.
+TAILSCALE_INTERFACE = "tailscale0"
+# Asks the kernel for an interface's IPv4 address, from its sockios.h.
+SIOCGIFADDR = 0x8915
 
 
 def _interface_up(interface: str) -> bool:
@@ -128,3 +144,61 @@ def home_networks(route_text: Optional[str] = None) -> List[str]:
         if network not in found:
             found.append(network)
     return found
+
+
+def tailscale_address() -> Optional[str]:
+    """
+    This machine's address on the tailnet, asked of the kernel - which is instant, and
+    needs neither Tailscale's own program nor any privilege.
+
+    Returns:
+        The IPv4 address of Tailscale's interface, or None if there is none: Tailscale isn't
+        installed, running or signed in, or this isn't Linux.
+    """
+    if fcntl is None:
+        return None
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asking:
+        try:
+            # The kernel's struct ifreq, both ways: the interface's name, then its address
+            # inside a sockaddr_in. It's shorter than this, and the rest is ignored.
+            answer = fcntl.ioctl(asking.fileno(), SIOCGIFADDR, struct.pack("256s", TAILSCALE_INTERFACE.encode()))
+        except OSError:
+            return None
+    address = socket.inet_ntoa(answer[20:24])
+    # Never handed out as an address to listen on, as that would be every address there is.
+    return None if address == "0.0.0.0" else address
+
+
+def tailscale_place() -> Optional[Tuple[str, int]]:
+    """
+    Where this machine is on the tailnet, in a form which changes whenever a socket kept to
+    Tailscale's interface has to be made again.
+
+    Returns:
+        Its address, and the interface's number - new each time Tailscale starts, as that makes
+        the interface again: a socket kept to the old one hears nothing more, though the name
+        and the address are the same. None if it isn't on one.
+    """
+    try:
+        # First, so that an interface made again between the two is noticed at the next look.
+        number = socket.if_nametoindex(TAILSCALE_INTERFACE)
+    except OSError:
+        return None
+    address = tailscale_address()
+    return (address, number) if address else None
+
+
+def keep_to_tailscale(sock: socket.socket):
+    """
+    Has a socket hear only what arrives over Tailscale's interface. Linux takes a packet for
+    any of its addresses from any network it's on, so listening on the Tailscale address alone
+    wouldn't keep the home network out.
+
+    Args:
+        sock: The socket, before it's bound.
+
+    Raises:
+        OSError: There's no such interface, or the kernel doesn't allow it - one before 5.7 only
+            lets root.
+    """
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, TAILSCALE_INTERFACE.encode() + b"\0")

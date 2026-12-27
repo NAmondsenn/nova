@@ -91,7 +91,7 @@ The brain listens on up to four ports.
 
 | Port | Listens on | Who gets in |
 |---|---|---|
-| 10400, for satellites | The brain itself only. `tailscale serve` passes your tailnet's connections to it. | A satellite that proves it holds its own password |
+| 10400, for satellites | The brain itself, and its Tailscale address, where it hears only what comes in over Tailscale. Nothing on your home network reaches it. | A satellite that proves it holds its own password |
 | 8765, the settings page | The brain itself only. `tailscale serve` puts it at the brain's `https` address. | The Tailscale logins you listed |
 | The public address's port, off unless you set it | Every address of the brain's | Only the proxy's own address, and then only with the page's password. Some things are refused there whatever the login, unless you let it do everything: [The settings page](settings-page.md#at-a-public-address-through-a-reverse-proxy). |
 | The clock displays' port, off unless you set it | Every address of the brain's | A clock with its password. The page is plain HTTP, so the password crosses your home Wi-Fi unencrypted: [the clock display](clock-display.md). |

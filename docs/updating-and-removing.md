@@ -128,7 +128,7 @@ Keep the brain's Tailscale name. Every satellite reaches the brain by that name,
 4. Copy the two folders from the old brain to the same paths on the new one, and make them the `nova` user's: `chown -R nova:nova /home/nova/.config /home/nova/.local`. Then delete `/home/nova/.local/share/nova/update` on the new machine: it records the old machine's updates, and set-up makes it again.
 5. In Tailscale, give the old machine another name or remove it, and give the new machine the name the old one had.
 6. Carry on with [The brain](install/brain.md) from fetching Nova. Set-up finds your settings and keys, and does not ask for them again. If a ✗ line says the machine's time zone is UTC, set your own with the line it gives, or every alarm will be out.
-7. Run the two `tailscale serve` lines set-up prints.
+7. Run the `tailscale serve` line set-up prints.
 
 **How to tell it worked:** the settings page opens at the address it always had, and each satellite's row under Satellites says it is connected. Then remove Nova from the old machine, as below.
 
@@ -142,7 +142,7 @@ Do the machine, then the last step, which is the same for every satellite.
 bash uninstall.sh
 ```
 
-It stops and removes Nova's services. Then it asks before it removes the Python packages and the models, and asks for `yes` typed in full before your settings, keys and saved data go: kept, a later install picks them up. It prints the two `tailscale serve` lines to switch off, and the lines that delete the code and the `nova` user, which are left for you. It never touches your music folder: songs Nova set aside stay there, in `.nova-held`.
+It stops and removes Nova's services. Then it asks before it removes the Python packages and the models, and asks for `yes` typed in full before your settings, keys and saved data go: kept, a later install picks them up. It prints the lines that switch `tailscale serve` off, and the lines that delete the code and the `nova` user, which are left for you. It never touches your music folder: songs Nova set aside stay there, in `.nova-held`.
 
 **A Pi.** As the Pi's own user, without `sudo`, in the `nova` folder: `bash uninstall.sh`. It stops and removes the satellite's service, then asks before each of the rest: the Python packages, the models (your own wake-word model is among them), the settings and saved data, raspotify, and putting `/etc/asound.conf` back as it was before Nova. The code is left, with the line that deletes it.
 

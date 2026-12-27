@@ -1449,15 +1449,16 @@ def test_the_brain_with_no_tailscale_is_told_nothing_can_reach_it(tmp_path):
     assert "tailscale serve" not in closing.stdout
 
 
-def test_the_brain_on_a_tailnet_is_given_the_two_serve_lines_and_its_address(tmp_path):
+def test_the_brain_on_a_tailnet_is_given_the_pages_serve_line_and_its_address(tmp_path):
     closing = closing_lines(tmp_path, tailnet(), allow='["you@example.com"]')
 
     assert closing.returncode == 0, closing.stderr
-    assert "tailscale serve --bg --tcp 10400 tcp://localhost:10400" in closing.stdout
+    # The brain listens for its satellites on its Tailscale address itself, so they need no line.
+    assert "Satellites reach the brain at its Tailscale address" in closing.stdout and "10400" not in closing.stdout
     assert "tailscale serve --bg --https=443 http://127.0.0.1:8765" in closing.stdout
     assert "https://nova.tail1234.ts.net " in closing.stdout
     assert "✗" not in closing.stderr
-    # Each changes what the machine offers the network, so they're his to run.
+    # It changes what the machine offers the network, so it's his to run.
     assert "serve" not in (tmp_path / "tailscale.log").read_text()
 
 

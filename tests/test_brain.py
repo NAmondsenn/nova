@@ -8,11 +8,14 @@ speak the real protocol, and stand-ins for the sessions, Piper and Nemotron. Nee
 numpy and soxr installed (as they are on the Pi), and is skipped anywhere they aren't.
 """
 
+import errno
 import json
 import logging
 import os
 import re
 import socket
+import socketserver
+import sys
 import threading
 import time
 import urllib.error
@@ -32,6 +35,7 @@ from voice_assistant import brain as brain_module
 from voice_assistant import clock as clock_module
 from voice_assistant import helper_changes
 from voice_assistant import memory as memory_module
+from voice_assistant import network
 from voice_assistant import quiet_others as quiet_others_module
 from voice_assistant import ntfy as ntfy_module
 from voice_assistant import pairing, paths, protocol
@@ -332,8 +336,9 @@ class Satellite:
 
     def __init__(self, brain, name="bedroom", password=BEDROOM, unclean=False, away=NOTHING_AWAY, push_to_talk=False,
                  machine=None, saves_notes=False, media_controls=False, opens=False, approves=False,
-                 version=None, update_format=None, fresh=False, feishin=False, hostname=None, slept=False):
-        self.socket = socket.create_connection(("127.0.0.1", brain.port), timeout=5)
+                 version=None, update_format=None, fresh=False, feishin=False, hostname=None, slept=False,
+                 address="127.0.0.1"):
+        self.socket = socket.create_connection((address, brain.port), timeout=5)
         self.stream = self.socket.makefile("rwb")
         self.lock = threading.Lock()
         self.received = []
@@ -464,6 +469,214 @@ def test_a_brain_whose_port_another_program_holds_says_so_and_never_says_its_rea
     assert "brain is ready" not in caplog.text and "Shut down cleanly" not in caplog.text
     assert isinstance(raised.value, brain_module.PortTaken)
     assert str(raised.value) == f"Port {brain.port} is already in use by another program, so satellites can't connect."
+
+
+# The brain's Tailscale address, which it listens on itself as well. Loopback stands in for Tailscale's
+# interface, and its other addresses for the brain's on the tailnet: real sockets, which only Linux
+# keeps to one interface like this.
+
+on_linux = pytest.mark.skipif(sys.platform != "linux", reason="only Linux keeps a socket to one interface like this")
+
+
+@pytest.fixture
+def tailnet(monkeypatch):
+    """Where the brain is on the tailnet, for a test to change: nowhere to begin with. Looked at often."""
+    found = SimpleNamespace(place=None, bound=[], usually_looked_at=brain_module.TAILSCALE_CHECK)
+    monkeypatch.setattr(network, "TAILSCALE_INTERFACE", "lo")
+    monkeypatch.setattr(network, "tailscale_place", lambda: found.place)
+    monkeypatch.setattr(brain_module, "TAILSCALE_CHECK", 0.02)
+    bind = socketserver.TCPServer.server_bind
+
+    def noting(server):
+        found.bound.append(server.server_address[0])
+        bind(server)
+
+    monkeypatch.setattr(socketserver.TCPServer, "server_bind", noting)
+    return found
+
+
+def answers(brain, address):
+    """Whether anything takes a connection at the brain's port on an address."""
+    try:
+        socket.create_connection((address, brain.port), timeout=1).close()
+        return True
+    except OSError:
+        return False
+
+
+def tailnet_threads():
+    return [thread for thread in threading.enumerate() if thread.name == "tailscale-listener"]
+
+
+@on_linux
+def test_the_brain_listens_on_its_tailscale_address_as_well_as_on_itself(brain, connect, tailnet):
+    tailnet.place = ("127.0.0.2", 1)
+    serving(brain)
+    assert wait_for(lambda: answers(brain, "127.0.0.2"))
+
+    connect(brain, "bedroom", address="127.0.0.2")
+    connect(brain, "kitchen", KITCHEN)
+    assert connected(brain, "bedroom") and connected(brain, "kitchen")
+    # And it asks for the password there as it does on itself.
+    with pytest.raises(protocol.Refused):
+        connect(brain, "bedroom", KITCHEN, address="127.0.0.2")
+
+    brain.stop()
+    brain.serving_thread.join(5)
+    assert not answers(brain, "127.0.0.2") and not answers(brain, "127.0.0.1") and not tailnet_threads()
+
+
+@on_linux
+def test_a_stop_signal_closes_both_listeners_before_anything_is_closed_down(brain, tailnet, monkeypatch):
+    # A signal ends serve() with stop() not called until the very end of closing down: a satellite
+    # let in meanwhile would be given a session by a brain which is going.
+    tailnet.place = ("127.0.0.2", 1)
+    seen = []
+    signalled = threading.Event()
+
+    def beat(at=None):
+        if signalled.is_set():
+            raise SystemExit(0)
+
+    def serve():
+        with pytest.raises(SystemExit):
+            brain.serve()
+        seen.append((answers(brain, "127.0.0.1"), answers(brain, "127.0.0.2"), brain._stopped.is_set()))
+
+    monkeypatch.setattr(brain_module.watchdog, "beat", beat)
+    brain.serving_thread = threading.Thread(target=serve, daemon=True)
+    brain.serving_thread.start()
+    assert wait_for(lambda: brain.port and answers(brain, "127.0.0.2"))
+    signalled.set()
+    brain.serving_thread.join(5)
+    assert seen == [(False, False, False)]
+
+
+@on_linux
+def test_only_the_brains_own_listener_tells_the_watchdog_its_working(brain, tailnet, monkeypatch):
+    # Beaten from the other one too, the watchdog would never notice the main loop had stuck.
+    tailnet.place = ("127.0.0.2", 1)
+    told = set()
+    monkeypatch.setattr(brain_module.watchdog, "beat", lambda at=None: told.add(threading.current_thread()))
+    serving(brain)
+    assert wait_for(lambda: answers(brain, "127.0.0.2") and told)
+    time.sleep(0.1)
+    assert told == {brain.serving_thread}
+
+
+@on_linux
+def test_with_no_tailscale_interface_it_listens_on_itself_alone_and_starts(brain, connect, tailnet, caplog):
+    caplog.set_level(logging.INFO)
+    serving(brain)
+    connect(brain)
+    assert connected(brain)
+    time.sleep(0.1)
+    assert tailnet.bound == ["127.0.0.1"]
+    # Said once, not at every look, and no fault of anyone's.
+    assert caplog.text.count("no Tailscale address") == 1
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+@on_linux
+def test_tailscale_coming_up_later_is_listened_on_within_a_minute(brain, tailnet):
+    assert tailnet.usually_looked_at <= 60
+    serving(brain)
+    assert wait_for(tailnet_threads) and not answers(brain, "127.0.0.2")
+    tailnet.place = ("127.0.0.2", 1)
+    assert wait_for(lambda: answers(brain, "127.0.0.2"))
+
+
+@on_linux
+def test_an_address_which_changed_is_let_go_and_the_new_one_listened_on(brain, tailnet):
+    tailnet.place = ("127.0.0.2", 1)
+    serving(brain)
+    assert wait_for(lambda: answers(brain, "127.0.0.2"))
+    tailnet.place = ("127.0.0.3", 1)
+    assert wait_for(lambda: answers(brain, "127.0.0.3"))
+    assert not answers(brain, "127.0.0.2")
+    # And with Tailscale switched off, only the brain itself is left.
+    tailnet.place = None
+    assert wait_for(lambda: not answers(brain, "127.0.0.3"))
+    assert answers(brain, "127.0.0.1")
+
+
+@on_linux
+def test_an_interface_made_again_is_listened_on_afresh(brain, tailnet):
+    # Tailscale restarting, as its own updates do, makes the interface again with the same name and
+    # address. A socket kept to the old one hears nothing from then on, and gives no error.
+    tailnet.place = ("127.0.0.2", 1)
+    serving(brain)
+    assert wait_for(lambda: tailnet.bound == ["127.0.0.1", "127.0.0.2"])
+    tailnet.place = ("127.0.0.2", 2)
+    assert wait_for(lambda: tailnet.bound == ["127.0.0.1", "127.0.0.2", "127.0.0.2"])
+    assert wait_for(lambda: answers(brain, "127.0.0.2"))
+
+
+@on_linux
+@pytest.mark.parametrize("problem", [OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address"),
+                                     RuntimeError("something else")])
+def test_a_second_listener_which_fails_never_stops_the_first(brain, connect, tailnet, monkeypatch, caplog, problem):
+    failing = [True]
+    keep = network.keep_to_tailscale
+
+    def fail(sock):
+        if failing[0]:
+            raise problem
+        keep(sock)
+
+    monkeypatch.setattr(network, "keep_to_tailscale", fail)
+    tailnet.place = ("127.0.0.2", 1)
+    serving(brain)
+    connect(brain)
+    assert connected(brain)
+    time.sleep(0.1)
+    warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+    assert len(warnings) == 1 and str(problem) in warnings[0]
+    # Still looked at, so it's listened on once it can be.
+    failing[0] = False
+    assert wait_for(lambda: answers(brain, "127.0.0.2"))
+
+
+@on_linux
+def test_while_tailscale_serve_holds_the_port_nothing_is_wrong_and_it_is_taken_over_after(brain, tailnet, caplog):
+    # Tailscale listens on its address itself for a port it serves, so that this machine reaches it
+    # there too, and the brain finds it taken until serve is switched off.
+    caplog.set_level(logging.INFO)
+    serving(brain)
+    holder = socket.socket()
+    holder.bind(("127.0.0.2", brain.port))
+    holder.listen()
+    try:
+        tailnet.place = ("127.0.0.2", 1)
+        assert wait_for(lambda: "tailscale serve" in caplog.text)
+        time.sleep(0.1)
+    finally:
+        holder.close()
+    assert caplog.text.count("tailscale serve") == 1
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert wait_for(lambda: "on the brain's Tailscale address itself" in caplog.text)
+    assert answers(brain, "127.0.0.2")
+
+
+@on_linux
+def test_it_never_listens_on_every_address(brain, connect, tailnet, monkeypatch, caplog):
+    # Refused the one interface, an address alone would answer the home network too: Linux takes a
+    # packet for any of its addresses from any of its networks. So it isn't listened on at all.
+    def refused(sock):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(network, "keep_to_tailscale", refused)
+    tried = []
+    bind = brain_module._TailscaleServer.server_bind
+    monkeypatch.setattr(brain_module._TailscaleServer, "server_bind",
+                        lambda server: (tried.append(server.server_address[0]), bind(server)))
+    tailnet.place = ("127.0.0.2", 1)
+    serving(brain)
+    assert wait_for(lambda: len(tried) >= 3)
+    connect(brain)
+    assert connected(brain)
+    assert tailnet.bound == ["127.0.0.1"] and set(tried) == {"127.0.0.2"}
+    assert caplog.text.count("Operation not permitted") == 1
 
 
 def test_a_satellite_rings_by_itself_with_the_sounds_chosen(brain, connect):

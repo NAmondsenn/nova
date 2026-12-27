@@ -216,6 +216,17 @@ class FakeConfig:
         self.data = data
 
 
+@pytest.fixture(autouse=True)
+def no_tailscale(monkeypatch):
+    """
+    Has every test take this machine for one without Tailscale, as a brain listens on its
+    Tailscale address too - see network.py - and one made by a test, on a machine which has
+    Tailscale, would be listening to that tailnet.
+    """
+    from voice_assistant import network
+    monkeypatch.setattr(network, "TAILSCALE_INTERFACE", "nova-test-none")
+
+
 @pytest.fixture
 def make_config():
     """Builds a FakeConfig from keyword sections, e.g. make_config(timers={...})."""

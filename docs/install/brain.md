@@ -39,14 +39,13 @@ Everything here is typed on the brain, as root.
    bash setup.sh --brain
    ```
 6. Answer its questions, which are listed below. Each step it finishes is marked ✓, one it skipped –, and one that needs you ✗.
-7. Run the two lines it prints at the end, which let your tailnet reach Nova:
+7. Run the line it prints at the end, which lets your tailnet reach the settings page:
 
    ```bash
-   tailscale serve --bg --tcp 10400 tcp://localhost:10400
    tailscale serve --bg --https=443 http://127.0.0.1:8765
    ```
 
-   The first is the way in for satellites. The second puts the settings page at the brain's https address. If Tailscale answers either with a link in place of doing it, it is asking you to switch something on for your tailnet: open the link, allow it, and run the line again.
+   It puts the page at the brain's https address. If Tailscale answers it with a link in place of doing it, it is asking you to switch something on for your tailnet: open the link, allow it, and run the line again. Satellites need no line: the brain listens for them at its Tailscale address itself.
 8. Open the settings page: on a phone or laptop that is on your tailnet, go to the address set-up printed after "The settings page:". It is `https://` and the brain's full name on your tailnet, such as `https://nova.example.ts.net`. Use the full name: the page's certificate is for that, not for the short one. `tailscale serve status` shows it too.
 
 ## What set-up asks
@@ -63,7 +62,7 @@ Set-up first checks the machine and installs nothing until it passes. Then it as
 
 After the time zone it installs the system packages and the Python packages. After the last question it downloads the voice and the speech models, installs the brain as the `nova-backend` service, which starts at boot, and starts it.
 
-It ends with "Done.", where your settings and keys are kept, the two lines of step 7, the settings page's address, how to let a satellite in, and how to watch Nova working. If you left the key or the login blank, a ✗ line there says so and how to add it.
+It ends with "Done.", where your settings and keys are kept, the line of step 7, the settings page's address, how to let a satellite in, and how to watch Nova working. If you left the key or the login blank, a ✗ line there says so and how to add it.
 
 ## How to tell it worked
 
@@ -71,6 +70,30 @@ It ends with "Done.", where your settings and keys are kept, the two lines of st
 - The settings page opens, and above its list is the line "No satellite yet: set one up".
 
 Then add something to talk to: [a Raspberry Pi](pi.md), [a PC](pc.md), [a Mac](mac.md) or [an Android phone](phone.md).
+
+## How satellites reach the brain
+
+The brain listens for satellites on port 10400 at its Tailscale address, and hears there only what comes in over Tailscale: nothing on your home network can reach that port. It looks for the address once a minute, so Tailscale may start after Nova, restart, or be given a new address.
+
+**On a brain set up before this**, `tailscale serve` still passes that port on, and everything works as it did. Switch that off, and a phone that goes from Wi-Fi to mobile data in the middle of an answer is heard clearly again within seconds, not after a long patchy spell. Once Nova is updated, on the brain, as root:
+
+```bash
+tailscale serve --tcp=10400 off
+```
+
+Every satellite loses its connection and comes back by itself, within a minute or two. One that was given the brain's IPv6 address does not: give it the brain's name. To check it:
+
+- On the brain, `tailscale serve status` no longer lists port 10400, and `ss -ltn 'sport = :10400'` shows two lines: one at `127.0.0.1`, and one at the brain's Tailscale address followed by `%tailscale0`.
+- On the settings page, each satellite's row under Satellites says it is connected.
+- From another machine on your tailnet, `nc -vz nova 10400` (with your brain's name) connects. From one on your home network, `nc -vz 192.168.1.20 10400` (with the brain's own address there) does not.
+
+**The way back**, if satellites cannot reach the brain without it, is one line on the brain, as root. It takes effect at once, and Nova needs no restart:
+
+```bash
+tailscale serve --bg --tcp 10400 tcp://localhost:10400
+```
+
+It is also the way in where the brain cannot listen at its Tailscale address itself: on a Linux kernel older than 5.7, or with Tailscale running without a network interface of its own. `journalctl -u nova-backend | grep "Tailscale address"` says which it is doing.
 
 ## If something stops you
 

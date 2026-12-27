@@ -6,9 +6,10 @@ Nova's brain, on a home server - see docs/decisions/0006. It holds what every sa
 satellite which connects a session of its own (see session.py), for as long as it
 stays connected.
 
-It's only reachable over the tailnet: it listens on its own machine alone, and
-Tailscale passes the tailnet's connections on to it. Each satellite proves its own
-password first - see protocol.admit, and add-satellite in backend.py.
+It's only reachable over the tailnet: it listens on its Tailscale address itself, and to its own
+machine, for tailscale serve to pass the tailnet's connections on to where that is still used -
+see Brain._listen_on_tailscale. Each satellite proves its own password first - see
+protocol.admit, and add-satellite in backend.py.
 
 This was the part of Nova which wasn't one satellite's, when the Pi ran all of it: its
 running mark and restart notice, its signals and shutdown, the watchdog, routines at
@@ -31,8 +32,8 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import anthropic
 import numpy as np
 
-from voice_assistant import (article_writing, code_version, logging_setup, page_address, paths, plan_writing, protocol,
-                             satellite_names, sounds, storage, watchdog)
+from voice_assistant import (article_writing, code_version, logging_setup, network, page_address, paths, plan_writing,
+                             protocol, satellite_names, sounds, storage, watchdog)
 from voice_assistant.approvals import Approvals
 from voice_assistant.article import Article, ArticleStore
 from voice_assistant.article_parts import Part, Parts
@@ -186,6 +187,10 @@ READY_SOUND_WITHIN = 30
 # which its satellite rides out, ringing from its copy.
 STOP_CHECK = 0.5
 
+# How often the brain looks at where it is on the tailnet, in seconds - see
+# Brain._listen_on_tailscale. Tailscale can start after it, restart, or be given a new address.
+TAILSCALE_CHECK = 60
+
 # What a satellite says when it can't reach the brain, in the brain's own voice - see
 # fallback.Phrase.
 FALLBACK_PHRASE = "Sorry, I can't reach Nova right now."
@@ -302,9 +307,9 @@ class _Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, port: int, brain: "Brain"):
+    def __init__(self, port: int, brain: "Brain", address: str = "127.0.0.1"):
         self.brain = brain
-        super().__init__(("127.0.0.1", port), _Connection)
+        super().__init__((address, port), _Connection)
 
     def service_actions(self):
         # Run between connections, every STOP_CHECK. Nothing in it may stop the brain
@@ -316,6 +321,20 @@ class _Server(socketserver.ThreadingTCPServer):
         # The brain's main loop is still going, and so is every session, but for one
         # which is stuck - see STOP_CHECK.
         watchdog.beat(self.brain.last_moved())
+
+
+class _TailscaleServer(_Server):
+    """
+    Listens on the brain's Tailscale address, to Tailscale's interface alone - see
+    Brain._listen_on_tailscale, which takes its connections one at a time with handle_request, so
+    the checks _Server makes between connections, and what it tells the watchdog, are never its.
+    """
+
+    def server_bind(self):
+        # Before the address, so there's no moment in which the home network could reach it - and
+        # refused, there's no listening here at all.
+        network.keep_to_tailscale(self.socket)
+        super().server_bind()
 
 
 class PortTaken(Exception):
@@ -1567,11 +1586,15 @@ class Brain:
 
     def serve(self):
         """
-        Listens for satellites on backend.port, on this machine alone, each on a thread
-        of its own, and sends each its copy of the timers and alarms as they change -
-        until stop(), or a stop signal.
+        Listens for satellites on backend.port, on this machine and on its Tailscale address,
+        each on a thread of its own, and sends each its copy of the timers and alarms as they
+        change - until stop(), or a stop signal.
         """
         server, self._bound = self._bound or _Server(self.port, self), None
+        # Set however listening ends: a stop signal ends it well before stop() is called.
+        ended = threading.Event()
+        on_tailscale = threading.Thread(target=self._listen_on_tailscale, args=(ended,), daemon=True,
+                                        name="tailscale-listener")
         # Started before the server is noted, so that a stop signal landing anywhere from
         # there to serve_forever still clears it. Left set, stop() would call shutdown()
         # on a loop which never started, and wait for ever.
@@ -1589,11 +1612,76 @@ class Brain:
             logger.info(f"Listening for satellites on port {self.port}")
             threading.Thread(target=self._send_alarm_copies, daemon=True, name="alarm-copies").start()
             threading.Thread(target=self._quiet_others_forever, daemon=True, name="quiet-others").start()
+            on_tailscale.start()
             server.serve_forever(poll_interval=STOP_CHECK)
         finally:
+            ended.set()
             with self._lock:
                 self._server = None
             server.server_close()
+            if on_tailscale.ident is not None:
+                on_tailscale.join()
+
+    def _listen_on_tailscale(self, ended: threading.Event):
+        """
+        Listens for satellites on the brain's Tailscale address as well, for as long as it has one,
+        looking every TAILSCALE_CHECK for one which has come, gone or changed. A connection which
+        reaches it straight like this recovers in seconds as a phone goes from Wi-Fi to mobile
+        data, where one passed on by tailscale serve stays broken up for much longer.
+
+        While tailscale serve has the port, Tailscale takes the tailnet's connections itself and
+        passes them to this machine's own listener, so nothing arrives here. Whatever goes wrong
+        here, that listener carries on.
+
+        Args:
+            ended: Set once the brain has stopped listening.
+        """
+        # What the log was last told, so that each thing is said once and not at every look.
+        told = None
+        while not ended.is_set():
+            level = logging.INFO
+            try:
+                place = network.tailscale_place()
+                if place is None:
+                    problem = "This machine has no Tailscale address, so satellites can't reach the brain at one yet"
+                else:
+                    with _TailscaleServer(self.port, self, place[0]) as server:
+                        logger.info(f"Listening for satellites on the brain's Tailscale address itself, port {self.port}")
+                        told = None
+                        self._serve_while_there(server, place, ended)
+                    continue
+            except Exception as e:
+                if isinstance(e, OSError) and e.errno == errno.EADDRINUSE:
+                    # Tailscale listens there too for a port it serves, for this machine's own use.
+                    problem = (f"Port {self.port} on the Tailscale address is taken, as it is while 'tailscale serve' "
+                               f"passes it on, so satellites come in through that")
+                else:
+                    level = logging.WARNING
+                    problem = (f"Couldn't listen for satellites on the Tailscale address ({e}), so they can only come "
+                               f"in through 'tailscale serve' - see docs/install/brain.md")
+            if problem != told:
+                logger.log(level, problem)
+                told = problem
+            ended.wait(TAILSCALE_CHECK)
+
+    def _serve_while_there(self, server: _TailscaleServer, place: Tuple[str, int], ended: threading.Event):
+        """
+        Takes the connections on the brain's Tailscale address until listening ends, or the
+        brain is no longer there.
+
+        Args:
+            server: What listens there.
+            place: Where that is, as network.tailscale_place gave it.
+            ended: Set once the brain has stopped listening.
+        """
+        server.timeout = STOP_CHECK
+        look_at = time.monotonic() + TAILSCALE_CHECK
+        while not ended.is_set():
+            server.handle_request()
+            if time.monotonic() >= look_at:
+                if network.tailscale_place() != place:
+                    return
+                look_at = time.monotonic() + TAILSCALE_CHECK
 
     def stop(self):
         """Stops listening, and lets every satellite go. Safe from any thread, and more than once."""

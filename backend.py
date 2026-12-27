@@ -3,14 +3,10 @@ Nova's Backend
 Runs Nova's brain on a home server - see voice_assistant/brain.py and docs/decisions/0006. Each
 satellite - each Pi - connects to it, and it hears, answers and rings for them all.
 
-It's only reachable over the tailnet: it listens on this machine alone, and Tailscale
-passes the tailnet's connections on to it -
-
-    tailscale serve --bg --tcp 10400 tcp://localhost:10400
-
-- and each satellite has to prove its own password before anything else. The brain
-keeps them, one for each satellite; on the satellite it's NOVA_BACKEND_TOKEN, in
-~/.config/nova/.env. Run with:
+It's only reachable over the tailnet: it listens on this machine's Tailscale address, and to
+this machine itself, and each satellite has to prove its own password before anything
+else. The brain keeps them, one for each satellite; on the satellite it's
+NOVA_BACKEND_TOKEN, in ~/.config/nova/.env. Run with:
 
     venv/bin/python backend.py
 

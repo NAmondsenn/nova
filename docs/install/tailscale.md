@@ -23,11 +23,11 @@ Tailscale's own pages have the clicks for each step below, and they are linked f
 
 On the brain, `tailscale status` lists the brain and every other machine you signed in. From another machine on the tailnet, `tailscale ping nova` (with your brain's name) gets an answer.
 
-The two `tailscale serve` lines that let the tailnet reach Nova come later: the brain's set-up prints them when it finishes, and [The brain](brain.md) says when to run them.
+The `tailscale serve` line that lets the tailnet reach the settings page comes later: the brain's set-up prints it when it finishes, and [The brain](brain.md) says when to run it.
 
 ## Good to know
 
 - **A brain in an unprivileged LXC container.** Tailscale needs the container to be given the host's `/dev/net/tun` device, or it does not start. That is set on the host, not in the container: [Tailscale's page on unprivileged LXC containers](https://tailscale.com/kb/1130/lxc-unprivileged) says how.
-- **The link is only as private as Tailscale makes it.** A satellite and the brain prove to each other that they hold the same password, and the password itself never crosses. After that, Nova encrypts nothing: what the microphone hears and what Nova answers cross as they are, and Tailscale's encryption between your machines is the whole protection. The brain listens on its own machine alone, and `tailscale serve` is the one way in. Do not open the brain's port 10400 to anything else: no port forward on your router, no tunnel, no proxy.
+- **The link is only as private as Tailscale makes it.** A satellite and the brain prove to each other that they hold the same password, and the password itself never crosses. After that, Nova encrypts nothing: what the microphone hears and what Nova answers cross as they are, and Tailscale's encryption between your machines is the whole protection. The brain hears satellites only over Tailscale, never from your home network. Do not open the brain's port 10400 to anything else: no port forward on your router, no tunnel, no proxy.
 - **Who can reach what.** Unless you have changed your tailnet's access rules, any device signed in to it can reach the brain's two ports. A satellite still needs its own password, and the settings page lets in only the Tailscale logins you name.
 - **One account.** Machines signed in to different Tailscale accounts are on different tailnets and do not see each other.
