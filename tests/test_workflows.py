@@ -713,7 +713,9 @@ def test_a_release_is_signed_by_commands_which_sign_every_build_with_a_key_of_it
     # The real key can't be made a second time, so nothing is tried first on the day there is one.
     build = job("phone-app.yml", "build")
     assert [one.get("name", "checkout") for one in steps(build)] == [
-        "checkout", "Fetch Gradle, and check it is the one meant", "Test and build", "Make a key for this build alone",
+        "checkout", "Fetch Gradle, and check it is the one meant",
+        "Fetch the models the wake word's tests listen with, and check they are the ones meant", "Test and build",
+        "Make a key for this build alone",
         "Sign the app as a release is, and check the signature", "What failed, and how much was tested"]
     signs = step(build, "Sign the app as a release is, and check the signature")
     assert signs["run"] == step(job(*PHONE_RELEASE), "Sign the app, and check the signature")["run"]

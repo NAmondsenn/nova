@@ -24,6 +24,34 @@ interface Ear {
 /** A tenth of a second, in bytes. */
 private const val PIECE = 3200
 
+/**
+ * Opens the phone's own microphone, for 16-bit mono sound at 16 kHz, and starts it, or gives null if it can't
+ * be had. Android keeps [buffer] bytes for a reader which is late. [prepare] is called before it starts.
+ */
+// Whether the user has allowed the microphone is the screen's to ask. Refused, build throws.
+@SuppressLint("MissingPermission")
+internal fun openMicrophone(audio: AudioManager, buffer: Int, prepare: (AudioRecord) -> Unit = {}): AudioRecord? {
+    var made: AudioRecord? = null
+    try {
+        made = AudioRecord.Builder()
+            .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(16_000)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+            .setBufferSizeInBytes(buffer)
+            .build()
+        // Never a headset's, which would have Bluetooth play everything at the quality of a call.
+        made.setPreferredDevice(audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC })
+        prepare(made)
+        made.startRecording()
+        if (made.recordingState == AudioRecord.RECORDSTATE_RECORDING) return made
+    } catch (e: RuntimeException) {
+        // What Android throws where it isn't allowed, or can't be had: which of several depends on why.
+    }
+    made?.release()
+    return null
+}
+
 /** The phone's own microphone. [open] and [close] are for one thread, and each piece comes from another. */
 class PhoneEar(context: Context) : Ear {
     private val audio = context.getSystemService(AudioManager::class.java)
@@ -32,7 +60,8 @@ class PhoneEar(context: Context) : Ear {
 
     override fun open(onPiece: (ByteArray) -> Unit): Boolean {
         close()
-        val opened = start() ?: return false
+        // A second of it, so none is lost while the phone is busy.
+        val opened = openMicrophone(audio, 10 * PIECE) ?: return false
         recorder = opened
         reader = thread(name = "ear") { read(opened, onPiece) }
         return true
@@ -48,30 +77,6 @@ class PhoneEar(context: Context) : Ear {
         } finally {
             open.release()
         }
-    }
-
-    // Whether the user has allowed the microphone is the screen's to ask. Refused, build throws.
-    @SuppressLint("MissingPermission")
-    private fun start(): AudioRecord? {
-        var made: AudioRecord? = null
-        try {
-            made = AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(16_000)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
-                // A second of it, so none is lost while the phone is busy.
-                .setBufferSizeInBytes(10 * PIECE)
-                .build()
-            // Never a headset's, which would have Bluetooth play everything at the quality of a call.
-            made.setPreferredDevice(audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC })
-            made.startRecording()
-            if (made.recordingState == AudioRecord.RECORDSTATE_RECORDING) return made
-        } catch (e: RuntimeException) {
-            // What Android throws where it isn't allowed, or can't be had: which of several depends on why.
-        }
-        made?.release()
-        return null
     }
 
     private fun read(from: AudioRecord, onPiece: (ByteArray) -> Unit) {

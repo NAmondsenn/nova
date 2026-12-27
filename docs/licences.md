@@ -35,9 +35,12 @@ Nova's app for Android, `nova-phone.apk`, has these in it besides Nova's own cod
 | What | Used for | Its licence |
 |---|---|---|
 | AndroidX WebKit 1.18.0, and the small libraries it needs | Showing the settings page inside the app | Apache-2.0 |
+| ONNX Runtime 1.28.0, by Microsoft, and the libraries built into it | Listening for the wake word on a drive | MIT; what is built into it keeps its own terms, which its [notices](https://github.com/microsoft/onnxruntime/blob/v1.28.0/ThirdPartyNotices.txt) list |
 | Kotlin's standard library | What the app's code is written with | Apache-2.0 |
 | Outfit | Its letters | SIL Open Font License 1.1, as above |
 | Everything in `sounds/` | The alarm, the timer and the other sounds | Nova's own, but for the one recording above: treat that as non-commercial |
+
+The models it listens for its wake word with aren't in it. It gets them from your own brain, and they keep the terms above.
 
 ## Sounds
 
