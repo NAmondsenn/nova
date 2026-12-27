@@ -7109,6 +7109,9 @@ def test_a_mac_which_never_asked_for_the_microphone_asks_as_nova_starts(brain, m
         assert "macOS has never asked whether Nova may use the microphone, so it asks now" in caplog.text
         # Nothing is wrong yet, and nothing was pressed.
         assert made._app_state().reason != "mic_refused" and brain.messages("microphone") == []
+        # "away" goes after the brain is told of the microphone as it connects: a refusal in the middle of that
+        # is told by both, which does no harm, but here only one is looked for.
+        assert wait_for(lambda: "away" in brain.kinds())
         # He says no to macOS's prompt, which answers on a thread of its own.
         permission.status = "refused"
         threading.Thread(target=permission.asked[0], args=(False,), daemon=True).start()
