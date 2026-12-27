@@ -102,7 +102,7 @@ After the handshake, what a satellite sends the brain:
         drive_ask for, a lost link among them, or goes on after a drive_pause. big: whether it believes big
         things are unlocked, which only decides what Nova says and never unlocks them: true, and they aren't,
         and she says they need the fingerprint again; false, and she says they're locked - either once a
-        drive. False locks them. Answered by drive)
+        drive. False locks them. A drive which has run out here is begun again, locked. Answered by drive)
     drive_end  {"aloud": true|false}  (the drive is over. aloud: Nova says so first, so the phone keeps the
         link until the drive which answers it)
     drive_ending  {}  (a walk is over in five minutes: Nova asks whether to keep going, and a yes sends

@@ -6951,6 +6951,16 @@ def test_a_key_approved_after_the_phone_was_given_a_new_password_is_not_kept(nam
     assert not named.driving.has_key("phone")
 
 
+def test_a_key_from_a_phone_let_go_as_it_asked_is_never_asked_about(phone):
+    # As with a new password, which had forgotten its requests a moment before this one was made.
+    phone.on(None)
+    old = phone.session
+    phone.link.go()
+    assert wait_for(lambda: phone.session is None)
+    phone.brain.drive_messages._key_given(old, phone.key.spki)
+    assert phone.approvals.asked == [] and phone.brain.driving.ask_for_key("phone")
+
+
 def test_a_new_password_forgets_the_phones_key_and_ends_its_drive(phone):
     phone.on("car")
     phone.fingerprint()
@@ -7054,10 +7064,80 @@ def test_an_older_connection_changes_nothing_of_the_drive(phone):
     old = phone.session
     phone.on(None)
     # Still in its queue as the phone connected without a drive.
-    phone.brain.drive_messages._take_one(old, {"type": "drive_resume", "big": True})
+    old.satellite.drive_messages.put({"type": "drive_resume", "big": True})
+    phone.brain.drive_messages._take_one(old)
     phone.link.go()
     phone.on("car")
     assert not phone.covered()
+    # Nor does what only locks end the drive after it, nor its key ask him for anything.
+    phone.fingerprint()
+    old.satellite.drive_messages.put({"type": "drive_key", "key": phone.key.spki})
+    old.satellite.drive_messages.put({"type": "drive_end", "aloud": False})
+    while phone.brain.drive_messages._take_one(old):
+        pass
+    old.satellite.drive_messages.put({"type": "drive_pause"})
+    phone.brain.drive_messages.gone(old)
+    assert phone.covered() and phone.approvals.asked == []
+
+
+@pytest.mark.parametrize("drive_thread", ["is sending", "has gone", "never started"])
+@pytest.mark.parametrize("kind, fields", [("drive_pause", {}), ("drive_end", {"aloud": False})])
+def test_what_only_locks_is_done_though_the_link_closes_straight_after_it(phone, monkeypatch, kind, fields, drive_thread):
+    phone.on("car")
+    phone.fingerprint()
+    sent = threading.Event()
+    if drive_thread == "never started":
+        # Still catching up: it hasn't said what happened while it was away.
+        monkeypatch.setattr(brain_module, "AWAY_WAIT", 1.0)
+        before = phone.session
+        phone.link = phone.connect(phone.brain, "phone", phone.password, machine="phone", push_to_talk=False,
+                                   drive="car", away=None)
+        assert wait_for(lambda: phone.session not in (None, before))
+    else:
+        satellite, sending = phone.session.satellite, threading.Event()
+        send = satellite.send
+
+        def slow(type, *args, **more):
+            if type == "drive":
+                sending.set()
+                sent.wait(5)
+            return send(type, *args, **more)
+
+        monkeypatch.setattr(satellite, "send", slow)
+        phone.link.say("drive_resume", big=True)
+        assert sending.wait(5)
+    old = phone.session
+    phone.link.say(kind, **fields)
+    assert wait_for(lambda: not old.satellite.drive_messages.empty())
+    phone.link.go()
+    assert wait_for(lambda: not old.satellite.connected)
+    if drive_thread == "has gone":
+        sent.set()
+        assert wait_for(lambda: phone.session is None)
+    phone.on("car")
+    sent.set()
+    assert not phone.covered()
+    if kind == "drive_pause":
+        # The stop is timed from it, so it's the same drive until it has been too long.
+        assert phone.brain.driving.on("phone")
+        later = time.monotonic() + 16 * 60
+        monkeypatch.setattr(phone.brain.driving, "_now", lambda: later)
+        assert not phone.brain.driving.on("phone")
+    else:
+        assert phone.said("drive_resume", big=True) == {**SHUT, "why": "restarted"}
+
+
+def test_going_on_after_a_stop_which_ran_out_begins_a_locked_drive_and_says_so(phone, monkeypatch):
+    # The phone's timer and the brain's may be a second apart, so it may still take it for the same drive.
+    phone.on("car")
+    phone.fingerprint()
+    phone.said("drive_pause")
+    later = time.monotonic() + 15 * 60 + 1
+    monkeypatch.setattr(phone.brain.driving, "_now", lambda: later)
+    assert phone.said("drive_resume", big=True) == {**SHUT, "why": "restarted"}
+    said = ["Big things need your fingerprint again. Tap Unlock big things when you've stopped."]
+    assert wait_for(lambda: phone.session.announced == said)
+    assert not phone.covered() and phone.fingerprint() == OPEN
 
 
 def test_a_drives_messages_on_a_connection_with_none_do_nothing(phone):

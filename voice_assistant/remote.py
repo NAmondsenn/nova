@@ -756,6 +756,8 @@ class RemoteSatellite:
         # What a phone says of its drive, in order, as {"type", ...} with its key and signature as bytes -
         # see DriveMessages.take.
         self.drive_messages: "queue.Queue[Dict]" = queue.Queue()
+        # Set as each is put there, to wake the thread which takes them.
+        self.drive_said = threading.Event()
         # Set by the brain: called with this satellite's name for each message it sends.
         self.on_message: Optional[Callable[[str], None]] = None
         self._stream = stream
@@ -1585,6 +1587,7 @@ class RemoteSatellite:
         self.drive_messages.put({"type": kind, "how": how if isinstance(how, str) else "",
                                  "key": _decoded(message.get("key")), "signature": _decoded(message.get("signature")),
                                  "big": message.get("big") is True, "aloud": message.get("aloud") is True})
+        self.drive_said.set()
 
     def _at_home(self, message: Dict, payload: bytes):
         """Whether the satellite is on the home network, as it says on connecting and each time that changes."""

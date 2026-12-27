@@ -1812,6 +1812,9 @@ class Brain:
             satellite.close()
             reading.join()
             if session is not None:
+                # First, and with all it said read by now: closing the session may take a while.
+                with self._lock:
+                    self.drive_messages.gone(session)
                 # Before the session closes its player. Held as a new connection is let in, which
                 # keeps this one's music itself if it gets there first.
                 with self._connecting:
@@ -2157,6 +2160,8 @@ class Brain:
             with self._lock:
                 stopped = self._stopped.is_set()
                 if not stopped:
+                    if old is not None:
+                        self.drive_messages.gone(old)
                     self.sessions[name] = session
                     # With the lock held, so nothing its last connection still says of the drive comes after.
                     self.drive_messages.connected(satellite)

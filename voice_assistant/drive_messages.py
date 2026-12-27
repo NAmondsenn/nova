@@ -30,6 +30,10 @@ LOCKED = "Big things are locked. Tap Unlock big things when you've stopped."
 # What only a phone which connected on a drive may say.
 ONLY_ON_A_DRIVE = ("drive_ask", "drive_start", "drive_resume", "drive_ending")
 
+# What only locks big things, so is done though the phone has gone since saying it: dropped, it would leave them
+# unlocked for the phone's next connection.
+ONLY_LOCKS = ("drive_pause", "drive_end")
+
 
 class DriveMessages:
     """Answers what phones say of their drives."""
@@ -73,34 +77,79 @@ class DriveMessages:
         """
         satellite = session.satellite
         while satellite.connected:
+            # Before the look, so one said in between wakes it again.
+            satellite.drive_said.clear()
             try:
-                message = satellite.drive_messages.get(timeout=CHECK)
-            except queue.Empty:
-                continue
-            try:
-                self._take_one(session, message)
+                if self._take_one(session):
+                    continue
             except Exception:
                 logger.exception(f"Couldn't do what the {satellite.name} satellite said of its drive")
+                continue
+            satellite.drive_said.wait(CHECK)
 
-    def _take_one(self, session, message: Dict) -> None:
-        """Does one thing a phone said of its drive, and answers it."""
-        satellite, kind = session.satellite, message["type"]
-        name, driving = satellite.name, self.brain.driving
-        if kind == "drive_key":
-            self._key_given(session, message["key"])
+    def gone(self, session) -> None:
+        """
+        Does what a phone said which only locks big things, and its thread hadn't come to as its connection
+        went - see ONLY_LOCKS - and drops the rest. The caller holds the brain's lock.
+
+        Args:
+            session: The session of the connection which went, of any satellite.
+        """
+        satellite = session.satellite
+        # A satellite a test puts in by hand may say nothing of its machine.
+        if getattr(satellite, "machine", None) != "phone":
             return
-        if kind in ONLY_ON_A_DRIVE and satellite.drive is None:
-            logger.warning(f"The {name} satellite sent {kind} on a connection which isn't a drive's")
-            self._tell(satellite)
-            return
-        challenge = why = None
-        starts = started = False
-        # The change is made only while this is the phone's connection now, so one it has already replaced
-        # can't unlock, or carry on, the drive after it.
-        with self.brain._lock:
-            if self.brain.sessions.get(name) is not session or not satellite.connected:
+        while True:
+            try:
+                kind = satellite.drive_messages.get_nowait()["type"]
+            except queue.Empty:
                 return
-            if kind == "drive_ask":
+            if kind in ONLY_LOCKS and self._not_replaced(session):
+                self._lock_for(satellite.name, kind)
+
+    def _not_replaced(self, session) -> bool:
+        """Whether no newer connection has taken a phone's place, gone or not. The caller holds the brain's lock."""
+        return self.brain.sessions.get(session.satellite.name) in (session, None)
+
+    def _lock_for(self, name: str, kind: str) -> None:
+        """Pauses or ends a phone's drive, as it said."""
+        if kind == "drive_pause":
+            self.brain.driving.pause(name)
+        else:
+            self.brain.driving.end(name)
+
+    def _take_one(self, session) -> bool:
+        """
+        Does the next thing a phone said of its drive, and answers it.
+
+        Args:
+            session: The phone's session.
+
+        Returns:
+            Whether there was one.
+        """
+        satellite = session.satellite
+        name, driving = satellite.name, self.brain.driving
+        challenge = why = None
+        starts = started = astray = False
+        # Taken and done in one hold of the lock, so none is ever out of the queue and not yet done as a newer
+        # connection takes this one's place. The change is made only while this is the phone's connection now, so
+        # one it has already replaced can't unlock, or carry on, the drive after it - see gone for the rest.
+        with self.brain._lock:
+            try:
+                message = satellite.drive_messages.get_nowait()
+            except queue.Empty:
+                return False
+            kind = message["type"]
+            if kind in ONLY_LOCKS:
+                if not self._not_replaced(session):
+                    return True
+                self._lock_for(name, kind)
+            elif self.brain.sessions.get(name) is not session or not satellite.connected:
+                return True
+            elif kind in ONLY_ON_A_DRIVE and satellite.drive is None:
+                astray = True
+            elif kind == "drive_ask":
                 driving.begin(name)
                 starts = driving.is_new(name)
                 challenge = driving.challenge(name)
@@ -109,6 +158,9 @@ class DriveMessages:
                 started = driving.start(name, message["how"], message["signature"])
                 why = None if started else "refused" if driving.has_key(name) else "no_key"
             elif kind == "drive_resume":
+                # The one it was on may have run out here a moment before it would have on the phone, which goes on
+                # driving: a new one then, with big things locked, as for a phone which has just connected.
+                driving.begin(name)
                 new = driving.is_new(name)
                 if not message["big"]:
                     # What the phone doesn't believe is unlocked isn't: a drive which ended with no link to say
@@ -117,10 +169,15 @@ class DriveMessages:
                     starts = new
                 if not driving.resume(name) and message["big"]:
                     why = "restarted"
-            elif kind == "drive_pause":
-                driving.pause(name)
-            elif kind == "drive_end":
-                driving.end(name)
+        if not satellite.connected:
+            return True
+        if kind == "drive_key":
+            self._key_given(session, message["key"])
+            return True
+        if astray:
+            logger.warning(f"The {name} satellite sent {kind} on a connection which isn't a drive's")
+            self._tell(satellite)
+            return True
         if starts and satellite.drive == "car":
             # Muted before the drive, it would hear nothing in the car, where no hand is free to unmute it.
             self._unmute(session)
@@ -135,6 +192,7 @@ class DriveMessages:
             self._tell(satellite, why)
             if kind == "drive_resume":
                 self._say_locked(session, LOCKED_AGAIN if why else LOCKED)
+        return True
 
     def _tell(self, satellite, why: Optional[str] = None) -> None:
         """
@@ -222,6 +280,10 @@ class DriveMessages:
         request = driving.ask_for_key(name)
         if request is None:
             logger.info(f"The {name} satellite sent a driving key again while the last waits for an approval")
+            return
+        if not session.satellite.connected:
+            # Let go as it asked, for a new password say, which may have forgotten its requests just before this one.
+            driving.key_settled(name, request)
             return
 
         def keep() -> Dict:
