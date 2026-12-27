@@ -220,9 +220,9 @@ test("a cost is in pounds, in pence under a pound, and under 1p for less than a 
 test("each status is said in its own words, and one the page doesn't know is not passed on", () => {
   const { page } = standIn(() => ({ body: LISTED([]) }));
   assert.deepEqual(["queued", "running", "done", "failed", "limit", "stopped"].map(page.statusWords),
-    ["Waiting", "Looking into it", "Done", "Couldn't finish", "Reached its limit", "Stopped"]);
-  assert.equal(page.statusWords("<b>x</b>"), "Unclear");
-  assert.equal(page.statusWords("constructor"), "Unclear");
+    ["Queued", "In progress", "Completed", "Failed", "Limit reached", "Stopped"]);
+  assert.equal(page.statusWords("<b>x</b>"), "Unknown");
+  assert.equal(page.statusWords("constructor"), "Unknown");
 });
 
 test("a time is the time of day for today, and the day for any other", () => {
@@ -242,10 +242,10 @@ test("the list is newest first with how each stands and what it cost, and what w
   assert.deepEqual(rowsOf(page.nodes), [ID, OTHER]);
   const [first, second] = page.nodes.list.children;
   assert.equal(first.children[0].children[0].textContent, "the thing");
-  assert.deepEqual(first.children[0].children[1].children.map((one) => one.textContent), ["Looking into it", "14:50", "under 1p"]);
+  assert.deepEqual(first.children[0].children[1].children.map((one) => one.textContent), ["In progress", "14:50", "under 1p"]);
   // With nothing it is about, what was asked.
   assert.equal(second.children[0].children[0].textContent, `Look into ${OTHER.slice(0, 2)}`);
-  assert.deepEqual(second.children[0].children[1].children.map((one) => one.textContent), ["Reached its limit", "14:50", "£1.50"]);
+  assert.deepEqual(second.children[0].children[1].children.map((one) => one.textContent), ["Limit reached", "14:50", "£1.50"]);
   assert.equal(page.nodes.spent.textContent, "Spent today 45p · this month £1.20");
   assert.equal(first.children[0].getAttribute("href"), `#${ID}`);
 });
@@ -260,7 +260,7 @@ test("nothing yet says so, and how a job gets here", async () => {
 
 test("a helper not set up, or out of reach, is said, with a link to the Helper section", async () => {
   for (const [body, words] of [[LISTED([], { set_up: false, reachable: false }), /isn't set up/],
-    [LISTED([], { reachable: false }), /Can't reach your helper/]]) {
+    [LISTED([], { reachable: false }), /Can't reach the helper/]]) {
     const page = standIn(() => ({ body }));
     await page.ready;
     assert.match(page.nodes.message.textContent, words);
@@ -280,7 +280,7 @@ test("a helper which stops answering leaves the list, with a line saying it may 
   assert.equal(page.nodes.layout.hidden, false);
   assert.equal(page.nodes.list.children[0], row);
   assert.equal(page.nodes.notice.hidden, false);
-  assert.match(page.nodes.notice.textContent, /Can't reach your helper/);
+  assert.match(page.nodes.notice.textContent, /Can't reach the helper/);
   down = false;
   await page.page.refresh();
   assert.equal(page.nodes.notice.hidden, true);
@@ -289,10 +289,10 @@ test("a helper which stops answering leaves the list, with a line saying it may 
 test("a login not let in, or not logged in, is told so", async () => {
   const page = standIn(() => ({ status: 401, body: {} }));
   await page.ready;
-  assert.match(page.nodes.message.textContent, /Log in first/);
+  assert.match(page.nodes.message.textContent, /^Log in, then/);
   const other = standIn(() => ({ status: 403, body: {} }));
   await other.ready;
-  assert.match(other.nodes.message.textContent, /isn't let in/);
+  assert.match(other.nodes.message.textContent, /doesn't have access/);
 });
 
 // What the helper wrote is only ever text.
@@ -387,7 +387,7 @@ test("a job still going with nothing yet says it is still looking, and has Stop"
     ? { body: { ...summary(ID, { status: "running", say: "" }), full: "", steps: [] } }
     : { body: LISTED([summary(ID, { status: "running", say: "" })]) }), `#${ID}`);
   await page.ready;
-  assert.equal(page.nodes["job-found"].textContent, "It's still looking. Nothing to show yet.");
+  assert.equal(page.nodes["job-found"].textContent, "Still in progress. No result yet.");
   assert.equal(page.nodes["job-actions"].hidden, false);
   assert.equal(page.nodes["steps-title"].textContent, "Steps");
 });
@@ -417,7 +417,7 @@ test("a job the helper hasn't says so, and the list stays", async () => {
   const page = standIn((path) => (path.startsWith("/api/jobs/job") ? { status: 404, body: { success: false } }
     : { body: LISTED([summary(OTHER)]) }), `#${THIRD}`);
   await page.ready;
-  assert.equal(page.nodes["job-notice"].textContent, "There's no such job.");
+  assert.equal(page.nodes["job-notice"].textContent, "This job doesn't exist.");
   assert.equal(page.nodes.job.hidden, true);
   assert.deepEqual(rowsOf(page.nodes), [OTHER]);
 });
@@ -653,7 +653,7 @@ test("an empty step in a job which has ended says it sent nothing back, not that
   assert.equal(details.children[0].children[1].textContent, "14:50");
   details.open = true;
   await details.fire("toggle");
-  assert.equal(details.children[1].textContent, "It sent nothing back.");
+  assert.equal(details.children[1].textContent, "No output.");
 });
 
 test("a tap shows the job from its row at once, whatever ask is out, and asks for it without waiting", async () => {
@@ -676,7 +676,7 @@ test("a tap shows the job from its row at once, whatever ask is out, and asks fo
   const asking = page.page.show();
   // Shown now, before anything came back: the title from its row, and Opening.
   assert.equal(page.nodes["job-title"].textContent, "the second");
-  assert.equal(page.nodes["job-found"].textContent, "Opening...");
+  assert.equal(page.nodes["job-found"].textContent, "Loading...");
   assert.equal(page.nodes.job.hidden, false);
   assert.equal(page.nodes.main.dataset.view, "job");
   assert.equal(page.nodes["job-actions"].hidden, true);
@@ -726,7 +726,7 @@ test("an ask is given 8 seconds, and then the page says what it can", async () =
   limit.run();
   await asking;
   assert.equal(page.nodes.notice.hidden, false);
-  assert.match(page.nodes.notice.textContent, /Can't reach your helper/);
+  assert.match(page.nodes.notice.textContent, /Can't reach the helper/);
   assert.deepEqual(page.nodes.list.children, rows);
   // And it goes on asking, as a job is still going.
   assert.equal(page.polls().length, 1);
@@ -794,7 +794,7 @@ test("a stop which fails or isn't heard from lets Stop be pressed again, with it
   assert.equal(page.nodes.stop.textContent, "Stopping...");
   page.live().find((timer) => timer.ms === 8000).run();
   await stopping;
-  assert.match(page.nodes["stop-said"].textContent, /may or may not have stopped/);
+  assert.match(page.nodes["stop-said"].textContent, /may not have stopped/);
   assert.equal(page.nodes.stop.disabled, false);
   assert.equal(page.nodes.stop.textContent, "Stop");
 });
@@ -808,7 +808,7 @@ test("what's shown may be out of date is said above the job, and says a wrong ke
   down = true;
   await page.polls()[0].run();
   assert.equal(page.nodes["job-notice"].hidden, false);
-  assert.match(page.nodes["job-notice"].textContent, /Can't reach your helper, or it doesn't accept its key/);
+  assert.match(page.nodes["job-notice"].textContent, /Can't reach the helper, or its key is wrong/);
   // Above the job, not under its steps, so a phone shows it first.
   assert.ok(HTML.indexOf('id="job-notice"') < HTML.indexOf('id="job"'));
   assert.ok(HTML.indexOf('id="job-notice"') < HTML.indexOf('id="steps"'));
@@ -818,7 +818,7 @@ test("what's shown may be out of date is said above the job, and says a wrong ke
   // And the page's whole-page words say it too.
   const gone = standIn(() => ({ status: 500, body: {} }));
   await gone.ready;
-  assert.match(gone.nodes.message.textContent, /doesn't accept its key/);
+  assert.match(gone.nodes.message.textContent, /its key is wrong/);
 });
 
 test("a job named in the address is shown when there are none in the week", async () => {
@@ -843,7 +843,7 @@ test("once the login has ended the page sets no timer, and asks once more only w
   await page.ready;
   ended = true;
   await page.polls()[0].run();
-  assert.match(page.nodes.message.textContent, /Log in first/);
+  assert.match(page.nodes.message.textContent, /^Log in, then/);
   assert.equal(page.live().length, 0);
   const calls = page.calls.length;
   page.sandbox.document.visibilityState = "hidden";
@@ -1070,7 +1070,7 @@ test("only the last step of a job still going says it is running: an empty one b
   const first = page.nodes.steps.children[0].children[0];
   first.open = true;
   await first.fire("toggle");
-  assert.equal(first.children[1].textContent, "It sent nothing back.");
+  assert.equal(first.children[1].textContent, "No output.");
   const last = page.nodes.steps.children[1].children[0];
   last.open = true;
   await last.fire("toggle");
@@ -1079,7 +1079,7 @@ test("only the last step of a job still going says it is running: an empty one b
   state.steps[ID] = [...state.steps[ID], RUNNING({ what: "Three", at: AT + 9 })];
   await page.polls()[0].run();
   assert.deepEqual(stepTimes(page), ["14:50", "14:50", "Running, 14:50"]);
-  assert.equal(last.children[1].textContent, "It sent nothing back.");
+  assert.equal(last.children[1].textContent, "No output.");
 });
 
 test("if the steps listed get fewer, the extra ones drawn go", async () => {
@@ -1113,7 +1113,7 @@ test("if the extra ask after the last job ends fails, the page tries again until
   failAfter = calls + 1;
   clock.now += 3000;
   await page.polls()[0].run();
-  assert.match(page.nodes.notice.textContent, /Can't reach your helper/);
+  assert.match(page.nodes.notice.textContent, /Can't reach the helper/);
   // The page goes on asking, though nothing is going, until one gets through.
   assert.equal(page.polls().length, 1);
   failAfter = Infinity;
@@ -1194,7 +1194,7 @@ test("with a helper which only looks nothing on the page is different", async ()
   await page.ready;
   assert.deepEqual(rowsOf(page.nodes), looks.map((job) => job.id));
   assert.deepEqual(page.nodes.list.children.map((row) => row.children[0].children[1].children[0].textContent),
-    ["Waiting", "Looking into it", "Done", "Couldn't finish", "Reached its limit", "Stopped", "Unclear"]);
+    ["Queued", "In progress", "Completed", "Failed", "Limit reached", "Stopped", "Unknown"]);
   for (const job of looks) {
     await hashTo(page, job.id);
     for (const id of OF_A_CHANGE) assert.equal(sees(page, id), false, `${id} for ${job.status}`);
@@ -1210,7 +1210,7 @@ test("with a helper which only looks nothing on the page is different", async ()
   assert.equal(page.nodes.steps.parentNode, page.nodes["look-steps"]);
 });
 
-test("jobs which need him stand at the top under Needs you, with a word of what for", async () => {
+test("jobs which need him stand at the top under Waiting for you, with a word of what for", async () => {
   const jobs = [summary("0".repeat(32), { status: "running" }), change("1".repeat(32), { status: "waiting", needs: { kind: "card", n: 1 } }),
     change("2".repeat(32), { status: "waiting", needs: { kind: "limit", n: 1, until: null } }),
     change("3".repeat(32), { status: "waiting", needs: { kind: "question", n: 1 } })];
@@ -1225,9 +1225,9 @@ test("jobs which need him stand at the top under Needs you, with a word of what 
   assert.deepEqual(order(), ["notice", "needs-part", "spent", "others-title", "list"]);
   const words = (list) => page.nodes[list].children.map((row) => [row.dataset.id[0], row.children[0].children[1].children[0].textContent]);
   assert.equal(sees(page, "needs-part"), true);
-  assert.deepEqual(words("needs"), [["1", "Ready"], ["3", "A question"]]);
+  assert.deepEqual(words("needs"), [["1", "Ready for your approval"], ["3", "Question for you"]]);
   assert.equal(sees(page, "others-title"), true);
-  assert.deepEqual(words("list"), [["0", "Looking into it"], ["2", "Waiting for your plan"]]);
+  assert.deepEqual(words("list"), [["0", "In progress"], ["2", "Paused for your Claude plan"]]);
   assert.ok(HTML.indexOf('id="needs-part"') < HTML.indexOf('id="list"'));
   // One which has been answered goes back among the others, and with none left the page is as it was.
   for (const job of jobs) state.jobs[job.id] = { ...job, status: "running", needs: null };
@@ -1242,32 +1242,32 @@ test("a running change says its stage in plain words, and one which waits what f
   const { page } = standIn(() => ({ body: LISTED([]) }));
   const words = (more) => page.standsAs(change(ID, more));
   assert.deepEqual(["looking", "planning", "building", "checking", "going_live", ""].map((stage) => words({ stage })),
-    ["Looking into it", "Planning", "Building", "Checking", "Going live", "Working on it"]);
-  assert.equal(words({ status: "queued", stage: "" }), "Waiting");
-  assert.equal(words({ status: "waiting", needs: QUESTION }), "Needs you");
-  assert.equal(words({ status: "waiting", needs: CARD }), "Needs you");
-  assert.equal(words({ status: "waiting", needs: LIMIT }), "Waiting for your plan");
+    ["Investigating", "Planning", "Building", "Reviewing", "Going live", "In progress"]);
+  assert.equal(words({ status: "queued", stage: "" }), "Queued");
+  assert.equal(words({ status: "waiting", needs: QUESTION }), "Waiting for you");
+  assert.equal(words({ status: "waiting", needs: CARD }), "Waiting for you");
+  assert.equal(words({ status: "waiting", needs: LIMIT }), "Paused for your Claude plan");
   assert.equal(words({ status: "waiting", needs: null }), "Waiting");
   assert.deepEqual(["done", "failed", "limit", "stopped"].map((status) => words({ status })),
-    ["Done", "Couldn't finish", "Reached its limit", "Stopped"]);
+    ["Completed", "Failed", "Limit reached", "Stopped"]);
 });
 
 test("a running change says when it's likely to be ready or live, to five minutes, and nothing while nobody can tell", async () => {
   const { page } = standIn(() => ({ body: LISTED([]) }));
   const words = (more) => page.standsAs(change(ID, { stage: "building", ...more }));
   const now = NOW / 1000;  // 15:00
-  assert.equal(words({ ready_at: now + 21 * 60 }), "Building, ready about 15:25");
-  assert.equal(words({ ready_at: now + 20 * 60 }), "Building, ready about 15:20");
-  assert.equal(words({ ready_at: now + 10 * 3600 }), "Building, ready about 24 Dec, 01:00");
+  assert.equal(words({ ready_at: now + 21 * 60 }), "Building, ready around 15:25");
+  assert.equal(words({ ready_at: now + 20 * 60 }), "Building, ready around 15:20");
+  assert.equal(words({ ready_at: now + 10 * 3600 }), "Building, ready around 24 Dec, 01:00");
   assert.equal(words({ ready_at: now + 90 }), "Building, ready any minute");
   assert.equal(words({ ready_at: now - 90 }), "Building, ready any minute");
-  assert.equal(words({ stage: "going_live", ready_at: now + 170 }), "Going live, live about 15:05");
+  assert.equal(words({ stage: "going_live", ready_at: now + 170 }), "Going live, live around 15:05");
   for (const none of [null, undefined, "soon", NaN]) assert.equal(words({ ready_at: none }), "Building");
-  assert.equal(words({ status: "waiting", needs: CARD, ready_at: now + 600 }), "Needs you");
+  assert.equal(words({ status: "waiting", needs: CARD, ready_at: now + 600 }), "Waiting for you");
   // On the list and on the job's own page.
   const opens = await opened(change(ID, { ready_at: now + 21 * 60 }));
   const said = [opens.nodes.list.children[0].children[0].children[1], opens.nodes["job-meta"]];
-  assert.deepEqual(said.map((detail) => detail.children[0].textContent), Array(2).fill("Building, ready about 15:25"));
+  assert.deepEqual(said.map((detail) => detail.children[0].textContent), Array(2).fill("Building, ready around 15:25"));
 });
 
 const WORK = (what, more = {}) => ({ at: AT, what, source: "workshop", ok: true, output: "", going: false, ...more });
@@ -1305,41 +1305,41 @@ test("of a change with many steps the newest are shown, each with the clock alon
   const many = Array.from({ length: 10 }, (_, n) => WORK(`Step ${n}`, { at: AT - 86400 + n * 60 }));
   const page = await opened(change(ID), { steps: { [ID]: many } });
   const trail = trailOf(page);
-  assert.deepEqual(trail.slice(0, 2), [["", "", "2 earlier steps, listed further down"], ["", "14:52", "Step 2"]]);
+  assert.deepEqual(trail.slice(0, 2), [["", "", "2 earlier steps, listed below"], ["", "14:52", "Step 2"]]);
   assert.equal(trail.length, 9);
   page.state.steps[ID] = many.slice(0, 9);
   await page.polls()[0].run();
-  assert.equal(trailOf(page)[0][2], "1 earlier step, listed further down");
+  assert.equal(trailOf(page)[0][2], "1 earlier step, listed below");
 });
 
 test("where a change is shows only while it is worked on, and not from a helper which says nothing of it", async () => {
   const steps = { [ID]: [WORK("Making the change", { going: true })] };
   const page = await opened(change(ID, { stage: "looking", started_at: AT }));
-  assert.deepEqual(trailOf(page), [["now", "14:50", "Looking into what you said", "10 minutes so far"]]);
+  assert.deepEqual(trailOf(page), [["now", "14:50", "Investigating the request", "10 minutes so far"]]);
   for (const job of [change(ID), waits(QUESTION), waits(CARD), isLive(ID), change(ID, { status: "queued", stage: "" })]) {
     const other = await opened(job, { steps: job.status === "running" ? {} : steps });
     assert.equal(sees(other, "trail"), false, job.status);
   }
   // Looked into once more, it is the step which says so, and since when.
-  const again = [WORK("Making the change"), WORK("Looking into what you said", { at: AT + 300, going: true })];
+  const again = [WORK("Making the change"), WORK("Investigating the request", { at: AT + 300, going: true })];
   const twice = await opened(change(ID, { stage: "looking", started_at: AT }), { steps: { [ID]: again } });
   assert.deepEqual(trailOf(twice), [["", "14:50", "Making the change"],
-    ["now", "14:55", "Looking into what you said", "5 minutes so far"]]);
+    ["now", "14:55", "Investigating the request", "5 minutes so far"]]);
   const goes = await opened(change(ID, { stage: "going_live" }), { steps });
   assert.equal(sees(goes, "trail"), true);
 });
 
 test("a change which goes on says that nothing goes live until he says yes, and one going live that it can't be stopped", async () => {
   const page = await opened(change(ID));
-  assert.equal(page.nodes.waiting.textContent, "It's working on it. Nothing goes live until you say yes.");
+  assert.equal(page.nodes.waiting.textContent, "In progress. Nothing goes live without your approval.");
   assert.equal(sees(page, "stop"), true);
   assert.equal(sees(page, "found-title") || sees(page, "job-found") || sees(page, "ending"), false);
   page.state.jobs[ID] = change(ID, { status: "queued", stage: "" });
   await page.polls()[0].run();
-  assert.equal(page.nodes.waiting.textContent, "It's waiting its turn. Nothing goes live until you say yes.");
+  assert.equal(page.nodes.waiting.textContent, "Queued. Nothing goes live without your approval.");
   page.state.jobs[ID] = change(ID, { stage: "going_live" });
   await page.polls()[0].run();
-  assert.equal(page.nodes.waiting.textContent, "It's going live now, so it can't be stopped any more.");
+  assert.equal(page.nodes.waiting.textContent, "Going live now. It can't be stopped at this point.");
   for (const id of ["stop", "claude-ask", "put-live", "drop", "put-back", "question-answers"]) assert.equal(sees(page, id), false, id);
 });
 
@@ -1380,14 +1380,14 @@ test("a tap on an option sends it, and says what was sent until the job has move
   answered({ body: { success: true, came: "done" } });
   await tapping;
   // The job hasn't moved on yet: what he said stands there, and the question can't be answered again.
-  assert.equal(page.nodes.told.textContent, 'You said: "This one". The job goes on.');
+  assert.equal(page.nodes.told.textContent, 'You answered: "This one". The job continues.');
   assert.equal(sees(page, "question-text"), true);
   assert.equal(sees(page, "question-answers"), false);
   page.state.jobs[ID] = change(ID);
   await page.polls()[0].run();
   assert.equal(sees(page, "told"), false);
   assert.equal(sees(page, "question"), false);
-  assert.equal(page.nodes.waiting.textContent, "It's working on it. Nothing goes live until you say yes.");
+  assert.equal(page.nodes.waiting.textContent, "In progress. Nothing goes live without your approval.");
 });
 
 test("his own words are sent as they are, and a refresh doesn't take them away as he types", async () => {
@@ -1429,14 +1429,14 @@ test("a second tap says it was answered", async () => {
   } } });
   await page.nodes["question-options"].children[1].fire("click");
   assert.equal(page.nodes.told.textContent,
-    "This question isn't waiting any more. The job has gone on, or it has ended.");
+    "This question is no longer waiting. The job has moved on or ended.");
   assert.equal(sees(page, "question"), false);
   assert.equal(page.nodes["job-meta"].children[0].textContent, "Building");
 });
 
 test("a question with no words says so, and its box is still there", async () => {
   const page = await opened(waits({ ...QUESTION, text: " ", options: [] }));
-  assert.equal(page.nodes["question-text"].textContent, "Your helper sent no words with it.");
+  assert.equal(page.nodes["question-text"].textContent, "The question has no text.");
   assert.equal(sees(page, "own-words"), true);
 });
 
@@ -1446,10 +1446,10 @@ const partsOf = (page) => page.nodes["card-about"].children.map((row) => row.chi
   ? one.children.map((line) => line.textContent) : one.textContent)));
 
 test("a card has the project, what was, what will be and the tests, then what he can do", async () => {
-  const page = await opened(waits(CARD));
-  assert.deepEqual(partsOf(page), [["Project", "Clock"], ["Was", "Dark at six."], ["Now", "Dark at ten."], ["Tests", "All passed."]]);
+  const page = await opened(waits({ ...CARD, project: "clock" }));
+  assert.deepEqual(partsOf(page), [["Project", "Clock"], ["Before", "Dark at six."], ["After", "Dark at ten."], ["Tests", "All passed."]]);
   assert.equal(page.nodes["put-live"].href, "https://door.example.test/p/1");
-  assert.equal(page.nodes["put-live-where"].textContent, "This opens door.example.test, where you give your OK.");
+  assert.equal(page.nodes["put-live-where"].textContent, "Opens door.example.test, where you approve it.");
   for (const id of ["card", "put-live", "put-live-where", "not-right", "drop", "claude-ask"]) assert.equal(sees(page, id), true, id);
   // Dropping it ends it, so Stop beside that would only be another word for the same.
   for (const id of ["card-careful", "card-pictures", "put-live-bad", "stop", "question", "why-box", "sure"]) assert.equal(sees(page, id), false, id);
@@ -1460,21 +1460,21 @@ test("a card has the project, what was, what will be and the tests, then what he
 
 test("what else goes live is listed, and what there was no room for is counted", async () => {
   const page = await opened(waits({ ...CARD, also: ["A smaller font", "The phone app"], also_more: 12 }));
-  assert.deepEqual(partsOf(page).at(-1), ["Also goes live", ["A smaller font", "The phone app", "And 12 more, which this page can't show."]]);
+  assert.deepEqual(partsOf(page).at(-1), ["Also going live", ["A smaller font", "The phone app", "And 12 more, not shown here."]]);
 });
 
 test("a card says to be careful in words, first, for its own rules, for his OK, and for what the page doesn't know", async () => {
   const page = await opened(waits({ ...CARD, flags: ["rules", "approvals", "other"] }));
   assert.equal(sees(page, "card-careful"), true);
   assert.deepEqual(page.nodes["card-careful"].children.map((one) => one.textContent), [
-    "Careful: This changes your helper's own safety rules.", "Careful: This changes how Nova asks for your OK.",
-    "Careful: Your helper says to take care with this one."]);
+    "Careful: This changes the helper's safety rules.", "Careful: This changes how Nova asks for your approval.",
+    "Careful: The helper marked this change as sensitive."]);
 });
 
 test("a card with none of its words says that they are missing", async () => {
   const page = await opened(waits({ ...CARD, project: "", was: "", now: " ", tests: "" }));
-  assert.deepEqual(partsOf(page), [["Now", "Your helper didn't say what changes."],
-    ["Tests", "Your helper didn't say how they went."]]);
+  assert.deepEqual(partsOf(page), [["After", "No description was given."],
+    ["Tests", "No test results were given."]]);
 });
 
 test("a link which is not https with a plain host is no button", async () => {
@@ -1483,7 +1483,7 @@ test("a link which is not https with a plain host is no button", async () => {
     const page = await opened(waits({ ...CARD, link }));
     assert.equal(sees(page, "put-live"), false, link);
     assert.equal(sees(page, "put-live-where"), false, link);
-    assert.equal(page.nodes["put-live-bad"].textContent, "The link to put it live doesn't look right. Press Not right to get a new card.");
+    assert.equal(page.nodes["put-live-bad"].textContent, "The link to put it live isn't valid. Press Request changes to get a new card.");
     assert.equal(sees(page, "put-live-bad"), true, link);
     assert.equal(page.nodes["put-live"].getAttribute("href"), null, link);
     assert.equal(sees(page, "not-right"), true, link);
@@ -1509,7 +1509,7 @@ test("a picture comes through Nova, opens by itself on a tap, and says so if it 
   assert.equal(page.nodes["card-pictures"].children[1].textContent, "After 2: this picture can't be shown.");
 });
 
-test("Not right asks what isn't, sends it, and says what comes next", async () => {
+test("Request changes asks what to change, sends it, and says what comes next", async () => {
   const page = await opened(waits(CARD), { on: { again: () => {
     page.state.jobs[ID] = change(ID, { status: "queued", stage: "" });
     return "done";
@@ -1533,7 +1533,7 @@ test("Not right asks what isn't, sends it, and says what comes next", async () =
   assert.equal(page.nodes.why.value, "It's too bright ");
   await sendWhy(page);
   assert.deepEqual(said(page), [["/api/jobs/again", { id: ID, n: 4, why: "It's too bright" }]]);
-  const NEXT = "Sent. You get a new card once it's been built again.";
+  const NEXT = "Sent. You'll get a new version to approve.";
   assert.equal(page.nodes.told.textContent, NEXT);
   assert.equal(sees(page, "card-acts"), false);
   // It says so while it's being built, and no longer once the new card is there.
@@ -1566,14 +1566,14 @@ test("a new card takes the place of the old one, whatever he had open of that", 
   assert.deepEqual(said(page), []);
 });
 
-test("Drop it asks once, and says it's dropped only when it is", async () => {
+test("Reject asks once, and says it's rejected only when it is", async () => {
   const page = await opened(waits(CARD), { on: { drop: () => {
     page.state.jobs[ID] = change(ID, { status: "stopped", stage: "", say: "You didn't want it." });
     return "done";
   } } });
   await page.nodes.drop.fire("click");
-  assert.equal(page.nodes["sure-text"].textContent, "Drop it? Nothing goes live.");
-  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Drop it", "Keep it"]);
+  assert.equal(page.nodes["sure-text"].textContent, "Reject this change? Nothing goes live.");
+  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Reject", "Cancel"]);
   assert.equal(page.nodes["sure-yes"].className, "button danger");
   for (const id of ["card-acts", "claude-ask"]) assert.equal(sees(page, id), false, id);
   await page.nodes["sure-no"].fire("click");
@@ -1583,7 +1583,7 @@ test("Drop it asks once, and says it's dropped only when it is", async () => {
   await page.nodes.drop.fire("click");
   await yes(page);
   assert.deepEqual(said(page), [["/api/jobs/drop", { id: ID, n: 4 }]]);
-  assert.equal(page.nodes.told.textContent, "Dropped. Nothing goes live.");
+  assert.equal(page.nodes.told.textContent, "Rejected. Nothing goes live.");
   assert.equal(page.nodes["job-meta"].children[0].textContent, "Stopped");
   assert.equal(sees(page, "card"), false);
   assert.equal(sees(page, "ending"), true);
@@ -1609,7 +1609,7 @@ test("a second tap which comes at once is not a yes to what the first one opened
 
 test("a tap which was on its way as a question came is not an answer to it", async () => {
   const page = await opened(waits(QUESTION), { on: { answer: "done" } });
-  page.state.jobs[ID] = waits({ ...QUESTION, n: 7, options: ["Delete it", "Keep it"] });
+  page.state.jobs[ID] = waits({ ...QUESTION, n: 7, options: ["Delete it", "Cancel"] });
   await page.polls()[0].run();
   await page.nodes["question-options"].children[0].fire("click");
   assert.deepEqual(said(page), []);
@@ -1658,8 +1658,8 @@ test("every word which can come back has a sentence for everything he can do, an
       await press(page);
       const words = page.nodes.told.textContent;
       assert.ok(sees(page, "told") && /^[A-Z].*\.$/.test(words) && words.length < 160, `${what} ${word}: ${words}`);
-      assert.equal(/undefined|Dropped|Sent\.|You said|new job|didn't work|failed/.test(words), false, `${what} ${word}: ${words}`);
-      if (word === "no_answer") assert.match(words, /^No answer came back, so it may have .* or not\./);
+      assert.equal(/undefined|Rejected\.|Sent\.|You answered|new job|didn't work|failed/.test(words), false, `${what} ${word}: ${words}`);
+      if (word === "no_answer") assert.match(words, /^No reply, so .* may not have /);
       if (["try_again", "no_answer", "unreachable"].includes(word)) assert.match(words, /again/, `${what} ${word}`);
       sentences.add(words);
       // Where the same can be sent again, its button is there for it.
@@ -1674,22 +1674,22 @@ test("every word which can come back has a sentence for everything he can do, an
 test("one to be sent again is said to wait for him still, and not to have failed", async () => {
   // One he sent before it may be on its way, and get there yet.
   const again = (what, job) => sentence(what, "try_again", job);
-  const card = "The card is still waiting for you.";
-  const until = "until you do, Put it live may not work.";
-  assert.equal(await again("answer"), "The question is still waiting for you. Send your answer again.");
-  assert.equal(await again("again"), `${card} Send this again: ${until}`);
-  assert.equal(await again("drop"), `${card} Press Drop it again: ${until}`);
-  assert.equal(await again("put-back"), "Your helper couldn't take that just now. Press Put it back again.");
+  const card = "The change is still waiting.";
+  const until = "Until then, Put it live may not work.";
+  assert.equal(await again("answer"), "The question is still waiting. Send your answer again.");
+  assert.equal(await again("again"), `${card} Send this again. ${until}`);
+  assert.equal(await again("drop"), `${card} Press Reject again. ${until}`);
+  assert.equal(await again("put-back"), "The helper couldn't do that right now. Press Put it back again.");
   // Taken over, a card is taken back first as well.
-  const over = "It's still with Nova. Press Continue in Claude again";
-  assert.equal(await again("take-over"), `${over}.`);
-  assert.equal(await again("take-over", waits(CARD)), `${over}: ${until}`);
+  const over = "Nova still has this job. Press Continue in Claude again.";
+  assert.equal(await again("take-over"), over);
+  assert.equal(await again("take-over", waits(CARD)), `${over} ${until}`);
 });
 
 test("a helper which can't be had is out of reach or doesn't take its key, for as long as the page can't read the job", async () => {
-  const words = "Your helper can't be reached right now, or it doesn't accept its key, so this wasn't taken. "
-    + "Try again, or check it on the settings page, under Helper.";
-  const since = "Your helper couldn't be reached just then, so this wasn't taken. Try again.";
+  const words = "Can't reach the helper, or its key is wrong, so this wasn't sent. "
+    + "Try again, or check the settings page, under Helper.";
+  const since = "The helper couldn't be reached, so this wasn't sent. Try again.";
   for (const [what, { job, press }] of Object.entries(DO)) {
     let down = false;
     const page = await opened(job, { on: { [what]: () => {
@@ -1716,27 +1716,27 @@ test("a helper which can't be had is out of reach or doesn't take its key, for a
 test("what is said of a word is true of every way it can come", async () => {
   // It has been put back, something newer went live as he pressed, or it's one which put another back itself.
   assert.equal(await sentence("put-back", "nothing_live"),
-    "This can't be put back now. It may be back already, or something newer has to be put back first.");
+    "This can't be put back now. It may be back already, or a newer change has to be put back first.");
   // By a card's end it may have been sent back, put live, dropped or left for too long.
   for (const what of ["again", "drop"]) {
     assert.equal(await sentence(what, "answered"),
-      "This card isn't waiting any more. The job has gone on, or it has ended.");
+      "This change is no longer waiting. The job has moved on or ended.");
   }
   // By the time this is read it may be live.
   assert.equal(await sentence("take-over", "answered"),
-    "It was going live already, so it couldn't be carried on in Claude.");
+    "It was already going live, so it can't be continued in Claude.");
   // Other words don't help with everything a helper can't take.
-  assert.equal(await sentence("answer", "refused"), "Your helper couldn't take that answer. Other words may do.");
-  assert.equal(await sentence("again", "refused"), "Your helper couldn't take that. Other words may do.");
+  assert.equal(await sentence("answer", "refused"), "The helper didn't accept that answer. Try different words.");
+  assert.equal(await sentence("again", "refused"), "The helper didn't accept that. Try different words.");
 });
 
-test("after Not right, what the job waits for is said in its place, and that it goes live", async () => {
+test("after Request changes, what the job waits for is said in its place, and that it goes live", async () => {
   const page = await opened(waits(CARD), { on: { again: () => {
     page.state.jobs[ID] = change(ID, { status: "queued", stage: "" });
     return "done";
   } } });
   await DO.again.press(page);
-  const NEXT = "Sent. You get a new card once it's been built again.";
+  const NEXT = "Sent. You'll get a new version to approve.";
   for (const stage of ["planning", "building", "checking"]) {
     assert.equal(page.nodes.told.textContent, NEXT);
     assert.equal(sees(page, "waiting"), false);
@@ -1746,7 +1746,7 @@ test("after Not right, what the job waits for is said in its place, and that it 
   assert.equal(sees(page, "told"), true);
   page.state.jobs[ID] = waits({ ...LIMIT, until: Date.parse("2026-12-23T18:05:00") / 1000 });
   await page.polls()[0].run();
-  const PLAN = "Waiting for your Claude plan. It carries on by itself at 18:05.";
+  const PLAN = "Paused for your Claude plan. It continues by itself at 18:05.";
   assert.deepEqual([sees(page, "told"), sees(page, "waiting"), page.nodes.waiting.textContent], [false, true, PLAN]);
   await hashTo(page, "");
   await hashTo(page, ID);
@@ -1758,7 +1758,7 @@ test("after Not right, what the job waits for is said in its place, and that it 
   page.state.jobs[ID] = change(ID, { stage: "going_live" });
   await page.polls()[0].run();
   assert.equal(sees(page, "told"), false);
-  assert.equal(page.nodes.waiting.textContent, "It's going live now, so it can't be stopped any more.");
+  assert.equal(page.nodes.waiting.textContent, "Going live now. It can't be stopped at this point.");
 });
 
 test("what was said is gone once he has been to the list, and never stands under a new card", async () => {
@@ -1786,7 +1786,7 @@ test("what became of it is said only for as long as the job stands as it did the
     return "answered";
   } } });
   await DO["take-over"].press(live);
-  assert.match(live.nodes.told.textContent, /^It was going live already/);
+  assert.match(live.nodes.told.textContent, /^It was already going live/);
   await live.polls()[0].run();
   assert.equal(sees(live, "told"), true);
   live.state.jobs[ID] = change(ID, { status: "done", stage: "", say: "It's in." });
@@ -1798,7 +1798,7 @@ test("what became of it is said only for as long as the job stands as it did the
     return "answered";
   } } });
   await DO.again.press(page);
-  assert.equal(page.nodes.told.textContent, "This card isn't waiting any more. The job has gone on, or it has ended.");
+  assert.equal(page.nodes.told.textContent, "This change is no longer waiting. The job has moved on or ended.");
   await page.polls()[0].run();
   assert.equal(sees(page, "told"), true);
   page.state.jobs[ID] = change(ID, { stage: "checking" });
@@ -1811,7 +1811,7 @@ test("what became of it is said only for as long as the job stands as it did the
   } } });
   await DO.drop.press(dropped);
   await dropped.page.refresh();
-  assert.equal(dropped.nodes.told.textContent, "Dropped. Nothing goes live.");
+  assert.equal(dropped.nodes.told.textContent, "Rejected. Nothing goes live.");
   // But not if it's read to have ended in another way.
   dropped.state.jobs[ID] = change(ID, { status: "done", stage: "", say: "It's in." });
   await dropped.page.refresh();
@@ -1837,7 +1837,7 @@ test("what is read right after it decides what is said of it", async () => {
   assert.equal(await then("drop", "done", change(ID, { status: "done", stage: "" })), "");
   assert.equal(await then("take-over", "try_again", change(ID, { stage: "going_live" })), "");
   // It isn't for a card or a question that this was sent, so none is older.
-  assert.match(await then("take-over", "answered", next), /^It was going live already/);
+  assert.match(await then("take-over", "answered", next), /^It was already going live/);
 });
 
 test("nothing is asked any more of a change which has gone live meanwhile", async () => {
@@ -1857,7 +1857,7 @@ test("a job which puts another back says so until it goes on", async () => {
   await DO["put-back"].press(page);
   await page.page.show();
   await page.polls()[0].run();
-  assert.equal(page.nodes.told.textContent, "This is the job which puts it back.");
+  assert.equal(page.nodes.told.textContent, "This job puts the change back.");
   page.state.jobs[THIRD] = change(THIRD);
   await page.polls()[0].run();
   assert.equal(sees(page, "told"), false);
@@ -1870,7 +1870,7 @@ test("a yes to dropping one card, said before the page has seen the next, names 
   page.state.jobs[ID] = waits({ ...CARD, n: 9, now: "Dimmer." });
   await yes(page);
   assert.deepEqual(said(page), [["/api/jobs/drop", { id: ID, n: 4 }]]);
-  assert.equal(page.nodes.told.textContent, "That was for an older one. This one is new.");
+  assert.equal(page.nodes.told.textContent, "That was for an older version. This one is new.");
   assert.equal(partsOf(page)[2][1], "Dimmer.");
   assert.equal(sees(page, "card-acts"), true);
 });
@@ -1881,7 +1881,7 @@ test("told to stop meanwhile, the page says so and waits for that, and no longer
     return "stopping";
   } } });
   await DO.answer.press(page);
-  assert.equal(page.nodes.told.textContent, "It's been told to stop, so this wasn't sent.");
+  assert.equal(page.nodes.told.textContent, "The job is stopping, so this wasn't sent.");
   assert.equal(page.nodes.stop.textContent, "Stopping...");
   assert.equal(page.nodes.stop.disabled, true);
   assert.equal(sees(page, "question-answers"), false);
@@ -1899,7 +1899,7 @@ test("an answer for an older card says so once there's a new one", async () => {
     return "answered";
   } } });
   await DO.again.press(page);
-  assert.equal(page.nodes.told.textContent, "That was for an older one. This one is new.");
+  assert.equal(page.nodes.told.textContent, "That was for an older version. This one is new.");
   assert.equal(sees(page, "card-acts"), true);
 });
 
@@ -1918,7 +1918,7 @@ test("the page waits as long as it says for each, and then only says that it can
     assert.match(page.nodes.told.textContent, /\.\.\./, what);
     limit.run();
     await pressing;
-    assert.match(page.nodes.told.textContent, /^No answer came back, so it may have .* or not\./, what);
+    assert.match(page.nodes.told.textContent, /^No reply, so .* may not have /, what);
   }
 });
 
@@ -1927,7 +1927,7 @@ test("an answer which makes no sense, or a fault of Nova's own, is not known to 
     { body: { success: true, came: "constructor" } }, { body: { success: false, came: "done" } }]) {
     const page = await opened(waits(CARD), { on: { drop: () => answer } });
     await DO.drop.press(page);
-    assert.match(page.nodes.told.textContent, /^No answer came back/);
+    assert.match(page.nodes.told.textContent, /^No reply/);
   }
   const refused = await opened(waits(CARD), { on: { drop: () => ({ status: 403, body: { success: false, message: "Only at the other address." } }) } });
   await DO.drop.press(refused);
@@ -1962,11 +1962,11 @@ test("one which is still on its way is still so when the job is opened again, an
   const showing = page.page.show();
   for (const id of ["found-title", "steps-title"]) assert.equal(sees(page, id), false, id);
   await showing;
-  assert.equal(page.nodes.told.textContent, "Dropping it...");
+  assert.equal(page.nodes.told.textContent, "Rejecting...");
   assert.equal(sees(page, "card-acts"), false);
   release({ body: { success: false, came: "try_again" } });
   await dropping;
-  assert.match(page.nodes.told.textContent, /^The card is still waiting for you\./);
+  assert.match(page.nodes.told.textContent, /^The change is still waiting\./);
   // Pressing it again takes those words away, and so does leaving the job; what was being asked goes with it.
   await page.nodes.drop.fire("click");
   assert.equal(sees(page, "told"), false);
@@ -1994,7 +1994,7 @@ test("a job which can't be read again after an answer doesn't offer its question
   page.sandbox.fetch = (path, options) => (down && options.method !== "POST" ? Promise.reject(new Error("away")) : look(path, options));
   await DO.answer.press(page);
   assert.equal(page.nodes["job-notice"].hidden, false);
-  assert.equal(page.nodes.told.textContent, 'You said: "This one". The job goes on.');
+  assert.equal(page.nodes.told.textContent, 'You answered: "This one". The job continues.');
   assert.equal(sees(page, "question-answers"), false);
 });
 
@@ -2002,16 +2002,16 @@ test("a job which can't be read again after an answer doesn't offer its question
 
 test("a job which waits for his plan says when it carries on, by itself", async () => {
   const at = (day, hour) => Date.parse(`2026-12-${day}T${hour}:00`) / 1000;
-  for (const [until, words] of [[at(23, "18:05"), "It carries on by itself at 18:05."], [at(24, "09:00"), "It carries on by itself on 24 Dec at 09:00."],
-    [null, "It carries on by itself when it can."], [at(23, "14:00"), "It carries on by itself when it can."]]) {
+  for (const [until, words] of [[at(23, "18:05"), "It continues by itself at 18:05."], [at(24, "09:00"), "It continues by itself on 24 Dec at 09:00."],
+    [null, "It continues by itself when it can."], [at(23, "14:00"), "It continues by itself when it can."]]) {
     const page = await opened(waits({ ...LIMIT, until }));
-    assert.equal(page.nodes.waiting.textContent, `Waiting for your Claude plan. ${words}`);
-    assert.equal(page.nodes["job-meta"].children[0].textContent, "Waiting for your plan");
+    assert.equal(page.nodes.waiting.textContent, `Paused for your Claude plan. ${words}`);
+    assert.equal(page.nodes["job-meta"].children[0].textContent, "Paused for your Claude plan");
     for (const id of ["question", "card"]) assert.equal(sees(page, id), false, id);
     for (const id of ["stop", "claude-ask"]) assert.equal(sees(page, id), true, id);
   }
   const unknown = await opened(waits(null));
-  assert.equal(unknown.nodes.waiting.textContent, "It's waiting, but this page can't tell what for.");
+  assert.equal(unknown.nodes.waiting.textContent, "Waiting, but the reason is unknown.");
 });
 
 // Putting one back
@@ -2027,15 +2027,15 @@ test("a finished change can be put back, which makes a job of its own", async ()
   // What is live wants no words of its own round the button.
   for (const id of ["stop", "claude-part", "waiting", "put-back-why"]) assert.equal(sees(page, id), false, id);
   await page.nodes["put-back"].fire("click");
-  assert.equal(page.nodes["sure-text"].textContent, "Put it back to how it was? You see a card first, and nothing changes until you say yes.");
-  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Put it back", "Leave it"]);
+  assert.equal(page.nodes["sure-text"].textContent, "Put this change back? Nothing changes without your approval.");
+  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Put it back", "Cancel"]);
   page.state.jobs[THIRD] = change(THIRD, { about: "putting back the thing" });
   await yes(page);
   assert.deepEqual(said(page), [["/api/jobs/put-back", { id: ID }]]);
   assert.equal(page.location.hash, `#${THIRD}`);
   await page.page.show();
   assert.equal(page.nodes["job-title"].textContent, "putting back the thing");
-  assert.equal(page.nodes.told.textContent, "This is the job which puts it back.");
+  assert.equal(page.nodes.told.textContent, "This job puts the change back.");
   // The one it's from can't be put back again while that goes on.
   await hashTo(page, ID);
   for (const id of ["told", "put-back"]) assert.equal(sees(page, id), false, id);
@@ -2075,13 +2075,13 @@ test("one which went wrong and can be put back says only that some of it may sti
     const page = await opened(wentWrong({ can_put_back: true, say }));
     for (const id of ["put-back", "put-back-why"]) assert.equal(sees(page, id), true, `${id}: ${say}`);
     assert.equal(page.nodes["put-back-why"].textContent,
-      "Some of this change may still be there. You can put it back to how it was. Nothing changes until you say yes with your fingerprint.");
+      "Part of this change may still be in place. You can put it back. Nothing changes without your approval.");
   }
   const left = wentWrong({ can_put_back: true });
   const page = await opened(left, { on: { "put-back": "busy" } });
   await DO["put-back"].press(page);
   assert.deepEqual(said(page), [["/api/jobs/put-back", { id: ID }]]);
-  assert.equal(page.nodes.told.textContent, "Too many jobs are waiting their turn. Try again when one has finished.");
+  assert.equal(page.nodes.told.textContent, "Too many jobs are queued. Try again when one has finished.");
   // It can be carried on in Claude as well, and neither takes the other away.
   for (const id of ["put-back", "claude-ask"]) assert.equal(sees(page, id), true, id);
   page.state.on["put-back"] = "nothing_live";
@@ -2093,7 +2093,7 @@ test("one which went wrong and can be put back says only that some of it may sti
   // Where it can only be read it says where to go.
   const read = await opened({ ...left, acts: false });
   for (const id of ["put-back", "put-back-why", "claude-part"]) assert.equal(sees(read, id), false, id);
-  assert.match(read.nodes.elsewhere.textContent, /^You can read this here\./);
+  assert.match(read.nodes.elsewhere.textContent, /^View only\./);
 });
 
 test("a change something newer was in the way of can be put back once that has been", async () => {
@@ -2116,7 +2116,7 @@ test("a put back which wasn't heard from isn't to be pressed again once the help
     assert.equal(sees(page, "put-back"), true, came);
     page.state.jobs[ID] = isLive(ID, { can_put_back: false });
     await page.page.refresh();
-    assert.equal(page.nodes.told.textContent, "It has started, or it can't be put back now. The list of jobs shows which.", came);
+    assert.equal(page.nodes.told.textContent, "It has started, or it can't be put back now. Check the list of jobs.", came);
     assert.equal(sees(page, "put-back"), false, came);
   }
 });
@@ -2131,8 +2131,8 @@ test("Continue in Claude says what happens first, then gives the line to copy an
     return { body: { success: true, came: "done", line: LINE } };
   } } });
   await page.nodes["claude-ask"].fire("click");
-  assert.equal(page.nodes["sure-text"].textContent, "Nova stops working on this, and you carry on in Claude.");
-  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Yes, continue", "Not now"]);
+  assert.equal(page.nodes["sure-text"].textContent, "Nova stops this job, and you continue it in Claude.");
+  assert.deepEqual([page.nodes["sure-yes"].textContent, page.nodes["sure-no"].textContent], ["Continue", "Cancel"]);
   assert.equal(sees(page, "stop"), false);
   await yes(page);
   assert.deepEqual(said(page), [["/api/jobs/take-over", { id: ID }]]);
@@ -2179,7 +2179,7 @@ test("a line which was lost on its way is asked for again once the job is seen t
     return { body: { success: true, came: "done", line: LINE } };
   } } });
   await DO["take-over"].press(page);
-  assert.equal(page.nodes.told.textContent, "No answer came back, so it may have stopped or not. Press it again to get your line.");
+  assert.equal(page.nodes.told.textContent, "No reply, so the job may not have stopped. Press it again to get the line.");
   page.state.jobs[ID] = change(ID, { status: "stopped", stage: "" });
   await page.polls()[0].run();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2194,7 +2194,7 @@ test("one which came to nothing by itself is carried on in Claude at one press, 
     // Nothing is sent before he presses.
     assert.deepEqual(said(page), []);
     for (const id of ["ending", "claude-ask", "claude-why"]) assert.equal(sees(page, id), true, id);
-    assert.ok(HTML.includes("This job has ended. You can carry it on in Claude, with what's kept of the work so far.<"));
+    assert.ok(HTML.includes("This job has ended. You can continue it in Claude with the work so far.<"));
     for (const id of ["stop", "put-back-part"]) assert.equal(sees(page, id), false, id);
     let sending = "";
     const { focus } = page.nodes.told;
@@ -2202,7 +2202,7 @@ test("one which came to nothing by itself is carried on in Claude at one press, 
     await page.nodes["claude-ask"].fire("click");
     page.nodes.told.focus = focus;
     // Nothing of it is stopped, so he isn't asked first, nor told that it is.
-    assert.equal(sending, "Getting your line...");
+    assert.equal(sending, "Getting the line...");
     assert.deepEqual(said(page), [["/api/jobs/take-over", { id: ID }]]);
     assert.equal(page.nodes["claude-line"].textContent, LINE);
     for (const id of ["claude-line", "claude-copy", "claude-open"]) assert.equal(sees(page, id), true, id);
@@ -2222,17 +2222,17 @@ test("what is said of a line which one that has ended doesn't give is true of it
     return [page.nodes.told.textContent, sees(page, "claude-ask"), said(page).length];
   };
   // It's with nobody any more, and nothing of it is there to stop.
-  const LATER = "Your line can't be had just now. Press Continue in Claude to try again.";
+  const LATER = "The line isn't available right now. Press Continue in Claude to try again.";
   assert.deepEqual(await says("try_again"), [LATER, true, 1]);
   assert.deepEqual(await says("no_answer"), [LATER, true, 1]);
-  assert.deepEqual(await says("ended"), ["Your helper has nothing of this job any more, so it can't be carried on in Claude.", false, 1]);
+  assert.deepEqual(await says("ended"), ["The helper no longer has this job, so it can't be continued in Claude.", false, 1]);
   // One which had ended in another way as he pressed.
   const page = await opened(change(ID), { on: { "take-over": () => {
     page.state.jobs[ID] = change(ID, { status: "done", stage: "", say: "It's in." });
     return "ended";
   } } });
   await DO["take-over"].press(page);
-  assert.equal(page.nodes.told.textContent, "This job had ended already, so there's nothing to carry on.");
+  assert.equal(page.nodes.told.textContent, "This job had already ended, so there's nothing to continue.");
   assert.equal(sees(page, "claude-part"), false);
 });
 
@@ -2259,7 +2259,7 @@ test("one which ends by itself as he takes it over gives him his line all the sa
   await new Promise((resolve) => setTimeout(resolve, 0));
   await page.page.refresh();
   assert.equal(said(page).length, 2);
-  assert.equal(page.nodes.told.textContent, "Your line can't be had just now. Press Continue in Claude to try again.");
+  assert.equal(page.nodes.told.textContent, "The line isn't available right now. Press Continue in Claude to try again.");
   assert.equal(sees(page, "claude-ask"), true);
 });
 
@@ -2285,7 +2285,7 @@ test("his own press and the page's ask for one line, crossing, leave the line an
     answers[first]();
     await settle();
     if (first === "page") assert.deepEqual([sees(page, "claude-line"), sees(page, "told")], [!pressHasIt, pressHasIt]);
-    if (first === "page" && pressHasIt) assert.equal(page.nodes.told.textContent, "Getting your line...");
+    if (first === "page" && pressHasIt) assert.equal(page.nodes.told.textContent, "Getting the line...");
     answers[first === "page" ? "press" : "page"]();
     await settle();
     assert.deepEqual([sees(page, "claude-line"), sees(page, "told")], [true, false], `${first} ${pressHasIt}`);
@@ -2293,7 +2293,7 @@ test("his own press and the page's ask for one line, crossing, leave the line an
 });
 
 test("a lost Continue in Claude is said through every stage, and leads to his line once the job has stopped", async () => {
-  for (const [word, words] of [["no_answer", /^No answer came back, so it may have stopped or not\./], ["try_again", /^It's still with Nova\./]]) {
+  for (const [word, words] of [["no_answer", /^No reply, so the job may not have stopped\./], ["try_again", /^Nova still has this job\./]]) {
     let asked = 0;
     const page = await opened(change(ID, { stage: "planning" }), { on: { "take-over": () => {
       asked += 1;
@@ -2326,7 +2326,7 @@ test("a line which can't be had says so without saying he took it over, and not 
   const stopped = change(ID, { status: "stopped", stage: "" });
   const page = await opened(stopped, { on: { "take-over": "unreachable" } });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(page.nodes.told.textContent, "If you carried this on in Claude, its line can't be had just now. Open the job again to try once more.");
+  assert.equal(page.nodes.told.textContent, "If you continued this in Claude, the line isn't available right now. Open the job again to retry.");
   // Asked for again as the job is opened again; an answer which comes once he has left is kept for the next time.
   let release;
   page.state.on["take-over"] = () => new Promise((resolve) => { release = resolve; });
@@ -2379,7 +2379,7 @@ test("a line which can't be copied is selected, and the page says so", async () 
   page.sandbox.window.getSelection = () => ({ removeAllRanges() {}, addRange() {} });
   await page.nodes["claude-copy"].fire("click");
   assert.deepEqual(selected, [page.nodes["claude-line"]]);
-  assert.equal(page.nodes["claude-said"].textContent, "Couldn't copy it, so it's selected. Copy it from there.");
+  assert.equal(page.nodes["claude-said"].textContent, "Couldn't copy it. It's selected, so copy it from there.");
 });
 
 // What is folded under a change
@@ -2394,9 +2394,9 @@ test("what he asked, the plan, the code and the steps are folded, and a code cha
   for (const id of ["job-asked", "steps-title"]) assert.equal(sees(page, id), false, id);
   assert.equal(page.nodes["asked-text"].textContent, "The clock goes dark at six");
   assert.ok(page.parsed.some((html) => html.includes("First") && html.includes("<li>look</li>")));
-  assert.equal(page.nodes["steps-fold-title"].textContent, "The steps it took (1)");
+  assert.equal(page.nodes["steps-fold-title"].textContent, "Steps (1)");
   assert.equal(page.nodes.steps.parentNode, page.nodes["steps-fold"]);
-  assert.ok(HTML.includes("What changed in the code"));
+  assert.ok(HTML.includes("Code changes"));
   assert.equal(page.nodes["code-text"].textContent, "");
   page.nodes["code-fold"].open = true;
   await page.nodes["code-fold"].fire("toggle");
@@ -2431,10 +2431,10 @@ test("markup from the helper is drawn as text", async () => {
   assert.equal(question.nodes["question-text"].textContent, markup);
   assert.equal(question.nodes["question-options"].children[0].textContent, markup);
   await question.nodes["question-options"].children[0].fire("click");
-  assert.equal(question.nodes.told.textContent, `You said: "${markup}". The job goes on.`);
+  assert.equal(question.nodes.told.textContent, `You answered: "${markup}". The job continues.`);
   const card = await opened(waits({ ...CARD, project: markup, was: markup, now: markup, tests: markup, also: [markup] },
     { job: markup, about: markup, plan: markup, diff: markup }));
-  assert.deepEqual(partsOf(card), [["Project", markup], ["Was", markup], ["Now", markup], ["Tests", markup], ["Also goes live", [markup]]]);
+  assert.deepEqual(partsOf(card), [["Project", markup], ["Before", markup], ["After", markup], ["Tests", markup], ["Also going live", [markup]]]);
   assert.equal(card.nodes["asked-text"].textContent, markup);
   card.nodes["code-fold"].open = true;
   await card.nodes["code-fold"].fire("toggle");
@@ -2447,13 +2447,13 @@ test("markup from the helper is drawn as text", async () => {
 test("at an address where nothing can be said of a change it can be read, and says where to go", async () => {
   const page = await opened(waits(CARD, { acts: false }));
   // Put it live is a link away from Nova, so it is there as well.
-  assert.equal(page.nodes.elsewhere.textContent, "To say it isn't right, or to drop it, open Nova's page at its Tailscale address.");
+  assert.equal(page.nodes.elsewhere.textContent, "To request changes or reject it, open Nova's page at its Tailscale address.");
   for (const id of ["elsewhere", "card-about", "put-live"]) assert.equal(sees(page, id), true, id);
   for (const id of ["not-right", "drop", "claude-ask", "stop"]) assert.equal(sees(page, id), false, id);
   const question = await opened(waits(QUESTION, { acts: false }));
   assert.equal(sees(question, "question-text"), true);
   assert.equal(sees(question, "question-answers"), false);
-  assert.equal(question.nodes.elsewhere.textContent, "You can read this here. To do something about it, open Nova's page at its Tailscale address.");
+  assert.equal(question.nodes.elsewhere.textContent, "View only. To act on it, open Nova's page at its Tailscale address.");
   // Nor is the line asked for there.
   const stopped = await opened(change(ID, { status: "stopped", stage: "", acts: false }));
   assert.deepEqual(said(stopped), []);
@@ -2483,7 +2483,7 @@ test("while a change is being stopped nothing else can be said of it, and a stop
   assert.equal(page.nodes.stop.textContent, "Stopping...");
   release(new Error("gone"));
   await stopped;
-  const UNHEARD = "Didn't hear back, so it may or may not have stopped.";
+  const UNHEARD = "No reply, so it may not have stopped.";
   assert.equal(page.nodes["stop-said"].textContent, UNHEARD);
   assert.equal(sees(page, "question-answers"), true);
   // Said for as long as the job stands so.
@@ -2519,7 +2519,7 @@ test("a change is being stopped for as long as Nova says so, and never beside go
   await page.nodes.stop.fire("click");
   page.state.jobs[ID] = change(ID, { stage: "going_live", stopping: true });
   await page.polls()[0].run();
-  assert.equal(page.nodes.waiting.textContent, "It's going live now, so it can't be stopped any more.");
+  assert.equal(page.nodes.waiting.textContent, "Going live now. It can't be stopped at this point.");
   assert.equal(sees(page, "stop"), false);
 });
 
@@ -2550,10 +2550,10 @@ test("a change Nova is stopping already says so as it's opened, and nothing else
 
 // What he can have open as the job is told to stop by voice, by its button and the button which sends it.
 for (const [what, job, button, box, yesTo] of [
-  ["Drop it?", waits(CARD), "drop", "sure", "sure-yes"],
+  ["Reject this change?", waits(CARD), "drop", "sure", "sure-yes"],
   ["Continue in Claude", change(ID), "claude-ask", "sure", "sure-yes"],
-  ["Not right, with nothing written", waits(CARD), "not-right", "why-box", "why-send"],
-  ["Not right, with something written", waits(CARD), "not-right", "why-box", "why-send"],
+  ["Request changes, with nothing written", waits(CARD), "not-right", "why-box", "why-send"],
+  ["Request changes, with something written", waits(CARD), "not-right", "why-box", "why-send"],
 ]) {
   test(`what he has open closes once the job is told to stop by voice: ${what}`, async () => {
     const written = what.endsWith("something written");
@@ -2570,7 +2570,7 @@ for (const [what, job, button, box, yesTo] of [
     assert.equal(sees(page, box), false, "the box is still there");
     // What he wrote isn't sent, and he's told so. There's nothing to say of a question he hadn't answered.
     const isTold = () => sees(page, "told") && page.nodes.told.textContent;
-    const words = written && "It's been told to stop, so this wasn't sent.";
+    const words = written && "The job is stopping, so this wasn't sent.";
     assert.equal(isTold(), words);
     // So it is for as long as that is under way, and a press which was on its way to the box sends nothing.
     await later(page, yesTo);
@@ -2605,7 +2605,7 @@ test("that a new card comes isn't said any more once he has told it to stop", as
     return { body: { success: true, message: "Stopped." } };
   } });
   await DO.again.press(page);
-  assert.equal(page.nodes.told.textContent, "Sent. You get a new card once it's been built again.");
+  assert.equal(page.nodes.told.textContent, "Sent. You'll get a new version to approve.");
   await page.nodes.stop.fire("click");
   assert.equal(page.nodes.stop.textContent, "Stopping...");
   assert.equal(sees(page, "told"), false);

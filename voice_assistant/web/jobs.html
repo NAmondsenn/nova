@@ -44,7 +44,7 @@
         <p class="notice" id="notice" role="status" hidden></p>
         <!-- Jobs which wait for a word from him: shown only while there are any, over everything else. -->
         <div class="needs-part" id="needs-part" hidden>
-          <h2 class="group">Needs you</h2>
+          <h2 class="group">Waiting for you</h2>
           <ul class="list" id="needs"></ul>
         </div>
         <h2 class="group" id="others-title" hidden>Other jobs</h2>
@@ -54,7 +54,7 @@
       <section class="pane job-pane" id="job-pane" aria-label="One job">
         <a class="back" id="back" href="#">All jobs</a>
         <p class="notice" id="job-notice" role="status" hidden></p>
-        <p class="pick" id="pick">Pick a job to see what it found, and each step it took.</p>
+        <p class="pick" id="pick">Select a job to see its details.</p>
         <article class="job" id="job" hidden>
           <h2 class="title" id="job-title"></h2>
           <p class="meta" id="job-meta"></p>
@@ -70,11 +70,11 @@
           <!-- A job which changes something: what it waits for first, then what else can be done, then the rest, folded. -->
           <div class="change" id="change" hidden>
             <section class="question" id="question" aria-labelledby="question-title" hidden>
-              <h3 class="part" id="question-title">A question for you</h3>
+              <h3 class="part" id="question-title">Question for you</h3>
               <p class="asks" id="question-text"></p>
               <div id="question-answers">
                 <div class="options" id="question-options"></div>
-                <label class="label" id="own-label" for="own-words">Or in your own words</label>
+                <label class="label" id="own-label" for="own-words">Or type your answer</label>
                 <textarea id="own-words" rows="3" maxlength="2000"></textarea>
                 <button type="button" class="button wide" id="own-send" disabled>Send</button>
               </div>
@@ -89,17 +89,17 @@
                 <p class="under" id="put-live-where"></p>
                 <p class="under wrong" id="put-live-bad" hidden></p>
                 <div class="pair" id="card-choices">
-                  <button type="button" class="button quiet" id="not-right">Not right</button>
-                  <button type="button" class="button quiet danger" id="drop">Drop it</button>
+                  <button type="button" class="button quiet" id="not-right">Request changes</button>
+                  <button type="button" class="button quiet danger" id="drop">Reject</button>
                 </div>
               </div>
               <div class="box" id="why-box" hidden>
-                <label class="label" for="why">What isn't right?</label>
+                <label class="label" for="why">What should change?</label>
                 <textarea id="why" rows="4" maxlength="2000"></textarea>
-                <p class="under">It's built again, and you get a new card.</p>
+                <p class="under">You'll get a new version to approve.</p>
                 <div class="pair">
                   <button type="button" class="button" id="why-send" disabled>Send</button>
-                  <button type="button" class="button quiet" id="why-cancel">Never mind</button>
+                  <button type="button" class="button quiet" id="why-cancel">Cancel</button>
                 </div>
               </div>
             </section>
@@ -108,12 +108,12 @@
 
             <!-- What is done for it, one after another, while it's worked on. -->
             <section id="trail-part" aria-labelledby="trail-title" hidden>
-              <h3 class="part" id="trail-title">Where it is</h3>
+              <h3 class="part" id="trail-title">Progress</h3>
               <ol class="trail" id="trail"></ol>
             </section>
 
             <section id="ending" hidden>
-              <h3 class="part">How it went</h3>
+              <h3 class="part">Result</h3>
               <div class="body" id="ending-text"></div>
             </section>
 
@@ -134,9 +134,9 @@
             </div>
             <div class="also" id="claude-part" hidden>
               <button type="button" class="button quiet wide" id="claude-ask">Continue in Claude</button>
-              <p class="under" id="claude-why" hidden>This job has ended. You can carry it on in Claude, with what's kept of the work so far.</p>
+              <p class="under" id="claude-why" hidden>This job has ended. You can continue it in Claude with the work so far.</p>
               <div class="box" id="claude-box" hidden>
-                <p class="label">Copy this line and paste it into Claude, to carry on there.</p>
+                <p class="label">Copy this line and paste it into Claude to continue.</p>
                 <p class="line" id="claude-line"></p>
                 <div class="pair">
                   <button type="button" class="button" id="claude-copy">Copy</button>
@@ -148,24 +148,24 @@
             <div id="change-actions"></div>
 
             <details class="fold" id="asked-fold" hidden>
-              <summary>What was asked</summary>
+              <summary>Request</summary>
               <p class="asked" id="asked-text"></p>
             </details>
             <details class="fold" id="plan-fold" hidden>
-              <summary>The plan</summary>
+              <summary>Plan</summary>
               <div class="body" id="plan-text"></div>
             </details>
             <details class="fold" id="code-fold" hidden>
-              <summary>What changed in the code</summary>
+              <summary>Code changes</summary>
               <pre class="output" id="code-text"></pre>
               <p class="cut" id="code-cut" hidden></p>
             </details>
             <details class="fold" id="steps-fold" hidden>
-              <summary id="steps-fold-title">The steps it took</summary>
+              <summary id="steps-fold-title">Steps</summary>
             </details>
           </div>
 
-          <h3 class="part" id="found-title">What it found</h3>
+          <h3 class="part" id="found-title">Result</h3>
           <div class="body" id="job-found"></div>
           <h3 class="part" id="steps-title">Steps</h3>
           <div id="look-steps">

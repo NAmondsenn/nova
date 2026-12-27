@@ -64,8 +64,8 @@
 
   // How each status of a job is said.
   const STATUS_WORDS = {
-    queued: "Waiting", running: "Looking into it", done: "Done", failed: "Couldn't finish",
-    limit: "Reached its limit", stopped: "Stopped",
+    queued: "Queued", running: "In progress", done: "Completed", failed: "Failed",
+    limit: "Limit reached", stopped: "Stopped",
   };
   const OPEN_STATUSES = ["queued", "running", "waiting"];
   // How a change ends which came to nothing by itself. Its work so far is kept, so it can be carried on in Claude.
@@ -73,61 +73,61 @@
 
   // What a running change is at.
   const STAGE_WORDS = {
-    looking: "Looking into it", planning: "Planning", building: "Building", checking: "Checking", going_live: "Going live",
+    looking: "Investigating", planning: "Planning", building: "Building", checking: "Reviewing", going_live: "Going live",
   };
   const GOING_LIVE = "going_live";
   // Whose steps are the work on a change, and not what was read to look into it.
   const WORKED = "workshop";
   // What a job at the top of the list waits for him with.
-  const NEED_WORDS = { question: "A question", card: "Ready" };
+  const NEED_WORDS = { question: "Question for you", card: "Ready for your approval" };
 
-  const NOT_SET_UP = "Your helper isn't set up. Add its address and key on the settings page, under Helper.";
+  const NOT_SET_UP = "The helper isn't set up. Add its address and key on the settings page, under Helper.";
   // A key the helper doesn't accept looks the same from here as a helper which is off.
-  const OUT_OF_REACH = "Can't reach your helper right now, or it doesn't accept its key. Check it's on, and its address and key on the settings page, under Helper.";
-  const STALE = "Can't reach your helper, or it doesn't accept its key, so what's shown may be out of date.";
-  const NO_JOBS = "No jobs in the last week. When Nova hands your helper one, it shows here.";
+  const OUT_OF_REACH = "Can't reach the helper, or its key is wrong. Check that it's on, then its address and key on the settings page, under Helper.";
+  const STALE = "Can't reach the helper, or its key is wrong. This may be out of date.";
+  const NO_JOBS = "No jobs in the last week. Jobs Nova gives the helper appear here.";
   const NO_OTHER_JOBS = "No other jobs in the last week.";
-  const NO_SUCH_JOB = "There's no such job.";
-  const OPENING = "Opening...";
-  const LOOKED_INTO = "Looking into what you said";
+  const NO_SUCH_JOB = "This job doesn't exist.";
+  const OPENING = "Loading...";
+  const LOOKED_INTO = "Investigating the request";
   const IN_TRAIL = 8;  // the newest steps, which fit a phone
-  const STILL_LOOKING = "It's still looking. Nothing to show yet.";
-  const NOTHING_FOUND = "It said nothing.";
+  const STILL_LOOKING = "Still in progress. No result yet.";
+  const NOTHING_FOUND = "No answer was given.";
   const STILL_RUNNING = "Still running.";
-  const NOTHING_BACK = "It sent nothing back.";
-  const NOTHING_MORE = "There's no more to it.";
-  const ANSWER_CUT = `The answer was longer than the page shows: this is its first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
-  const OUTPUT_CUT = `It sent more than the page shows: this is the first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
-  const STOP_UNHEARD = "Didn't hear back, so it may or may not have stopped.";
+  const NOTHING_BACK = "No output.";
+  const NOTHING_MORE = "No further details.";
+  const ANSWER_CUT = `Only the first ${MOST_TEXT.toLocaleString("en-GB")} characters of the answer are shown.`;
+  const OUTPUT_CUT = `Only the first ${MOST_TEXT.toLocaleString("en-GB")} characters are shown.`;
+  const STOP_UNHEARD = "No reply, so it may not have stopped.";
   const STOP_FAILED = "Couldn't stop it.";
 
   // A change, as it goes on.
-  const NOTHING_LIVE_YET = "Nothing goes live until you say yes.";
-  const WORKING = `It's working on it. ${NOTHING_LIVE_YET}`;
-  const ITS_TURN = `It's waiting its turn. ${NOTHING_LIVE_YET}`;
-  const LIVE_NOW = "It's going live now, so it can't be stopped any more.";
-  const FOR_THE_PLAN = "Waiting for your Claude plan. It carries on by itself";
-  const FOR_SOMETHING = "It's waiting, but this page can't tell what for.";
-  const ELSEWHERE = "You can read this here. To do something about it, open Nova's page at its Tailscale address.";
-  const CARD_ELSEWHERE = "To say it isn't right, or to drop it, open Nova's page at its Tailscale address.";
-  const PLAN_CUT = `The plan is longer than the page shows: this is its first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
-  const CODE_CUT = `More changed than the page shows: this is the first ${MOST_CODE.toLocaleString("en-GB")} characters.`;
+  const NOTHING_LIVE_YET = "Nothing goes live without your approval.";
+  const WORKING = `In progress. ${NOTHING_LIVE_YET}`;
+  const ITS_TURN = `Queued. ${NOTHING_LIVE_YET}`;
+  const LIVE_NOW = "Going live now. It can't be stopped at this point.";
+  const FOR_THE_PLAN = "Paused for your Claude plan. It continues by itself";
+  const FOR_SOMETHING = "Waiting, but the reason is unknown.";
+  const ELSEWHERE = "View only. To act on it, open Nova's page at its Tailscale address.";
+  const CARD_ELSEWHERE = "To request changes or reject it, open Nova's page at its Tailscale address.";
+  const PLAN_CUT = `Only the first ${MOST_TEXT.toLocaleString("en-GB")} characters of the plan are shown.`;
+  const CODE_CUT = `Only the first ${MOST_CODE.toLocaleString("en-GB")} characters of the changes are shown.`;
 
   // A question and a card.
-  const NO_QUESTION = "Your helper sent no words with it.";
-  const NO_CHANGE_SAID = "Your helper didn't say what changes.";
-  const NO_TESTS_SAID = "Your helper didn't say how they went.";
+  const NO_QUESTION = "The question has no text.";
+  const NO_CHANGE_SAID = "No description was given.";
+  const NO_TESTS_SAID = "No test results were given.";
   const CAREFUL = {
-    rules: "This changes your helper's own safety rules.", approvals: "This changes how Nova asks for your OK.",
-    other: "Your helper says to take care with this one.",
+    rules: "This changes the helper's safety rules.", approvals: "This changes how Nova asks for your approval.",
+    other: "The helper marked this change as sensitive.",
   };
-  const BAD_LINK = "The link to put it live doesn't look right.";
+  const BAD_LINK = "The link to put it live isn't valid.";
 
   // What is asked once before it is done, and its two buttons.
   const SURE = {
-    drop: ["Drop it? Nothing goes live.", "Drop it", "Keep it"],
-    "put-back": ["Put it back to how it was? You see a card first, and nothing changes until you say yes.", "Put it back", "Leave it"],
-    "take-over": ["Nova stops working on this, and you carry on in Claude.", "Yes, continue", "Not now"],
+    drop: ["Reject this change? Nothing goes live.", "Reject", "Cancel"],
+    "put-back": ["Put this change back? Nothing changes without your approval.", "Put it back", "Cancel"],
+    "take-over": ["Nova stops this job, and you continue it in Claude.", "Continue", "Cancel"],
   };
 
   // The button each of them, and the box for what isn't right, is opened with.
@@ -135,64 +135,64 @@
 
   // What is said while each is on its way.
   const SENDING = {
-    answer: "Sending your answer...", again: "Sending it...", drop: "Dropping it...",
-    "take-over": "Stopping Nova's work on it. This can take a minute...", "put-back": "Asking for it to be put back...",
-    "take-over ended": "Getting your line...",
+    answer: "Sending your answer...", again: "Sending...", drop: "Rejecting...",
+    "take-over": "Stopping the job. This can take a minute...", "put-back": "Requesting...",
+    "take-over ended": "Getting the line...",
   };
 
-  const LINE_LATER = "Your line can't be had just now. Press Continue in Claude to try again.";
+  const LINE_LATER = "The line isn't available right now. Press Continue in Claude to try again.";
 
   // What became of each, by the word Nova sent back for it (see helper_changes.py): what is so, in every way that word
   // can come, and what he can do next if there's anything. "all" is for those which have no words of their own, and
   // "take-over ended" is for a job which had come to nothing by itself before he pressed.
   const CAME = {
     answered: {
-      answer: "This question isn't waiting any more. The job has gone on, or it has ended.",
-      "take-over": "It was going live already, so it couldn't be carried on in Claude.",
-      "put-back": "This can't be put back just now.",
-      all: "This card isn't waiting any more. The job has gone on, or it has ended.",
+      answer: "This question is no longer waiting. The job has moved on or ended.",
+      "take-over": "It was already going live, so it can't be continued in Claude.",
+      "put-back": "This can't be put back right now.",
+      all: "This change is no longer waiting. The job has moved on or ended.",
     },
     ended: {
-      all: "This job had ended already, so there was nothing to do.",
-      "take-over": "This job had ended already, so there's nothing to carry on.",
-      "take-over ended": "Your helper has nothing of this job any more, so it can't be carried on in Claude.",
+      all: "This job had already ended.",
+      "take-over": "This job had already ended, so there's nothing to continue.",
+      "take-over ended": "The helper no longer has this job, so it can't be continued in Claude.",
     },
     // The page can't tell why: it has been, something newer of that project is there, or it put another back itself.
-    nothing_live: { all: "This can't be put back now. It may be back already, or something newer has to be put back first." },
-    busy: { all: "Too many jobs are waiting their turn. Try again when one has finished." },
-    stopping: { all: "It's been told to stop, so this wasn't sent." },
+    nothing_live: { all: "This can't be put back now. It may be back already, or a newer change has to be put back first." },
+    busy: { all: "Too many jobs are queued. Try again when one has finished." },
+    stopping: { all: "The job is stopping, so this wasn't sent." },
     // Never that it failed: one he pressed before this may still get there.
     try_again: {
-      answer: "The question is still waiting for you. Send your answer again.",
-      again: "The card is still waiting for you. Send this again: until you do, Put it live may not work.",
-      drop: "The card is still waiting for you. Press Drop it again: until you do, Put it live may not work.",
-      "take-over": "It's still with Nova. Press Continue in Claude again.",
-      "take-over card": "It's still with Nova. Press Continue in Claude again: until you do, Put it live may not work.",
+      answer: "The question is still waiting. Send your answer again.",
+      again: "The change is still waiting. Send this again. Until then, Put it live may not work.",
+      drop: "The change is still waiting. Press Reject again. Until then, Put it live may not work.",
+      "take-over": "Nova still has this job. Press Continue in Claude again.",
+      "take-over card": "Nova still has this job. Press Continue in Claude again. Until then, Put it live may not work.",
       "take-over ended": LINE_LATER,
-      all: "Your helper couldn't take that just now. Press Put it back again.",
+      all: "The helper couldn't do that right now. Press Put it back again.",
     },
     no_answer: {
-      answer: "No answer came back, so it may have got there or not. If the question is still here in a moment, send it again.",
-      again: "No answer came back, so it may have got there or not. If the card is still here in a moment, send it again.",
-      drop: "No answer came back, so it may have been dropped or not. If the card is still here in a moment, press it again.",
-      "take-over": "No answer came back, so it may have stopped or not. Press it again to get your line.",
+      answer: "No reply, so your answer may not have arrived. If the question is still here in a moment, send it again.",
+      again: "No reply, so this may not have arrived. If the change is still here in a moment, send it again.",
+      drop: "No reply, so it may not have been rejected. If the change is still here in a moment, press Reject again.",
+      "take-over": "No reply, so the job may not have stopped. Press it again to get the line.",
       "take-over ended": LINE_LATER,
-      "put-back": "No answer came back, so it may have started or not. Press it again: it's never put back twice.",
+      "put-back": "No reply, so it may not have started. Press it again. It's never put back twice.",
     },
     unreachable: {
-      all: "Your helper can't be reached right now, or it doesn't accept its key, so this wasn't taken. "
-        + "Try again, or check it on the settings page, under Helper.",
+      all: "Can't reach the helper, or its key is wrong, so this wasn't sent. "
+        + "Try again, or check the settings page, under Helper.",
     },
-    no_such_job: { all: "Your helper can't do that just now, or it doesn't have this job any more." },
+    no_such_job: { all: "The helper can't do that right now, or no longer has this job." },
     refused: {
-      answer: "Your helper couldn't take that answer. Other words may do.",
-      again: "Your helper couldn't take that. Other words may do.",
-      all: "Your helper wouldn't do that.",
+      answer: "The helper didn't accept that answer. Try different words.",
+      again: "The helper didn't accept that. Try different words.",
+      all: "The helper refused that.",
     },
   };
   const DONE = {
-    again: "Sent. You get a new card once it's been built again.", drop: "Dropped. Nothing goes live.",
-    "put-back": "A job of its own puts it back, and is in the list.",
+    again: "Sent. You'll get a new version to approve.", drop: "Rejected. Nothing goes live.",
+    "put-back": "Started as a new job. It's in the list.",
   };
   // The words after which there's nothing left to press for what it was about.
   const SETTLED = ["done", "answered", "ended", "nothing_live", "stopping"];
@@ -200,26 +200,26 @@
   const PRESS_AGAIN = ["no_answer", "try_again", "busy", "unreachable"];
   // The words after which there may be a line to carry a job on with all the same, once it has ended.
   const LINE_OWED = ["no_answer", "try_again", "ended"];
-  const REACHED_SINCE = "Your helper couldn't be reached just then, so this wasn't taken. Try again.";
-  const PUTS_BACK = "This is the job which puts it back.";
+  const REACHED_SINCE = "The helper couldn't be reached, so this wasn't sent. Try again.";
+  const PUTS_BACK = "This job puts the change back.";
   // For one which wasn't heard from, once the button has gone: it started all the same, by that press or by one on
   // another screen, or the helper has no more to put back.
-  const BACK_STARTED = "It has started, or it can't be put back now. The list of jobs shows which.";
+  const BACK_STARTED = "It has started, or it can't be put back now. Check the list of jobs.";
   // For one which didn't end well. It may be there half way, be on GitHub only, or be live with nobody able to tell.
-  const MAY_BE_THERE = "Some of this change may still be there. You can put it back to how it was. Nothing changes until " +
-    "you say yes with your fingerprint.";
-  const OLDER = "That was for an older one. This one is new.";
-  const NOT_LET_THROUGH = "That press wasn't let through, so it sent nothing.";
-  const LINE_UNHEARD = "If you carried this on in Claude, its line can't be had just now. Open the job again to try once more.";
-  const NOT_COPIED = "Couldn't copy it, so it's selected. Copy it from there.";
+  const MAY_BE_THERE = "Part of this change may still be in place. You can put it back. Nothing changes without " +
+    "your approval.";
+  const OLDER = "That was for an older version. This one is new.";
+  const NOT_LET_THROUGH = "That press was blocked, so nothing was sent.";
+  const LINE_UNHEARD = "If you continued this in Claude, the line isn't available right now. Open the job again to retry.";
+  const NOT_COPIED = "Couldn't copy it. It's selected, so copy it from there.";
 
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   const has = (words, name) => Object.prototype.hasOwnProperty.call(words, name);
 
-  // How a job stands, in words: the status the helper sent, or "Unclear" for one this page doesn't know.
+  // How a job stands, in words: the status the helper sent, or "Unknown" for one this page doesn't know.
   function statusWords(status) {
-    return has(STATUS_WORDS, status) ? STATUS_WORDS[status] : "Unclear";
+    return has(STATUS_WORDS, status) ? STATUS_WORDS[status] : "Unknown";
   }
 
   // Whether a job is still going, waiting its turn, or waiting for something else.
@@ -239,16 +239,16 @@
     if (typeof job.ready_at !== "number" || !Number.isFinite(job.ready_at)) return "";
     const what = job.stage === GOING_LIVE ? "live" : "ready";
     if (job.ready_at - Date.now() / 1000 < 120) return `, ${what} any minute`;
-    return `, ${what} about ${when(Math.ceil(job.ready_at / 300) * 300)}`;
+    return `, ${what} around ${when(Math.ceil(job.ready_at / 300) * 300)}`;
   }
 
   // How a job stands, in words. A change which runs says what it is at and when that's likely to be done, and one
   // which waits what for.
   function standsAs(job) {
     if (job.change !== true) return statusWords(job.status);
-    if (needsHim(job)) return "Needs you";
-    if (job.status === "waiting") return job.needs && job.needs.kind === "limit" ? "Waiting for your plan" : "Waiting";
-    if (job.status === "running") return (has(STAGE_WORDS, job.stage) ? STAGE_WORDS[job.stage] : "Working on it") + readyBy(job);
+    if (needsHim(job)) return "Waiting for you";
+    if (job.status === "waiting") return job.needs && job.needs.kind === "limit" ? "Paused for your Claude plan" : "Waiting";
+    if (job.status === "running") return (has(STAGE_WORDS, job.stage) ? STAGE_WORDS[job.stage] : "In progress") + readyBy(job);
     return statusWords(job.status);
   }
 
@@ -285,11 +285,11 @@
     return url.protocol === "https:" && url.host && !url.username && !url.password ? url : null;
   }
 
+  // Words with a capital at the front.
+  const capital = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
+
   // What a picture is of, from its name: "after-2.png" is "After 2".
-  function pictureWords(name) {
-    const words = name.replace(/\.png$/, "").replace(/-+/g, " ").trim();
-    return words ? words[0].toUpperCase() + words.slice(1) : "A picture";
-  }
+  const pictureWords = (name) => capital(name.replace(/\.png$/, "").replace(/-+/g, " ").trim()) || "A picture";
 
   // A moment as the other pages write one: the time of day alone if it is today, else with the day,
   // and the year if it isn't this one. `now` is a Date.
@@ -482,12 +482,12 @@
     for (const answer of [listed, one]) {
       if (answer && answer.status === 401) {
         loggedOut = true;
-        say("Log in first, then open your jobs again.", "/", "Log in");
+        say("Log in, then open your jobs again.", "/", "Log in");
         return false;
       }
       if (answer && answer.status === 403) {
         loggedOut = true;
-        say("This Tailscale login isn't let in. The settings page says what to change.", "/", "Open the settings page");
+        say("This Tailscale login doesn't have access. The settings page says what to change.", "/", "Open the settings page");
         return false;
       }
     }
@@ -538,7 +538,7 @@
     if (link.getAttribute("href") !== href) link.setAttribute("href", href);
     setText(title, nameOf(job));
     item.className = shown ? "shown" : "";
-    // Under "Needs you" a row says what for.
+    // Under "Waiting for you" a row says what for.
     const { at, cost } = fillDetail(detail, job, needsHim(job) ? NEED_WORDS[needsHim(job)] : standsAs(job));
     setText(at, when(job.asked_at));
     setText(cost, money(job.cost_pounds));
@@ -716,7 +716,7 @@
     // Fewer than were drawn: the extra ones go.
     while (stepsDrawn.length > steps.length) stepsDrawn.pop().item.remove();
     setText(byId("steps-title"), stepsTitle("Steps", steps.length, total));
-    setText(byId("steps-fold-title"), stepsTitle("The steps it took", steps.length, total));
+    setText(byId("steps-fold-title"), stepsTitle("Steps", steps.length, total));
     byId("steps-fold").hidden = !steps.length;
   }
 
@@ -895,7 +895,7 @@
         under: going ? soFar(step.at) : "", newest: words && clock ? `${clock}: ${words}` : words,
       };
     });
-    if (left) parts.unshift({ at: "", what: `${left} earlier ${left === 1 ? "step" : "steps"}, listed further down` });
+    if (left) parts.unshift({ at: "", what: `${left} earlier ${left === 1 ? "step" : "steps"}, listed below` });
     return parts;
   }
 
@@ -1029,7 +1029,7 @@
       button.addEventListener("click", () => (tooSoon() ? null : tell("answer", { n: needs.n, answer }, answer)));
       return button;
     }));
-    setText(byId("own-label"), options.length ? "Or in your own words" : "In your own words");
+    setText(byId("own-label"), options.length ? "Or type your answer" : "Your answer");
   }
 
   // One of a card's lines: its name, and its text or its list.
@@ -1051,11 +1051,11 @@
     byId("card-careful").replaceChildren(...flags);
     hide("card-careful", !flags.length);
 
-    const rows = [["Project", words(needs.project)], ["Was", words(needs.was)],
-      ["Now", words(needs.now) || NO_CHANGE_SAID], ["Tests", words(needs.tests) || NO_TESTS_SAID]].filter(([, text]) => text);
+    const rows = [["Project", capital(words(needs.project))], ["Before", words(needs.was)],
+      ["After", words(needs.now) || NO_CHANGE_SAID], ["Tests", words(needs.tests) || NO_TESTS_SAID]].filter(([, text]) => text);
     const also = (Array.isArray(needs.also) ? needs.also : []).map(String);
-    if (needs.also_more > 0) also.push(`And ${needs.also_more} more, which this page can't show.`);
-    if (also.length) rows.push(["Also goes live", also]);
+    if (needs.also_more > 0) also.push(`And ${needs.also_more} more, not shown here.`);
+    if (also.length) rows.push(["Also going live", also]);
     byId("card-about").replaceChildren(...rows.map(([name, text]) => aboutRow(name, text)));
 
     const pictures = Array.isArray(needs.pictures) ? needs.pictures : [];
@@ -1067,9 +1067,9 @@
     if (link) live.href = link.href;
     else live.removeAttribute("href");
     hide("put-live", !link);
-    notice(byId("put-live-where"), link ? `This opens ${link.host}, where you give your OK.` : "");
-    // Where nothing can be pressed there's no Not right to press.
-    const bad = changed.acts === true ? `${BAD_LINK} Press Not right to get a new card.` : BAD_LINK;
+    notice(byId("put-live-where"), link ? `Opens ${link.host}, where you approve it.` : "");
+    // Where nothing can be pressed there's no Request changes to press.
+    const bad = changed.acts === true ? `${BAD_LINK} Press Request changes to get a new card.` : BAD_LINK;
     notice(byId("put-live-bad"), link ? "" : bad);
   }
 
@@ -1144,7 +1144,7 @@
     byId("told").focus({ preventScroll: true });
     byId("told").scrollIntoView({ block: "nearest" });
     const { came, text, result } = await sendWord(what, { id, ...body }, how);
-    const youSaid = came === "done" && what === "answer" ? `You said: "${words}". The job goes on.` : "";
+    const youSaid = came === "done" && what === "answer" ? `You answered: "${words}". The job continues.` : "";
     told.set(id, { what, came, at, of: null, text: youSaid || text });
     // Told to stop on another screen: Stop says so here too.
     if (came === "stopping") stopping.set(id, false);
