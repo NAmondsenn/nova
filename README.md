@@ -9,7 +9,7 @@ Self-hosted voice assistant: a brain on your home server, with Raspberry Pi, Win
 ## What you need
 
 - **A brain**: a small always-on machine with Debian 13 (x86-64) and about 4 GB of memory. No graphics card.
-- **Something to talk to**: a Raspberry Pi 5 with a USB microphone and speaker in each room you want a wake word in, or Nova's app on a Windows 11 PC, an Apple silicon Mac or an Android phone. At a computer or a phone there is no wake word: you press a key, or tap.
+- **Something to talk to**: a Raspberry Pi 5 with a USB microphone and speaker in each room you want a wake word in, or Nova's app on a Windows 11 PC, an Apple silicon Mac or an Android phone. At a computer or a phone there is no wake word: you press a key, or tap. In the car, a phone can listen for one.
 - **Tailscale** on each of them, and on the phone or laptop you open the settings page from.
 - **A Claude API key.**
 
@@ -47,7 +47,7 @@ bash setup.sh --brain
 - **Football**: scores, and a word when a team you follow plays.
 - **Routines, conversations and plans**: several things from a few words, and a talk with no wake word between turns.
 - **At a computer**: open and close apps, and put a PC to sleep or wake it.
-- **On an Android phone**: tap and talk, at home or away, with timers that ring on it even with no signal.
+- **On an Android phone**: tap and talk, at home or away, with timers that ring on it even with no signal. On a drive, one fingerprint as you set off, then "Hey Nova" with nothing to touch.
 
 The examples say "Hey Nova". Yours is the wake word you choose at set-up, and [The wake word](docs/wake-word.md) says how to make "Hey Nova" itself. The rest is in [What it can do](docs/what-it-can-do.md).
 

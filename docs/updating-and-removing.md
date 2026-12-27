@@ -32,7 +32,7 @@ An install made before Nova had releases follows every change until you switch i
 
 ### The phone's app
 
-Update Nova can't install the app on an Android phone, as Android asks you about every app itself. When there is a new one, Nova says "There's a new app for your phone: it's under Updates." and the app shows "New version" under its gear.
+Update Nova can't install the app on an Android phone, as Android asks you about every app itself. When there is a new one, Nova says "There's a new app for your phone: it's under Updates." and the app shows "New version" above "Start driving".
 
 1. On the phone, press "New version" in the app, or "Download app" and its number under Updates.
 2. Open the file the browser downloads, and install it. It goes over the old one and keeps the phone's place with Nova.
@@ -108,7 +108,7 @@ Everything of yours is in two folders on each machine. The brain's are the ones 
 | A Mac | `~/Library/Application Support/Nova/config` | `~/Library/Application Support/Nova/data` |
 
 - **The brain's first folder** holds your settings, your keys, every satellite's password, the page's password and the clock displays' passwords. Keep a copy as carefully as you keep the keys.
-- **The brain's second folder** holds timers, alarms, routines, what Nova remembers about you, your passkeys, the Google and Spotify sign-ins, what Nova has spent, the plans and the logs.
+- **The brain's second folder** holds timers, alarms, routines, what Nova remembers about you, your passkeys, the Google and Spotify sign-ins, what Nova has spent, the plans, the wake word model you put there for a phone, and the logs.
 - **A satellite** holds its brain's address, its own password, its volumes, a copy of its alarms and its logs. A satellite set up again with a new password loses nothing that matters.
 - **An Android phone** has nothing to back up. Set up again, it is added again with a new password.
 - **A wake-word model of your own** is in `models/` in the Pi's `nova` folder. Keep a copy: nothing else has it.

@@ -115,6 +115,32 @@ Nova's app for Android says what is wrong in a few words, on its first screen or
 - **Nova answers, and a late answer never comes.** The app lets go of the brain half a minute after you leave it. What comes later goes to your phone through ntfy, if you have it set up.
 - **"Download" or "New version" leads to a page that isn't there.** That version of the app has not been released yet. The one you have goes on working.
 
+### Driving mode
+
+[Driving mode](install/phone.md#driving-mode) says how it should go. What the screen says is in the notification too, for the lines which mean that it isn't listening.
+
+| The app says | What to do |
+|---|---|
+| "Can't listen yet" | The phone has no model for "Hey Nova" which it can use. On the brain, check that `/home/nova/.local/share/nova/phone-wake/hey_nova.onnx` is there, by exactly that name, and that the `nova` user can read it. Then leave Nova open on the phone for a minute, with a signal. A tap on the orb works meanwhile. |
+| "Not hearing anything" | Android gives the phone's microphone to another app, or to none. [Which app has the microphone](install/phone.md#which-app-has-the-microphone) says how to see. Look at the phone's quick settings too: "Mic access" has to be on. Nova tries again by itself, every second. |
+| "Muted" | The phone was muted from the settings page, Home Assistant or another satellite. Switch its microphone on under Satellites, or say "unmute my phone" at another satellite. End driving and starting again does it too. |
+| "Pick your car in Settings first" | Press the gear, then Satellites, and pick it at "Your car" on the phone's row. If "Your car" isn't there, switch Bluetooth on, allow Nova "Nearby devices" in Android's page for the app, and open Nova again. After installing Nova afresh you pick it again. |
+| "Allow nearby devices so Nova knows your car" | Press "Start driving" again. Android's page for the app opens: allow Nearby devices under Permissions. |
+| "Your car isn't connected yet" | Nova counts this as a walk until the phone's Bluetooth has the car, and doesn't listen for "Hey Nova". See that the phone is connected to the car, and that "Your car" is the right device. It becomes a drive by itself. |
+| "Big things are locked" | Nothing is wrong. Press "Unlock" when you have stopped, and give your fingerprint. |
+| "Approve this phone's fingerprint in the notification" | Open the notification "Approve?" and approve it. If none came, see [An approval does not arrive](#an-approval-does-not-arrive). |
+| "Set a screen lock to unlock big things" | The phone has no PIN, pattern or password. Set one in Android's settings, then press "Unlock". |
+| "Couldn't start. Try again." | Android wouldn't let the drive begin, as when the phone is locked just after the press. Press "Start driving" again. |
+
+**"Hey Nova" isn't heard in the car**
+
+- **Look at the screen first.** It has to say "Say Hey Nova". "Tap to talk" means a walk. If the car is connected all the same, earbuds or a speaker may have had the phone's sound as you started: disconnect them, end driving and start again.
+- **Is the phone where it can hear you?** It listens on its own microphone, not the car's. A pocket, a bag or a closed tray is too much.
+- **Is your music very loud?** Nova takes its own voice out of what it hears, and not your music. Turn it down a little.
+- **Lower "How sure the phone must be it heard Hey Nova"**, on the settings page, under Phone. If it then wakes when nobody called, raise it again.
+- **Is the model used to a car?** One which was only taught in quiet rooms misses more there: see [On a phone, in the car](wake-word.md#on-a-phone-in-the-car).
+- **A tap on the orb always works.**
+
 ## An update failed or says "Needs you"
 
 On the settings page, under Updates, each machine has a row. A row that is not "Up to date" says why in a sentence.
@@ -367,7 +393,7 @@ On the brain, which watches the batteries in Home Assistant:
 - The brain keeps them and rings each on the satellite it was set from. One that came due while the brain was off is said late, starting "While I was off:", once its satellite is back. Anything more than an hour old when the brain starts is dropped.
 - **While the brain can't be reached**, a Pi rings them from its own copy. Its log says "Ringing" and "from the satellite's copy".
 - **After a power cut.** Nothing rings on the brain until its clock has been set from the internet. Its log says "System clock not set yet, holding timers".
-- **Set at an Android phone.** At home it rings where you said when Nova asked, and on the phone if you didn't say. Away it rings on the phone, unless you named another satellite as you set it. After a restart it does so before you have unlocked the phone too, unless the phone's battery settings keep Nova from starting by itself. If the phone was off, or still starting, for more than ten minutes after it was due, it doesn't ring and nothing says so. If it was due more than seven days after Nova was last open on the phone, the phone has no copy of it. During a phone call it is silent, with a notification, until the call ends.
+- **Set at an Android phone.** At home it rings where you said when Nova asked, and on the phone if you didn't say. Away, or in driving mode, it rings on the phone, unless you named another satellite as you set it. After a restart it does so before you have unlocked the phone too, unless the phone's battery settings keep Nova from starting by itself. If the phone was off, or still starting, for more than ten minutes after it was due, it doesn't ring and nothing says so. If it was due more than seven days after Nova was last open on the phone, the phone has no copy of it. During a phone call it is silent, with a notification, until the call ends.
 - **Set at a Mac.** Where you named, if you did as you set it. Else at home it rings on the satellite in the Mac's room or the default one; away, on the Mac. See "The PC app or the Mac app" if the Mac has that wrong.
 
 ## Claude's replies fail

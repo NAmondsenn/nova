@@ -31,7 +31,7 @@ A satellite is a machine you speak to and hear Nova from. You need at least one,
 - **A Mac** with Apple silicon, Python 3.13 from python.org and Apple's Command Line Tools, running Nova's app. The steps are in [The Mac](install/mac.md).
 - **An Android phone** with Android 15 or later and a 64-bit Arm processor, running Nova's app. The steps are in [An Android phone](install/phone.md). There is no app for an iPhone.
 
-**Do you need a Pi?** No. Nova works with only a computer's app, or only a phone's, with three differences. There is no wake word: you press a key, or tap. Timers and alarms ring on that computer, which has to be on and awake, or on the phone, which rings them with the app closed. And what Nova says without being asked, such as an alert, goes to the default satellite, which is the first one you add unless you choose another. A phone hears those only while its app is open.
+**Do you need a Pi?** No. Nova works with only a computer's app, or only a phone's, with three differences. There is no wake word: you press a key, or tap. Only a phone on a drive listens for one. Timers and alarms ring on that computer, which has to be on and awake, or on the phone, which rings them with the app closed. And what Nova says without being asked, such as an alert, goes to the default satellite, which is the first one you add unless you choose another. A phone hears those only while its app is open, or on a drive.
 
 The brain and a satellite on the same machine is not supported.
 
@@ -50,5 +50,6 @@ Nothing below has to be set up before Nova works. Each row is one thing you can 
 | Alerts read out, and things sent to your phone | An ntfy server. See [Notifications and approvals](notifications-and-approvals.md). | "Notifications need ntfy, which isn't set up. Add your ntfy server on the settings page, under Notifications." |
 | Plans written into your notes | A git repository for your notes, on GitHub. See [What it can do](what-it-can-do.md). | "Plans need your notes vault, which isn't set up. Add its git address and my key for it on the settings page, under Plans." |
 | A satellite's room, and Nova as devices in Home Assistant | Home Assistant, an MQTT broker and an administrator's token. See [Home Assistant](home-assistant.md). | Nothing: every satellite is treated as a room of its own. |
+| "Hey Nova" on an Android phone in the car | A car the phone is paired with over Bluetooth, and a model for "Hey Nova" on the brain, which Nova doesn't come with. See [Driving mode](install/phone.md#driving-mode). | Nothing: the phone's screen says "Can't listen yet", and you tap. |
 | A clock on a tablet | An Android tablet or old phone that runs Fully Kiosk Browser, on your Wi-Fi. See [Setting up the clock display](clock-display.md). | Nothing. |
 | The settings page at a public address | Nginx Proxy Manager in front of it, and a page password. See [The settings page](settings-page.md). | Nothing: the page stays at its Tailscale address. |

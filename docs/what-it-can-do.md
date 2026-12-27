@@ -2,7 +2,7 @@
 
 This page lists what you can ask Nova for, area by area, with what each needs and where its own page is.
 
-The examples say "Hey Nova". Yours is the wake word you chose at set-up, and there is none at a PC, a Mac or an Android phone: you press the shortcut, or tap, and then speak. The assistant itself is always called Nova: only the wake word is yours to choose.
+The examples say "Hey Nova". Yours is the wake word you chose at set-up, and there is none at a PC, a Mac or an Android phone: you press the shortcut, or tap, and then speak. The one exception is a phone [on a drive](#on-a-drive), which listens for "Hey Nova". The assistant itself is always called Nova: only the wake word is yours to choose.
 
 An area which needs something of yours, such as Home Assistant or a Google account, says so. The rest work on a new install with nothing else set up.
 
@@ -88,7 +88,7 @@ Several things from a few words of your choosing ("Hey Nova, good morning"), or 
 
 ## Conversations
 
-"Hey Nova, let's talk" opens a conversation: you talk, Nova answers, and it listens again by itself, with no wake word or press between turns. It ends when you say "that's all" or "goodbye", or after five minutes of quiet, when Nova says "I'll leave it there." Until it ends, your other satellites ignore "Hey Nova", unless Home Assistant has them in another room. A conversation on a phone quiets them all while it is on your home's Wi-Fi, and none while it isn't.
+"Hey Nova, let's talk" opens a conversation: you talk, Nova answers, and it listens again by itself, with no wake word or press between turns. It ends when you say "that's all" or "goodbye", or after five minutes of quiet, when Nova says "I'll leave it there." Until it ends, your other satellites ignore "Hey Nova", unless Home Assistant has them in another room. A conversation on a phone quiets them all while it is on your home's Wi-Fi, and none while it isn't, or on a drive.
 
 A conversation uses the same quick Claude model as everything else until you say "think harder", or until the talk turns to planning if you allow that. It then moves up to a bigger model, which thinks for longer and costs more for each reply, and comes back down on "quick answers" or when the conversation ends. Which model, and its prices, are on the settings page, under Conversation and Claude. The reasons are in [decision 0039](decisions/0039-conversation-mode.md).
 
@@ -144,7 +144,11 @@ See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the 
 
 With Nova's app on the phone, tap the orb and ask, at home or away: "set a timer for ten minutes", "what have I got on tomorrow?", "turn off the kitchen lights", "let's talk". Nova answers through the phone or its headphones, and music on the phone pauses meanwhile. For a timer set at the phone, at home Nova asks whether it should go off on the Pi or the phone. Away from home it goes off on the phone, with the app closed and with no signal too.
 
-There is no "Hey Nova" there, and Nova plays no music on the phone, opens no apps on it and saves no notes to it. See [An Android phone](install/phone.md).
+There is no "Hey Nova" there but on a drive. Nova plays no music on the phone, opens no apps on it and saves no notes to it. See [An Android phone](install/phone.md).
+
+### On a drive
+
+Press "Start driving" in the app as you set off, and give your fingerprint once. Then say "Hey Nova" and ask, and touch nothing: with the map in front, with the screen off, and over an answer. You can ask for whatever you can ask at the phone. Something big, such as removing an event from your calendar, is read back to you, and a plain yes does it. It pauses by itself when you leave the car, and "end driving mode" ends it. Needs an Android phone, a car it is paired with over Bluetooth and a model for "Hey Nova": see [Driving mode](install/phone.md#driving-mode).
 
 ## The computer's power
 

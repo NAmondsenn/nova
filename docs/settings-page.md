@@ -44,7 +44,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 
 **Nova**
 
-- **Satellites**: each one's microphone, names and room, and adding or removing one. On a phone's row, which of its Bluetooth devices is your car, and forgetting its fingerprint.
+- **Satellites**: each one's microphone, names and room, and adding or removing one. On a phone's row, for [driving mode](install/phone.md#driving-mode): "Your car", which of its Bluetooth devices that is, and "Forget its fingerprint".
 - **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite, and Nova's app for an Android phone.
 - **Approvals**: your passkeys, which computers may approve, and recent approvals.
 - **Updates**: how each machine's last update went, a new version of the phone's app, Update Nova, and "Updates follow".
@@ -52,7 +52,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 - **Claude**: whether Nova may search the web when it needs to, the daily spending alert, and the prices Nova counts with.
 - **Helper**: the helper's address and key, the most one job may cost and the most it may spend in a day, who pays for code work and the most that may cost, how it stands (Working, Can't reach it or Not set up) with how many jobs need you and what it has spent today, and a button to the Jobs page, where each job is shown step by step and a change asks you what it needs to.
 - **Conversation**: how a conversation listens, and the bigger model.
-- **Phone**: driving mode in Nova's app on an Android phone: how long a stop may last, how long a walk lasts before Nova asks, and how sure the phone must be of its wake word.
+- **Phone**: driving mode in Nova's app on an Android phone: how long a stop may last, how long a walk lasts before Nova asks, and how sure the phone must be that it heard "Hey Nova". All three reach the phone at once, or when it next connects. Making either time longer asks for your approval.
 - **Plans**: your plans, and the notes vault they go to.
 - **Notifications**: your ntfy server, its topics and the quiet hours.
 - **Memory**: what Nova remembers about you, and forgetting it.

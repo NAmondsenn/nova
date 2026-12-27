@@ -1,6 +1,6 @@
 # 0054: Nova on an Android phone
 
-23 December 2026 · Status: In use · Agreed with the user in chat
+23 December 2026 · Status: In use (changed by [0057](0057-driving-mode.md)) · Agreed with the user in chat
 
 **Context.** Nova could be talked to at a Pi, a PC and a Mac, and none of them leaves the house in a pocket. For something quick a phone is already faster by hand, so he wants Nova there for when his hands are busy: out walking, or on the road. The two things that matter most to him there are talking a project through and, later, his other work by voice. This record is the first piece: an app which is tapped and talked to, and which rings what was set at it. A small test app came first and was thrown away. It showed that a phone's own microphone hears a wake word over music and road noise most of the time and misses some when the music is loud, so the wake word waits for a piece of its own.
 
@@ -44,3 +44,5 @@
 - Nova doesn't tell people apart, so the daily article ([0053](0053-the-daily-article.md)) is said to whoever talks to her first, at a phone too.
 
 **Hardware.** None shapes this piece: the phone records and plays, and the brain does the rest. Two people talking at once share the brain's speech-to-text, which has no graphics card, so both would wait longer.
+
+**Since** (27 December 2026). [0057](0057-driving-mode.md): on a drive the phone hears "Hey Nova" itself. There, and on a walk, 3 no longer holds: the link stays up with the app closed, for as long as the user has the drive on. With no drive all of this is as it was.

@@ -86,6 +86,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 **The phone**
 
 - [0054](0054-nova-on-the-phone.md): an app for an Android phone, one more satellite, tapped to talk.
+- [0057](0057-driving-mode.md): driving mode, where the phone hears "Hey Nova" and one fingerprint does for the drive.
 
 **The clock**
 
@@ -123,10 +124,11 @@ None is wholly superseded. These are in use with a part of them changed by a lat
 - [0026](0026-the-pc-as-a-push-to-talk-satellite.md): what it left for later and how the PC is updated, by [0034](0034-opening-things-and-commands-at-the-computer.md), [0038](0038-nova-on-the-computer-as-an-app.md), [0040](0040-update-once-everything-updates.md) and [0041](0041-nova-on-the-mac-as-an-app.md).
 - [0031](0031-windows-media-controls.md): what the Start menu's shortcut does, by [0038](0038-nova-on-the-computer-as-an-app.md), and where music plays, by [0046](0046-music-in-feishin.md).
 - [0034](0034-opening-things-and-commands-at-the-computer.md): shutting down without asking first, by [0037](0037-approval-for-big-actions.md).
-- [0037](0037-approval-for-big-actions.md): asking first in a conversation, by [0039](0039-conversation-mode.md), Touch ID, by [0041](0041-nova-on-the-mac-as-an-app.md), and whether running a helper is a big action, by [0052](0052-the-helper.md).
+- [0037](0037-approval-for-big-actions.md): asking first in a conversation, by [0039](0039-conversation-mode.md), Touch ID, by [0041](0041-nova-on-the-mac-as-an-app.md), whether running a helper is a big action, by [0052](0052-the-helper.md), and how a big action is approved on a drive, by [0057](0057-driving-mode.md).
 - [0038](0038-nova-on-the-computer-as-an-app.md): the Mac's menu, by [0041](0041-nova-on-the-mac-as-an-app.md).
 - [0039](0039-conversation-mode.md): what becomes of a plan, by [0042](0042-plans-into-the-vault.md).
 - [0040](0040-update-once-everything-updates.md): the Mac, by [0043](0043-the-mac-updates-itself.md), a phone, which its user updates, by [0054](0054-nova-on-the-phone.md), and what starts an update, by [0055](0055-the-helper-makes-changes.md).
 - [0041](0041-nova-on-the-mac-as-an-app.md): how it is updated, by [0043](0043-the-mac-updates-itself.md), and where music plays, by [0046](0046-music-in-feishin.md).
 - [0049](0049-the-pages-password.md): what a login can do, by [0037](0037-approval-for-big-actions.md).
 - [0052](0052-the-helper.md): what the helper may do, when Nova says how a job went and who pays, for a change, by [0055](0055-the-helper-makes-changes.md).
+- [0054](0054-nova-on-the-phone.md): no wake word on the phone, and nothing running with the app closed, by [0057](0057-driving-mode.md).
