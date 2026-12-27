@@ -40,7 +40,7 @@ NOTHING_NAMED = "what you asked for"
 
 # What each stage of a change, and each thing one can wait for, is for Claude. What it needs is never quoted.
 STAGE_WORDS = {"planning": "planning it now", "building": "working on it now", "checking": "trying it out now",
-               GOING_LIVE: "putting it live now"}
+               GOING_LIVE: "putting it live now", "fixing": "putting it right now"}
 WAITING_WORDS = {QUESTION: "waiting for them to answer a question, which is on the Jobs page",
                  CARD: "ready, and waiting for them to look at it on the Jobs page",
                  LIMIT: "waiting for Claude's limit to reset, after which it goes on by itself"}

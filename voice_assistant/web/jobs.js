@@ -73,7 +73,7 @@
 
   // What a running change is at.
   const STAGE_WORDS = {
-    looking: "Investigating", planning: "Planning", building: "Building", checking: "Reviewing", going_live: "Going live",
+    looking: "Investigating", planning: "Planning", building: "Building", checking: "Reviewing", going_live: "Going live", fixing: "Fixing",
   };
   const GOING_LIVE = "going_live";
   // Whose steps are the work on a change, and not what was read to look into it.

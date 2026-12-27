@@ -162,7 +162,7 @@ A bad field is `400` with a word which names it, such as `bad_quoted`, `bad_answ
 
 ### A helper which makes changes
 
-`stage` is where a change is: `looking`, `planning`, `building`, `checking` or `going_live`, and empty while it's queued and once it has ended. `update` is `true` when the change is to Nova's own code, is on its GitHub's `main`, and waits for Nova to be updated.
+`stage` is where a change is: `looking`, `planning`, `building`, `checking`, `going_live` or `fixing` (something small is being put right on a server, such as a crash restarted, a failed backup run again or a full disk cleared, without anybody being asked), and empty while it's queued and once it has ended. A change which was looked into and waits its turn is given as `queued` again until it goes on. `update` is `true` when the change is to Nova's own code, is on its GitHub's `main`, and waits for Nova to be updated.
 
 `ready_at` is when a running change is likely to have its card, or to be live once its `stage` is `going_live`: seconds since 1970, or `null` while nobody can tell. It is a guess, which the helper makes by how long the last changes took, and the Jobs page says it to the next five minutes, or "any minute". A helper can leave it out.
 

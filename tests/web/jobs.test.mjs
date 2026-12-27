@@ -1241,8 +1241,8 @@ test("jobs which need him stand at the top under Waiting for you, with a word of
 test("a running change says its stage in plain words, and one which waits what for", () => {
   const { page } = standIn(() => ({ body: LISTED([]) }));
   const words = (more) => page.standsAs(change(ID, more));
-  assert.deepEqual(["looking", "planning", "building", "checking", "going_live", ""].map((stage) => words({ stage })),
-    ["Investigating", "Planning", "Building", "Reviewing", "Going live", "In progress"]);
+  assert.deepEqual(["looking", "planning", "building", "checking", "going_live", "fixing", ""].map((stage) => words({ stage })),
+    ["Investigating", "Planning", "Building", "Reviewing", "Going live", "Fixing", "In progress"]);
   assert.equal(words({ status: "queued", stage: "" }), "Queued");
   assert.equal(words({ status: "waiting", needs: QUESTION }), "Waiting for you");
   assert.equal(words({ status: "waiting", needs: CARD }), "Waiting for you");

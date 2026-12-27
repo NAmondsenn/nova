@@ -1406,7 +1406,7 @@ def test_how_a_change_stands_is_told_in_words(helper, server, clock):
     id = change(helper)
     for stage, words in (("looking", "looking into it now"), ("planning", "planning it now"),
                          ("building", "working on it now"), ("checking", "trying it out now"),
-                         ("going_live", "putting it live now"), ("other", "looking into it now")):
+                         ("going_live", "putting it live now"), ("fixing", "putting it right now"), ("other", "looking into it now")):
         server.goes_on(id, stage)
         assert f"> the clock's light, asked just now: {words}." in helper.describe()["message"]
     for kind, words in (("question", "waiting for them to answer a question, which is on the Jobs page"),
