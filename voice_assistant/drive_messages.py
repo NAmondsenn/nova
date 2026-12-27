@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 CHECK = 1.0
 
 # Said once a drive: the brain has forgotten that it was unlocked - and it began with no link, so never was.
-LOCKED_AGAIN = "Big things need your fingerprint again. Tap Unlock big things when you've stopped."
-LOCKED = "Big things are locked. Tap Unlock big things when you've stopped."
+LOCKED_AGAIN = "Big things need your fingerprint again. Tap Unlock when you've stopped."
+LOCKED = "Big things are locked. Tap Unlock when you've stopped."
 
 # What only a phone which connected on a drive may say.
 ONLY_ON_A_DRIVE = ("drive_ask", "drive_start", "drive_resume", "drive_ending")
@@ -131,7 +131,7 @@ class DriveMessages:
         satellite = session.satellite
         name, driving = satellite.name, self.brain.driving
         challenge = why = None
-        starts = started = astray = False
+        joins = started = astray = False
         # Taken and done in one hold of the lock, so none is ever out of the queue and not yet done as a newer
         # connection takes this one's place. The change is made only while this is the phone's connection now, so
         # one it has already replaced can't unlock, or carry on, the drive after it - see gone for the rest.
@@ -151,7 +151,9 @@ class DriveMessages:
                 astray = True
             elif kind == "drive_ask":
                 driving.begin(name)
-                starts = driving.is_new(name)
+                # Known from here on, for a drive_resume after it.
+                driving.is_new(name)
+                joins = satellite.drive == "car" and driving.joins_car(name)
                 challenge = driving.challenge(name)
                 why = "no_key" if challenge is None else None
             elif kind == "drive_start":
@@ -166,7 +168,9 @@ class DriveMessages:
                     # What the phone doesn't believe is unlocked isn't: a drive which ended with no link to say
                     # so mustn't leave the next one unlocked.
                     driving.lock(name)
-                    starts = new
+                # One which was unlocked and is new here is the one he has been on, which a brain started again
+                # since knows nothing of, so a mute of his may be from the middle of it.
+                joins = satellite.drive == "car" and driving.joins_car(name) and not (new and message["big"])
                 if not driving.resume(name) and message["big"]:
                     why = "restarted"
         if not satellite.connected:
@@ -178,12 +182,16 @@ class DriveMessages:
             logger.warning(f"The {name} satellite sent {kind} on a connection which isn't a drive's")
             self._tell(satellite)
             return True
-        if starts and satellite.drive == "car":
-            # Muted before the drive, it would hear nothing in the car, where no hand is free to unmute it.
+        if joins:
+            # Muted before that, it would hear nothing in the car, where no hand is free to unmute it. Not as a walk
+            # begins, which is pressed to talk, but as that joins the car.
             self._unmute(session)
         if kind == "drive_ending":
             self._ask_to_keep_going(session)
         elif kind == "drive_end" and message["aloud"]:
+            # In a conversation it would wait for a gap, and the phone lets go before there is one: it records nothing
+            # more by now, so the brain hears no end of a turn.
+            session.end_conversation("said")
             # The phone lets go of the link once told, so only when this has been heard.
             self._say(session, DRIVE_OVER, then=lambda said: self._tell(satellite))
         elif challenge is not None:
@@ -216,7 +224,7 @@ class DriveMessages:
     def _unmute(session) -> None:
         """Lets go of a phone's own mute, if it's muted."""
         if session.muted:
-            logger.info(f"The {session.satellite.name} satellite starts a drive, so it's listening again")
+            logger.info(f"The {session.satellite.name} satellite is in the car, so it's listening again")
             session.set_muted(False)
 
     @staticmethod

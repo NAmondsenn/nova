@@ -50,6 +50,8 @@ class _Drive:
     # Whether is_new has said that it is, and that big things are locked on it has been said.
     known: bool = False
     told: bool = False
+    # Whether joins_car has said that its phone is in the car.
+    in_car: bool = False
 
 
 @dataclass
@@ -305,6 +307,15 @@ class Driving:
             if drive is None or drive.known:
                 return False
             drive.known = True
+            return True
+
+    def joins_car(self, satellite: str) -> bool:
+        """Whether the drive a phone is on is in the car for the first time, which this says once: it may begin as a walk."""
+        with self._lock:
+            drive = self._current(satellite)
+            if drive is None or drive.in_car:
+                return False
+            drive.in_car = True
             return True
 
     def challenge(self, satellite: str) -> Optional[bytes]:

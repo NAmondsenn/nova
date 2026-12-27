@@ -41,6 +41,7 @@ from voice_assistant.conversation import NOT_CAUGHT, Reply
 from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOTHING_RINGING
 from voice_assistant.session import ARTICLE_OFFER
 from voice_assistant.devices import RangLately
+from voice_assistant.drive_messages import DriveMessages
 from voice_assistant.driving import Driving
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.lists import Lists
@@ -2542,6 +2543,23 @@ def test_end_driving_mode_is_said_before_the_phone_is_told(unlocked, brain):
     assert brain.tts.said == ["Driving mode off."] and not brain.driving.on("phone")
     kinds = [message["type"] for message, _ in far.received]
     assert kinds.index("stream_end") < kinds.index("drive")
+
+
+def test_end_driving_pressed_in_a_conversation_is_said_within_the_phones_wait(unlocked, brain):
+    session, far, updates = unlocked("Let's talk.", "")
+    brain._lock = threading.RLock()
+    far.wake(said())
+    assert wait_for(lambda: len(far.messages("listen")) == 1, seconds=TURNS)
+    # What the phone does: it says so, and records nothing more, whatever it is asked.
+    far.say("drive_end", aloud=True)
+    far.say("audio_end", reason="cancelled")
+    satellite = session.satellite
+    assert wait_for(lambda: not satellite.drive_messages.empty())
+    assert DriveMessages(brain)._take_one(session)
+    # It keeps the link for five seconds.
+    assert wait_for(lambda: brain.tts.said[-1] == "Driving mode off.", seconds=5)
+    assert wait_for(lambda: far.messages("drive"))
+    assert not brain.open_conversation.on_at("phone")
 
 
 @pytest.mark.parametrize("answer, longer", [("Yes.", 1), ("Yeah.", 1), ("No.", 0), ("", 0), ("What time is it?", 0)])

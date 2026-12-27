@@ -358,6 +358,18 @@ def test_only_one_request_for_a_key_waits_a_phone_and_a_new_password_voids_it(wo
     assert world.driving.ask_for_key("phone")
 
 
+def test_a_drive_joins_the_car_once_and_the_next_one_again(world):
+    world.off(PhoneKey())
+    assert world.driving.joins_car("phone") is True and world.driving.joins_car("phone") is False
+    world.driving.pause("phone")
+    world.driving.resume("phone")
+    assert world.driving.joins_car("phone") is False
+    world.driving.end("phone")
+    assert world.driving.joins_car("phone") is False
+    world.driving.begin("phone")
+    assert world.driving.joins_car("phone") is True
+
+
 def test_a_drive_is_new_once_and_the_same_one_across_a_lost_link(world):
     phone = world.off(PhoneKey())
     assert world.driving.is_new("phone") is True and world.driving.is_new("phone") is False

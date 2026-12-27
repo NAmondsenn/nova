@@ -235,6 +235,9 @@ class FakeSession:
     def set_muted(self, muted):
         self.muted = muted
 
+    def end_conversation(self, reason):
+        self.ended = getattr(self, "ended", []) + [reason]
+
     def ask_to_keep_going(self):
         self.asked_to_keep_going = getattr(self, "asked_to_keep_going", 0) + 1
 
@@ -7135,7 +7138,7 @@ def test_going_on_after_a_stop_which_ran_out_begins_a_locked_drive_and_says_so(p
     later = time.monotonic() + 15 * 60 + 1
     monkeypatch.setattr(phone.brain.driving, "_now", lambda: later)
     assert phone.said("drive_resume", big=True) == {**SHUT, "why": "restarted"}
-    said = ["Big things need your fingerprint again. Tap Unlock big things when you've stopped."]
+    said = ["Big things need your fingerprint again. Tap Unlock when you've stopped."]
     assert wait_for(lambda: phone.session.announced == said)
     assert not phone.covered() and phone.fingerprint() == OPEN
 
@@ -7166,7 +7169,7 @@ def test_a_restart_in_the_middle_of_a_drive_says_big_things_need_the_fingerprint
     phone.on("car")
     phone.session.muted = True
     assert phone.said("drive_resume", big=True) == {**SHUT, "why": "restarted"}
-    said = ["Big things need your fingerprint again. Tap Unlock big things when you've stopped."]
+    said = ["Big things need your fingerprint again. Tap Unlock when you've stopped."]
     assert wait_for(lambda: phone.session.announced == said)
     # At the voice's own volume with no sound first, and the same drive, so a mute he made during it stands.
     assert (phone.session.kinds, phone.session.sounds, phone.session.muted) == (["general"], [None], True)
@@ -7179,7 +7182,7 @@ def test_a_restart_in_the_middle_of_a_drive_says_big_things_need_the_fingerprint
 
 def test_a_drive_begun_with_no_link_says_once_that_big_things_are_locked_when_it_connects(phone):
     assert phone.on("car", "drive_resume", big=False) == SHUT
-    said = ["Big things are locked. Tap Unlock big things when you've stopped."]
+    said = ["Big things are locked. Tap Unlock when you've stopped."]
     assert wait_for(lambda: phone.session.announced == said)
     phone.on("car", "drive_resume", big=False)
     time.sleep(0.1)
@@ -7252,6 +7255,42 @@ def test_a_phone_muted_before_the_drive_listens_in_the_car(phone):
     phone.session.muted = True
     phone.fingerprint("walk")
     assert phone.session.muted is True
+
+
+def test_a_phone_muted_before_a_walk_listens_as_that_joins_the_car(phone):
+    # He taps Start driving before he turns the ignition on, so the drive begins as a walk.
+    phone.on("walk")
+    phone.session.muted = True
+    assert phone.fingerprint("walk") == OPEN and phone.session.muted is True
+    phone.on("car")
+    phone.session.muted = True
+    assert phone.said("drive_resume", big=True) == OPEN and phone.session.muted is False
+    # Only that once: a mute of his in the car stands through a petrol stop and a new fingerprint.
+    phone.said("drive_pause")
+    phone.on(None)
+    phone.on("car")
+    phone.session.muted = True
+    phone.said("drive_resume", big=True)
+    phone.fingerprint()
+    assert phone.session.muted is True
+
+
+@pytest.mark.parametrize("then, fields", [("drive_ask", {}), ("drive_resume", {"big": False})])
+def test_a_walk_whose_fingerprint_was_never_given_is_unmuted_by_the_car_too(phone, then, fields):
+    phone.on("walk", "drive_resume", big=False)
+    phone.on("car")
+    phone.session.muted = True
+    phone.link.say(then, **fields)
+    assert wait_for(lambda: phone.session.muted is False)
+
+
+def test_end_driving_pressed_in_a_conversation_ends_that_before_it_is_said(phone):
+    # Its announcement waits for a gap, and the phone lets go of the link after five seconds.
+    phone.on("car")
+    ended = []
+    phone.session.announce = lambda message, **how: ended.append((message, list(phone.session.ended))) or True
+    assert phone.said("drive_end", aloud=True) == {"on": False, "big": False}
+    assert ended == [("Driving mode off.", ["said"])]
 
 
 def test_a_walk_which_is_nearly_over_is_asked_about(phone):
