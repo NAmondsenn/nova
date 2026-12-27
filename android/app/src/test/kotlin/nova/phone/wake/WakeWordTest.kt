@@ -55,6 +55,19 @@ class WakeWordTest {
         assertEquals(first, chunks.map { wake.score(it) })
     }
 
+    @Test fun `its twin goes on from what it has heard, and each then hears its own sound`() {
+        val scores = chunks.map { wake.score(it) }
+        wake.reset()
+        for (chunk in chunks.take(25)) wake.score(chunk)
+        val twin = wake.twin()
+        // The one hears the rest, and the other silence in between.
+        val rest = chunks.drop(25).map {
+            wake.score(ShortArray(WakeWord.CHUNK))
+            twin.score(it)
+        }
+        assertEquals(scores.drop(25), rest)
+    }
+
     private fun floats(row: JSONArray) = FloatArray(row.length()) { row.getDouble(it).toFloat() }
 
     /** The sound make_wake_expected.py makes, the same to the sample. */

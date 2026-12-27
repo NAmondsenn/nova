@@ -77,7 +77,7 @@ private const val SILENCE = 3 * RATE
 class Listening(
     private val source: Source, private val load: () -> WakeWord?, private val bar: () -> Float,
     private val onWake: (Woken) -> Unit, private val onHearing: (Boolean) -> Unit,
-    private val pause: Duration = 1.seconds,
+    private val pause: Duration = 1.seconds, private val cleaner: Cleaner? = null,
 ) : Ear {
     private var threads = listOf<Thread>()
 

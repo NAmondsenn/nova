@@ -17,6 +17,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.sin
 import kotlin.time.Duration.Companion.milliseconds
 
 /** How long to wait for what should happen, in seconds: far longer than it takes, as GitHub's machines are slow and shared. */
@@ -43,9 +44,12 @@ class ListeningTest {
     private fun sample(at: Int) = (at % 30_000 + 1).toShort()
 
     /** That from one place to another, as it is sent. */
-    private fun heard(from: Int, to: Int) = ByteArray((to - from) * 2) { byte ->
-        (sample(from + byte / 2).toInt() shr (8 * (byte % 2))).toByte()
+    private fun heard(from: Int, to: Int, sound: (Int) -> Short = ::sample) = ByteArray((to - from) * 2) { byte ->
+        (sound(from + byte / 2).toInt() shr (8 * (byte % 2))).toByte()
     }
+
+    /** What is left of the sound at this place without Nova's voice, which is never what the microphone hears. */
+    private fun cleaned(at: Int) = (-sample(at)).toShort()
 
     private class PretendMicrophone : Source {
         // What each read is to give, and null for one which fails.
@@ -85,7 +89,26 @@ class ListeningTest {
         }
     }
 
+    /** What takes Nova's voice out: it gives what [without] says for the chunk which begins there. */
+    private class PretendCleaner : Cleaner {
+        val at = AtomicInteger()
+        val resets = AtomicInteger()
+        @Volatile var without: (Int) -> ShortArray? = { null }
+
+        override fun clean(chunk: ShortArray, atNanos: Long): ShortArray? {
+            // Heard by now, and the first of it no longer ago than the chunk is long and a slow machine takes.
+            assertTrue("$atNanos", System.nanoTime() - atNanos in 80_000_000L..5_000_000_000L)
+            return without(at.getAndAdd(chunk.size))
+        }
+
+        override fun reset() {
+            at.set(0)
+            resets.incrementAndGet()
+        }
+    }
+
     private val microphone = PretendMicrophone()
+    private val cleaner = PretendCleaner()
     private var at = 0
     @Volatile private var usable = true
     private val loads = Semaphore(0)
@@ -110,7 +133,7 @@ class ListeningTest {
         judged.release()
         onScore()
         bar
-    }, wakes::add, hearing::add, PAUSE)
+    }, wakes::add, hearing::add, PAUSE, cleaner)
 
     private lateinit var listening: Listening
 
@@ -353,5 +376,58 @@ class ListeningTest {
         assertArrayEquals(heard(0, CHUNK), wakes.next()!!.preRoll)
         assertEquals(2, microphone.opened.get())
         assertEquals(0, pieces.size)
+    }
+
+    @Test fun `said over Nova, what is sent begins a second before the wake and is the cleaned sound`() {
+        // She speaks from the sixth chunk to the thirtieth, and there is still some of her until the thirty-third.
+        cleaner.without = { from -> if (from / CHUNK in 5 until 33) ShortArray(CHUNK) { cleaned(from + it) } else null }
+        wakeAt = 25
+        begin()
+        hear(24)
+        assertArrayEquals(heard(25 * CHUNK - 16_000, 25 * CHUNK, ::cleaned), wakes.next()!!.preRoll)
+        hear(3)
+        assertTrue(listening.open(pieces::add))
+        hear(12)
+        // It goes on where that ended, without her for as long as she is there, and has all of what comes then.
+        assertArrayEquals(heard(25 * CHUNK, 33 * CHUNK, ::cleaned) + heard(33 * CHUNK, 40 * CHUNK), recorded())
+        assertEquals(1, cleaner.resets.get())
+    }
+
+    @Test fun `once she has been quiet for a while a wake is as any other`() {
+        cleaner.without = { from -> if (from / CHUNK < 5) ShortArray(CHUNK) { cleaned(from + it) } else null }
+        wakeAt = 20
+        begin()
+        hear(19)
+        assertArrayEquals(heard(20 * CHUNK - 4800, 20 * CHUNK), wakes.next()!!.preRoll)
+    }
+
+    @Test fun `both sounds are judged and either may wake it`() {
+        // A tone and silence, of which the model is not as sure. Nothing here is much like the wake word.
+        val sounds = listOf<(Int) -> Short>({ (6000 * sin(it * 0.2)).toInt().toShort() }, { 1 })
+        // As many as the judging may be behind, so that none is left out.
+        val chunks = 25
+        val highest = sounds.map { sound ->
+            word()!!.use { word -> (0 until chunks).maxOf { at -> word.score(ShortArray(CHUNK) { sound(at * CHUNK + it) }) } }
+        }
+        val bar = (highest[0] + highest[1]) / 2
+        val more = sounds[if (highest[0] > highest[1]) 0 else 1]
+        val less = sounds[if (highest[0] > highest[1]) 1 else 0]
+
+        fun check(heard: (Int) -> Short, left: (Int) -> Short, wakes: Boolean) {
+            cleaner.without = { from -> ShortArray(CHUNK) { left(from + it) } }
+            judged.drainPermits()
+            at = 0
+            listening = Listening(microphone, ::word, { bar.also { judged.release() } }, this.wakes::add, {}, PAUSE, cleaner)
+            start()
+            hear(chunks, heard)
+            if (wakes) assertNotNull(this.wakes.next()) else awaitJudged(chunks)
+            stop()
+            // Said once, it is one wake, though both have it.
+            assertEquals(0, this.wakes.size)
+        }
+        check(less, less, wakes = false)
+        check(more, less, wakes = true)
+        check(less, more, wakes = true)
+        check(more, more, wakes = true)
     }
 }

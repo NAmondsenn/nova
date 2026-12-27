@@ -62,6 +62,8 @@ class WakeWord(melspectrogram: ByteArray, embedding: ByteArray, wakeWord: ByteAr
         repeat(WINDOW) { rows.addLast(FloatArray(BANDS) { 1f }) }
     }
 
+    fun twin() = this
+
     override fun close() {
         for (model in models) model.close()
     }

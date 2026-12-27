@@ -88,6 +88,20 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
  */
 internal fun usageOf(kind: String) = if (kind == "announcement") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
 
+/** Told what is coming out: 16-bit mono sound at a rate, and when its first sample does, by System.nanoTime. */
+typealias OnPlayed = (pcm: ShortArray, rate: Int, atNanos: Long) -> Unit
+
+/** One sound at [rate] as it comes out. */
+internal class Outgoing(private val rate: Int, private val channels: Int, frames: Int) {
+    fun gave(at: Long, pcm: ByteArray, from: Int, count: Int) {}
+
+    fun stamped(frame: Long, atNanos: Long, head: Long, now: Long) {}
+
+    fun untold(head: Long) = 0L
+
+    fun tell(head: Long, now: Long, volume: Float, onPlayed: OnPlayed) = onPlayed(ShortArray(0), rate, now)
+}
+
 /** The phone's speaker, or whatever is connected to it. Everything but [onEnded] is for one thread. */
 class PhoneMouth(context: Context) : Mouth {
     private val assets = context.assets
