@@ -3601,7 +3601,8 @@ class OnADrive:
                                       tell_phone=lambda kind, **fields: self.told.append((kind, fields)))
         self.llm = FakeLLM(*replies)
         self.conversation = _conversation(llm=self.llm, actions=self.actions, **settings,
-                                          intents=LocalIntents(driving=lambda: self.driving.on("phone")))
+                                          intents=LocalIntents(driving=lambda: self.driving.on("phone"),
+                                                               at_phone=lambda: True))
 
     def say(self, text, **how):
         return self.conversation.handle(text, **how)
@@ -3789,6 +3790,14 @@ def test_end_driving_mode_with_no_drive_on_says_so(on_a_drive):
     assert (reply.say, reply.after, drive.told) == ("Driving mode isn't on here.", [], [])
     # What could be about anything is Claude's then.
     assert drive.say("stop driving").say == "Take care."
+
+
+@pytest.mark.parametrize("said, tool", [("turn off driving mode", "control_home"), ("turn walking mode off", "control_home"),
+                                        ("walking mode off", None), ("end driving mode", None), ("stop driving", None)])
+def test_ending_driving_mode_is_only_taken_at_a_phone(said, tool):
+    # Anywhere else it may be a scene or a switch of the house's, so it goes where it went before: Assist or Claude.
+    taken = LocalIntents(home=object(), driving=lambda: False).match(said)
+    assert (taken and [action.tool for action in taken["actions"]]) == (tool and [tool])
 
 
 def test_the_name_of_driving_mode_alone_ends_nothing(on_a_drive):

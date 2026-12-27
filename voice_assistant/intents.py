@@ -515,7 +515,7 @@ class LocalIntents:
                  conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
                  music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None,
                  article=None, can_snooze: Optional[Callable[[], bool]] = None,
-                 driving: Optional[Callable[[], bool]] = None):
+                 driving: Optional[Callable[[], bool]] = None, at_phone: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -566,6 +566,8 @@ class LocalIntents:
                 otherwise left to Claude. Without it, never.
             driving: Says whether the user is on a drive here, with the phone app - see driving.py - so "stop
                 driving" is only taken then, and otherwise left to Claude. Without it, never.
+            at_phone: Says whether the user is at a phone, so "turn off driving mode" is only taken there, and
+                elsewhere goes to Assist or Claude as anything else does. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -586,6 +588,7 @@ class LocalIntents:
         self.article = article
         self.can_snooze = can_snooze
         self.driving = driving
+        self.at_phone = at_phone
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
         # When the day's article was last said here, by time.monotonic - see article_given. None once anything
@@ -614,7 +617,7 @@ class LocalIntents:
             (END_CONVERSATION, self._conversation_ended),
             (STOP_CONVERSATION, self._conversation_ended),
             # Ending driving mode. Before Assist's "turn off", which it would be a thing of.
-            (END_DRIVING_MODE, self._drive_ended),
+            (END_DRIVING_MODE, self._drive_ended_at_phone),
             (END_DRIVE, self._drive_ended_here),
             (WRITE_UP_PLAN, self._write_up_plan),
             (LIST_PLANS, self._list_plans),
@@ -917,13 +920,17 @@ class LocalIntents:
             return None
         return self._result("Okay.", [Action("end_conversation")])
 
-    def _drive_ended(self, found) -> Dict:
-        # Whether or not one is on, as it says so when none is.
+    def _drive_ended(self) -> Dict:
         return self._result("Okay.", [Action("end_driving_mode")])
+
+    def _drive_ended_at_phone(self, found) -> Optional[Dict]:
+        # Whether or not one is on, as it says so when none is. Only a phone has one: anywhere else it may be a
+        # scene or a switch of the house's.
+        return self._drive_ended() if self.at_phone is not None and self.at_phone() else None
 
     def _drive_ended_here(self, found) -> Optional[Dict]:
         # Only on one, as anywhere else it may be about anything.
-        return self._drive_ended(found) if self.driving is not None and self.driving() else None
+        return self._drive_ended() if self.driving is not None and self.driving() else None
 
     def _ended_after(self, found) -> Optional[Dict]:
         # As any end, with the words heard in front of the command as they were said, under "before": a
