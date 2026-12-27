@@ -15,7 +15,10 @@ interface Source {
     /** Opens it, or gives false if it can't be had, and then there is nothing to close. */
     fun open(): Boolean
 
-    /** Waits until there is enough sound to fill [into], and does. False if the microphone has failed. */
+    /**
+     * Waits until there is enough sound to fill [into], and does. False if the microphone has failed, as one
+     * has which gives nothing for a second or so: [Listening.stop] waits for this, so it may never wait for ever.
+     */
     fun read(into: ShortArray): Boolean
 
     /** Whether Android gives silence instead of what the microphone hears, as in a phone call. */
@@ -34,18 +37,30 @@ private const val PIECE = RATE / 10
 /** How much of the sound before a wake is given with it, as a satellite's usual pre_roll. */
 private const val PRE_ROLL = 3 * RATE / 10
 
-/** How much of the sound is kept, and how much of that the judging may be behind before it leaves some out. */
-private const val KEPT = 5 * RATE
+/** How much of the sound the judging may be behind before it leaves some out. */
 private const val BEHIND = 2 * RATE
 
-/** How long after a wake a recording still begins where that was, and how many zeros in a row are no microphone's. */
-private const val OF_A_WAKE = 2 * RATE
+/**
+ * How long after onWake was given a wake a recording still begins where that was. It is more than the three
+ * seconds Talk waits for a brain it can't reach. A recording later than that is taken for one of its own.
+ */
+private const val FOR_TALK = 4 * RATE
+
+/**
+ * How much of the sound is kept. A wake can be the two seconds old which the judging is behind as it is given,
+ * and another four as its recording begins, whose first pieces only go with the next chunk. The last second is
+ * for that, and for a score which takes long.
+ */
+private const val KEPT = BEHIND + FOR_TALK + RATE
+
+/** How many zeros in a row are no microphone's. */
 private const val SILENCE = 3 * RATE
 
 /**
  * Hears the wake word, from [start] to [stop]. It is the one owner of the microphone meanwhile, so it is Talk's
- * [Ear] as well: a recording is of the same sound, and one which a wake begins has it from the wake on, however
- * long Talk took to get to it. With no recording open the sound goes nowhere, and is forgotten within seconds.
+ * [Ear] as well: a recording is of the same sound, and one which is opened within four seconds of a wake being
+ * given has all of it from that wake on. A later one has only what is heard from then on. With no recording open
+ * the sound goes nowhere, and is forgotten within seconds.
  *
  * One thread reads the microphone and gives a recording its pieces, and another judges what was read. The
  * reading never waits for the judging. Judging which falls more than two seconds behind goes on from the newest,
@@ -89,8 +104,9 @@ class Listening(
     private var onPiece: ((ByteArray) -> Unit)? = null
     private var given = 0L
 
-    // Where the last wake was, for the recording it is to begin.
+    // Where the last wake was, for the recording it is to begin, and up to where in the sound it may begin it.
     private var wokenAt: Long? = null
+    private var wokenUntil = 0L
 
     /** Opens the microphone and listens, until [stop]. Nothing if it does already. */
     fun start() {
@@ -118,7 +134,7 @@ class Listening(
     /** Begins a recording. False only if it isn't listening, as a microphone which has failed is soon opened again. */
     override fun open(onPiece: (ByteArray) -> Unit): Boolean = lock.withLock {
         if (!running) return false
-        given = wokenAt?.takeIf { heard - it <= OF_A_WAKE } ?: heard
+        given = wokenAt?.takeIf { heard <= wokenUntil } ?: heard
         wokenAt = null
         this.onPiece = onPiece
         true
@@ -206,7 +222,10 @@ class Listening(
 
     private fun wake(at: Long, score: Float) = lock.withLock {
         // A recording which is going on has it all already.
-        if (onPiece == null) wokenAt = at
+        if (onPiece == null) {
+            wokenAt = at
+            wokenUntil = heard + FOR_TALK
+        }
         Woken(score, between(at - PRE_ROLL, at))
     }
 

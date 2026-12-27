@@ -51,7 +51,7 @@ class WakeFiles(private val folder: File, private val send: (String, Map<String,
     // Held while the folder's files are replaced, and while they are read to listen with.
     private val disk = ReentrantLock()
 
-    // Whether what is in the folder turned out to be no models, which another look wouldn't change.
+    // Whether what is in the folder turned out not to be models which can be used, which another look wouldn't change.
     @Volatile private var useless = false
 
     /** Whether there is all it takes to listen. */
@@ -104,7 +104,7 @@ class WakeFiles(private val folder: File, private val send: (String, Map<String,
         goOn()
     }
 
-    /** What to listen with, or null if there is nothing yet. It reads some megabytes, and takes a moment. */
+    /** What to listen with, or null if there is nothing which can be used. It reads some megabytes, and takes a moment. */
     fun load(): WakeWord? = disk.withLock {
         if (!ready) return null
         try {
@@ -113,6 +113,10 @@ class WakeFiles(private val folder: File, private val send: (String, Map<String,
         } catch (e: IOException) {
             null
         } catch (e: OrtException) {
+            useless = true
+            null
+        } catch (e: RuntimeException) {
+            // They are models, and one gives something else than the next can take.
             useless = true
             null
         }

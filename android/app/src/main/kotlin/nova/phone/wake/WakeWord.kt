@@ -13,13 +13,14 @@ import java.nio.FloatBuffer
  * features, and the newest 16 sets are what the wake word's own model judges.
  *
  * It is made of what is in openWakeWord's melspectrogram.onnx and embedding_model.onnx and in the wake
- * word's own model, and throws an OrtException if one of them is no model. It is for one thread at a time.
+ * word's own model. Made of anything else, or of models which don't fit each other, it throws an OrtException
+ * or a RuntimeException: which of the two depends on what is wrong. It is for one thread at a time.
  */
 class WakeWord(melspectrogram: ByteArray, embedding: ByteArray, wakeWord: ByteArray) : AutoCloseable {
     private val environment = OrtEnvironment.getEnvironment()
-    private val spectrogramModel = session(melspectrogram)
-    private val embeddingModel = session(embedding)
-    private val wakeWordModel = session(wakeWord)
+
+    // The three, in the order they are given.
+    private val models = mutableListOf<OrtSession>()
 
     // The newest samples, as many as the next chunk's spectrogram needs of the sound before it.
     private var recent = ShortArray(0)
@@ -27,7 +28,13 @@ class WakeWord(melspectrogram: ByteArray, embedding: ByteArray, wakeWord: ByteAr
     private val features = ArrayDeque<FloatArray>()
 
     init {
-        reset()
+        try {
+            for (model in listOf(melspectrogram, embedding, wakeWord)) models += session(model)
+            tryOut()
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
     }
 
     /**
@@ -56,14 +63,21 @@ class WakeWord(melspectrogram: ByteArray, embedding: ByteArray, wakeWord: ByteAr
     }
 
     override fun close() {
-        spectrogramModel.close()
-        embeddingModel.close()
-        wakeWordModel.close()
+        for (model in models) model.close()
+    }
+
+    /** Runs each model once, on silence: the last would else first run after a second, and only then be found not to fit. */
+    private fun tryOut() {
+        reset()
+        score(ShortArray(CHUNK))
+        while (features.size < SETS) features.addLast(features.last())
+        judge()
+        reset()
     }
 
     private fun addRows(sound: ShortArray) {
         val samples = FloatArray(sound.size) { sound[it].toFloat() }
-        val spectrogram = run(spectrogramModel, samples, longArrayOf(1, sound.size.toLong()))
+        val spectrogram = run(models[0], samples, longArrayOf(1, sound.size.toLong()))
         for (start in spectrogram.indices step BANDS) {
             // The scaling openWakeWord puts on what this model says, for the next one.
             rows.addLast(FloatArray(BANDS) { spectrogram[start + it] / 10 + 2 })
@@ -72,11 +86,11 @@ class WakeWord(melspectrogram: ByteArray, embedding: ByteArray, wakeWord: ByteAr
     }
 
     private fun addFeatures() {
-        features.addLast(run(embeddingModel, joined(rows, BANDS), longArrayOf(1, WINDOW.toLong(), BANDS.toLong(), 1)))
+        features.addLast(run(models[1], joined(rows, BANDS), longArrayOf(1, WINDOW.toLong(), BANDS.toLong(), 1)))
         while (features.size > SETS) features.removeFirst()
     }
 
-    private fun judge() = run(wakeWordModel, joined(features, FEATURES), longArrayOf(1, SETS.toLong(), FEATURES.toLong()))[0]
+    private fun judge() = run(models[2], joined(features, FEATURES), longArrayOf(1, SETS.toLong(), FEATURES.toLong()))[0]
 
     private fun joined(parts: Collection<FloatArray>, size: Int): FloatArray {
         val whole = FloatArray(parts.size * size)
