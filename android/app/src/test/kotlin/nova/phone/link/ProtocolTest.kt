@@ -195,6 +195,21 @@ class ProtocolTest {
         }
     }
 
+    @Test fun `the hello of a drive is the examples', which listens for the wake word in the car alone`() {
+        val drives = list("messages").filter { it.getString("type") == "hello" && it.getJSONObject("fields").has("drive") }
+        assertEquals(listOf("car", "walk"), drives.map { it.getJSONObject("fields").getString("drive") })
+        for (one in drives) {
+            val said = one.getJSONObject("fields")
+            val out = ByteArrayOutputStream()
+            // The brain has yet to answer.
+            assertThrows(EOFException::class.java) {
+                Protocol.greet(input(), out, Hello(said.getString("name"), said.getString("hostname"), said.getInt("app"),
+                    drive = said.getString("drive")), password, said.getString("nonce"))
+            }
+            assertEquals(fields(JSONObject(one.getString("line"))), sent(out).single())
+        }
+    }
+
     @Test fun `every hello has a nonce of its own, as the brain wants one`() {
         val nonces = List(2) {
             val out = ByteArrayOutputStream()

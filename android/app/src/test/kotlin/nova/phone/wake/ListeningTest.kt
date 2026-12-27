@@ -243,6 +243,23 @@ class ListeningTest {
         assertArrayEquals(heard(56 * CHUNK, 61 * CHUNK), recorded())
     }
 
+    @Test fun `a tap soon after a wake which Talk did nothing about begins from the tap`() {
+        wakeAt = 5
+        begin()
+        hear(4)
+        assertNotNull(wakes.next())
+        hear(10)
+        assertTrue(listening.openNow(pieces::add))
+        hear(5)
+        assertArrayEquals(heard(15 * CHUNK, 20 * CHUNK), recorded())
+        // That wake is over for whatever comes next as well.
+        listening.close()
+        pieces.clear()
+        assertTrue(listening.open(pieces::add))
+        hear(5)
+        assertArrayEquals(heard(20 * CHUNK, 25 * CHUNK), recorded())
+    }
+
     @Test fun `what is given is whole wherever the sound is kept`() {
         // It is kept in the same seven seconds again and again, which end within this wake's 300 ms, and
         // for the second time within the recording.

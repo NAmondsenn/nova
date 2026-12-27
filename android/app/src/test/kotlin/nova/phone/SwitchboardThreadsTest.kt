@@ -8,6 +8,8 @@ import nova.phone.link.LinkState
 import nova.phone.link.Message
 import nova.phone.link.Protocol
 import nova.phone.talk.Ear
+import nova.phone.wake.Listener
+import nova.phone.wake.Woken
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,7 +73,47 @@ class SwitchboardThreadsTest {
         }
     }
 
+    /** Hears the wake word all the while, on a thread of its own which stop waits for, as Listening's do. */
+    private inner class PretendListener : Listener {
+        @Volatile var running = false
+        @Volatile private var open: ((ByteArray) -> Unit)? = null
+        private var listening: Thread? = null
+
+        override fun start() {
+            if (ear.open != null) thrown.add(AssertionError("Two microphones at once"))
+            running = true
+            listening = thread(isDaemon = true) {
+                while (running) {
+                    Thread.sleep(2)
+                    watched {
+                        switchboard.hears(true)
+                        switchboard.woken(Woken(1f, ByteArray(9600)))
+                        open?.invoke(ByteArray(3200))
+                    }
+                }
+            }
+        }
+
+        override fun stop() {
+            running = false
+            listening?.join()
+            open = null
+        }
+
+        override fun open(onPiece: (ByteArray) -> Unit): Boolean {
+            open = onPiece
+            return running
+        }
+
+        override fun openNow(onPiece: (ByteArray) -> Unit) = open(onPiece)
+
+        override fun close() {
+            open = null
+        }
+    }
+
     private val ear = PretendEar()
+    private val listener = PretendListener()
     private val voice = PretendMouth()
     private val room = PretendRoom()
     @Volatile private var service = false
@@ -118,7 +160,7 @@ class SwitchboardThreadsTest {
         )
         switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json"), System::currentTimeMillis),
             PretendMouth(), PretendRoom(), System::currentTimeMillis, ringerLater = worker("ringer"), wakeAt = {},
-            onMissed = {}, onRing = {})
+            onMissed = {}, onRing = {}, listener = listener, files = folder.root)
     }
 
     @After fun tidy() {
@@ -318,6 +360,60 @@ class SwitchboardThreadsTest {
         waitFor("with the seed $seed, for the microphone, the ring, the service and the link to be gone", seconds = 45) {
             ear.open == null && ringer.state == RingState.NOTHING && !service && !switchboard.linked &&
                 links.all { it.state == LinkState.STOPPED }
+        }
+    }
+
+    /** What a drive may do at any moment, on whichever thread. */
+    private fun driveAnywhere(chance: Random) {
+        val drive = switchboard.drive
+        when (chance.nextInt(8)) {
+            0 -> drive.start(chance.nextBoolean())
+            1, 2 -> drive.car(chance.nextBoolean())
+            3 -> drive.headset(chance.nextBoolean())
+            4 -> drive.unlock()
+            5 -> drive.end()
+            6 -> {
+                room.mapSpeaking = chance.nextBoolean()
+                room.onChanged()
+            }
+            7 -> drive.key(ByteArray(91))
+        }
+    }
+
+    @Test fun `with drives coming and going as well nothing waits for ever, and nothing is left running`() {
+        println("With the seed $seed")
+        val chances = List(3) { chooser() }
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                try {
+                    sayAnything(letIn())
+                } catch (e: IOException) {
+                    // It hung up before it was let in.
+                }
+            }
+        }
+        val end = System.nanoTime() + 5_000_000_000L
+        val all = chances.map { chance ->
+            thread(isDaemon = true) {
+                while (System.nanoTime() < end) {
+                    Thread.sleep(1)
+                    // Mostly long enough apart for a link to be made.
+                    watched { if (chance.nextInt(20) == 0) driveAnywhere(chance) else if (chance.nextInt(5) == 0) doAnything(chance) }
+                }
+            }
+        }
+        for (one in all) one.join()
+        assertTrue("With the seed $seed only ${links.size} links were made", links.size > 10)
+        calm = true
+        room.inCall = false
+        switchboard.front(false)
+        ringer.dismiss()
+        // All of it is over once he has ended the drive, though the brain says nothing of that.
+        switchboard.quit()
+        switchboard.drive.end()
+        waitFor("with the seed $seed, for the microphone, the ring, the service, the drive and the link to be gone", seconds = 45) {
+            ear.open == null && !listener.running && ringer.state == RingState.NOTHING && !service && !switchboard.holding &&
+                !switchboard.linked && links.all { it.state == LinkState.STOPPED }
         }
     }
 }

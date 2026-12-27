@@ -2,6 +2,7 @@ package nova.phone.talk
 
 import nova.phone.link.Message
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,6 +12,9 @@ import java.io.File
 
 /** 100 ms of sound, as the ear gives it. */
 private val PIECE = ByteArray(3200) { 1 }
+
+/** What was heard just before a wake, as the listening gives it. */
+private val PRE_ROLL = ByteArray(9600) { 2 }
 
 /** The brain's own recording of not being reached. */
 private val WORDS = byteArrayOf(1, 2, 3, 4)
@@ -45,6 +49,9 @@ class TalkTest {
         // The last it was opened with, for a piece which comes late.
         var last: (ByteArray) -> Unit = {}
 
+        // How many of the recordings were to begin where the wake word was.
+        var woken = 0
+
         override fun open(onPiece: (ByteArray) -> Unit): Boolean {
             assertNull("The microphone was opened twice", open)
             if (!works) return false
@@ -53,6 +60,11 @@ class TalkTest {
             open = onPiece
             last = onPiece
             return true
+        }
+
+        override fun openWoken(onPiece: (ByteArray) -> Unit): Boolean {
+            woken++
+            return open(onPiece)
         }
 
         override fun close() {
@@ -69,6 +81,7 @@ class TalkTest {
 
     private inner class PretendMouth : Mouth {
         val sounds = mutableMapOf<String, Sound>()
+        var held = false
         override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
 
         override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
@@ -96,6 +109,10 @@ class TalkTest {
             if (volume != null) sounds.getValue(id).set.add(listOf(volume, fade))
         }
 
+        override fun hold(on: Boolean) {
+            held = on
+        }
+
         override fun stop(id: String) {
             log += "stop $id"
             finish(id, stopped = true, position = 0)
@@ -110,6 +127,7 @@ class TalkTest {
     private inner class PretendRoom : Room {
         override var inCall = false
         override var headphones = false
+        override var mapSpeaking = false
         override var onChanged: () -> Unit = {}
         override var onInterrupted: (Boolean) -> Unit = {}
         override var onTaken: () -> Unit = {}
@@ -155,6 +173,25 @@ class TalkTest {
 
     private fun tap() {
         talk.tap()
+        pass()
+    }
+
+    /** The wake word is heard, with 300 ms of sound from before it. */
+    private fun wake() {
+        talk.woken(PRE_ROLL)
+        pass()
+    }
+
+    /** As [connect], in the car. */
+    private fun connectInCar() {
+        talk.driving(true)
+        connect()
+    }
+
+    /** The map gives a direction aloud, or has given it. */
+    private fun direction(on: Boolean) {
+        room.mapSpeaking = on
+        room.onChanged()
         pass()
     }
 
@@ -1186,5 +1223,338 @@ class TalkTest {
             }
         }
         assertTrue(tried > 500)
+    }
+
+    // On a drive
+
+    @Test fun `a wake says wake with its pre-roll and not pressed, plays the listening sound and sends`() {
+        connectInCar()
+        reply("14")
+        log.clear()
+        wake()
+        hear(2)
+        assertEquals(listOf("stop 14", "wake", "audio", "sound listening.wav", "ear opens", "played", "audio", "audio"), log)
+        assertEquals(listOf(mapOf("talked_over" to true, "pre_roll" to 4800, "recording" to "wake-1")), all("wake"))
+        val sound = said.filter { it.type == "audio" }.map { it.payload }
+        assertArrayEquals(PRE_ROLL, sound[0])
+        assertArrayEquals(PIECE, sound[1])
+        assertEquals(1, ear.woken)
+        // A tap is as it always was, and begins when it is made.
+        take("stop_listening", "recording" to "wake-1")
+        tap()
+        assertEquals(mapOf("talked_over" to false, "pre_roll" to 0, "recording" to "wake-2", "pressed" to true), all("wake").last())
+        assertEquals(2, ear.opened)
+        assertEquals(1, ear.woken)
+    }
+
+    @Test fun `the brain's own listening sound isn't heard as well`() {
+        connectInCar()
+        wake()
+        log.clear()
+        take("play_sound", "id" to "15", "name" to "listening.wav", "volume" to 0.6, "kind" to "reply")
+        assertEquals(listOf("played"), log)
+    }
+
+    @Test fun `a wake over a reply stops it, and in a conversation cuts in`() {
+        connectInCar()
+        reply("14")
+        wake()
+        assertEquals(listOf(mapOf("id" to "14", "stopped" to true, "position" to 0L)), all("played"))
+        take("stop_listening", "recording" to "wake-1")
+        converse()
+        reply("16")
+        log.clear()
+        wake()
+        // What he says next is in the recording which is going on.
+        assertEquals(listOf("stop 16", "cut_in", "sound listening.wav", "played"), log)
+        assertEquals(listOf(mapOf("recording" to "listen-1")), all("cut_in"))
+        assertEquals(2, ear.opened)
+        // With none open, as the brain has it in a car, it is a wake like any other.
+        take("stop_listening", "recording" to "listen-1")
+        reply("17")
+        wake()
+        assertEquals(mapOf("talked_over" to true, "pre_roll" to 4800, "recording" to "wake-2"), all("wake").last())
+    }
+
+    @Test fun `a wake during a recording does nothing, whoever began it`() {
+        connectInCar()
+        wake()
+        wake()
+        assertEquals(1, all("wake").size)
+        take("stop_listening", "recording" to "wake-1")
+        tap()
+        wake()
+        assertEquals(2, all("wake").size)
+        take("stop_listening", "recording" to "wake-2")
+        converse()
+        log.clear()
+        wake()
+        assertEquals(emptyList<String>(), log)
+        assertEquals(1, ear.woken)
+        // Nor while a tap still waits for the brain.
+        take("conversation", "on" to false)
+        linked(false)
+        tap()
+        wake()
+        linked(true)
+        assertEquals(1, ear.woken)
+        assertEquals(true, all("wake").last()["pressed"])
+    }
+
+    @Test fun `a wake is left alone while the brain says quiet, as at a Pi, and while it is muted there`() {
+        connectInCar()
+        take("quiet", "on" to true)
+        pass(59_999)
+        wake()
+        assertEquals(0, all("wake").size)
+        // It has gone without saying more.
+        pass(1)
+        assertTrue(talk.hearsWake())
+        take("quiet", "on" to true)
+        take("quiet", "on" to false)
+        // The last of what was said there may still be heard.
+        pass(499)
+        assertFalse(talk.hearsWake())
+        pass(1)
+        assertTrue(talk.hearsWake())
+        take("quiet", "on" to true)
+        linked(false)
+        linked(true)
+        assertTrue(talk.hearsWake())
+
+        take("state", "muted" to true)
+        wake()
+        assertEquals(0, all("wake").size)
+        // As a press works whatever the mute.
+        tap()
+        assertEquals(1, all("wake").size)
+        take("stop_listening", "recording" to "wake-1")
+        take("state", "muted" to false)
+        assertTrue(talk.hearsWake())
+        // A drive which begins is listened to from the start.
+        take("state", "muted" to true)
+        talk.driving(true)
+        assertTrue(talk.hearsWake())
+    }
+
+    @Test fun `a wake in a call does nothing, and one after it is answered`() {
+        connectInCar()
+        reply("14")
+        // Before the room has said so.
+        room.inCall = true
+        wake()
+        assertEquals(0, mouth.sounds.size)
+        assertEquals(0, all("wake").size)
+        // It isn't on his screen either, as he touched nothing.
+        assertFalse(Face.IN_CALL in faces)
+        call(false)
+        wake()
+        assertEquals(1, all("wake").size)
+        assertEquals(1, ear.opened)
+    }
+
+    @Test fun `a wake with no link says so once until the link has been back`() {
+        talk.driving(true)
+        linked(false)
+        wake()
+        pass(1499)
+        assertEquals(0, cantReach())
+        pass(1)
+        assertEquals(1, cantReach())
+        finish(mouth.sounds.keys.last())
+        repeat(2) {
+            wake()
+            pass(5000)
+        }
+        assertEquals(1, cantReach())
+        // A tap is always answered.
+        tap()
+        pass(3000)
+        assertEquals(2, cantReach())
+        linked(true)
+        assertEquals(0, ear.opened)
+        linked(false)
+        wake()
+        pass(1500)
+        assertEquals(3, cantReach())
+    }
+
+    @Test fun `a wake just before the brain is reached is an ordinary one`() {
+        talk.driving(true)
+        linked(false)
+        wake()
+        pass(1000)
+        assertEquals(0, ear.opened)
+        linked(true)
+        hear()
+        assertEquals(listOf(mapOf("talked_over" to false, "pre_roll" to 4800, "recording" to "wake-1")), all("wake"))
+        assertEquals(1, ear.woken)
+        assertEquals(0, cantReach())
+        pass(1000)
+        assertEquals(0, cantReach())
+    }
+
+    @Test fun `a wake whose listening has stopped meanwhile isn't a silent microphone`() {
+        connectInCar()
+        ear.works = false
+        wake()
+        assertEquals(listOf(mapOf("reason" to "cancelled")), all("audio_end"))
+        pass(5000)
+        assertEquals(emptyList<Any>(), all("microphone"))
+        assertEquals(emptyList<Any>(), all("say"))
+        linked(false)
+        linked(true)
+        assertEquals(emptyList<Any>(), all("microphone"))
+    }
+
+    @Test fun `while the map speaks silence is sent, and its words never`() {
+        connectInCar()
+        wake()
+        hear()
+        direction(true)
+        hear(3)
+        direction(false)
+        // The car plays the last of it a moment after Android has.
+        hear(4)
+        pass(100)
+        hear()
+        val sound = said.filter { it.type == "audio" }.drop(1).map { it.payload }
+        assertEquals(9, sound.size)
+        for ((at, piece) in sound.withIndex()) {
+            assertArrayEquals("$at", if (at in 1..7) ByteArray(PIECE.size) else PIECE, piece)
+        }
+        // Said over it, a wake is heard, and what goes with it isn't given.
+        take("stop_listening", "recording" to "wake-1")
+        said.clear()
+        direction(true)
+        wake()
+        assertArrayEquals(ByteArray(PRE_ROLL.size), said.first { it.type == "audio" }.payload)
+        assertEquals(1, ear.woken)
+        assertEquals(2, ear.opened)
+    }
+
+    @Test fun `a direction while a wake waits for the link keeps back what was heard since the wake`() {
+        talk.driving(true)
+        linked(false)
+        wake()
+        direction(true)
+        pass(500)
+        direction(false)
+        pass(600)
+        linked(true)
+        assertArrayEquals(ByteArray(PRE_ROLL.size), said.first { it.type == "audio" }.payload)
+        // It begins now, as all since the wake has the map in it.
+        assertEquals(0, ear.woken)
+        assertEquals(1, ear.opened)
+    }
+
+    @Test fun `a direction during a reply pauses Nova, and she carries on from there once it is over`() {
+        connectInCar()
+        reply("14")
+        direction(true)
+        assertTrue(mouth.held)
+        direction(false)
+        pass(499)
+        assertTrue(mouth.held)
+        // Another straight after it is one more to wait for.
+        direction(true)
+        pass(1000)
+        assertTrue(mouth.held)
+        direction(false)
+        pass(500)
+        assertFalse(mouth.held)
+        assertEquals(emptyList<Any>(), all("played"))
+    }
+
+    @Test fun `a direction which never seems to end is waited for ten seconds and no longer`() {
+        connectInCar()
+        wake()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        // Most apps which give one ask for the sound as well.
+        map(speaks = true)
+        direction(true)
+        pass(9_999)
+        assertTrue(mouth.held)
+        assertTrue(mouth.sounds.getValue("14").paused)
+        pass(1)
+        assertFalse(mouth.held)
+        assertFalse(mouth.sounds.getValue("14").paused)
+        finish("14")
+        wake()
+        hear()
+        assertArrayEquals(PIECE, said.last().payload)
+        // The next is waited for again.
+        direction(false)
+        direction(true)
+        assertTrue(mouth.held)
+    }
+
+    @Test fun `with no drive the map is as it was`() {
+        connect()
+        reply("14")
+        direction(true)
+        assertFalse(mouth.held)
+        tap()
+        hear()
+        assertArrayEquals(PIECE, said.last().payload)
+        direction(false)
+        direction(true)
+        talk.driving(true)
+        assertTrue(mouth.held)
+        // The drive is over before the direction is.
+        talk.driving(false)
+        pass(500)
+        assertFalse(mouth.held)
+    }
+
+    @Test fun `once a drive is over nothing is recorded, and only what Nova says of it is heard`() {
+        connectInCar()
+        converse()
+        hear()
+        reply("14")
+        said.clear()
+        talk.lastWords(hush = true)
+        pass()
+        assertNull(ear.open)
+        assertEquals(0, mouth.sounds.size)
+        assertEquals(listOf(mapOf("reason" to "cancelled")), all("audio_end"))
+        assertEquals(false, busy.last())
+        take("listen", "recording" to "listen-2", "open" to true)
+        take("conversation", "on" to true)
+        assertFalse(talk.hearsWake())
+        wake()
+        pass(5000)
+        assertEquals(1, ear.opened)
+        assertEquals(emptyList<Any>(), all("wake") + all("microphone"))
+        assertEquals(false, busy.last())
+        reply("15", kind = "announcement")
+        assertEquals(setOf("15"), mouth.sounds.keys)
+        assertEquals(true, busy.last())
+        finish("15")
+        assertEquals(false, busy.last())
+        // The link goes, with nothing said, and the next is as any other.
+        linked(false)
+        assertEquals(0, cantReach())
+        linked(true)
+        tap()
+        assertEquals(2, ear.opened)
+    }
+
+    @Test fun `what Nova is saying as the brain ends a drive is said to its end`() {
+        connectInCar()
+        wake()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        talk.lastWords(hush = false)
+        pass()
+        assertTrue("14" in mouth.sounds)
+        assertEquals(true, busy.last())
+        finish("14")
+        assertEquals(false, busy.last())
+        talk.quit()
+        pass()
+        linked(false)
+        assertEquals(0, cantReach())
     }
 }

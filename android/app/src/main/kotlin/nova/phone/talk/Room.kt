@@ -32,6 +32,12 @@ interface Room {
     /** Whether what Nova says goes to the user's ears alone, so that the microphone can't hear it. */
     val headphones: Boolean
 
+    /** Whether another app gives a direction aloud now. It is only known while [watchMap] has asked for it. */
+    val mapSpeaking: Boolean get() = false
+
+    /** Whether to look out for that. */
+    fun watchMap(on: Boolean) {}
+
     /** Asks other apps to stop playing, if they aren't being asked already. */
     fun quietOthers()
 
@@ -47,7 +53,7 @@ interface Room {
     /** Ends what is left of it, as whatever it was for has been stopped. */
     fun endBuzz()
 
-    /** Called when [inCall] or [headphones] may have changed. */
+    /** Called when [inCall], [headphones] or [mapSpeaking] may have changed. */
     var onChanged: () -> Unit
 
     /**
@@ -65,7 +71,7 @@ interface Room {
  * the class the device gives itself. A car and a Bluetooth speaker have the same type as headphones,
  * and only the class tells them apart. One taken for headphones would have Nova cut in on its own voice.
  */
-fun isHeadphones(type: Int, bluetoothClass: Int?): Boolean = when (type) {
+fun isHeadphones(type: Int, bluetoothClass: Int?, isCar: Boolean = false): Boolean = when (type) {
     AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
     AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID -> true
     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> bluetoothClass == BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES ||

@@ -65,6 +65,15 @@ private const val KEPT = BEHIND + FOR_TALK + RATE
 /** How many zeros in a row are no microphone's. */
 private const val SILENCE = 3 * RATE
 
+/** What hears the wake word, whose microphone is Talk's as well for as long as it runs. */
+interface Listener : Ear {
+    fun start()
+    fun stop()
+
+    /** Begins a recording of what is heard from now on, whatever wake there was. [open] has all since the last wake. */
+    fun openNow(onPiece: (ByteArray) -> Unit): Boolean
+}
+
 /**
  * Hears the wake word, from [start] to [stop]. It is the one owner of the microphone meanwhile, so it is Talk's
  * [Ear] as well: a recording is of the same sound, and one which is opened within four seconds of a wake being
@@ -90,7 +99,7 @@ class Listening(
     private val source: Source, private val load: () -> WakeWord?, private val bar: () -> Float,
     private val onWake: (Woken) -> Unit, private val onHearing: (Boolean) -> Unit,
     private val pause: Duration = 1.seconds, private val cleaner: Cleaner? = null,
-) : Ear {
+) : Listener {
     private var threads = listOf<Thread>()
 
     // Guards all below it. The reading takes it at each chunk, so it is never held through what can take time.
@@ -126,7 +135,7 @@ class Listening(
     private var wokenUntil = 0L
 
     /** Opens the microphone and listens, until [stop]. Nothing if it does already. */
-    fun start() {
+    override fun start() {
         if (threads.isNotEmpty()) return
         lock.withLock {
             running = true
@@ -140,7 +149,7 @@ class Listening(
     }
 
     /** Closes the microphone, and ends a recording which is open. Nothing is called back once this has returned. */
-    fun stop() {
+    override fun stop() {
         lock.withLock {
             running = false
             onPiece = null
@@ -158,6 +167,8 @@ class Listening(
         this.onPiece = onPiece
         true
     }
+
+    override fun openNow(onPiece: (ByteArray) -> Unit): Boolean = open(onPiece)
 
     /** Ends the recording. The microphone stays open. */
     override fun close() = lock.withLock { onPiece = null }

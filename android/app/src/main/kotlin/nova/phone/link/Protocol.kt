@@ -25,8 +25,13 @@ class UnknownSatellite : IOException()
 /** The phone's password isn't the one the brain has for it, whichever of them found that out. */
 class WrongPassword : IOException()
 
-/** What this phone says of itself. [app] is the app's own number, and [unclean] is that it stopped without being asked to. */
-data class Hello(val name: String, val hostname: String, val app: Int, val unclean: Boolean = false)
+/**
+ * What this phone says of itself. [app] is the app's own number, and [unclean] is that it stopped without being
+ * asked to. [drive] is "car" or "walk" on a drive, for as long as the link lasts.
+ */
+data class Hello(
+    val name: String, val hostname: String, val app: Int, val unclean: Boolean = false, val drive: String? = null,
+)
 
 /**
  * How the phone and Nova's brain talk: the phone's half of voice_assistant/protocol.py, which says

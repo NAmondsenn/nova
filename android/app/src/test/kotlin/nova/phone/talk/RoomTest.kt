@@ -23,6 +23,15 @@ class RoomTest {
         }
     }
 
+    @Test fun `a car which calls itself headphones never has a voice cut in`() {
+        // The brain is only told that a voice may cut in while what plays goes through headphones.
+        for (type in listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET)) {
+            for (kind in listOf(Device.AUDIO_VIDEO_HEADPHONES, Device.AUDIO_VIDEO_WEARABLE_HEADSET, null)) {
+                assertFalse("$type, $kind", isHeadphones(type, kind, isCar = true))
+            }
+        }
+    }
+
     @Test fun `the phone's own speaker is not`() {
         for (type in listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
             AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_USB_DEVICE)) {

@@ -2,6 +2,8 @@ package nova.phone
 
 import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.RingState
+import nova.phone.drive.Parting
+import nova.phone.drive.Phase
 import nova.phone.link.Line
 import nova.phone.link.LinkState
 import nova.phone.link.Message
@@ -9,6 +11,9 @@ import nova.phone.talk.Ear
 import nova.phone.talk.Face
 import nova.phone.talk.Mouth
 import nova.phone.talk.Room
+import nova.phone.wake.Listener
+import nova.phone.wake.USUAL_BAR
+import nova.phone.wake.Woken
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +73,7 @@ internal class PretendMouth : Mouth {
 /** A room with nobody else in it. */
 internal class PretendRoom : Room {
     @Volatile override var inCall = false
+    @Volatile override var mapSpeaking = false
     override val headphones = false
     override var onChanged: () -> Unit = {}
     override var onInterrupted: (Boolean) -> Unit = {}
@@ -118,6 +124,8 @@ class SwitchboardTest {
     private inner class PretendLine(
         val account: Account, private val onMessage: (Message) -> Unit, private val onState: (LinkState) -> Unit,
     ) : Line {
+        // What it says of a drive, as NovaApp has it say.
+        val how = switchboard.drive.phase.how
         var started = false
         var stopped = false
         var hurried = 0
@@ -191,6 +199,7 @@ class SwitchboardTest {
 
         override fun open(onPiece: (ByteArray) -> Unit): Boolean {
             assertSame(talks, on)
+            assertFalse("Two microphones at once", listener.running)
             log += "ear opens"
             opened++
             open = onPiece
@@ -203,7 +212,51 @@ class SwitchboardTest {
         }
     }
 
+    /** What listens for the wake word in the car, whose recording begins at the last one if [fromWake]. */
+    private inner class PretendListener : Listener {
+        var running = false
+        var starts = 0
+        var open: ((ByteArray) -> Unit)? = null
+        var fromWake = false
+
+        override fun start() {
+            assertSame(talks, on)
+            assertFalse("Started twice", running)
+            assertNull("Two microphones at once", ear.open)
+            log += "listening starts"
+            running = true
+            starts++
+        }
+
+        override fun stop() {
+            assertSame(talks, on)
+            log += "listening stops"
+            running = false
+            open = null
+        }
+
+        override fun open(onPiece: (ByteArray) -> Unit) = record(onPiece, wake = true)
+        override fun openNow(onPiece: (ByteArray) -> Unit) = record(onPiece, wake = false)
+
+        private fun record(onPiece: (ByteArray) -> Unit, wake: Boolean): Boolean {
+            assertSame(talks, on)
+            if (!running) return false
+            open = onPiece
+            fromWake = wake
+            return true
+        }
+
+        override fun close() {
+            assertSame(talks, on)
+            open = null
+        }
+    }
+
     private val ear = PretendEar()
+    private val listener = PretendListener()
+
+    // Whether the ring's own screen is in front.
+    private var ringShows = false
     private val voice = PretendMouth()
     private val bell = PretendMouth()
     private val room = PretendRoom()
@@ -254,7 +307,8 @@ class SwitchboardTest {
             },
         )
         switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json")) { now }, bell, PretendRoom(), { now },
-            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = {})
+            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = {}, listener = listener, files = folder.root,
+            ringShows = { ringShows })
     }
 
     private fun pass(milliseconds: Long = 0) {
@@ -271,6 +325,8 @@ class SwitchboardTest {
         awake = until
         if (workers.any { it.held }) return
         assertTrue("The microphone is open and nobody is listened to", ear.open == null || switchboard.linked)
+        assertTrue("It listens and nobody is listened to", listener.open == null || switchboard.linked)
+        assertEquals(switchboard.drive.phase == Phase.CAR, listener.running)
         assertEquals(switchboard.serving, service)
     }
 
@@ -1348,5 +1404,464 @@ class SwitchboardTest {
         network("wifi", 1)
         lose()
         assertEquals(listOf(Look(Face.NO_LINK, "Can't reach Nova")), looks)
+    }
+
+    // On a drive
+
+    private fun startDrive(carHere: Boolean = true) {
+        switchboard.drive.start(carHere)
+        pass()
+    }
+
+    private fun car(here: Boolean) {
+        switchboard.drive.car(here)
+        pass()
+    }
+
+    private fun endDrive() {
+        switchboard.drive.end()
+        pass()
+    }
+
+    /** The app is in the user's pocket, and a drive goes on in the car, with big things unlocked. */
+    private fun drive() {
+        begin()
+        startDrive()
+        connect()
+        say("drive", "on" to true, "big" to true)
+        front(false)
+        line.sent.clear()
+    }
+
+    private fun woken() = switchboard.woken(Woken(0.9f, ByteArray(9600) { 1 }))
+
+    private fun wake() {
+        woken()
+        pass()
+    }
+
+    private fun call(on: Boolean) {
+        room.inCall = on
+        room.onChanged()
+        pass()
+    }
+
+    private fun wakes() = line.types().count { it == "wake" }
+
+    @Test fun `starting and ending connect again, as a wake word satellite in the car and pressed otherwise`() {
+        begin()
+        assertNull(line.how)
+        startDrive()
+        assertTrue(lines[0].stopped)
+        assertEquals("car", line.how)
+        // The app listens before there is a link.
+        assertTrue(listener.running)
+        assertTrue(switchboard.holding)
+        connect()
+        assertEquals(listOf("away", "drive_ask", "echo_ready"), line.types())
+        front(false)
+        pass(30 * MINUTE)
+        assertEquals(listOf(line), open)
+        assertEquals(2, lines.size)
+
+        endDrive()
+        assertFalse(listener.running)
+        assertEquals("drive_end", line.types().last())
+        assertEquals(mapOf("aloud" to true), line.sent.last().fields)
+        // It has to last until Nova has said so.
+        assertFalse(line.stopped)
+        assertTrue(switchboard.holding)
+        say("drive", "on" to false, "big" to false)
+        assertTrue(line.stopped)
+        assertFalse(switchboard.holding)
+        pass(MINUTE)
+        assertEquals(0, open.size)
+        assertEquals(2, lines.size)
+
+        front()
+        assertNull(line.how)
+        connect()
+        startDrive(carHere = false)
+        assertEquals("walk", line.how)
+        connect()
+        front(false)
+        pass(10 * MINUTE)
+        assertFalse(line.stopped)
+        // It is tapped, or pressed, as with no drive.
+        tap()
+        assertEquals(1, ear.opened)
+        assertEquals(true, line.sent.last { it.type == "wake" }.fields["pressed"])
+        car(true)
+        assertEquals("car", line.how)
+        assertNull(ear.open)
+        assertEquals(5, lines.size)
+    }
+
+    @Test fun `a link which is lost on a drive is the same drive's as it comes back`() {
+        drive()
+        lose()
+        pass(20 * MINUTE)
+        assertFalse(line.stopped)
+        connect()
+        assertEquals(listOf("away", "drive_resume", "echo_ready"), line.types())
+        assertEquals(mapOf("big" to true), line.sent[1].fields)
+        // On another network it is another link.
+        line.sent.clear()
+        network("mobile", 0)
+        assertEquals("car", line.how)
+        connect()
+        assertEquals("drive_resume", line.types()[1])
+        assertEquals(1, listener.starts)
+    }
+
+    @Test fun `the car going closes the microphone and says drive_pause at once, and says nothing aloud`() {
+        drive()
+        wake()
+        say("stop_listening")
+        voice.finish()
+        brainReplies()
+        log.clear()
+        car(false)
+        assertEquals(Phase.STOPPED, switchboard.drive.phase)
+        assertEquals("listening stops", log.single())
+        assertEquals("drive_pause", line.types().last { it != "audio_end" && it != "played" })
+        assertEquals(0, voice.heard.size)
+        assertTrue(switchboard.holding)
+        say("drive", "on" to true, "big" to false)
+        assertTrue(line.stopped)
+        pass(5 * MINUTE)
+        // With the app closed there is no link, and nothing was said of its going.
+        assertEquals(0, open.size)
+        assertEquals(0, voice.heard.size)
+        assertTrue(switchboard.holding)
+        // In the stop it is as with no drive.
+        front()
+        assertNull(line.how)
+        connect()
+        tap()
+        assertEquals(1, ear.opened)
+        assertTrue(service)
+        front(false)
+        car(true)
+        assertNull(ear.open)
+        assertFalse(service)
+        assertEquals("car", line.how)
+        assertEquals(1, open.size)
+        connect()
+        assertEquals(listOf("away", "drive_resume", "echo_ready"), line.types())
+        assertEquals(mapOf("big" to true), line.sent[1].fields)
+        assertEquals(0, voice.heard.count { it.value == "cant_reach_server.wav" })
+    }
+
+    @Test fun `with a write stuck the car going closes the microphone all the same, and the link a second later`() {
+        drive()
+        sender.held = true
+        wake()
+        car(false)
+        assertFalse(listener.running)
+        assertNull(listener.open)
+        pass(1000)
+        assertTrue(line.stopped)
+        sender.held = false
+        pass()
+        assertFalse("drive_pause" in line.types())
+        car(true)
+        connect()
+        // The brain takes the link's end for a pause as well.
+        assertEquals(listOf("away", "drive_resume", "echo_ready"), line.types())
+    }
+
+    @Test fun `a wake is sent on the drive's link, from where it was said`() {
+        drive()
+        wake()
+        assertEquals(listOf("wake", "audio"), line.types())
+        assertEquals(mapOf("talked_over" to false, "pre_roll" to 4800, "recording" to "wake-1"), line.sent[0].fields)
+        assertTrue(listener.fromWake)
+        listener.open!!(ByteArray(3200))
+        pass()
+        assertEquals(listOf("wake", "audio", "audio"), line.types())
+        // The drive's own service lets it hear and be heard.
+        assertFalse(service)
+        endTurn()
+        // As does a tap, which begins as it is made.
+        tap()
+        assertFalse(listener.fromWake)
+        assertNotNull(listener.open)
+        assertEquals(0, ear.opened)
+        assertFalse(service)
+    }
+
+    @Test fun `a wake during a call, a ring's own screen or a recording does nothing`() {
+        drive()
+        call(true)
+        wake()
+        call(false)
+        assertEquals(0, wakes())
+        brainRings()
+        ringShows = true
+        wake()
+        assertEquals(0, wakes())
+        assertEquals(RingState.BRAINS_ALARM, ringer.state)
+        assertEquals(1, voice.heard.size)
+        ringShows = false
+        // As at a Pi, the ring is quiet at once, and what he says goes to the brain: "stop", or "snooze".
+        wake()
+        assertEquals(1, wakes())
+        assertFalse("71" in voice.heard)
+        wake()
+        assertEquals(1, wakes())
+    }
+
+    @Test fun `a ring of the phone's own is stopped by a wake, and nothing is recorded`() {
+        drive()
+        copy(alarm(due = now + 2 * MINUTE))
+        say("away_settled")
+        lose()
+        pass(2 * MINUTE)
+        ringer.goneOff()
+        pass(8000)
+        assertEquals(RingState.ALARM, ringer.state)
+        ringShows = true
+        wake()
+        assertTrue(ringer.ringing)
+        ringShows = false
+        call(true)
+        wake()
+        call(false)
+        assertTrue(ringer.ringing)
+        wake()
+        assertFalse(ringer.ringing)
+        pass(2000)
+        assertNull(listener.open)
+        assertEquals(0, voice.heard.size)
+    }
+
+    @Test fun `after a call it listens again by itself`() {
+        drive()
+        wake()
+        brainReplies()
+        voice.finish()
+        call(true)
+        assertNull(listener.open)
+        wake()
+        assertEquals(1, wakes())
+        call(false)
+        wake()
+        assertEquals(2, wakes())
+        assertNotNull(listener.open)
+        assertEquals(1, listener.starts)
+    }
+
+    @Test fun `a wake with no link hurries it`() {
+        drive()
+        lose()
+        val before = line.hurried
+        wake()
+        assertEquals(before + 1, line.hurried)
+        pass(1000)
+        connect()
+        assertEquals(1, wakes())
+        assertNotNull(listener.open)
+    }
+
+    @Test fun `a wake as the drive goes on to something else is nobody's`() {
+        // Whichever of the two is first.
+        for (first in listOf(true, false)) {
+            make()
+            drive()
+            val before = line
+            talks.held = true
+            if (first) woken()
+            switchboard.drive.car(false)
+            pass()
+            if (!first) woken()
+            talks.held = false
+            pass()
+            assertFalse("wake" in before.types())
+            assertEquals(0, voice.heard.size)
+            due.clear()
+            lines.clear()
+            listener.running = false
+        }
+        make()
+        drive()
+        // The car was gone for a moment, and what heard this has been stopped since.
+        talks.held = true
+        switchboard.drive.car(false)
+        pass()
+        woken()
+        switchboard.drive.car(true)
+        pass()
+        talks.held = false
+        pass()
+        connect()
+        assertFalse("wake" in line.types())
+        // With no drive there is none at all.
+        endDrive()
+        say("drive", "on" to false, "big" to false)
+        front()
+        connect()
+        wake()
+        assertEquals(0, wakes())
+    }
+
+    @Test fun `the link lasts until Nova has said that the drive is over, and no longer`() {
+        drive()
+        wake()
+        voice.finish()
+        val last = line
+        endDrive()
+        assertNull(listener.open)
+        // What was being recorded is over before that.
+        say("listen", "recording" to "listen-1", "open" to true)
+        assertNull(ear.open)
+        say("play_stream", "id" to "20", "rate" to 22050, "kind" to "announcement")
+        assertEquals(1, voice.heard.size)
+        pass(7000)
+        assertFalse(last.stopped)
+        voice.finish()
+        pass()
+        say("drive", "on" to false, "big" to false)
+        assertTrue(last.stopped)
+        assertEquals(0, voice.heard.size)
+        // It isn't kept for thirty seconds after that either.
+        assertEquals(0, open.size)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        pass(MINUTE)
+        assertEquals(1 + 1, lines.size)
+    }
+
+    @Test fun `an end which the brain doesn't answer is said again on the next link of any kind`() {
+        drive()
+        front()
+        endDrive()
+        pass(4999)
+        assertFalse(line.stopped)
+        pass(1)
+        assertTrue(lines[1].stopped)
+        assertNull(line.how)
+        connect()
+        assertEquals(listOf("away", "drive_end", "echo_ready"), line.types())
+        assertEquals(mapOf("aloud" to false), line.sent[1].fields)
+        say("drive", "on" to false, "big" to false)
+        network("mobile", 0)
+        connect()
+        assertEquals(listOf("away", "echo_ready"), line.types())
+    }
+
+    @Test fun `a tap while the drive is still said to be over is for the next link`() {
+        drive()
+        front()
+        endDrive()
+        val last = line
+        last.sent.clear()
+        tap()
+        assertTrue(last.stopped)
+        assertFalse("wake" in last.types())
+        connect()
+        assertEquals(1, ear.opened)
+        assertEquals(1, wakes())
+        pass(MINUTE)
+        assertEquals(listOf(line), open)
+    }
+
+    @Test fun `the brain's word that a drive is over ends it, by an old connection's not`() {
+        drive()
+        val before = line
+        before.lastWord = { before.say("drive", "on" to false, "big" to false) }
+        network("mobile", 0)
+        connect()
+        assertEquals(Phase.CAR, switchboard.drive.phase)
+        say("drive", "on" to false, "big" to false, "why" to "said")
+        assertEquals(Phase.OFF, switchboard.drive.phase)
+        assertFalse(listener.running)
+        assertEquals(0, open.size)
+    }
+
+    @Test fun `a stop which runs out leaves a talk alone`() {
+        drive()
+        car(false)
+        say("drive", "on" to true, "big" to false)
+        front()
+        connect()
+        converse()
+        assertEquals(1, ear.opened)
+        // Said all the while.
+        repeat(16 * 60) {
+            hear()
+            pass(1000)
+        }
+        assertEquals(Phase.OFF, switchboard.drive.phase)
+        assertFalse(line.stopped)
+        assertNotNull(ear.open)
+        assertEquals(1, line.types().count { it == "drive_end" })
+    }
+
+    @Test fun `a challenge goes to whoever asks for the fingerprint, and the answer back`() {
+        val asked = mutableListOf<Pair<String, (ByteArray) -> Unit>>()
+        begin()
+        switchboard.drive.onChallenge = { how, _, answer -> asked += how to answer }
+        startDrive()
+        connect()
+        say("drive_challenge", "challenge" to "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+        assertEquals("car", asked.single().first)
+        asked.single().second(byteArrayOf(1, 2, 3))
+        pass()
+        assertEquals("drive_start", line.types().last())
+        assertEquals(mapOf("how" to "car", "signature" to "AQID"), line.sent.last().fields)
+    }
+
+    private fun driveState(stop: Int, confidence: Double) = say("state", "wake_confidence" to confidence, "app" to mapOf(
+        "drive" to mapOf("car" to "00112233445566aa", "stop_minutes" to stop, "walk_minutes" to 60, "wake" to mapOf(
+            "word" to "Hey Nova", "files" to listOf("melspectrogram.onnx", "embedding_model.onnx", "hey_nova.onnx").map {
+                mapOf("name" to it, "size" to 4, "sha256" to "1a".repeat(32))
+            }))))
+
+    @Test fun `what the brain says a drive needs is taken with no drive too, and its files asked for on each connection`() {
+        val cars = mutableListOf<String>()
+        begin()
+        switchboard.onCar = { cars += it }
+        driveState(stop = 1, confidence = 0.75)
+        assertEquals(listOf("00112233445566aa"), cars)
+        // What it is off a drive is a satellite's in a room, where something may be playing.
+        assertEquals(USUAL_BAR, switchboard.bar)
+        driveState(stop = 1, confidence = 0.75)
+        assertEquals(1, line.types().count { it == "wake_file" })
+        assertEquals(mapOf("name" to "melspectrogram.onnx", "from" to 0), line.sent.last().fields)
+        startDrive()
+        connect()
+        driveState(stop = 1, confidence = 0.6)
+        assertEquals(1, line.types().count { it == "wake_file" })
+        assertEquals(0.6f, switchboard.bar)
+        for (senseless in listOf(0.0, 1.0, -1.0)) driveState(stop = 1, confidence = senseless)
+        assertEquals(0.6f, switchboard.bar)
+
+        // Started again, and with no link, the app knows how long a stop may last.
+        due.clear()
+        lines.clear()
+        listener.running = false
+        load = { ACCOUNT }
+        make()
+        startDrive()
+        car(false)
+        pass(MINUTE - 1)
+        assertEquals(Phase.STOPPED, switchboard.drive.phase)
+        pass(1)
+        assertEquals(Phase.OFF, switchboard.drive.phase)
+        assertEquals(Parting.NONE, switchboard.drive.parting)
+    }
+
+    @Test fun `the screen and the service hear of each change of the drive`() {
+        begin()
+        val seen = mutableListOf<Triple<Phase, Boolean, Boolean>>()
+        switchboard.onDrive = { seen += Triple(switchboard.drive.phase, switchboard.hearing, switchboard.holding) }
+        startDrive()
+        switchboard.hears(true)
+        connect()
+        endDrive()
+        switchboard.hears(false)
+        say("drive", "on" to false, "big" to false)
+        assertEquals(listOf(Triple(Phase.CAR, false, true), Triple(Phase.CAR, true, true), Triple(Phase.OFF, true, true),
+            Triple(Phase.OFF, false, true), Triple(Phase.OFF, false, false)), seen.distinct())
     }
 }

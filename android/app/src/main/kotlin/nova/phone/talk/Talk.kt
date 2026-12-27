@@ -137,6 +137,18 @@ class Talk(
         settle()
     }
 
+    /** Whether a wake word would be answered now. */
+    fun hearsWake() = false
+
+    /** The wake word was said, with [preRoll] as what was heard just before. */
+    fun woken(preRoll: ByteArray) {}
+
+    /** Whether there is a drive in the car or a walk. */
+    fun driving(on: Boolean) {}
+
+    /** The drive is over, and only what the brain says is still heard. */
+    fun lastWords(hush: Boolean) {}
+
     /**
      * The brain was reached, or can't be. Each loss has to be told, even of a link which is about to
      * be replaced by another, as it may be all which closes the microphone.

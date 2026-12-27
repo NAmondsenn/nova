@@ -40,6 +40,12 @@ interface Mouth {
     fun stop(id: String)
 
     /**
+     * Pauses all which plays, and whatever is started meanwhile, and has each go on from where it was afterwards.
+     * One which [set] has paused stays so.
+     */
+    fun hold(on: Boolean) {}
+
+    /**
      * Called once for each sound which was started, as it ends or once it has been stopped, with
      * how much of it was played, in samples at 48 kHz. It may come from any thread.
      */

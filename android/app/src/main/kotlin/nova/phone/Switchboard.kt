@@ -4,6 +4,7 @@ import nova.phone.alarms.Alarm
 import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.RingState
 import nova.phone.alarms.Ringer
+import nova.phone.drive.Drive
 import nova.phone.link.Line
 import nova.phone.link.LinkState
 import nova.phone.link.Message
@@ -12,6 +13,11 @@ import nova.phone.talk.Face
 import nova.phone.talk.Mouth
 import nova.phone.talk.Room
 import nova.phone.talk.Talk
+import nova.phone.wake.Listener
+import nova.phone.wake.USUAL_BAR
+import nova.phone.wake.WakeWord
+import nova.phone.wake.Woken
+import java.io.File
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -81,6 +87,8 @@ class Switchboard(
         private set
     lateinit var whereabouts: Whereabouts
         private set
+    lateinit var drive: Drive
+        private set
     private lateinit var talk: Talk
     private lateinit var room: Room
 
@@ -148,6 +156,23 @@ class Switchboard(
      */
     val quiet get() = !serving && look.face in setOf(Face.IDLE, Face.NO_LINK) && ringer.state < RingState.WAITING
 
+    /** Whether what listens for the wake word hears anything, from any thread. */
+    @Volatile var hearing = false
+        private set
+
+    /** How sure the wake word has to be, from any thread. */
+    @Volatile var bar = USUAL_BAR
+        private set
+
+    /** Whether there is a drive, or the brain is still told that it is over, for which the app has to go on running. */
+    val holding get() = false
+
+    /** Called when [holding], [hearing] or anything of the drive has changed. It may come from any thread, and mustn't wait. */
+    @Volatile var onDrive: () -> Unit = {}
+
+    /** Told which of the paired devices the user has chosen as the car, by its id, or "" for none, on the link's thread. */
+    @Volatile var onCar: (String) -> Unit = {}
+
     /** Called when [look] has changed, on Talk's thread. */
     @Volatile var onLook: () -> Unit = {}
 
@@ -163,6 +188,7 @@ class Switchboard(
     fun join(
         ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
         ringerLater: (Long, () -> Unit) -> Unit, wakeAt: (Long?) -> Unit, onMissed: (Alarm) -> Unit, onRing: () -> Unit,
+        listener: Listener? = null, files: File? = null, ringShows: () -> Boolean = { false },
     ) {
         this.room = room
         ringer = Ringer(alarms, bell, bellsRoom, now, running, ringerLater, wakeAt, linked = { linked },
@@ -176,8 +202,18 @@ class Switchboard(
         }
         whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
         talk = Talk(::send, ear, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
+        drive = Drive(running, later, { _, _ -> false }, {}, {}, { null }, {})
         event { read() }
     }
+
+    /** What to listen for the wake word with, or null while there is nothing. It takes a moment. */
+    fun wakeWord(): WakeWord? = null
+
+    /** The wake word was heard. From any thread, and it only hands over. */
+    fun woken(wake: Woken) {}
+
+    /** Whether the wake word is listened for with something to hear. From any thread. */
+    fun hears(yes: Boolean) {}
 
     // From the app and its screen
 

@@ -17,6 +17,12 @@ interface Ear {
      */
     fun open(onPiece: (ByteArray) -> Unit): Boolean
 
+    /**
+     * As [open], for the recording which the wake word heard last is to begin: with all which was heard since that,
+     * by an ear which hears one.
+     */
+    fun openWoken(onPiece: (ByteArray) -> Unit): Boolean = open(onPiece)
+
     /** Closes it, if it is open. Nothing more is given to onPiece once this has returned. */
     fun close()
 }
