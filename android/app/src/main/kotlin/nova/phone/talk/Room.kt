@@ -133,6 +133,14 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
             return through.isNotEmpty() && through.all { isHeadphones(it.type, classOf(it), isCar = it.address == car) }
         }
 
+    /** Whether the phone could play through the user's car now, whatever it does play through. */
+    val carThere get() = car.let { car -> car != null && outputs().any { it.address == car } }
+
+    /** The same of any headphones. */
+    val headphonesThere get() = outputs().any { isHeadphones(it.type, classOf(it), isCar = it.address == car) }
+
+    private fun outputs() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+
     override fun watchMap(on: Boolean) {
         if (on == watching) return
         watching = on

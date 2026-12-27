@@ -37,6 +37,9 @@ private const val LINGER = 30_000L
 /** What is waited beyond that before looking, as Android's two clocks can round a millisecond apart. */
 private const val MARGIN = 100L
 
+/** How long nothing is heard on a drive before that is said, as a microphone and the models take a moment to begin. */
+private const val DEAF = 3000L
+
 /** How sure the wake word may have to be, as satellite.py has it: near 0 any noise wakes it, and at 1 nothing does. */
 private val BARS = 0.05..0.99
 
@@ -161,6 +164,11 @@ class Switchboard(
     private var face = Face.IDLE
     private var refused = false
 
+    // Since when nothing is heard on a drive in the car, or null, and whether there was a connection as the screen
+    // was last looked at.
+    private var deafFrom: Long? = null
+    private var shownLinked = false
+
     /** Whether the phone has been added to Nova, from any thread. As it turns out not to have been, [look] changes too. */
     @Volatile var added = Added.UNREAD
         private set
@@ -190,9 +198,9 @@ class Switchboard(
      */
     val quiet get() = !serving && !holding && look.face in setOf(Face.IDLE, Face.NO_LINK) && ringer.state < RingState.WAITING
 
-    val waiting: Waiting? get() = null
-    @Volatile var onConnected: () -> Unit = {}
-    fun tellPaired(list: ByteArray): Boolean = false
+    /** What the phone waits for on a drive, from any thread, or null for nothing but a tap. */
+    @Volatile var waiting: Waiting? = null
+        private set
 
     /** Whether what listens for the wake word hears anything, from any thread. */
     @Volatile var hearing = false
@@ -203,10 +211,13 @@ class Switchboard(
         private set
 
     /** Whether there is a drive, or the brain is still told that it is over, for which the app has to go on running. */
-    val holding get() = drive.phase != Phase.OFF || drive.parting != Parting.NONE
+    val holding get() = drive.on || drive.parting != Parting.NONE
 
-    /** Called when [holding], [hearing] or anything of the drive has changed. It may come from any thread, and mustn't wait. */
+    /** Called when [holding], [hearing], [waiting], [linked] or anything of the drive has changed. It may come from any thread, and mustn't wait. */
     @Volatile var onDrive: () -> Unit = {}
+
+    /** Called at each connection, on the link's thread, once something can be sent on it. It mustn't wait. */
+    @Volatile var onConnected: () -> Unit = {}
 
     /** Told which of the paired devices the user has chosen as the car, by its id, or "" for none, on the link's thread. */
     @Volatile var onCar: (String) -> Unit = {}
@@ -233,6 +244,11 @@ class Switchboard(
         listener: Listener? = null, files: File? = null, ringShows: () -> Boolean = { false },
     ) {
         this.room = room
+        // Before the others, as whatever runs on Talk's thread looks at it, which may be as soon as there is a Talk.
+        val limits = files?.let { File(it, "drive.json") }
+        drive = Drive(running, later, { type, fields -> send(drivesOn, type, fields) }, ::phaseIs, ::letGo,
+            load = { limits?.let(::readLimits) }, keep = { new -> limits?.let { writeLimits(it, new) } })
+        drive.onChanged = { onDrive() }
         ringer = Ringer(alarms, bell, bellsRoom, now, running, ringerLater, wakeAt, linked = { linked },
             tell = { report -> send(up, "away", report.fields()) }, wantLink = ::wantLink,
             hushBrain = { onTalk { talk.stopRing() } }, onMissed = onMissed)
@@ -247,10 +263,6 @@ class Switchboard(
         this.ringShows = ringShows
         talk = Talk(::send, ears, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
         wakeFiles = files?.let { WakeFiles(File(it, "wake")) { type, fields -> send(up, type, fields) } }
-        val limits = files?.let { File(it, "drive.json") }
-        drive = Drive(running, later, { type, fields -> send(drivesOn, type, fields) }, ::phaseIs, ::letGo,
-            load = { limits?.let(::readLimits) }, keep = { new -> limits?.let { writeLimits(it, new) } })
-        drive.onChanged = { onDrive() }
         event { read() }
     }
 
@@ -280,9 +292,24 @@ class Switchboard(
 
     /** Whether the wake word is listened for with something to hear. */
     fun hears(yes: Boolean) {
+        if (yes == hearing) return
         hearing = yes
         onDrive()
+        onTalk { hearsNow(yes) }
     }
+
+    /** What the screen says of that, on Talk's thread. */
+    private fun hearsNow(yes: Boolean) {
+        if (yes) {
+            deafFrom = null
+        } else if (deafFrom == null) {
+            deafFrom = running()
+            onTalk(DEAF + MARGIN) {}
+        }
+    }
+
+    /** Gives the brain the devices the phone is paired with, as Cars has them. False if there is no connection. */
+    fun tellPaired(list: ByteArray): Boolean = send(up, "bluetooth", emptyMap(), list)
 
     // From the app and its screen
 
@@ -409,6 +436,9 @@ class Switchboard(
         listensAs = if (now == Phase.CAR) Any() else null
         // After all of the above, as this waits for the microphone.
         ears.listen(now == Phase.CAR)
+        // Whatever was heard, or wasn't, before this.
+        deafFrom = null
+        if (now == Phase.CAR) hearsNow(hearing)
         room.watchMap(now.how != null)
         talk.driving(now.how != null)
     }
@@ -535,6 +565,7 @@ class Switchboard(
             send(new, "away", ringer.connected().fields())
             whereabouts.connected()
             wakeFiles?.connected()
+            onConnected()
             later(0) {
                 if (new === up) {
                     drivesOn = new
@@ -645,11 +676,20 @@ class Switchboard(
     private fun tapStops() = ringer.ringing || (ringer.ringsHere && !talk.inTurn)
 
     private fun show() {
-        val new = lookNow()
+        val phase = drive.phase
+        val waits = waitingFor(phase, ready = phase != Phase.CAR || wakeFiles?.ready != false,
+            deaf = deafFrom.let { it != null && running() - it >= DEAF })
+        val on = linked
+        if (waits != waiting || on != shownLinked) {
+            waiting = waits
+            shownLinked = on
+            onDrive()
+        }
+        // A tap would say so. In the car nobody taps, and that nothing is heard then is as it should be.
+        val now = if (phase == Phase.CAR && room.inCall && (face == Face.IDLE || face == Face.NO_LINK)) Face.IN_CALL else face
+        val new = lookFor(now, state, added, stops = tapStops(), refused = refused && !mayListen(), newer = newer, waiting = waits)
         if (new == look) return
         look = new
         onLook()
     }
-
-    private fun lookNow() = lookFor(face, state, added, stops = tapStops(), refused = refused && !mayListen(), newer = newer)
 }

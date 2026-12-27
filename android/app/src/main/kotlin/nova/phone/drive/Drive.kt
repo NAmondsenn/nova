@@ -96,12 +96,16 @@ class Drive(
     private val load: () -> Limits?,
     private val keep: (Limits) -> Unit,
 ) {
-    /** From any thread, as the two after it. */
+    /** From any thread, as the four after it. */
     @Volatile var phase = Phase.OFF
         private set
 
-    val on get() = phase != Phase.OFF
-    val keyWaits get() = false
+    /** Whether there is a drive, a stop in one included. It is so from the moment [start] is called. */
+    val on get() = starting != null || phase != Phase.OFF
+
+    /** Whether the brain has been given a key which the user has yet to approve or refuse. */
+    @Volatile var keyWaits = false
+        private set
 
     /** Whether the phone believes that big things are unlocked, which only the brain's word makes so. */
     @Volatile var big = false
@@ -110,7 +114,7 @@ class Drive(
     @Volatile var parting = Parting.NONE
         private set
 
-    /** Called when any of those three has changed. */
+    /** Called when any of those has changed. */
     @Volatile var onChanged: () -> Unit = {}
 
     /**
@@ -125,6 +129,9 @@ class Drive(
 
     /** The [key] which was sent has been approved. Nothing is unlocked by it until the user presses for that. */
     @Volatile var onKeyKept: () -> Unit = {}
+
+    // The last start which was asked for, until it has been dealt with.
+    @Volatile private var starting: Any? = null
 
     // Null until they are loaded, and while there are none.
     private var limits: Limits? = null
@@ -146,13 +153,12 @@ class Drive(
     private var owed = false
 
     // From here to the next blank line, for the connection there is, which this one stands for, or null for none:
-    // whether it was told of that end, how many answers of the brain's are still to come, when a challenge was last
-    // asked for if it hasn't been dealt with, and whether a key waits for the user's approval.
+    // whether it was told of that end, how many answers of the brain's are still to come, and when a challenge was
+    // last asked for if it hasn't been dealt with.
     private var connection: Any? = null
     private var endTold = false
     private var awaited = 0
     private var askedAt: Long? = null
-    private var keyGiven = false
 
     // For how long the link is kept: until the brain has answered and Nova isn't talking, or a while without either.
     private var answered = false
@@ -168,15 +174,14 @@ class Drive(
     // From the app
 
     /** The user starts one, and [carHere] is whether the car is connected. Nothing if there is one, or a stop in one. */
-    fun start(carHere: Boolean) = hand {
-        if (phase != Phase.OFF) return@hand
-        if (limits == null) limits = load()
-        startedAt = now()
-        fresh = true
-        walkFrom = startedAt
-        lengths = 1
-        asked = null
-        go(if (carHere) Phase.CAR else Phase.WALK)
+    fun start(carHere: Boolean) {
+        val mark = Any()
+        starting = mark
+        hand {
+            if (phase == Phase.OFF) begin(carHere)
+            // From here on the phase says so. There may have been another meanwhile.
+            if (starting === mark) starting = null
+        }
     }
 
     /** The car's Bluetooth has connected, or has gone. */
@@ -209,7 +214,7 @@ class Drive(
 
     /** Gives the brain the [public] half of the key this phone signs with, as DER, for the user to approve. */
     fun key(public: ByteArray) = hand {
-        if (send("drive_key", mapOf("key" to Base64.getEncoder().encodeToString(public)))) keyGiven = true
+        if (send("drive_key", mapOf("key" to Base64.getEncoder().encodeToString(public)))) waitForKey(true)
     }
 
     // From the link
@@ -241,7 +246,13 @@ class Drive(
         endTold = false
         awaited = 0
         askedAt = null
-        keyGiven = false
+        waitForKey(false)
+    }
+
+    private fun waitForKey(yes: Boolean) {
+        if (keyWaits == yes) return
+        keyWaits = yes
+        onChanged()
     }
 
     /** A message of the brain's on that connection, of which only those about a drive are for this. */
@@ -290,6 +301,16 @@ class Drive(
     // What goes on
 
     private fun hand(what: () -> Unit) = later(0, what)
+
+    private fun begin(carHere: Boolean) {
+        if (limits == null) limits = load()
+        startedAt = now()
+        fresh = true
+        walkFrom = startedAt
+        lengths = 1
+        asked = null
+        go(if (carHere) Phase.CAR else Phase.WALK)
+    }
 
     /** Says something the brain answers, with how the drive stands or with a challenge. False if there is no link. */
     private fun ask(type: String, vararg fields: Pair<String, Any?>): Boolean {
@@ -369,8 +390,8 @@ class Drive(
             if (why == "no_key") onNoKey()
         }
         // Whatever else it says unasked while a key waits is that the user has settled that.
-        if (!answer && !said && keyGiven) {
-            keyGiven = false
+        if (!answer && !said && keyWaits) {
+            waitForKey(false)
             if (why == null) onKeyKept()
         }
         if (!on && endTold) {

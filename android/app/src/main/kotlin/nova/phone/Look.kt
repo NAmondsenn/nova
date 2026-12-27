@@ -14,28 +14,44 @@ data class Look(val face: Face, val words: String, val newer: String? = null) {
     val spoken get() = words.ifEmpty { if (face == Face.THINKING) "Thinking" else "Nova is speaking" }
 }
 
-enum class Waiting(val words: String) {
-    FOR_WORD("Say Hey Nova"),
+/** What the phone waits for on a drive while nothing else goes on, in its [words]. The orb is [grey] while Nova can't be spoken to. */
+enum class Waiting(val words: String, val grey: Boolean = true) {
+    FOR_WORD("Say Hey Nova", grey = false),
+
+    /** The brain has yet to give it what it listens for the wake word with. */
     FOR_FILES("Can't listen yet"),
+
+    /** The microphone gives nothing. */
     TO_HEAR("Not hearing anything"),
+
     FOR_CAR("Waiting for the car"),
 }
 
-fun waitingFor(phase: Phase, ready: Boolean, deaf: Boolean): Waiting? = null
+/**
+ * What that is in a [phase], or null where the user taps to talk as with no drive. [ready] is whether there is what
+ * it takes to listen, and [deaf] whether nothing has been heard for so long that it is worth saying.
+ */
+fun waitingFor(phase: Phase, ready: Boolean, deaf: Boolean): Waiting? = when (phase) {
+    Phase.CAR -> if (!ready) Waiting.FOR_FILES else if (deaf) Waiting.TO_HEAR else Waiting.FOR_WORD
+    Phase.STOPPED -> Waiting.FOR_CAR
+    Phase.OFF, Phase.WALK -> null
+}
 
 /**
  * What the screen shows for Talk's [face], and [link], which is what the link last said, or null while
  * there is none. [stops] is whether a tap would stop a ring, [refused] whether the user has said no to
- * the microphone, and [newer] is as [newerApp] has it.
+ * the microphone, and [newer] is as [newerApp] has it. [waiting] is what the phone waits for on a drive, if anything.
  */
-fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean, newer: String? = null, waiting: Waiting? = null): Look {
+fun lookFor(
+    face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean, newer: String? = null, waiting: Waiting? = null,
+): Look {
     val stranger = added == Added.NO || link == LinkState.UNKNOWN_NAME || link == LinkState.WRONG_PASSWORD
     val cantReach = added == Added.UNREADABLE || link == LinkState.NO_ANSWER
     val shown = when {
         face != Face.IDLE && face != Face.NO_LINK -> face
         // Talk shows no link from when the last one was dropped. It is only true once the next has
         // failed, or the app would begin with it each time it is opened.
-        stranger || cantReach -> Face.NO_LINK
+        stranger || cantReach || waiting?.grey == true -> Face.NO_LINK
         else -> Face.IDLE
     }
     return Look(shown, when {
@@ -45,7 +61,10 @@ fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused:
         shown == Face.THINKING || shown == Face.SPEAKING -> ""
         stranger -> "Nova doesn't know this phone. Add it again in settings."
         refused -> "Nova isn't allowed to use the microphone."
-        shown == Face.NO_LINK -> "Can't reach Nova"
+        // Nothing is wrong there: in a stop there needn't be a link at all.
+        waiting == Waiting.FOR_CAR -> waiting.words
+        cantReach -> "Can't reach Nova"
+        waiting != null -> waiting.words
         else -> "Tap to talk"
     }, newer)
 }

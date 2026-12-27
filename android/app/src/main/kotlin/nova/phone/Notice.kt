@@ -18,7 +18,10 @@ enum class Notice {
     MISSED,
 
     /** A talk goes on. */
-    TALKING;
+    TALKING,
+
+    /** A drive goes on. */
+    DRIVING;
 
     /** From 1, as no service can be kept going by a notification 0. */
     val number get() = ordinal + 1

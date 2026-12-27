@@ -29,17 +29,48 @@ private const val LED = "led"
  */
 fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on && quiet && installed != led
 
-enum class Next { ASK, REFUSED, ALLOW, PICK_CAR, START }
+/** What pressing "Start driving" comes to. */
+enum class Next {
+    /** Android is to ask for what isn't allowed yet. */
+    ASK,
 
-fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car: Boolean, asked: Boolean, answered: Boolean) = Next.REFUSED
+    /** The user has just said no, which is said on the screen. */
+    REFUSED,
+
+    /** He said no before, and Android may not ask again: its page for the app has the permissions. */
+    ALLOW,
+
+    /** He has yet to pick his car. */
+    PICK_CAR,
+    START,
+}
+
+/**
+ * That, where [microphone], [bluetooth] and [notifications] are allowed or not and he has picked a [car] or not.
+ * [asked] is whether Android has asked since the screen was opened, and [answered] whether this is straight after that.
+ *
+ * A drive does without the notification, so that is only asked for once. It can't do without the other two: with no
+ * Bluetooth the car can't be known, and every drive would quietly be a walk.
+ */
+fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car: Boolean, asked: Boolean, answered: Boolean) = when {
+    !microphone || !bluetooth -> if (answered) Next.REFUSED else if (asked) Next.ALLOW else Next.ASK
+    !notifications && !asked -> Next.ASK
+    !car -> Next.PICK_CAR
+    else -> Next.START
+}
+
+// What the two questions for permissions are known by: a tap's, and that of "Start driving".
+private const val FOR_TAP = 0
+private const val FOR_DRIVE = 1
 
 /**
  * The app's first screen, which shows what the switchboard says and passes on the taps. [Stage] has its look.
  * Until the phone has been added it asks where Nova is instead, and opens the settings page there, which can
- * add it.
+ * add it. While there is a drive it gives way to that one's screen.
  */
 class MainActivity : Activity() {
-    private val switchboard get() = (application as NovaApp).switchboard
+    private val nova get() = application as NovaApp
+    private val switchboard get() = nova.switchboard
     private lateinit var stage: Stage
 
     // One of its own, so that it can tell whether the switchboard still has it.
@@ -49,6 +80,12 @@ class MainActivity : Activity() {
     // once the screen is next opened, by when it may have been.
     private var asking = false
 
+    // Whether Android has asked for what a drive needs, whether it is to be gone on with once this screen is in front
+    // again, and whether he was sent to pick his car.
+    private var asked = false
+    private var answered = false
+    private var sentForCar = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         stage = Stage(this)
@@ -56,6 +93,7 @@ class MainActivity : Activity() {
         // The browser downloads it, for the user to install.
         stage.newer.setOnClickListener { switchboard.look.newer?.takeIf(::onGitHub)?.let { openOutside(this, it) } }
         stage.gear.setOnClickListener { openSettings() }
+        stage.big.setOnClickListener { startDriving(answered = false) }
         stage.welcome.onConnect = ::connect
         setContentView(stage)
     }
@@ -63,18 +101,60 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         switchboard.onLook = redraw
+        // For the car, which he may have picked by now.
+        nova.onDrive += redraw
+        // He may have allowed Bluetooth on Android's own page.
+        nova.cars.changed()
         asking = false
         draw()
-        leadToLight()
+        if (switchboard.drive.on) openDrive() else leadToLight()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Only now, as Android gives the answers just before, and a drive is started with the app in front.
+        if (answered) {
+            answered = false
+            startDriving(answered = true)
+        }
     }
 
     override fun onStop() {
         super.onStop()
+        nova.onDrive -= redraw
         // Another screen of the app has started before this one stops, and may have put its own there.
         if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
 
-    private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO)
+    private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO, line = when {
+        asked && !allowed(Manifest.permission.BLUETOOTH_CONNECT) -> "Allow nearby devices so Nova knows your car"
+        sentForCar && !nova.cars.any() -> "Pick your car in Settings first"
+        else -> null
+    })
+
+    private fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Goes on with a drive as far as it can, which with nothing missing is its start. */
+    private fun startDriving(answered: Boolean) {
+        val next = nextFor(allowed(Manifest.permission.RECORD_AUDIO), allowed(Manifest.permission.BLUETOOTH_CONNECT),
+            allowed(Manifest.permission.POST_NOTIFICATIONS), nova.cars.any(), asked, answered)
+        when (next) {
+            Next.ASK -> askForAll(FOR_DRIVE)
+            Next.REFUSED -> {
+                if (!allowed(Manifest.permission.RECORD_AUDIO)) switchboard.refused()
+                draw()
+            }
+            Next.ALLOW -> openPermissions()
+            Next.PICK_CAR -> {
+                sentForCar = true
+                draw()
+                openSettings()
+            }
+            Next.START -> if (nova.startDrive()) openDrive()
+        }
+    }
+
+    private fun openDrive() = startActivity(Intent(this, DriveActivity::class.java))
 
     private fun openSettings() {
         val address = switchboard.address?.let(::pageAddress)
@@ -116,21 +196,32 @@ class MainActivity : Activity() {
 
     /** Asks for the microphone, or once the user has said no opens Android's page for the app, which has its permissions. */
     private fun ask(refused: Boolean) {
-        if (refused) {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-            return
-        }
-        // The other two are for telling headphones from a car, and for showing what rings with its Stop.
-        // Nothing here waits for them.
-        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT,
-            Manifest.permission.POST_NOTIFICATIONS), 0)
+        // Of the other two nothing is waited for here.
+        if (refused) openPermissions() else askForAll(FOR_TAP)
     }
+
+    private fun openPermissions() =
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+
+    /**
+     * Asks for the microphone, for Bluetooth, which tells headphones from a car and knows the user's own, and for
+     * the notifications which show a drive and what rings, with a way to stop them. Android asks for no more than is missing.
+     */
+    private fun askForAll(what: Int) = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
+        Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS), what)
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         // There is no answer if the user was interrupted, and the next tap asks again. Allowed, it takes
         // another tap as well: the three questions take a while, and nobody expects to be heard by then.
         val answer = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
         if (answer < 0) return
+        // The brain is given the list to pick a car from as soon as it can be seen.
+        nova.cars.changed()
+        if (requestCode == FOR_DRIVE) {
+            asked = true
+            answered = true
+            return
+        }
         if (grantResults[answer] == PackageManager.PERMISSION_GRANTED) leadToLight() else switchboard.refused()
     }
 

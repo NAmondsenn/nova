@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
@@ -20,11 +21,22 @@ import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.makeChannels
 import nova.phone.alarms.showMissed
 import nova.phone.alarms.wakeAt
+import nova.phone.drive.Cars
+import nova.phone.drive.DriveService
+import nova.phone.drive.Fingerprint
+import nova.phone.drive.PhoneKeys
+import nova.phone.drive.makeDriveChannel
+import nova.phone.drive.pairedDevices
+import nova.phone.drive.watchPaired
 import nova.phone.link.Hello
 import nova.phone.link.Link
 import nova.phone.link.dial
 import nova.phone.link.watchNetwork
+import nova.phone.screen.DriveActivity
+import nova.phone.screen.MainActivity
+import nova.phone.screen.OverScreen
 import nova.phone.screen.RingActivity
+import nova.phone.screen.askFingerprint
 import nova.phone.talk.PhoneEar
 import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
@@ -49,13 +61,25 @@ class NovaApp : Application() {
         private set
     val ringer get() = switchboard.ringer
 
-    /** Which has to know the user's car, by its Bluetooth address. */
+    /** Which has to know the user's car, by its Bluetooth address, while there is a drive. */
     lateinit var room: PhoneRoom
         private set
     private lateinit var accounts: Accounts
 
+    /** The devices the phone is paired with, and which is the user's car. */
+    lateinit var cars: Cars
+        private set
+
+    // What asks for a fingerprint, over whichever screen is in front.
+    private val questions: OverScreen<Activity> = Handler(Looper.getMainLooper()).let { main ->
+        OverScreen({ wait, what -> main.postDelayed(what, wait) }, ::askFingerprint)
+    }
+
     /** Each is called when the Ringer's state has changed, from any thread, for its service and its screen. None may wait. */
     val onRing = CopyOnWriteArrayList<() -> Unit>()
+
+    /** The same for the drive and all the driving screen and its service show of it, and for the user's car. */
+    val onDrive = CopyOnWriteArrayList<() -> Unit>()
 
     /** Called when the talk is over, on Talk's thread, for its service. */
     @Volatile var onTalkOver: () -> Unit = {}
@@ -73,6 +97,7 @@ class NovaApp : Application() {
         super.onCreate()
         makeChannels(this)
         makeTalkChannel(this)
+        makeDriveChannel(this)
         val user = getSystemService(UserManager::class.java)
         accounts = Accounts(File(filesDir, "account.json"), { user.isUserUnlocked }, ::phoneKey)
         // The Switchboard says what runs on each of these.
@@ -106,6 +131,7 @@ class NovaApp : Application() {
             onRing = { for (each in onRing) each() }, listener = listener(voice, bell), files = filesDir,
             ringShows = { ringShows })
         ringer.set()
+        joinDrives { user.isUserUnlocked }
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)
         registerActivityLifecycleCallbacks(Fronts())
@@ -118,6 +144,41 @@ class NovaApp : Application() {
     @Synchronized fun add(account: Account) {
         accounts.save(account)
         switchboard.use(account)
+    }
+
+    /** Joins the drive to the phone: its Bluetooth, its key and its screens. */
+    private fun joinDrives(unlocked: () -> Boolean) {
+        val drive = switchboard.drive
+        val work = worker("key")
+        val fingerprint = Fingerprint(PhoneKeys(), questions, name = { switchboard.name }, sendKey = drive::key, work = { work(0, it) })
+        drive.onChallenge = fingerprint::challenged
+        drive.onNoKey = fingerprint::noKey
+        cars = Cars(File(filesDir, "bluetooth.json"), unlocked, { pairedDevices(this) }, switchboard::tellPaired)
+        val changed = { for (each in onDrive) each() }
+        cars.onChanged = changed
+        switchboard.onDrive = {
+            fingerprint.drives(drive.phase.how)
+            changed()
+        }
+        switchboard.onConnected = cars::connected
+        switchboard.onCar = cars::picked
+        watchPaired(this, cars::changed)
+    }
+
+    /** Starts a drive, for which the app has to be in front. False if Android won't have its service, and there is none then. */
+    fun startDrive(): Boolean {
+        try {
+            startForegroundService(Intent(this, DriveService::class.java))
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            return false
+        }
+        room.car = cars.address()
+        val drive = switchboard.drive
+        // Before the start, as only headphones which were there can end a walk by going.
+        drive.headset(room.headphonesThere)
+        // The service only looks at whether there is a drive after this.
+        drive.start(carHere = room.carThere)
+        return true
     }
 
     /** What hears the wake word in the car, without what the phone itself plays meanwhile. */
@@ -169,9 +230,14 @@ class NovaApp : Application() {
             if (activity is RingActivity) ringShows = false else if (--seen == 0) switchboard.front(false)
         }
 
+        // Going from one to another, the last is paused before the next is resumed.
+        override fun onActivityResumed(activity: Activity) {
+            if (activity is MainActivity || activity is DriveActivity) questions.front(activity)
+        }
+
+        override fun onActivityPaused(activity: Activity) = questions.front(null)
+
         override fun onActivityCreated(activity: Activity, saved: Bundle?) {}
-        override fun onActivityResumed(activity: Activity) {}
-        override fun onActivityPaused(activity: Activity) {}
         override fun onActivitySaveInstanceState(activity: Activity, saved: Bundle) {}
         override fun onActivityDestroyed(activity: Activity) {}
     }

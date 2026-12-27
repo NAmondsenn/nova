@@ -1,7 +1,199 @@
 package nova.phone.drive
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import nova.phone.Notice
+import nova.phone.NovaApp
+import nova.phone.R
 import nova.phone.Waiting
+import nova.phone.screen.showDrive
+import kotlin.math.max
 
-internal fun awakeFor(phase: Phase, parting: Parting): Long = -1
+private const val CHANNEL = "driving"
 
-internal fun noticeFor(phase: Phase, waiting: Waiting?) = ""
+/** Longer than any drive, in milliseconds, so that the phone goes to sleep again whatever goes wrong. */
+private const val AWAKE_LIMIT = 12 * 60 * 60_000L
+
+/** The same for what is said as a drive pauses or ends, which is given up after 20 seconds, and for a car which comes back. */
+private const val AWAKE_A_MOMENT = 30_000L
+
+/**
+ * For how long the phone is kept awake from now on, in milliseconds, or 0 to let it sleep. It is while there is a drive to
+ * hear or time, and not through a stop. As that begins the brain has yet to hear of it, or big things would only
+ * be locked there once the phone wakes up again.
+ */
+internal fun awakeFor(phase: Phase, parting: Parting): Long = when {
+    phase == Phase.CAR || phase == Phase.WALK -> AWAKE_LIMIT
+    parting != Parting.NONE -> AWAKE_A_MOMENT
+    else -> 0
+}
+
+/** What the notification says, where [waiting] is what the phone waits for in the car. */
+internal fun noticeFor(phase: Phase, waiting: Waiting?) = when (phase) {
+    Phase.CAR -> when (waiting) {
+        Waiting.FOR_FILES, Waiting.TO_HEAR -> waiting.words
+        else -> "Listening for Hey Nova"
+    }
+    Phase.STOPPED -> Waiting.FOR_CAR.words
+    Phase.WALK -> "Walking: tap to talk"
+    Phase.OFF -> "Driving mode off"
+}
+
+/**
+ * Lets a drive go on with the app away and the phone locked, as Android leaves the microphone to such an app only
+ * while it has a service of this kind. It is started with the app in front and runs until the Switchboard no longer
+ * holds the drive, through a stop too, as it couldn't be started again with the phone in a pocket.
+ *
+ * It looks out for the user's car and headphones meanwhile, keeps the phone awake where that is needed, and shows
+ * how the drive stands, with a way to end it. Swiping the app away leaves the drive on.
+ */
+class DriveService : Service() {
+    private val nova get() = application as NovaApp
+
+    private val awake by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nova:drive")
+            .apply { setReferenceCounted(false) }
+    }
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val watch = CarWatch { nova.switchboard.drive.car(it) }
+
+    // The number of the last start, so that stopping can't undo one which is on its way.
+    private var started = 0
+
+    // What the notification says, or null while there is none.
+    private var shown: String? = null
+
+    private val changed = { mainExecutor.execute { show() } }
+
+    /** The car's Bluetooth. Its address goes no further than this. */
+    private val links = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
+            if (!nova.cars.isCar(device.address)) return
+            // In a stop the phone could sleep again before anything of this has been done.
+            stayAwake(AWAKE_A_MOMENT)
+            watch.link(up = intent.action == BluetoothDevice.ACTION_ACL_CONNECTED,
+                low = intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_AUTO) == BluetoothDevice.TRANSPORT_LE)
+        }
+    }
+
+    /** What the phone can play through. Android says all there is as this begins, too. */
+    private val sounds = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = lookAtSounds()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = lookAtSounds()
+    }
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onCreate() {
+        nova.onDrive += changed
+        val what = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED).apply { addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED) }
+        // From Bluetooth, which is an app of its own to Android. No other may send these.
+        registerReceiver(links, what, RECEIVER_EXPORTED)
+        audio.registerAudioDeviceCallback(sounds, Handler(Looper.getMainLooper()))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        started = startId
+        try {
+            hold(words())
+        } catch (e: RuntimeException) {
+            // Locked in the instant after the tap, perhaps, and the microphone would hear nothing.
+            nova.switchboard.drive.end()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        // It may be over already, of which nobody will say more.
+        show()
+        // The microphone can't be had again without the user, so there is nothing to start this again for.
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        nova.onDrive -= changed
+        unregisterReceiver(links)
+        audio.unregisterAudioDeviceCallback(sounds)
+        // With no drive the phone is as it always was, where a car which calls itself headphones is taken for them.
+        nova.room.car = null
+        awake.release()
+    }
+
+    private fun show() {
+        if (!nova.switchboard.holding) {
+            stopSelf(started)
+            return
+        }
+        // He may have picked another, or turned Bluetooth on only now.
+        val car = nova.cars.address()
+        if (car != null && car != nova.room.car) {
+            nova.room.car = car
+            lookAtSounds()
+        }
+        stayAwake()
+        val words = words()
+        if (shown != null && words != shown) {
+            getSystemService(NotificationManager::class.java).notify(Notice.DRIVING.number, notification(words))
+            shown = words
+        }
+    }
+
+    private fun lookAtSounds() {
+        val room = nova.room
+        nova.switchboard.drive.headset(room.headphonesThere)
+        watch.sound(room.carThere)
+    }
+
+    /** As [awakeFor] has it, and for [least] milliseconds in any case. */
+    private fun stayAwake(least: Long = 0) {
+        val drive = nova.switchboard.drive
+        val wanted = max(least, awakeFor(drive.phase, drive.parting))
+        // It takes the place of the time there was.
+        if (wanted > 0) awake.acquire(wanted) else awake.release()
+    }
+
+    private fun words() = noticeFor(nova.switchboard.drive.phase, nova.switchboard.waiting)
+
+    private fun hold(words: String) {
+        startForeground(Notice.DRIVING.number, notification(words), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        shown = words
+    }
+
+    private fun notification(words: String): Notification {
+        val end = PendingIntent.getBroadcast(this, 0, Intent(this, DriveReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
+            .setContentTitle(words)
+            .setContentIntent(showDrive(this))
+            // All of it over the lock screen, with its button, and at once.
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null as Icon?, "End driving", end).build())
+            // It can be swiped away all the same, which would leave a drive with nothing to show or end it.
+            .setDeleteIntent(end).build()
+    }
+}
+
+/** Hears that "End driving" was pressed. */
+class DriveReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as NovaApp).switchboard.drive.end()
+}
+
+/** A notification kind of its own, which makes no sound and doesn't come up over anything. */
+fun makeDriveChannel(context: Context) = context.getSystemService(NotificationManager::class.java)
+    .createNotificationChannel(NotificationChannel(CHANNEL, "While you drive", NotificationManager.IMPORTANCE_LOW))
