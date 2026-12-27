@@ -251,7 +251,7 @@ class VoiceRemoverTest {
         // The best of those with six seconds to look back at, as the machine does other work at the same time.
         val best = times.drop(15).sorted()
         assertTrue("%.1f ms at best, %.1f in the middle and %.1f at worst".format(best.first(), best[best.size / 2], best.last()),
-            best.first() < 50)
+            best.first() < 1)
     }
 
     private fun inTheCar() = sound { car(it, 0.0, ::hers) + road[(it * RATE + 0.5).toInt()] }
