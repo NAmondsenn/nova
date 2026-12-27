@@ -13,6 +13,7 @@ it ends - every playback is done and every feed ended - so nothing on the brain 
 waiting for a satellite which isn't there.
 """
 
+import base64
 import collections
 import itertools
 import json
@@ -76,6 +77,8 @@ MOST_APPS = 3000
 MOST_WINDOWS = 200
 MOST_APP_ID = 64
 MOST_NAME = 200
+# The longest key or signature of a phone's which is decoded, in base64's characters: many times a P-256 one.
+MOST_ENCODED = 1000
 
 # The most of a note's title which is sent. A title is in a line of JSON, which may only be
 # protocol.MAX_LINE long, and takes up to 12 bytes a character there (an emoji, escaped as
@@ -115,6 +118,16 @@ _feishin_ids = itertools.count(1)
 # the stop_listening which ends one - "listen-1" on, never a satellite's "wake-1", and
 # counted for as long as the brain runs, so none comes round again.
 _listen_ids = itertools.count(1)
+
+
+def _decoded(text) -> bytes:
+    """What a message carries as base64 - or nothing, for what isn't any or is far longer than a key or signature is."""
+    if not isinstance(text, str) or len(text) > MOST_ENCODED:
+        return b""
+    try:
+        return base64.b64decode(text, validate=True)
+    except ValueError:
+        return b""
 
 
 def _as_16_bit(audio: np.ndarray) -> bytes:
@@ -740,6 +753,11 @@ class RemoteSatellite:
         # Set by the brain: called with (this satellite's name, the devices as [{"id", "name"}]) each time
         # a phone sends what it's paired with.
         self.on_bluetooth: Optional[Callable[[str, List[Dict]], None]] = None
+        # What a phone says of its drive, in order, as {"type", ...} with its key and signature as bytes -
+        # see DriveMessages.take.
+        self.drive_messages: "queue.Queue[Dict]" = queue.Queue()
+        # Set by the brain: called with this satellite's name for each message it sends.
+        self.on_message: Optional[Callable[[str], None]] = None
         self._stream = stream
         # Guards writing to the stream, so messages sent from several threads at once
         # can't be interleaved.
@@ -786,6 +804,7 @@ class RemoteSatellite:
             "quitting": self._quitting,
             "wake_file": self._wake_file,
             "bluetooth": self._bluetooth,
+            **{kind: self._drive_message for kind in protocol.DRIVE_MESSAGES},
         }
 
     @property
@@ -1273,6 +1292,8 @@ class RemoteSatellite:
             return
         # One bad message mustn't lose the satellite.
         try:
+            if self.on_message is not None:
+                self.on_message(self.name)
             handler(message, payload)
         except Exception:
             logger.exception(f"Handling '{message['type']}' from the {self.name} satellite failed")
@@ -1549,6 +1570,21 @@ class RemoteSatellite:
                            f"dropped")
         if self.on_bluetooth is not None:
             self.on_bluetooth(self.name, devices)
+
+    def _drive_message(self, message: Dict, payload: bytes):
+        """
+        What a phone says of its drive, passed on in order. What makes no sense is passed on as nothing at all -
+        an empty key, or a signature of nothing - to be refused as a wrong one is, so the phone always hears
+        back. None of it is logged but its kind.
+        """
+        kind = message["type"]
+        if self.machine != "phone":
+            logger.warning(f"The {self.name} satellite sent {kind}, which only a phone does")
+            return
+        how = message.get("how")
+        self.drive_messages.put({"type": kind, "how": how if isinstance(how, str) else "",
+                                 "key": _decoded(message.get("key")), "signature": _decoded(message.get("signature")),
+                                 "big": message.get("big") is True, "aloud": message.get("aloud") is True})
 
     def _at_home(self, message: Dict, payload: bytes):
         """Whether the satellite is on the home network, as it says on connecting and each time that changes."""

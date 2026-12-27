@@ -13,9 +13,10 @@ import anthropic
 import pytest
 
 from tests.fake_approvals import FakeApprovals
+from tests.fake_phone_key import on_an_unlocked_drive
 from voice_assistant import network
 from voice_assistant.actions import Action, ActionExecutor, ActionResult, Choice
-from voice_assistant.approvals import pending_said
+from voice_assistant.approvals import Approvals, pending_said
 from voice_assistant.article import GIVE_ME_A_MINUTE, ON_ITS_WAY as ARTICLE_ON_ITS_WAY, TELL_ME_MORE
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
@@ -30,6 +31,7 @@ from voice_assistant.memory import Memory
 from voice_assistant.news import CANT_GET, NONE_ON, News
 from voice_assistant.ntfy import Ntfy
 from voice_assistant.open_conversation import OpenConversation
+from voice_assistant.passkeys import PasskeyStore
 from voice_assistant.pc import PCPower
 from voice_assistant.playlist_changes import PlaylistChanges
 from voice_assistant.timeline import Timeline
@@ -3544,3 +3546,265 @@ def test_quiet_is_wanted_after_stop_pause_something_ringing_or_a_reply_talked_ov
     conversation = _conversation()
     conversation.start(ringing, talked_over=talked_over)
     assert conversation.wants_quiet(said) is quiet
+
+
+# On a drive (27 Dec): what's big is read back and answered aloud, as nobody can put a finger on a phone then
+
+DENTIST = "Remove 'Dentist', Tue 25 Nov 10:00"
+
+
+class Appointments:
+    """A calendar with a dentist's appointment to take off."""
+
+    def __init__(self):
+        self.removed = []
+
+    def activity_calendars(self):
+        return {}
+
+    def find_removal(self, search, day=None, at=None, following=False, calendar=None, today=None, now=None):
+        return Removal(DENTIST.replace("Dentist", search.title()), lambda: self.removed.append(search) or {
+            "success": True, "message": "Removed Dentist, Tuesday at 10 AM.", "undo": lambda: {
+                "success": True, "message": "Put back."}}, "removed Dentist")
+
+
+class ToldPhone:
+    """The phone's ntfy topic, which a big thing asked anywhere else is sent to."""
+
+    phone = "phone-topic"
+
+    def __init__(self):
+        self.sent = []
+
+    def send_soon(self, topic, message, **told):
+        self.sent.append(message)
+
+
+class OnADrive:
+    """A conversation at a phone whose drive his fingerprint unlocked, with the real approvals and actions."""
+
+    def __init__(self, tmp_path, monkeypatch, *replies, downloads=None, **settings):
+        monkeypatch.setattr(Approvals, "ways", lambda self, without=None: ["your phone"])
+        monkeypatch.setattr(Approvals, "_phone_keys", lambda self, without: [
+            SimpleNamespace(id="key", added=1.0, origin="https://nova.example.ts.net")])
+        self.time = 1000.0
+        self.driving = on_an_unlocked_drive(tmp_path, now=lambda: self.time)
+        self.ntfy = ToldPhone()
+        self.approvals = Approvals(lambda: {}, PasskeyStore(str(tmp_path / "passkeys.json")), ntfy=self.ntfy,
+                                   aloud=lambda satellite: (self.actions.asked_aloud()
+                                                            and self.driving.covers(satellite)),
+                                   hold=self.driving.hold)
+        self.calendar = Appointments()
+        self.told = []
+        self.actions = ActionExecutor(calendar=self.calendar, approvals=self.approvals, satellite="phone",
+                                      music=NotInNavidrome(), downloads=downloads, driving=self.driving,
+                                      tell_phone=lambda kind, **fields: self.told.append((kind, fields)))
+        self.llm = FakeLLM(*replies)
+        self.conversation = _conversation(llm=self.llm, actions=self.actions, **settings,
+                                          intents=LocalIntents(driving=lambda: self.driving.on("phone")))
+
+    def say(self, text, **how):
+        return self.conversation.handle(text, **how)
+
+
+REMOVE = Action("remove_from_calendar", {"search": "dentist"}, from_model=True)
+
+
+@pytest.fixture
+def on_a_drive(tmp_path, monkeypatch):
+    made = []
+
+    def make(*replies, **settings):
+        made.append(OnADrive(tmp_path, monkeypatch, *(replies or (_answer("Okay.", REMOVE),)), **settings))
+        return made[-1]
+    yield make
+    for each in made:
+        each.approvals.stop()
+
+
+@pytest.mark.parametrize("conversing", [False, True])
+@pytest.mark.parametrize("yes", ["yes", "Yes.", "Yeah.", "Nova, yes please.", "go ahead"])
+def test_a_big_action_on_a_drive_is_read_back_and_a_yes_does_it(on_a_drive, conversing, yes):
+    drive = on_a_drive(conversing=lambda: conversing)
+    reply = drive.say("cancel the dentist")
+    assert (reply.say, reply.listen_again) == (f"{DENTIST}. Shall I?", True)
+    assert drive.calendar.removed == [] and drive.ntfy.sent == []
+
+    reply = drive.say(yes, follow_up=True)
+    assert reply.say == "Removed Dentist, Tuesday at 10 AM."
+    assert drive.calendar.removed == ["dentist"] and drive.ntfy.sent == []
+    # Undone as it is when he approves it any other way.
+    assert drive.actions.execute(Action("undo_last_change")).say == "Put back."
+
+
+@pytest.mark.parametrize("said", ["no", "", "hang on", "yes but tomorrow", "what's the time", "yes, and play music",
+                                  "okay", "oh yes", "yes it is", "yes or no"])
+def test_anything_but_a_plain_yes_is_a_no(on_a_drive, said):
+    drive = on_a_drive(_answer("Okay.", REMOVE), _answer("Sorry?"), _answer("Sorry?"))
+    drive.say("cancel the dentist")
+    drive.say(said, follow_up=True)
+    assert drive.calendar.removed == []
+    # And a yes after it is to nothing.
+    drive.say("yes", follow_up=True)
+    assert drive.calendar.removed == [] and drive.ntfy.sent == []
+
+
+def test_a_yes_which_answers_nothing_does_nothing(on_a_drive):
+    # Said after the wake word, or typed, it answers no question of hers there.
+    drive = on_a_drive(*[_answer("Okay.", REMOVE), _answer("Yes what?")] * 2)
+    drive.say("cancel the dentist")
+    drive.conversation.start()
+    drive.say("yes")
+    drive.say("cancel the dentist")
+    drive.say("yes", follow_up=True, typed=True)
+    assert drive.calendar.removed == []
+
+
+def test_a_noise_after_the_read_back_lets_go_of_it(on_a_drive):
+    drive = on_a_drive(_answer("Okay.", REMOVE), _answer("Sorry?"))
+    drive.say("cancel the dentist")
+    # The session leaves no question standing which this says may not be: a cough uses it up.
+    assert drive.conversation.question_may_stand() is False
+    # As does a line of the radio's, which Claude takes for one.
+    drive = on_a_drive(_answer("Okay.", REMOVE), {**_answer(""), "not_for_me": True}, _answer("Sorry?"),
+                       playing=lambda: ["the radio"], conversing=lambda: True)
+    drive.say("cancel the dentist")
+    drive.say("coming up after the news", follow_up=True)
+    drive.say("yes", follow_up=True)
+    assert drive.calendar.removed == []
+
+
+def test_a_yes_as_the_drive_ends_does_nothing_and_says_so(on_a_drive):
+    drive = on_a_drive()
+    drive.say("cancel the dentist")
+    drive.driving.pause("phone")
+    reply = drive.say("yes", follow_up=True)
+    assert reply.say == "I haven't done that. Ask me again." and drive.calendar.removed == []
+
+
+def test_a_yes_after_a_minute_does_nothing(on_a_drive):
+    drive = on_a_drive()
+    drive.say("cancel the dentist")
+    drive.time += 61
+    assert drive.say("yes", follow_up=True).say == "I haven't done that. Ask me again."
+    assert drive.calendar.removed == []
+
+
+def test_two_big_things_at_once_are_both_read_back_and_a_yes_does_neither(on_a_drive):
+    gym = Action("remove_from_calendar", {"search": "gym"}, from_model=True)
+    drive = on_a_drive(_answer("Okay.", REMOVE, gym), _answer("Which one?"))
+    assert drive.say("cancel the dentist and the gym").say.count("Shall I?") == 2
+    drive.say("yes", follow_up=True)
+    assert drive.calendar.removed == []
+
+
+def test_claude_is_never_offered_do_it_aloud(on_a_drive):
+    drive = on_a_drive()
+    offered = [tool["name"] for tool in drive.actions.tool_schemas()]
+    assert "do_it_aloud" not in offered and "walk_longer" not in offered
+    drive.say("cancel the dentist")
+    id = drive.conversation.asked_first.params["id"]
+    # Even one it somehow knew the id of.
+    assert drive.actions.execute(Action("do_it_aloud", {"id": id}, from_model=True)).ok is False
+    assert drive.calendar.removed == []
+
+
+def test_a_routine_on_a_drive_asks_on_the_phone_as_before(on_a_drive):
+    routine = {"name": "Rest day", "phrases": ["rest day"], "steps": ["cancel the dentist", "yes"]}
+    drive = on_a_drive(_answer("Okay.", REMOVE), _answer("Okay."), routines=FakeRoutines(routine))
+    assert "Shall I?" not in drive.say("rest day").say
+    assert drive.ntfy.sent == [DENTIST] and drive.calendar.removed == []
+
+
+def test_what_is_typed_on_a_drive_asks_on_the_phone_as_before(on_a_drive):
+    # Home Assistant's box reaches the phone from any of his screens, and nobody's voice asked it.
+    drive = on_a_drive()
+    assert "Shall I?" not in drive.say("cancel the dentist", typed=True).say
+    assert drive.ntfy.sent == [DENTIST] and drive.calendar.removed == []
+
+
+def test_with_big_things_locked_a_drive_asks_on_the_phone_as_before(on_a_drive):
+    drive = on_a_drive()
+    drive.driving.lock("phone")
+    assert drive.say("cancel the dentist").say == "That needs your OK. Check your phone."
+    assert drive.ntfy.sent == [DENTIST]
+
+
+def test_a_fresh_request_and_an_approval_setting_ask_by_fingerprint_on_a_drive_too(on_a_drive):
+    drive = on_a_drive(_answer("Okay.", Action("change_setting", {"setting": "trust", "value": 60}, from_model=True)))
+
+    class Settings:
+        def change(self, setting, value, who, approve):
+            return approve("Change 'Minutes one approval lasts' to 60", lambda: pytest.fail("changed"))
+
+    drive.actions.settings = Settings()
+    assert "Shall I?" not in drive.say("make one approval last an hour").say
+    assert drive.ntfy.sent == ["Change 'Minutes one approval lasts' to 60"]
+
+
+def test_the_third_album_on_a_drive_is_read_back(on_a_drive, download_settings):
+    downloads = AskedDownloads(download_settings)
+    for _ in range(2):
+        downloads._album_starts.append(downloads._now())
+    drive = on_a_drive(_answer("Okay.", Action("play_music", {"query": "Rumours by Fleetwood Mac",
+                                                              "search_type": "album"}, from_model=True)),
+                       downloads=downloads)
+    downloads._approvals = drive.approvals
+    assert drive.say("play Rumours by Fleetwood Mac").listen_again
+    # Her offer to download it is a question of its own, and the read-back comes after its yes.
+    reply = drive.say("yes please", follow_up=True)
+    assert reply.say == "Download the album Rumours by Fleetwood Mac (3 albums in 5 minutes). Shall I?"
+    assert reply.listen_again and downloads.started == [] and drive.ntfy.sent == []
+    drive.say("yes", follow_up=True)
+    assert len(downloads.started) == 1 and drive.ntfy.sent == []
+
+
+@pytest.mark.parametrize("said", ["end driving mode", "Stop driving mode.", "driving mode off", "turn off driving mode",
+                                  "turn driving mode off", "Okay, end driving mode please", "exit driving mode",
+                                  "end the drive", "stop driving", "end walking mode", "and driving mode"])
+@pytest.mark.parametrize("follow_up", [False, True])
+def test_end_driving_mode_ends_it_and_says_so(on_a_drive, said, follow_up):
+    drive = on_a_drive()
+    drive.say("cancel the dentist")
+    # In answer to a question too, as he may end it whatever was asked, and no question's yes is left after.
+    reply = drive.say(said, follow_up=follow_up)
+    assert reply.say == "Driving mode off." and drive.llm.asked == ["cancel the dentist"]
+    assert not drive.driving.covers("phone") and not drive.driving.on("phone")
+    # The phone lets go of the link when it's told, so only once that has been said.
+    assert drive.told == []
+    assert [after() for after in reply.after] == [{"success": True, "message": ""}]
+    assert drive.told == [("drive", {"on": False, "big": False, "why": "said"})]
+
+
+def test_end_driving_mode_said_over_a_reply_ends_it(on_a_drive):
+    drive = on_a_drive()
+    drive.conversation.start(talked_over=True)
+    assert drive.say("driving mode off").say == "Driving mode off."
+
+
+def test_end_driving_mode_with_no_drive_on_says_so(on_a_drive):
+    drive = on_a_drive(_answer("Take care."))
+    drive.driving.end("phone")
+    reply = drive.say("end driving mode")
+    assert (reply.say, reply.after, drive.told) == ("Driving mode isn't on here.", [], [])
+    # What could be about anything is Claude's then.
+    assert drive.say("stop driving").say == "Take care."
+
+
+def test_the_name_of_driving_mode_alone_ends_nothing(on_a_drive):
+    drive = on_a_drive(_answer("What about it?"))
+    drive.say("driving mode")
+    assert drive.driving.on("phone")
+
+
+def test_ending_driving_mode_is_offered_to_claude_only_on_a_drive(on_a_drive):
+    drive = on_a_drive()
+    assert "end_driving_mode" in [tool["name"] for tool in drive.actions.tool_schemas()]
+    drive.driving.end("phone")
+    assert "end_driving_mode" not in [tool["name"] for tool in drive.actions.tool_schemas()]
+    assert "end_driving_mode" not in [tool["name"] for tool in ActionExecutor().tool_schemas()]
+
+
+def test_a_routine_may_not_say_yes_nor_end_a_drive(on_a_drive):
+    refusals = ActionExecutor.routine_refusals()
+    assert {"do_it_aloud", "end_driving_mode", "walk_longer"} <= set(refusals)

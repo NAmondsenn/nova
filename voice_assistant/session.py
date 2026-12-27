@@ -68,6 +68,8 @@ DEFAULT_SCREEN_ORB = {"on": True, "place": "bottom centre", "size": "medium"}
 # How long a phone's drive waits for a car which has gone, and how long a walk lasts, in minutes.
 DEFAULT_STOP_MINUTES = 15
 DEFAULT_WALK_MINUTES = 60
+# Asked five minutes before a walk is over, and answered by a plain yes.
+KEEP_GOING = "Shall I keep going?"
 
 # What a recording at a computer ends on if config.yaml has been left without these two
 # settings, the same as config.yaml starts them.
@@ -267,7 +269,7 @@ def _kept_for(what: str, satellite: str) -> str:
     return os.path.join(paths.DATA_DIR, f"{what}-{re.sub(r'[^A-Za-z0-9_.-]', '_', satellite)}.json")
 
 
-def _minutes(value, default: int) -> int:
+def whole_minutes(value, default: int) -> int:
     """
     A setting as whole minutes from 1 up, or its default when it isn't that - written by hand in
     config.yaml or left empty there, say.
@@ -639,7 +641,8 @@ class Session:
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
                                       no_music=lambda: why_no_music(config, machine), helper=brain.helper,
-                                      article=brain.article, settings=brain.voice_settings)
+                                      article=brain.article, settings=brain.voice_settings,
+                                      driving=brain.driving, tell_phone=satellite.send)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
@@ -658,7 +661,8 @@ class Session:
                                     conversation=brain.open_conversation, satellite=satellite.name,
                                     music_playing=lambda: self.actions.music_playing(),
                                     plans_ready=lambda: bool(brain.plans and brain.plans.ready),
-                                    article=brain.article, can_snooze=lambda: self.actions.can_snooze())
+                                    article=brain.article, can_snooze=lambda: self.actions.can_snooze(),
+                                    driving=lambda: brain.driving.on(satellite.name))
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
@@ -840,7 +844,7 @@ class Session:
         if not self.satellite.push_to_talk and not phone:
             return None
         page = self.brain.page_address()
-        minutes = _minutes(self.brain.config.section("computer").get("mic_mute_minutes"), MIC_MUTE_MINUTES)
+        minutes = whole_minutes(self.brain.config.section("computer").get("mic_mute_minutes"), MIC_MUTE_MINUTES)
         home = self.brain.config.section("computer").get("home_network")
         home = home.strip() if isinstance(home, str) else ""
         if phone:
@@ -859,8 +863,8 @@ class Session:
         settings = self.brain.config.section("phone")
         self._wake_told = self.brain.wake_files.listed()
         return {"car": self.brain.rooms.car(self.satellite.name),
-                "stop_minutes": _minutes(settings.get("stop_minutes"), DEFAULT_STOP_MINUTES),
-                "walk_minutes": _minutes(settings.get("walk_minutes"), DEFAULT_WALK_MINUTES),
+                "stop_minutes": whole_minutes(settings.get("stop_minutes"), DEFAULT_STOP_MINUTES),
+                "walk_minutes": whole_minutes(settings.get("walk_minutes"), DEFAULT_WALK_MINUTES),
                 "wake": self._wake_told}
 
     def _wake_file_asked(self, name: str, start: int):
@@ -1117,6 +1121,7 @@ class Session:
         Listens, with no wake word, once something Nova said by itself invites an answer: "article" for the day's
         article said when it was ready, for "tell me more", and "more" for the helper's findings or a question. As
         after the news, what he says is a fresh request, nothing said ends it quietly, and it counts as a follow-up.
+        Or "walk" for "Shall I keep going?", which a plain yes or no answers.
         Not in an open conversation, which listens anyway; not at a muted satellite, bar one which listens on a press;
         not after an announcement he stopped with Stop, which wants quiet; nor once he has woken Nova again, a hold is
         open, something typed waits, a timer or an alarm rings, or the satellite has gone. Nor while another
@@ -1126,7 +1131,7 @@ class Session:
         Returns:
             True once the satellite has been asked to listen.
         """
-        if after not in ("article", "more"):
+        if after not in ("article", "more", "walk"):
             raise ValueError(f"Not something listened after: {after}")
         if not self._announcing.acquire(blocking=False):
             return False
@@ -1145,6 +1150,19 @@ class Session:
             self._announcing.release()
         logger.info("Said by itself and inviting an answer, so listening for one")
         return True
+
+    def ask_to_keep_going(self) -> None:
+        """
+        Asks whether a walk which is nearly over is to go on, and listens for the answer: a yes tells the phone to
+        give it as long again. In an open conversation the next turn may be the answer, as it listens anyway.
+        """
+        if not self.announce(KEEP_GOING, sound=None, volume_kind="general"):
+            return
+        with self._conversation_lock:
+            if self._conversation_here():
+                self.conversation.offer_longer_walk()
+                return
+        self.listen_after("walk")
 
     def stop_held(self):
         """
@@ -2090,7 +2108,9 @@ class Session:
                 if after is not None:
                     # Listened after, as after the news or the article given as a reply (see listen_after).
                     self.conversation.after_article = after == "article"
-                    self.conversation.after_news = after != "article"
+                    self.conversation.after_news = after == "more"
+                    if after == "walk":
+                        self.conversation.offer_longer_walk()
                     self.conversation.follow_ups += 1
             if typed is not None:
                 return self._handle_typed(typed, timeline=timeline)
@@ -3580,6 +3600,9 @@ class Session:
             # Nor does it keep a gap it took.
             self._let_gap_go()
             return False
+        if gap == "words":
+            # A yes after them may be to them, so something big read back on a drive just before is let go of.
+            self.brain.driving.let_go(self.satellite.name)
         return True
 
     def _play_announcement(self, playback, still_wanted=None):

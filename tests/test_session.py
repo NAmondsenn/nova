@@ -25,11 +25,13 @@ import pytest
 np = pytest.importorskip("numpy")
 pytest.importorskip("soxr")
 
+from tests.fake_phone_key import on_an_unlocked_drive
 from voice_assistant import clock as clock_module
 from voice_assistant import (ha_device, music, network, notes, page_address, paths, protocol, satellite_link,
                              spotify_controller)
 from voice_assistant import session as session_module
 from voice_assistant.actions import Action
+from voice_assistant.approvals import Approvals
 from voice_assistant.brain import Brain
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
@@ -39,12 +41,14 @@ from voice_assistant.conversation import NOT_CAUGHT, Reply
 from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOTHING_RINGING
 from voice_assistant.session import ARTICLE_OFFER
 from voice_assistant.devices import RangLately
+from voice_assistant.driving import Driving
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.lists import Lists
 from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.navidrome import NavidromePlayer
 from voice_assistant.open_conversation import OpenConversation
+from voice_assistant.passkeys import PasskeyStore
 from voice_assistant.recording import FRAME, RATE, AudioFeed
 from voice_assistant.remote import RemoteSatellite
 from voice_assistant.routines import Routines
@@ -338,6 +342,9 @@ def brain(tmp_path, monkeypatch, make_config):
                            updates=SimpleNamespace(phone_app=lambda: {}),
                            # Nor a wake word model for it, as on most installs.
                            wake_files=WakeFiles(str(tmp_path / "phone-wake"), None),
+                           # Nor a phone on a drive - see _driving.
+                           driving=Driving(str(tmp_path / "driving_keys.json"), on_a_drive=lambda name: False,
+                                           stop_minutes=lambda: 15),
                            # From the settings alone, as no passkey or page opened is kept here.
                            page_address=lambda: page_address.address(config),
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
@@ -2258,9 +2265,9 @@ def test_only_a_phone_is_told_the_newest_app_and_where_it_is(make_session, conne
 
 # A phone on a drive (27 Dec): a satellite which listens for its wake word, but in no room of the house
 
-def _on_a_drive(brain, connect, how="car"):
+def _on_a_drive(brain, connect, how="car", **says):
     """A phone the brain has let in on a drive, and its far end."""
-    said = {"push_to_talk": True} if how == "walk" else {"wake_word": "Hey Nova"}
+    said = {**says, **({"push_to_talk": True} if how == "walk" else {"wake_word": "Hey Nova"})}
     brain.rooms.seen("phone", how == "walk", "phone")
     return connect("phone", hostname="phone", machine="phone", drive=how, **said)
 
@@ -2449,6 +2456,119 @@ def test_a_recording_on_a_drive_ends_by_the_rules_a_phones_do(brain, connect, ma
 @pytest.mark.parametrize("how", ["car", "walk"])
 def test_a_phone_on_a_drive_gets_no_playlist_tiles(brain, connect, make_session, how):
     assert make_session(_on_a_drive(brain, connect, how)[0])._device_controls().playlist_tiles is False
+
+
+UPDATE = "Update Nova on every machine. Shall I?"
+
+
+@pytest.fixture
+def unlocked(brain, connect, make_session, tmp_path, monkeypatch):
+    """
+    Has a phone on a drive with big things unlocked, with the real approvals and Nova's own update as the big
+    thing, as it needs no Claude. Given what's heard there, gives its session, its far end and the updates begun.
+    """
+    updates, stopped = [], []
+    brain.update = SimpleNamespace(start=lambda name: updates.append(name) or "Updating. I'll be back in a minute.")
+    brain.open_conversation = OpenConversation(lambda: {"enabled": True, "idle_minutes": 5})
+
+    def make(*texts, how="car"):
+        brain.driving = on_an_unlocked_drive(tmp_path)
+        brain.approvals = Approvals(lambda: {}, PasskeyStore(str(tmp_path / "passkeys.json")), hold=brain.driving.hold,
+                                    aloud=lambda name: session.actions.asked_aloud() and brain.driving.covers(name))
+        stopped.append(brain.approvals)
+        satellite, far = _on_a_drive(brain, connect, how, conversations=True)
+        session = make_session(satellite)
+        brain.sessions = {"phone": session}
+        monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: {
+            "response": "Yes to what?", "actions": [], "success": True})
+        brain.stt.texts = list(texts)
+        running(session)
+        return session, far, updates
+    yield make
+    for each in stopped:
+        each.stop()
+
+
+def test_a_big_action_said_on_a_drive_is_read_back_and_a_yes_does_it(unlocked, brain):
+    session, far, updates = unlocked("Update yourself.", "Yes.")
+    far.answers = [said(before=0)]
+    far.wake(said())
+    assert wait_for(lambda: updates == ["phone"], seconds=TURNS)
+    assert wait_for(lambda: brain.tts.said == [UPDATE, "Updating. I'll be back in a minute."])
+
+
+def test_silence_after_the_read_back_is_a_no(unlocked, brain):
+    session, far, updates = unlocked("Update yourself.", "", "Yes.")
+    far.answers = [said(before=0)]
+    far.wake(said())
+    assert wait_for(lambda: len(brain.stt.made) == 2 and session._idle.is_set(), seconds=TURNS)
+    # Woken again, a yes answers nothing.
+    far.wake(said())
+    assert wait_for(lambda: "Yes to what?" in brain.tts.said, seconds=TURNS)
+    assert updates == []
+
+
+@pytest.mark.parametrize("noise", ["", "He was never going to."])
+def test_in_a_conversation_the_next_turn_alone_may_say_yes(unlocked, brain, noise):
+    session, far, updates = unlocked("Let's talk.", "Update yourself.", "Yes.", "Update yourself.", noise, "Yes.")
+    far.answers = [said(before=0, after=2) for _ in range(5)]
+    far.wake(said())
+    assert wait_for(lambda: updates == ["phone"], seconds=TURNS)
+    # A cough, or the radio, uses the question up, and the yes after it is to nothing.
+    assert wait_for(lambda: brain.tts.said[-1] == "Yes to what?" and len(brain.stt.made) >= 6, seconds=TURNS)
+    assert brain.tts.said.count(UPDATE) == 2 and updates == ["phone"]
+    _ended(session)
+
+
+def test_what_nova_says_by_itself_after_the_read_back_lets_go_of_it(unlocked, brain):
+    # The yes may be to that.
+    session, far, updates = unlocked("Let's talk.", "Update yourself.", "Yes.")
+    far.answers = [said(before=0, after=2)]
+    heard = _open_microphone(far, after=2)
+    far.wake(said())
+    assert wait_for(lambda: UPDATE in brain.tts.said and len(far.messages("listen")) == 2, seconds=TURNS)
+    assert session.announce("About the backup: shall I try it again?") is True
+    heard.put(said(before=0, after=2))
+    assert wait_for(lambda: "I haven't done that. Ask me again." in brain.tts.said, seconds=TURNS)
+    assert updates == []
+    _ended(session)
+
+
+def test_end_driving_mode_is_said_before_the_phone_is_told(unlocked, brain):
+    session, far, updates = unlocked("End driving mode.")
+    far.wake(said())
+    assert wait_for(lambda: far.messages("drive"), seconds=TURNS)
+    assert far.messages("drive") == [{"type": "drive", "on": False, "big": False, "why": "said"}]
+    assert brain.tts.said == ["Driving mode off."] and not brain.driving.on("phone")
+    kinds = [message["type"] for message, _ in far.received]
+    assert kinds.index("stream_end") < kinds.index("drive")
+
+
+@pytest.mark.parametrize("answer, longer", [("Yes.", 1), ("Yeah.", 1), ("No.", 0), ("", 0), ("What time is it?", 0)])
+def test_five_minutes_before_a_walks_end_it_asks_and_a_yes_gives_another(unlocked, brain, answer, longer):
+    session, far, updates = unlocked(answer, how="walk")
+    far.answers = [said(before=0)]
+    session.ask_to_keep_going()
+    assert wait_for(lambda: len(brain.stt.made) == 1 and session._idle.is_set(), seconds=TURNS)
+    assert brain.tts.said[0] == "Shall I keep going?"
+    assert len(far.messages("drive_longer")) == longer
+    if answer.startswith("What"):
+        # Anything else is a request like any other.
+        assert brain.tts.said[1].startswith("It's ")
+
+
+def test_a_walk_nearly_over_in_a_conversation_is_asked_about_in_it(unlocked, brain):
+    session, far, updates = unlocked("Let's talk.", "Update yourself.", "Yes.", how="walk")
+    far.answers = [said(before=0, after=2)]
+    heard = _open_microphone(far, after=2)
+    far.wake(said())
+    assert wait_for(lambda: UPDATE in brain.tts.said and len(far.messages("listen")) == 2, seconds=TURNS)
+    session.ask_to_keep_going()
+    heard.put(said(before=0, after=2))
+    # The yes is to that, never to what was read back before it.
+    assert wait_for(lambda: far.messages("drive_longer"), seconds=TURNS)
+    assert updates == []
+    _ended(session)
 
 
 def test_a_phone_has_no_player_and_its_answer_for_music_is_its_own(make_session, connect, brain):

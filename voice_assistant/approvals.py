@@ -17,6 +17,10 @@ The action asking is never held up while it waits: `gate` answers at once with w
 to look, and waits on a thread of its own, saying the outcome to the satellite which
 asked when it comes - the same way a download says when it's in the library.
 
+On a drive nobody can put a finger on a phone, so what's asked aloud there is read back
+instead, and a plain yes does it - see driving.py. His fingerprint as the drive began is
+the approval. Never for a change to how approval itself works.
+
 Nothing here logs a challenge, an assertion, a credential id or a full request id (the
 id is the approval page's address). The description is logged only as a transcript
 line, as other words of his are.
@@ -167,7 +171,9 @@ class Approvals:
                  opens: Callable[[str], bool] = lambda origin: True,
                  spoken: Callable[[str], str] = lambda name: name,
                  say: Callable[[Optional[str], str, str], None] = lambda satellite, message, about: None,
-                 log_path: Optional[str] = None, now=time.monotonic, wall=time.time):
+                 log_path: Optional[str] = None, now=time.monotonic, wall=time.time,
+                 aloud: Callable[[Optional[str]], bool] = lambda satellite: False,
+                 hold: Optional[Callable[[str, str, Callable[[], Dict]], str]] = None):
         """
         Args:
             settings: Gives the `approvals` settings as they are now, so a change is used straight away.
@@ -186,6 +192,10 @@ class Approvals:
             log_path: Where the recent approvals are kept; None keeps them in memory only.
             now: Monotonic time, for waits and the trust window.
             wall: Epoch time, for the recent list and the page.
+            aloud: Whether what's being asked, on this thread, was said just now at that satellite by
+                someone who may answer it aloud - see Driving.covers.
+            hold: Holds what was read back there until he says yes, giving its id - see Driving.hold.
+                None reads nothing back.
         """
         self._settings = settings
         self._passkeys = passkeys
@@ -198,6 +208,8 @@ class Approvals:
         self._log_path = log_path
         self._now = now
         self._wall = wall
+        self._aloud = aloud
+        self._hold = hold
         self._lock = threading.Lock()
         # Passkey answers one at a time, so a passkey's counter is read, checked and
         # stored before the next answer looks at it.
@@ -450,8 +462,17 @@ class Approvals:
         Returns:
             do's reply at once when the trust window is open; a refusal when there's no
             way to approve; else the words saying where to look, while the wait goes on
-            on a thread of its own and its outcome is said to the satellite.
+            on a thread of its own and its outcome is said to the satellite. Asked aloud on a
+            drive, what it will do as a question, with its yes as "ask_first": nothing is asked
+            of any other way, and nothing done till then. Even in the trust window, as an
+            approval at home a moment ago is no reason to skip it.
         """
+        if not fresh and self._hold is not None and satellite is not None and self._aloud(satellite):
+            # Here, as actions.py takes its words from this module.
+            from voice_assistant.actions import Action
+            # In full, not cut as for a notification: his yes is to all of what he heard.
+            return {"success": True, "message": f"{description}. Shall I?",
+                    "ask_first": Action("do_it_aloud", {"id": self._hold(satellite, description, do)})}
         request = self.request(description, fresh=fresh)
         if request.outcome == "approved":
             return do()

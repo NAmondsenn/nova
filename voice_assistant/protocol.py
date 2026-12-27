@@ -86,6 +86,27 @@ After the handshake, what a satellite sends the brain:
     bluetooth  {}  (payload: a JSON list of at most MOST_BLUETOOTH {"id": ..., "name": ...}, the devices a
         phone is paired with, for the user to choose their car from. The id is what the phone made of the
         device's address and a salt of its own, 16 hex digits, so no address ever leaves the phone)
+    drive_key  {"key": ...}  (only a phone sends any drive_ message - see drive_messages.py and driving.py.
+        This one is the public half of the key it signs drive_start with, as base64 of the DER
+        SubjectPublicKeyInfo of a P-256 key, sent on a drive or not. The user is asked for his approval, and
+        a drive answers once that has ended either way, to be followed by a drive_ask if big things are to be
+        unlocked. Another sent while he is being asked is ignored)
+    drive_ask  {}  (asks for something to sign, as a drive starts or to unlock big things later in one.
+        Answered by drive_challenge, or by drive with why no_key. It locks big things until it's signed)
+    drive_start  {"how": one of DRIVES, "signature": ...}  (the answer to the challenge: base64 of the DER
+        ECDSA signature, with SHA-256, of "nova-drive|" + the phone's name here + "|" + how + "|" + the 32
+        bytes of the challenge. Answered by drive)
+    drive_pause  {}  (the car has gone, or the user has stopped: big things are locked at once. Connecting
+        without a drive says the same. Answered by drive)
+    drive_resume  {"big": true|false}  (sent as a phone connects on a drive which it isn't sending a
+        drive_ask for, a lost link among them, or goes on after a drive_pause. big: whether it believes big
+        things are unlocked, which only decides what Nova says and never unlocks them: true, and they aren't,
+        and she says they need the fingerprint again; false, and she says they're locked - either once a
+        drive. False locks them. Answered by drive)
+    drive_end  {"aloud": true|false}  (the drive is over. aloud: Nova says so first, so the phone keeps the
+        link until the drive which answers it)
+    drive_ending  {}  (a walk is over in five minutes: Nova asks whether to keep going, and a yes sends
+        drive_longer)
 
 and what the brain sends a satellite:
 
@@ -167,6 +188,15 @@ and what the brain sends a satellite:
     wake_file  {"name": ..., "from": ...}  (payload: the next WAKE_PIECE bytes of the file from there, or
         what is left of it) or {"name": ..., "problem": "gone"}  (there is no such piece now - a file which
         has changed since the phone was told of it, say, when a state with the new ones comes after)
+    drive_challenge  {"challenge": ...}  (base64 of 32 bytes for a phone to sign, answered once, within a
+        minute, with drive_start)
+    drive  {"on": true|false, "big": true|false, "why"?: "no_key"|"refused"|"restarted"|"said"}  (how a
+        phone's drive stands. on: false once it's over, true through a stop. big: whether big things are read
+        back and answered aloud. why: no_key, the brain has no key for the phone; refused, the signature
+        wasn't right or came too late; restarted, they were unlocked and aren't any more; said, the user told
+        Nova to end it. Sent in answer, and by itself when the user ends the drive by voice, once "Driving
+        mode off." has been said, and as the phone's key is added, turned down or forgotten)
+    drive_longer  {}  (the user wants the walk to last as long again)
     restart
 
 The handshake comes first, and proves the satellite's password to the brain and the
@@ -265,6 +295,9 @@ POWER_KINDS = ("sleep", "lock", "screen_off", "off", "restart")
 
 # How the user is travelling with a phone on a drive, as its hello's drive.
 DRIVES = ("car", "walk")
+
+# What a phone says of its drive.
+DRIVE_MESSAGES = ("drive_key", "drive_ask", "drive_start", "drive_pause", "drive_resume", "drive_end", "drive_ending")
 
 # How much of a file one wake_file carries - well inside MAX_AUDIO, which caps every payload.
 WAKE_PIECE = 256 * 1024

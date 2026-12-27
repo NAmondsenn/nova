@@ -8,6 +8,7 @@ speak the real protocol, and stand-ins for the sessions, Piper and Nemotron. Nee
 numpy and soxr installed (as they are on the Pi), and is skipped anywhere they aren't.
 """
 
+import base64
 import errno
 import json
 import logging
@@ -21,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import date, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -31,6 +33,8 @@ pytest.importorskip("soxr")
 
 from test_helper import Clock, by_hand
 from test_helper_changes import Changer
+from tests.fake_approvals import FakeApprovals
+from tests.fake_phone_key import PhoneKey
 from voice_assistant import brain as brain_module
 from voice_assistant import clock as clock_module
 from voice_assistant import helper_changes
@@ -44,7 +48,7 @@ from voice_assistant import session as session_module
 from voice_assistant import settings_page as settings_page_module
 from voice_assistant import usage as usage_module
 from voice_assistant.actions import Action, ActionExecutor
-from voice_assistant.approvals import Approvals
+from voice_assistant.approvals import NO_WAY, Approvals, pending_said
 from voice_assistant.article import Article
 from voice_assistant.article_parts import Part
 from voice_assistant.article_writing import plain
@@ -226,6 +230,12 @@ class FakeSession:
     def alert(self, alert):
         self.alerts.append(alert.headline)
         return self.said
+
+    def set_muted(self, muted):
+        self.muted = muted
+
+    def ask_to_keep_going(self):
+        self.asked_to_keep_going = getattr(self, "asked_to_keep_going", 0) + 1
 
     def run_routine(self, routine):
         self.routines.append(routine["name"])
@@ -6781,6 +6791,376 @@ def test_the_brain_looks_for_the_phones_wake_word_in_the_data_folder(make_brain,
     # Seen without a restart, at the next state a phone is sent.
     assert [each["name"] for each in brain.wake_files.listed()["files"]] == [
         "melspectrogram.onnx", "embedding_model.onnx", "hey_nova.onnx"]
+
+
+# What a phone says of its drive, and what is done about it (27 Dec) - see driving.py
+
+DRIVE_EXAMPLES = [one["fields"] for one in json.loads(
+    (Path(__file__).parent / "fixtures" / "protocol_examples.json").read_text(encoding="utf-8"))["messages"]
+    if one["type"] == "drive"]
+
+
+class DrivingPhone:
+    """The user's phone with the app on it: its key, and each of its connections to the brain."""
+
+    def __init__(self, brain, connect, passwords):
+        self.brain, self.connect, self.passwords = brain, connect, passwords
+        passwords.add("phone", "password-of-phone")
+        self.password = "password-of-phone"
+        self.key = PhoneKey("phone")
+        # Held in place of the brain's, as nobody is there to approve.
+        self.approvals = FakeApprovals("wait")
+        brain.approvals.gate = self.approvals.gate
+        self.link = None
+
+    def on(self, drive="car", then=None, **fields):
+        """Connects, on a drive or not, saying one thing straight after, and gives the link once it's caught up."""
+        before = self.brain.sessions.get("phone")
+        self.link = self.connect(self.brain, "phone", self.password, machine="phone", push_to_talk=drive != "car",
+                                 drive=drive)
+        assert wait_for(lambda: self.brain.session_for("phone") not in (None, before)
+                        and "phone" in self.brain._caught_up)
+        return self.said(then, **fields) if then else None
+
+    def said(self, kind, **fields):
+        """Says one thing, and gives the drive message which answers it."""
+        before = len(self.link.messages("drive"))
+        self.link.say(kind, **fields)
+        assert wait_for(lambda: len(self.link.messages("drive")) > before), kind
+        answer = {name: value for name, value in self.link.messages("drive")[before].items() if name != "type"}
+        # The phone's app is held to these.
+        assert answer in DRIVE_EXAMPLES
+        return answer
+
+    def fingerprint(self, how="car", **wrong):
+        """Asks for a challenge and signs it, and gives the answer."""
+        before = len(self.link.messages("drive_challenge"))
+        self.link.say("drive_ask")
+        assert wait_for(lambda: len(self.link.messages("drive_challenge")) > before)
+        challenge = base64.b64decode(self.link.messages("drive_challenge")[-1]["challenge"])
+        signature = self.key.sign(challenge, how, **wrong)
+        return self.said("drive_start", how=how, signature=base64.b64encode(signature).decode())
+
+    @property
+    def session(self):
+        return self.brain.session_for("phone")
+
+    def covered(self):
+        return self.brain.driving.covers("phone")
+
+
+OPEN = {"on": True, "big": True}
+SHUT = {"on": True, "big": False}
+
+
+@pytest.fixture
+def phone(named, connect, passwords):
+    """The phone, its key let in already, on no drive yet."""
+    serving(named)
+    made = DrivingPhone(named, connect, passwords)
+    named.driving.add_key("phone", made.key.spki)
+    return made
+
+
+def test_a_fingerprint_unlocks_big_things_on_a_drive(phone):
+    phone.on("car")
+    assert not phone.covered()
+    assert phone.fingerprint() == OPEN and phone.covered()
+    assert not phone.brain.driving.covers("bedroom")
+
+
+def test_a_wrong_signature_is_refused_and_its_challenge_is_used_up(phone):
+    phone.on("car")
+    assert phone.fingerprint(name="phone-2") == {**SHUT, "why": "refused"}
+    for signature in ("", "not base64!", 5, "A" * 2000):
+        assert phone.said("drive_start", how="car", signature=signature) == {**SHUT, "why": "refused"}
+    assert not phone.covered()
+
+
+def test_the_phones_key_needs_an_approval_and_a_refusal_keeps_none(named, connect, passwords):
+    serving(named)
+    phone = DrivingPhone(named, connect, passwords)
+    phone.on("car")
+    assert phone.said("drive_ask") == {**SHUT, "why": "no_key"}
+    key = base64.b64encode(phone.key.spki).decode()
+    phone.link.say("drive_key", key=key)
+    assert wait_for(lambda: phone.approvals.asked)
+    # Says which phone and what for, and no approval of something else a minute ago covers it.
+    assert phone.approvals.asked == [("Let your fingerprint on your phone unlock big things in driving mode", "phone")]
+    assert phone.approvals.fresh == [True]
+    assert wait_for(lambda: phone.session.announced == [pending_said(["your phone"])])
+    assert phone.said("drive_ask") == {**SHUT, "why": "no_key"} and not named.driving.has_key("phone")
+
+    # Sent over and over, he's asked once.
+    phone.link.say("drive_key", key=key)
+    phone.said("drive_pause")
+    assert len(phone.approvals.asked) == 1
+
+    # Refused, no key is kept, the phone is told, and it may ask again.
+    before = len(phone.link.messages("drive"))
+    phone.approvals.ended[0]("refused")
+    assert wait_for(lambda: len(phone.link.messages("drive")) > before)
+    assert phone.link.messages("drive")[-1] == {"type": "drive", **SHUT, "why": "no_key"}
+    assert not named.driving.has_key("phone")
+    phone.approvals.waiting.clear()
+    phone.link.say("drive_key", key=key)
+    assert wait_for(lambda: len(phone.approvals.asked) == 2)
+
+    # Approved, it's told it has one, and his fingerprint is all it takes from then on.
+    before = len(phone.link.messages("drive"))
+    assert phone.approvals.approve_waiting()[0]["success"]
+    phone.approvals.ended[1]("approved")
+    assert wait_for(lambda: len(phone.link.messages("drive")) > before)
+    assert phone.link.messages("drive")[-1] == {"type": "drive", **SHUT}
+    phone.said("drive_resume", big=False)
+    assert phone.fingerprint() == OPEN
+
+
+def test_with_no_way_to_approve_the_key_is_dropped_and_why_is_said(named, connect, passwords):
+    serving(named)
+    phone = DrivingPhone(named, connect, passwords)
+    phone.approvals.answer = "none"
+    # At set-up, with no drive on.
+    phone.on(None)
+    assert phone.said("drive_key", key=base64.b64encode(phone.key.spki).decode())["why"] == "no_key"
+    assert wait_for(lambda: phone.session.announced == [NO_WAY])
+    assert not named.driving.has_key("phone") and named.driving.ask_for_key("phone")
+
+
+@pytest.mark.parametrize("key", ["", "rubbish", 5, None])
+def test_what_isnt_a_key_is_never_asked_about(phone, key):
+    phone.on("car")
+    phone.brain.driving.forget("phone")
+    phone.brain.driving.begin("phone")
+    assert phone.said("drive_key", key=key) == {**SHUT, "why": "no_key"}
+    assert phone.approvals.asked == []
+
+
+def test_a_key_approved_after_the_phone_was_given_a_new_password_is_not_kept(named, connect, passwords):
+    serving(named)
+    phone = DrivingPhone(named, connect, passwords)
+    phone.on(None)
+    phone.link.say("drive_key", key=base64.b64encode(phone.key.spki).decode())
+    assert wait_for(lambda: phone.approvals.waiting)
+    named.renew_password("phone")
+    assert phone.approvals.approve_waiting()[0]["success"] is False
+    assert not named.driving.has_key("phone")
+
+
+def test_a_new_password_forgets_the_phones_key_and_ends_its_drive(phone):
+    phone.on("car")
+    phone.fingerprint()
+    phone.password = phone.brain.renew_password("phone")
+    assert not phone.covered() and not phone.brain.driving.has_key("phone")
+    phone.on("car")
+    assert phone.said("drive_ask") == {**SHUT, "why": "no_key"}
+
+
+def test_a_removed_phone_forgets_its_key_and_ends_its_drive(phone):
+    phone.on("car")
+    phone.fingerprint()
+    phone.brain.remove_satellite("phone")
+    assert not phone.covered() and not phone.brain.driving.has_key("phone")
+    phone.brain.driving.add_key("phone", phone.key.spki)
+    # As one added again by its name, whose old file was put back by hand, say.
+    phone.password = phone.brain.add_satellite("phone")
+    assert not phone.brain.driving.has_key("phone")
+
+
+def test_a_lost_link_on_a_drive_carries_it_on_and_nothing_is_said(phone):
+    phone.on("car")
+    phone.fingerprint()
+    phone.link.go()
+    assert wait_for(lambda: not phone.covered())
+    assert phone.on("car", "drive_resume", big=True) == OPEN
+    assert phone.covered() and phone.session.announced == []
+
+
+def test_the_car_gone_locks_big_things_by_a_connection_with_no_drive_as_by_a_pause(phone):
+    phone.on("car")
+    phone.fingerprint()
+    assert phone.said("drive_pause") == SHUT and not phone.covered()
+    assert phone.said("drive_resume", big=True) == OPEN
+    # Having said nothing, as with the link lost in between.
+    phone.on(None)
+    assert not phone.covered()
+    phone.on("car")
+    assert not phone.covered()
+    assert phone.said("drive_resume", big=True) == OPEN and phone.covered()
+
+
+def test_an_older_connection_changes_nothing_of_the_drive(phone):
+    phone.on("car")
+    phone.fingerprint()
+    old = phone.session
+    phone.on(None)
+    # Still in its queue as the phone connected without a drive.
+    phone.brain.drive_messages._take_one(old, {"type": "drive_resume", "big": True})
+    phone.link.go()
+    phone.on("car")
+    assert not phone.covered()
+
+
+def test_a_drives_messages_on_a_connection_with_none_do_nothing(phone):
+    phone.on(None)
+    for kind, fields in (("drive_ask", {}), ("drive_start", {"how": "car", "signature": ""}),
+                         ("drive_resume", {"big": True}), ("drive_ending", {})):
+        assert phone.said(kind, **fields) == {"on": False, "big": False}
+    assert phone.link.messages("drive_challenge") == []
+
+
+def test_only_a_phone_has_a_drive(phone, connect):
+    pi = connect(phone.brain, "bedroom", BEDROOM, machine="pi")
+    session = connected(phone.brain)
+    for kind in protocol.DRIVE_MESSAGES:
+        pi.say(kind)
+    pi.say("ping")
+    assert wait_for(lambda: pi.messages("pong"))
+    assert session.satellite.drive_messages.empty() and pi.messages("drive") == []
+
+
+def test_a_restart_in_the_middle_of_a_drive_says_big_things_need_the_fingerprint(phone):
+    phone.on("car")
+    phone.fingerprint()
+    # As the brain knows nothing of it once started again.
+    phone.brain.driving.end("phone")
+    phone.on("car")
+    phone.session.muted = True
+    assert phone.said("drive_resume", big=True) == {**SHUT, "why": "restarted"}
+    said = ["Big things need your fingerprint again. Tap Unlock big things when you've stopped."]
+    assert wait_for(lambda: phone.session.announced == said)
+    # At the voice's own volume with no sound first, and the same drive, so a mute he made during it stands.
+    assert (phone.session.kinds, phone.session.sounds, phone.session.muted) == (["general"], [None], True)
+    # Once: not at the next tunnel, though the phone now believes they're locked.
+    phone.on("car", "drive_resume", big=False)
+    phone.said("drive_resume", big=True)
+    time.sleep(0.1)
+    assert phone.session.announced == []
+
+
+def test_a_drive_begun_with_no_link_says_once_that_big_things_are_locked_when_it_connects(phone):
+    assert phone.on("car", "drive_resume", big=False) == SHUT
+    said = ["Big things are locked. Tap Unlock big things when you've stopped."]
+    assert wait_for(lambda: phone.session.announced == said)
+    phone.on("car", "drive_resume", big=False)
+    time.sleep(0.1)
+    assert phone.session.announced == []
+    # Not said once he has unlocked them while it waited for its turn.
+    phone.said("drive_end", aloud=False)
+    phone.on("car", "drive_resume", big=False)
+    assert wait_for(lambda: phone.session.announced)
+    phone.fingerprint()
+    assert phone.session.still_wanted[-1]() is False
+
+
+def test_that_big_things_are_locked_is_said_at_the_next_connection_when_it_couldnt_be(phone):
+    phone.on("car")
+    phone.session.said = False
+    phone.said("drive_resume", big=False)
+    assert wait_for(lambda: phone.session.announced)
+    phone.on("car", "drive_resume", big=False)
+    assert wait_for(lambda: phone.session.announced)
+
+
+def test_a_drive_the_phone_thinks_is_locked_is(phone):
+    # The last one ended with no link to say so, and this one began with none.
+    phone.on("car")
+    phone.fingerprint()
+    phone.link.go()
+    assert phone.on("car", "drive_resume", big=False) == SHUT and not phone.covered()
+
+
+def test_a_walk_which_joins_the_car_keeps_what_was_unlocked(phone):
+    phone.on("walk")
+    assert phone.fingerprint("walk") == OPEN
+    assert phone.on("car", "drive_resume", big=True) == OPEN
+
+
+def test_the_drives_end_is_said_only_when_asked_and_before_the_phone_is_told(phone):
+    phone.on("car")
+    phone.fingerprint()
+    assert phone.said("drive_end", aloud=False) == {"on": False, "big": False}
+    assert phone.session.announced == [] and not phone.covered()
+    phone.on("car")
+    phone.fingerprint()
+    told_by = []
+    phone.session.announce = lambda message, **how: told_by.append((message, len(phone.link.messages("drive")))) or True
+    before = len(phone.link.messages("drive"))
+    assert phone.said("drive_end", aloud=True) == {"on": False, "big": False}
+    assert told_by == [("Driving mode off.", before)]
+
+
+def test_a_phone_muted_before_the_drive_listens_in_the_car(phone):
+    phone.on("car")
+    phone.session.muted = True
+    assert phone.fingerprint() == OPEN and phone.session.muted is False
+    # A mute of his during it stands through a new fingerprint and a lost link.
+    phone.session.muted = True
+    phone.fingerprint()
+    assert phone.session.muted is True
+    phone.on("car")
+    phone.session.muted = True
+    phone.said("drive_resume", big=True)
+    assert phone.session.muted is True
+    phone.said("drive_end", aloud=False)
+    # Begun with no link it's a start as well, but a walk is never unmuted: it's pressed to talk.
+    phone.on("car")
+    phone.session.muted = True
+    phone.said("drive_resume", big=False)
+    assert phone.session.muted is False
+    phone.said("drive_end", aloud=False)
+    phone.on("walk")
+    phone.session.muted = True
+    phone.fingerprint("walk")
+    assert phone.session.muted is True
+
+
+def test_a_walk_which_is_nearly_over_is_asked_about(phone):
+    phone.on("walk")
+    phone.fingerprint("walk")
+    phone.link.say("drive_ending")
+    assert wait_for(lambda: getattr(phone.session, "asked_to_keep_going", 0) == 1)
+
+
+def test_the_brain_hears_from_the_phone_with_every_message(phone, monkeypatch):
+    phone.on("car")
+    heard = []
+    monkeypatch.setattr(phone.session.satellite, "on_message", heard.append)
+    phone.link.say("ping")
+    phone.link.say("at_home", home=False)
+    assert wait_for(lambda: heard == ["phone", "phone"])
+
+
+def test_a_drives_stop_is_as_long_as_it_is_set_now(brain):
+    brain.config.apply({("phone", "stop_minutes"): 20})
+    assert brain.driving._stop_minutes() == 20
+    brain.config.apply({("phone", "stop_minutes"): "a while"})
+    assert brain.driving._stop_minutes() == 15
+
+
+def test_big_things_are_asked_aloud_only_by_the_phones_own_voice(phone):
+    phone.on("car")
+    phone.fingerprint()
+    aloud = [False]
+    phone.session.actions.asked_aloud = lambda: aloud[0]
+    assert phone.brain._asked_aloud("phone") is False
+    aloud[0] = True
+    assert phone.brain._asked_aloud("phone") is True
+    assert phone.brain._asked_aloud("bedroom") is False and phone.brain._asked_aloud(None) is False
+    phone.said("drive_pause")
+    assert phone.brain._asked_aloud("phone") is False
+
+
+def test_nothing_secret_of_a_drive_is_logged(phone, caplog):
+    caplog.set_level(logging.DEBUG)
+    phone.on("car")
+    phone.fingerprint()
+    phone.fingerprint(name="another")
+    phone.link.say("drive_key", key=base64.b64encode(phone.key.spki).decode())
+    assert wait_for(lambda: phone.approvals.asked)
+    secrets = [message["challenge"] for message in phone.link.messages("drive_challenge")]
+    secrets.append(base64.b64encode(phone.key.spki).decode())
+    assert len(secrets) == 3 and not [secret for secret in secrets if secret[-40:] in caplog.text]
 
 
 def test_a_place_to_go_off_is_one_which_is_connected(named, connect):

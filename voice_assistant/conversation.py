@@ -17,6 +17,7 @@ here, in plain Python: text in, Reply out.
 
 import logging
 import re
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple, Union
@@ -299,6 +300,10 @@ class Conversation:
         self.asked_first = Action("read_article")
         self.llm.note(ARTICLE_OFFER_NOTE)
 
+    def offer_longer_walk(self) -> None:
+        """Notes that Nova asked "Shall I keep going?" as a walk is nearly over, in place of any question before it."""
+        self.asked_first = Action("walk_longer")
+
     def drop_question(self) -> None:
         """Lets go of the question Nova asked first, and with it what Claude was told about it."""
         offered = _is_article_offer(self.asked_first)
@@ -313,9 +318,14 @@ class Conversation:
         the turn, so it never heads a later message, unless the question stands again after a noise.
         """
         offered = _is_article_offer(self.asked_first)
+        # What's big may be read back for a yes only to someone who said it aloud and hears that - see
+        # ActionExecutor.asked_aloud. A routine's steps, in the middle of such a turn, weren't said.
+        before = getattr(self.actions, "asked_aloud_on", None)
+        self.actions.asked_aloud_on = None if in_routine or typed else threading.get_ident()
         try:
             return self._handle(text, follow_up=follow_up, timeline=timeline, in_routine=in_routine, typed=typed)
         finally:
+            self.actions.asked_aloud_on = before
             if offered and not _is_article_offer(self.asked_first):
                 self.llm.unnote(ARTICLE_OFFER_NOTE)
 
@@ -348,6 +358,10 @@ class Conversation:
         # never the model's. A question with set answers ("The microphone or the sound?") runs the
         # one said back.
         asked_first, self.asked_first = self.asked_first, None
+        if isinstance(asked_first, Action) and asked_first.tool == "walk_longer":
+            # Asked by itself, perhaps in the middle of a conversation, so the next turn is its answer only if it's
+            # a plain one, and otherwise a request like any other.
+            follow_up = agreed(text) is not None
         # Only the turn straight after the news, or the day's article, is heard so. It still counts towards
         # max_follow_ups, which start() alone resets, so the microphone can't be kept open by what a television says.
         after_news, self.after_news = self.after_news, False
@@ -359,7 +373,10 @@ class Conversation:
             self.talked_over = self.pressed = False
         self.unwoken_turn = heard_open and not self.pressed
         if asked_first is not None:
-            chosen, answer = _answer_to(asked_first, text) if follow_up else (None, None)
+            # A yes to something big on a drive is said, where the question was heard: one typed in Home
+            # Assistant could be anyone's.
+            answers = follow_up and not (typed and _big_aloud(asked_first))
+            chosen, answer = _answer_to(asked_first, text) if answers else (None, None)
             if answer is not None:
                 timeline.note(outcome="asked_first_answer")
                 result = self._run([Action(chosen.tool, chosen.params)])[0] if answer else None
@@ -379,6 +396,11 @@ class Conversation:
                 # at the PC its shutdown pressed once the chime has played.
                 sounds, messages = confirm([result], self.chime_enabled)
                 after = [result.after_said] if result.ok and result.after_said else []
+                if result.ok and _big_aloud(result.ask_first) and self._may_ask():
+                    # What the yes was to is big, so on a drive it's read back in turn: a third album,
+                    # say, after "Want me to download it?".
+                    self.asked_first = result.ask_first
+                    return Reply(say=" ".join(messages), sounds=sounds, after=after, listen_again=True)
                 if self._article_said([chosen], [result]) and self._listen_for_more(typed=typed):
                     self.after_article = True
                     return Reply(say=" ".join(messages), sounds=sounds, after=after, listen_again=True)
@@ -454,10 +476,11 @@ class Conversation:
         # to make sense of. See intents.py.
         # Bar one whose tool's answer is the user's alone - "where's my phone?" - which can't be
         # the answer to anything Nova asks, and which Claude, once asked, would hear. And in an
-        # open conversation, its own phrases, as the user may end it in answer to anything. A snooze
-        # said as one is no answer either, where "another ten minutes" may be.
+        # open conversation, its own phrases, as the user may end it in answer to anything, and so a
+        # drive. A snooze said as one is no answer either, where "another ten minutes" may be.
         if follow_up:
-            only = (ActionExecutor.private_tools() + (CONVERSATION_TOOLS if self.conversing() else [])
+            only = (ActionExecutor.private_tools() + ["end_driving_mode"]
+                    + (CONVERSATION_TOOLS if self.conversing() else [])
                     + (SNOOZE_TOOLS if told_to_snooze(text) else []))
             result = self.intents.match(text, only=only)
         else:
@@ -631,7 +654,7 @@ class Conversation:
         # If the assistant asked something, it listens straight away for the answer -
         # but only so many times in a row, unless in an open conversation, which listens
         # after every reply anyway.
-        listen_again = asking and (self.follow_ups < self.max_follow_ups or self.conversing())
+        listen_again = asking and self._may_ask(count=False)
         if result.get("news") or result.get("helper_read"):
             # Listened after or not, "tell me more" is about it now.
             self.intents.news_given()
@@ -664,6 +687,18 @@ class Conversation:
         if said:
             self.intents.article_given()
         return said
+
+    def _may_ask(self, count: bool = True) -> bool:
+        """
+        Whether one more question may be listened after: only so many in a row, unless in an open conversation.
+
+        Args:
+            count: Whether to count it as asked.
+        """
+        if self.follow_ups >= self.max_follow_ups and not self.conversing():
+            return False
+        self.follow_ups += count
+        return True
 
     def _listen_for_more(self, typed: bool) -> bool:
         """
@@ -910,7 +945,8 @@ def _power(action: Action) -> bool:
 def _may_stand(asked: Union[Action, Choice, None]) -> bool:
     """
     Whether a question may be left standing when what's heard next is no answer to it. Not "Shut down
-    the PC?" or "Restart the PC?", nor "Forget everything I know about you?", whose yes can't be undone:
+    the PC?" or "Restart the PC?", nor "Forget everything I know about you?", whose yes can't be undone,
+    nor anything big read back on a drive, whose yes stands in for a fingerprint:
     left open through the noises of a conversation, for minutes, a stray "yes" from the room or a film
     would do it. So the first thing heard uses such a question up, whatever it is, and it has to be
     asked for again.
@@ -918,7 +954,12 @@ def _may_stand(asked: Union[Action, Choice, None]) -> bool:
     Args:
         asked: What a yes to the question would do, or its set answers - or None for none which asks first.
     """
-    return not (isinstance(asked, Action) and (_power(asked) or asked.tool == "forget_everything"))
+    return not (isinstance(asked, Action) and (_power(asked) or asked.tool == "forget_everything" or _big_aloud(asked)))
+
+
+def _big_aloud(asked: Union[Action, Choice, None]) -> bool:
+    """Whether a question is something big read back on a drive - see Approvals.gate."""
+    return isinstance(asked, Action) and asked.tool == "do_it_aloud"
 
 
 def _asks(text: str) -> bool:

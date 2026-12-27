@@ -447,6 +447,16 @@ def told_to_snooze(text: str) -> bool:
     return re.fullmatch(f"{SNOOZE}|{CANCEL_SNOOZE}", request) is not None
 
 
+# Ending a drive with the phone app, which has to work with no answer from Claude. By its name, whoever says it.
+DRIVE_LEAD_IN = r"(?:(?:ok|okay|right|alright|no|actually|now|and|hey|nova) )*"
+DRIVE_MODE = r"(?:the |my )?(?:driving|drive|walking|walk) mode"
+END_DRIVING_MODE = (rf"{DRIVE_LEAD_IN}(?:(?:end|stop|exit|leave|finish|quit|cancel|close|disable|(?:turn|switch) off) "
+                    rf"{DRIVE_MODE}|(?:(?:turn|switch) )?{DRIVE_MODE} off)(?: now)?")
+# And on one, by what it is. "And driving mode" is "end driving mode" as speech-to-text may well hear it.
+END_DRIVE = (rf"{DRIVE_LEAD_IN}(?:(?:end|stop|finish) (?:driving|walking|(?:the|this|my) (?:drive|walk))|"
+             r"and driving mode)(?: now)?")
+
+
 def told_to_end(text: str) -> bool:
     """
     Args:
@@ -504,7 +514,8 @@ class LocalIntents:
                  rang_lately: Optional[Callable[[], bool]] = None,
                  conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
                  music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None,
-                 article=None, can_snooze: Optional[Callable[[], bool]] = None):
+                 article=None, can_snooze: Optional[Callable[[], bool]] = None,
+                 driving: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -553,6 +564,8 @@ class LocalIntents:
             can_snooze: Says whether anything rings where the user is, or was stopped there a moment ago -
                 ActionExecutor.can_snooze - so "snooze" and "five more minutes" are only taken then, and
                 otherwise left to Claude. Without it, never.
+            driving: Says whether the user is on a drive here, with the phone app - see driving.py - so "stop
+                driving" is only taken then, and otherwise left to Claude. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -572,6 +585,7 @@ class LocalIntents:
         self.plans_ready = plans_ready
         self.article = article
         self.can_snooze = can_snooze
+        self.driving = driving
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
         # When the day's article was last said here, by time.monotonic - see article_given. None once anything
@@ -599,6 +613,9 @@ class LocalIntents:
             (PLAN_START, self._plan_started),
             (END_CONVERSATION, self._conversation_ended),
             (STOP_CONVERSATION, self._conversation_ended),
+            # Ending driving mode. Before Assist's "turn off", which it would be a thing of.
+            (END_DRIVING_MODE, self._drive_ended),
+            (END_DRIVE, self._drive_ended_here),
             (WRITE_UP_PLAN, self._write_up_plan),
             (LIST_PLANS, self._list_plans),
             # Which model answers, said only in one. The bigger one may have more said after it, which
@@ -899,6 +916,14 @@ class LocalIntents:
         if self.conversation is None or not self.conversation.on_at(self.satellite):
             return None
         return self._result("Okay.", [Action("end_conversation")])
+
+    def _drive_ended(self, found) -> Dict:
+        # Whether or not one is on, as it says so when none is.
+        return self._result("Okay.", [Action("end_driving_mode")])
+
+    def _drive_ended_here(self, found) -> Optional[Dict]:
+        # Only on one, as anywhere else it may be about anything.
+        return self._drive_ended(found) if self.driving is not None and self.driving() else None
 
     def _ended_after(self, found) -> Optional[Dict]:
         # As any end, with the words heard in front of the command as they were said, under "before": a

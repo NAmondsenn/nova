@@ -1000,6 +1000,10 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone.settle_away()
     phone.send_phrase(bytes.fromhex(_example("phrase")["payload_hex"]), **_example("phrase")["fields"])
     phone.send("quiet", on=True)
+    # What it sends of a drive as one goes on is held to these in tests/test_brain.py.
+    for one in FROM_BRAIN:
+        if one["type"].startswith("drive"):
+            phone.send(one["type"], **one["fields"])
 
     sent = stream.getvalue()
     wanted = [_bytes(one) for one in FROM_BRAIN if one["type"] not in ("challenge", "ready", "refused")]

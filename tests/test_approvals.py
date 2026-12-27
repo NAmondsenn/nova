@@ -9,6 +9,7 @@ import pytest
 
 from tests.fake_authenticator import ORIGIN, FakeAuthenticator
 from voice_assistant import approvals as approvals_module
+from voice_assistant.actions import Action
 from voice_assistant.approvals import (ALREADY, NO_PHONE_TOPIC, NO_WAY, NOT_CONNECTED, REFUSED_SAID, RUN_OUT,
                                        Approvals, pending_said)
 from voice_assistant.passkeys import Passkey, PasskeyStore
@@ -123,6 +124,9 @@ class World:
         self.guards = guards
         # The origins whose page can't approve now.
         self.shut = set()
+        # The phones on a drive where something is being said now, and what was read back there.
+        self.driving = set()
+        self.held = []
         self.auth = None
         if passkey:
             self.auth = self.add_passkey("Phone")
@@ -141,7 +145,9 @@ class World:
                             spoken=lambda name: "the PC",
                             say=lambda satellite, message, about=None: (self.about.append(about),
                                                                          self.said.append((satellite, message))),
-                            log_path=str(self.tmp_path / "approvals.json"), now=self.clock.now, wall=self.clock.wall)
+                            log_path=str(self.tmp_path / "approvals.json"), now=self.clock.now, wall=self.clock.wall,
+                            aloud=lambda satellite: satellite in self.driving,
+                            hold=lambda *held: self.held.append(held) or f"held-{len(self.held)}")
         self.made.append(service)
         return service
 
@@ -778,3 +784,41 @@ def test_waiting_while_a_request_is_open(tmp_path, made):
     assert world.service.waiting()
     world.clock.move(121)
     assert not world.service.waiting()
+
+
+# On a drive (27 Dec): read back and answered aloud, as his fingerprint began the drive
+
+def test_a_big_action_on_a_drive_is_read_back_and_nothing_is_sent_to_the_phone_or_the_pc(tmp_path, made):
+    pc = FakeApprover("pc")
+    world = World(tmp_path, made, approvers=[pc])
+    world.driving = {"phone"}
+    do = Doing()
+    # Long enough to be cut in a notification: said, it is all of it.
+    description = "Remove 'Dentist', Tue 25 Nov 10:00" + " and more" * 40
+    assert world.service.gate(description, do, "phone") == {
+        "success": True, "message": f"{description}. Shall I?", "ask_first": Action("do_it_aloud", {"id": "held-1"})}
+    assert world.held == [("phone", description, do)]
+    assert do.runs == 0 and world.ntfy.sent == [] and pc.asks == [] and world.service.recent() == []
+    # Anywhere else it asks as it did.
+    assert world.service.gate("Remove 'Gym'", do, "kitchen")["message"].startswith("That needs your OK.")
+    assert world.service.gate("Remove 'Gym'", do, None)["message"].startswith("That needs your OK.")
+    assert len(world.held) == 1
+
+
+def test_a_change_to_how_approval_works_asks_by_fingerprint_on_a_drive_too(tmp_path, made):
+    world = World(tmp_path, made)
+    world.driving = {"phone"}
+    do = Doing()
+    reply = world.service.gate("Change 'Minutes one approval lasts' to 60", do, "phone", fresh=True)
+    assert reply == {"success": True, "message": "That needs your OK. Check your phone."}
+    assert world.held == [] and do.runs == 0 and len(world.ntfy.sent) == 1
+
+
+def test_the_trust_window_skips_no_read_back_on_a_drive(tmp_path, made):
+    world = World(tmp_path, made)
+    world.service.gate("Remove 'Dentist'", Doing(), "kitchen")
+    world.approve(world.service.lookup(world.last_id()))
+    _until(lambda: world.said)
+    world.driving = {"phone"}
+    do = Doing()
+    assert "ask_first" in world.service.gate("Remove 'Gym'", do, "phone") and do.runs == 0

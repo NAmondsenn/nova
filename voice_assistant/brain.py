@@ -51,6 +51,8 @@ from voice_assistant.display_feed import DisplayFeed
 from voice_assistant.display_server import DisplayServer
 from voice_assistant.displays import Displays
 from voice_assistant.downloads import PHONE, Downloads
+from voice_assistant.drive_messages import DriveMessages
+from voice_assistant.driving import Driving
 from voice_assistant.following import FollowWatcher
 from voice_assistant.football import Football
 from voice_assistant.football_watch import FootballChoices, FootballWatcher, user_home
@@ -90,7 +92,7 @@ from voice_assistant.satellite_passwords import SatellitePasswords, name_problem
 from voice_assistant import quiet_others as quiet_others_module
 from voice_assistant.quiet_others import QuietOthers
 from voice_assistant.satellite_rooms import SatelliteRooms
-from voice_assistant.session import Session
+from voice_assistant.session import DEFAULT_STOP_MINUTES, Session, whole_minutes
 from voice_assistant.settings_page import SettingsPage
 from voice_assistant.soulsync import SoulSync, SoulSyncAdmin
 from voice_assistant.text_to_speech import TextToSpeech
@@ -671,6 +673,12 @@ class Brain:
         # Wrapped's notification links to. Started by run().
         self.clean_schedule = CleanSchedule(self.clean_check, self.clean_store, self.ntfy,
                                             lambda: self.config.section("clean_check"), self.page_address)
+        # What a phone on a drive may have done by saying yes, its fingerprint having begun it - see driving.py -
+        # and what is done about each thing a phone says of one.
+        self.driving = Driving(os.path.join(paths.DATA_DIR, "driving_keys.json"), on_a_drive=self._on_a_drive,
+                               stop_minutes=lambda: whole_minutes(self.config.section("phone").get("stop_minutes"),
+                                                                  DEFAULT_STOP_MINUTES))
+        self.drive_messages = DriveMessages(self)
         # His OK for big actions - removing calendar events, a big download, raising an
         # approval setting - asked of his phone, through a passkey, and of each connected
         # PC which may, through Windows Hello - see approvals.py. Made before the downloads,
@@ -681,7 +689,8 @@ class Brain:
                                    opens=lambda origin: page_address.approves(origin, self.config),
                                    spoken=self.spoken_name,
                                    say=self._say_approval_outcome,
-                                   log_path=os.path.join(paths.DATA_DIR, "approvals.json"))
+                                   log_path=os.path.join(paths.DATA_DIR, "approvals.json"),
+                                   aloud=self._asked_aloud, hold=self.driving.hold)
         # Music fetched through SoulSync, each download said on the satellite which asked
         # for it - see downloads.py. One for every satellite, so the same song asked for
         # on two is only requested once.
@@ -954,6 +963,8 @@ class Brain:
             raise ValueError(f"There is already a satellite called {name}")
         # One added under a name kept from before mustn't inherit its "Can approve".
         self.rooms.forget_approval(name, self.approvals.guarded())
+        # Nor its key, which would let its fingerprint start a drive.
+        self.driving.forget(name)
         return self.passwords.add(name)
 
     def renew_password(self, name: str) -> str:
@@ -976,6 +987,8 @@ class Brain:
         # Before the new password exists, so a satellite made with it is never let
         # approve by the old one's switch - see SatelliteRooms.forget_approval.
         self.rooms.forget_approval(name, self.approvals.guarded())
+        # Nor unlock a drive by the old one's fingerprint.
+        self.driving.forget(name)
         password = self.passwords.renew(name)
         # After it's saved, never before - see _start_session, which lets go of one
         # whose session is made after this looks.
@@ -986,6 +999,8 @@ class Brain:
             # Saved by now, so the old one is refused: the new one is given however
             # letting go goes, or the satellite couldn't connect until given another.
             self._let_go(session)
+            # Again, for a key the old one sent in between: its request must not still be waiting.
+            self.driving.forget(name)
         return password
 
     def remove_satellite(self, name: str) -> Optional[bool]:
@@ -1086,6 +1101,16 @@ class Brain:
         satellite = getattr(session, "satellite", None)
         return (getattr(satellite, "connected", False) is True
                 and (getattr(satellite, "away", False) is True or getattr(satellite, "drive", None) is not None))
+
+    def _on_a_drive(self, name: str) -> bool:
+        """Whether a phone's connection now is one which said it's on a drive. Read without _lock, as away is."""
+        satellite = getattr(self.sessions.get(name), "satellite", None)
+        return getattr(satellite, "connected", False) is True and getattr(satellite, "drive", None) is not None
+
+    def _asked_aloud(self, name: Optional[str]) -> bool:
+        """Whether something big is being asked aloud, by this thread, at a phone whose drive lets it be answered so."""
+        actions = getattr(self.sessions.get(name), "actions", None)
+        return actions is not None and actions.asked_aloud() is True and self.driving.covers(name)
 
     def _named_satellites(self) -> Dict[str, Tuple[Optional[str], List[str]]]:
         """
@@ -1739,6 +1764,7 @@ class Brain:
         # Headphones found on or off at a computer change what counts as playing in its room.
         satellite.on_speaker_unheard = self._satellites_changed
         satellite.on_bluetooth = self.rooms.set_bluetooth
+        satellite.on_message = self.driving.heard
         satellite.on_update_result = self._update_result
         satellite.on_update_installing = self._update_installing
         # Read from the start, so the satellite's pings are answered while its session is made.
@@ -1941,6 +1967,10 @@ class Brain:
         except OSError as e:
             # Forgotten in memory all the same; adding it again forgets it once more.
             logger.error(f"Could not save that the removed {name} satellite may not approve: {e}")
+        try:
+            self.driving.forget(name)
+        except OSError as e:
+            logger.error(f"Could not save that the removed {name} satellite's driving key is forgotten: {e}")
         with self._lock:
             self._emptied[name] = emptied
         if not emptied:
@@ -2106,6 +2136,8 @@ class Brain:
                 stopped = self._stopped.is_set()
                 if not stopped:
                     self.sessions[name] = session
+                    # With the lock held, so nothing its last connection still says of the drive comes after.
+                    self.drive_messages.connected(satellite)
         if stopped:
             self._let_go(session)
             return None
@@ -2249,6 +2281,9 @@ class Brain:
         # A ring stopped there from now on is told of in the same way.
         threading.Thread(target=self._take_later_aways, args=(satellite,), daemon=True,
                          name=f"away-{satellite.name}").start()
+        if satellite.machine == "phone":
+            threading.Thread(target=self.drive_messages.take, args=(session,), daemon=True,
+                             name=f"drive-{satellite.name}").start()
         # All of it, from the hello, counts against the satellite's SETTLE_WAIT - even
         # starting its session, which that leaves out - so it's logged, to be watched.
         logger.info(f"The {satellite.name} satellite was caught up {time.monotonic() - hello_at:.2f} seconds "
@@ -2450,6 +2485,7 @@ class Brain:
                 return
             del self.sessions[name]
             self._caught_up.discard(name)
+            self.driving.let_go(name)
         # Only here, where it's the current connection which ended: a newer one has its own lists,
         # and may have a conversation of its own.
         self._conversation_gone(name)

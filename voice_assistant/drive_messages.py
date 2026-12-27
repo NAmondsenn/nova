@@ -1,0 +1,246 @@
+"""
+Drive Messages Module.
+
+What the brain does about each thing a phone says of its drive - see protocol.py's drive_
+messages. What may be done on one is driving.py's to say; this passes it on, answers the
+phone and has Nova say what the user should hear. A phone is known by the name its password
+proved as it connected, never by anything in a message.
+
+A drive's key, challenges and signatures are never logged.
+"""
+
+import base64
+import logging
+import queue
+import threading
+from typing import Dict, Optional
+
+from voice_assistant.actions import DRIVE_OVER
+from voice_assistant.driving import read_key
+
+logger = logging.getLogger(__name__)
+
+# How often a phone's thread looks whether it has gone, in seconds, while it says nothing.
+CHECK = 1.0
+
+# Said once a drive: the brain has forgotten that it was unlocked - and it began with no link, so never was.
+LOCKED_AGAIN = "Big things need your fingerprint again. Tap Unlock big things when you've stopped."
+LOCKED = "Big things are locked. Tap Unlock big things when you've stopped."
+
+# What only a phone which connected on a drive may say.
+ONLY_ON_A_DRIVE = ("drive_ask", "drive_start", "drive_resume", "drive_ending")
+
+
+class DriveMessages:
+    """Answers what phones say of their drives."""
+
+    def __init__(self, brain):
+        """
+        Args:
+            brain: The brain, for its driving, sessions and approvals.
+        """
+        self.brain = brain
+        self._lock = threading.Lock()
+        # The phones being asked whether to keep going, so one asking over and over is asked for once.
+        self._asking = set()
+
+    def connected(self, satellite) -> None:
+        """
+        Notes that a phone has connected, on a drive or not, as its connection becomes the one it has. What
+        was read back on its last is let go of either way, as the question went with it.
+
+        Args:
+            satellite: The satellite, of any kind.
+        """
+        # A satellite a test puts in by hand may say nothing of its machine.
+        if getattr(satellite, "machine", None) != "phone":
+            return
+        driving = self.brain.driving
+        driving.let_go(satellite.name)
+        if satellite.drive is None:
+            # Without saying it paused, the car has gone all the same.
+            driving.pause(satellite.name)
+        else:
+            driving.begin(satellite.name)
+
+    def take(self, session) -> None:
+        """
+        Does what a phone says of its drive, one thing after another until it goes. On a thread of its own,
+        as an answer can take as long as a slow link does.
+
+        Args:
+            session: The phone's session.
+        """
+        satellite = session.satellite
+        while satellite.connected:
+            try:
+                message = satellite.drive_messages.get(timeout=CHECK)
+            except queue.Empty:
+                continue
+            try:
+                self._take_one(session, message)
+            except Exception:
+                logger.exception(f"Couldn't do what the {satellite.name} satellite said of its drive")
+
+    def _take_one(self, session, message: Dict) -> None:
+        """Does one thing a phone said of its drive, and answers it."""
+        satellite, kind = session.satellite, message["type"]
+        name, driving = satellite.name, self.brain.driving
+        if kind == "drive_key":
+            self._key_given(session, message["key"])
+            return
+        if kind in ONLY_ON_A_DRIVE and satellite.drive is None:
+            logger.warning(f"The {name} satellite sent {kind} on a connection which isn't a drive's")
+            self._tell(satellite)
+            return
+        challenge = why = None
+        starts = started = False
+        # The change is made only while this is the phone's connection now, so one it has already replaced
+        # can't unlock, or carry on, the drive after it.
+        with self.brain._lock:
+            if self.brain.sessions.get(name) is not session or not satellite.connected:
+                return
+            if kind == "drive_ask":
+                driving.begin(name)
+                starts = driving.is_new(name)
+                challenge = driving.challenge(name)
+                why = "no_key" if challenge is None else None
+            elif kind == "drive_start":
+                started = driving.start(name, message["how"], message["signature"])
+                why = None if started else "refused" if driving.has_key(name) else "no_key"
+            elif kind == "drive_resume":
+                new = driving.is_new(name)
+                if not message["big"]:
+                    # What the phone doesn't believe is unlocked isn't: a drive which ended with no link to say
+                    # so mustn't leave the next one unlocked.
+                    driving.lock(name)
+                    starts = new
+                if not driving.resume(name) and message["big"]:
+                    why = "restarted"
+            elif kind == "drive_pause":
+                driving.pause(name)
+            elif kind == "drive_end":
+                driving.end(name)
+        if starts and satellite.drive == "car":
+            # Muted before the drive, it would hear nothing in the car, where no hand is free to unmute it.
+            self._unmute(session)
+        if kind == "drive_ending":
+            self._ask_to_keep_going(session)
+        elif kind == "drive_end" and message["aloud"]:
+            # The phone lets go of the link once told, so only when this has been heard.
+            self._say(session, DRIVE_OVER, then=lambda said: self._tell(satellite))
+        elif challenge is not None:
+            satellite.send("drive_challenge", challenge=base64.b64encode(challenge).decode())
+        else:
+            self._tell(satellite, why)
+            if kind == "drive_resume":
+                self._say_locked(session, LOCKED_AGAIN if why else LOCKED)
+
+    def _tell(self, satellite, why: Optional[str] = None) -> None:
+        """
+        Tells a phone how its drive stands with the brain.
+
+        Args:
+            satellite: The phone.
+            why: Why big things are locked, as protocol.py has it, or None to leave it out.
+        """
+        driving = self.brain.driving
+        satellite.send("drive", on=driving.on(satellite.name), big=driving.covers(satellite.name),
+                       **({"why": why} if why else {}))
+
+    def tell_now(self, name: str) -> None:
+        """Tells a phone how its drive stands, if it's connected, as when its key has been added or forgotten."""
+        session = self.brain.session_for(name)
+        if session is not None:
+            self._tell(session.satellite, None if self.brain.driving.has_key(name) else "no_key")
+
+    @staticmethod
+    def _unmute(session) -> None:
+        """Lets go of a phone's own mute, if it's muted."""
+        if session.muted:
+            logger.info(f"The {session.satellite.name} satellite starts a drive, so it's listening again")
+            session.set_muted(False)
+
+    @staticmethod
+    def _say(session, message: str, then=lambda said: None, still_wanted=None) -> None:
+        """Has Nova say something at a phone on a thread of its own, then does something, given whether it was said."""
+        def say():
+            said = False
+            try:
+                said = session.announce(message, sound=None, volume_kind="general", still_wanted=still_wanted)
+            except Exception:
+                logger.exception(f"Couldn't say something of the drive at the {session.satellite.name} satellite")
+            finally:
+                then(said)
+
+        threading.Thread(target=say, daemon=True, name=f"drive-{session.satellite.name}").start()
+
+    def _say_locked(self, session, message: str) -> None:
+        """Says that big things are locked on a drive which has connected so, once a drive."""
+        name, driving = session.satellite.name, self.brain.driving
+        if driving.covers(name) or not driving.may_say_locked(name):
+            return
+        # Not once he has unlocked them, while it waited its turn.
+        self._say(session, message, still_wanted=lambda: not driving.covers(name),
+                  then=lambda said: None if said else driving.locked_unsaid(name))
+
+    def _ask_to_keep_going(self, session) -> None:
+        """Asks whether a walk which is nearly over is to go on."""
+        name = session.satellite.name
+        with self._lock:
+            if name in self._asking or not self.brain.driving.on(name):
+                return
+            self._asking.add(name)
+
+        def ask():
+            try:
+                session.ask_to_keep_going()
+            except Exception:
+                logger.exception(f"Couldn't ask at the {name} satellite whether to keep going")
+            finally:
+                with self._lock:
+                    self._asking.discard(name)
+
+        threading.Thread(target=ask, daemon=True, name=f"drive-{name}").start()
+
+    def _key_given(self, session, spki: bytes) -> None:
+        """
+        Asks him whether a phone's key may be kept, by an approval of its own however lately he gave
+        another, as from then on his fingerprint there unlocks big things. One request a phone at a time.
+
+        Args:
+            session: The phone's session.
+            spki: The key, as the phone sent it.
+        """
+        name, driving, brain = session.satellite.name, self.brain.driving, self.brain
+        try:
+            read_key(spki)
+        except ValueError as e:
+            logger.warning(f"The {name} satellite sent a driving key which was dropped: {e}")
+            self._tell(session.satellite, None if driving.has_key(name) else "no_key")
+            return
+        request = driving.ask_for_key(name)
+        if request is None:
+            logger.info(f"The {name} satellite sent a driving key again while the last waits for an approval")
+            return
+
+        def keep() -> Dict:
+            if not driving.add_asked_key(name, request, spki):
+                return {"success": False, "message": "That phone was set up again, so I haven't kept its fingerprint."}
+            return {"success": True, "message": "Your fingerprint on that phone unlocks big things on a drive now."}
+
+        def ended(note: Optional[str] = None) -> None:
+            driving.key_settled(name, request)
+            self.tell_now(name)
+
+        phone = brain.spoken_name(name)
+        try:
+            reply = brain.approvals.gate(f"Let your fingerprint on {phone} unlock big things in driving mode", keep,
+                                         name, ended=ended, undone="set up driving mode", fresh=True)
+        except Exception:
+            # Or no other could be asked for until a restart.
+            ended()
+            raise
+        if not reply["success"]:
+            ended()
+        self._say(session, reply["message"])

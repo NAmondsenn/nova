@@ -18,6 +18,7 @@ import inspect
 import logging
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -102,7 +103,11 @@ UNAVAILABLE = {
     "helper": "I haven't got a helper set up. Add its address on the settings page, under Helper.",
     "article": f"I started without the daily article. {RESTART}",
     "settings": "My settings can't be changed by voice while the settings page is switched off.",
+    "drive": "Driving mode isn't on here.",
 }
+
+# Said as a drive ends because the user ended it, or a walk ran out.
+DRIVE_OVER = "Driving mode off."
 
 # What a job handed to the helper may be: the kinds it is told of, in this order.
 JOB_KINDS = ("look", "change", "other")
@@ -678,7 +683,8 @@ class ActionExecutor:
                  muted: Callable[[], bool] = lambda: False, converses: Callable[[], bool] = lambda: True,
                  noted: Optional[Callable[[str], None]] = None,
                  updater: Optional[Callable[[], Dict]] = None, plans=None,
-                 no_music: Optional[Callable[[], str]] = None, helper=None, article=None, settings=None):
+                 no_music: Optional[Callable[[], str]] = None, helper=None, article=None, settings=None,
+                 driving=None, tell_phone: Callable[..., None] = lambda kind, **fields: None):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -786,6 +792,10 @@ class ActionExecutor:
             article: The brain's daily Article, asked for and said from here, or None for none.
             settings: The brain's VoiceSettings, which reads and changes the settings page's settings, or None
                 with no page.
+            driving: The brain's Driving, which says whether a drive is on here and holds what was read back
+                on one until a yes, or None for no drives.
+            tell_phone: Sends this satellite one message, given its kind and fields, for what the phone app does
+                about a drive.
         """
         self.music = music
         self.clock = clock
@@ -860,6 +870,19 @@ class ActionExecutor:
         # one and "add milk" at the other would otherwise leave "undo that" at the first putting it back.
         self.last_change = last_change if last_change is not None else LastChange()
         self.rang = rang if rang is not None else RangLately()
+        self.driving = driving
+        self.tell_phone = tell_phone
+        # The thread answering something the user said aloud here, while it is: not a routine's step, nor
+        # what was typed. Set by the Conversation - see asked_aloud.
+        self.asked_aloud_on: Optional[int] = None
+
+    def asked_aloud(self) -> bool:
+        """
+        Whether what this thread is doing was asked by the user aloud here, just now - so the one asked for
+        a yes is the one who hears the question. By thread, as another satellite's request, or the settings
+        page's, may come while one here is answered.
+        """
+        return self.asked_aloud_on == threading.get_ident()
 
     def _ring_on_satellite(self) -> Optional[str]:
         """Returns the satellite a timer or alarm set now rings on - None if the user isn't at one in particular."""
@@ -1156,7 +1179,7 @@ class ActionExecutor:
         computer's own microphone, being at one which can mute it - and for the Mac's power, being at a Mac -
         and for conversations, their being switched on and the user being at a satellite which knows them,
         and for ending one, its being on at this satellite, and for thinking harder, its being allowed to
-        move up by itself and not already being up.
+        move up by itself and not already being up - and for a drive, this being a phone which is on one.
         """
         if name == "conversation_open":
             return self.conversation is not None and self.conversation.on_at(self.satellite)
@@ -1181,6 +1204,8 @@ class ActionExecutor:
         if name == "helper":
             # With an address and a key, whatever else it has: without them nothing could be handed over.
             return self.helper is not None and bool(self.helper.set_up)
+        if name == "drive":
+            return self.driving is not None and self.driving.on(self.satellite)
         part = getattr(self, name)
         if name == "conversation":
             return part is not None and self.satellite is not None and part.enabled and self.converses()
@@ -1378,6 +1403,52 @@ class ActionExecutor:
     )
     def update_nova(self):
         return self._approved("Update Nova on every machine", self.updater, ActionExecutor.update_nova, "updated")
+
+    # A drive - see driving.py
+
+    # Never the model's to call, whatever it says it heard: only Conversation runs it, for a plain yes said
+    # in the very next turn.
+    @tool(
+        "Do the big thing which was just read back on a drive, on the user's yes.",
+        for_model=False,
+        required=["id"],
+        not_in_routines="A routine can't say yes for you.",
+        id={"type": "string", "description": "What was read back."},
+    )
+    def do_it_aloud(self, id: Optional[str] = None):
+        do = self.driving.take(self.satellite, id) if self.driving is not None else None
+        if do is None:
+            # Said too late, or he stopped or ended the drive in between.
+            return {"success": False, "message": "I haven't done that. Ask me again."}
+        return do()
+
+    @tool(
+        "End driving mode on the user's phone, for when they say they're done driving or walking, or don't want you "
+        "listening any more, in any words. What happened is said for you, so just reply 'Okay.'",
+        needs="drive",
+        not_in_routines="A routine can't end driving mode. Tell me yourself.",
+        changes=False,
+    )
+    def end_driving_mode(self):
+        self.driving.end(self.satellite)
+
+        def tell():
+            self.tell_phone("drive", on=False, big=False, why="said")
+            return {"success": True, "message": ""}
+
+        # The phone lets go of the link once told, so only when this has been heard.
+        return {"success": True, "message": DRIVE_OVER, "after_said": tell}
+
+    @tool(
+        "Give the user's walk as long again, on their yes to being asked.",
+        needs="drive",
+        for_model=False,
+        not_in_routines="A routine can't say yes for you.",
+        changes=False,
+    )
+    def walk_longer(self):
+        self.tell_phone("drive_longer")
+        return {"success": True, "message": "Okay."}
 
     # Music
 
