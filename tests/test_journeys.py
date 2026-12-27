@@ -1076,6 +1076,17 @@ def test_the_users_own_house_is_home(store, said):
     assert [asked[:2] for asked in home.asked] == [("zone.home", "zone.work")] * 2 + [("zone.grans", "zone.home")]
 
 
+@pytest.mark.parametrize("said", ["home", "my home", "Home", "my house"])
+def test_home_is_the_home_zone_whatever_it_is_called(store, said):
+    # Home Assistant gives its Home zone the name the house has in its settings.
+    home = FakeHome(zones=[{"id": "zone.home", "name": "The Burrow"}, {"id": "zone.work", "name": "Work"}])
+    journey = make(store, home)
+    assert ask(journey, "work", start=said)["message"].startswith("The drive from The Burrow to Work is ")
+    assert ask(journey, said, start="work")["message"].startswith("The drive from Work to The Burrow is ")
+    assert ask(journey, said)["message"] == "You're already there."
+    assert [asked[:2] for asked in home.asked] == [("zone.home", "zone.work"), ("zone.work", "zone.home")]
+
+
 def test_a_zone_named_as_the_users_house_wins_over_home(store):
     home = FakeHome(zones=HOME_WORK + [{"id": "zone.flat", "name": "My flat"}])
     ask(make(store, home), "work", start="my flat")

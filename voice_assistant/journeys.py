@@ -91,9 +91,10 @@ AWAY_FOR = PASS_EVERY
 
 # "From here", as _zone_key leaves it, which names no place: where the satellite's journeys start anyway.
 HERE = ("here", "where i am", "current location")
-# What the user calls their own home, as _as_said leaves it, whose zone is Home Assistant's own.
-OWN_HOME = ("my house", "my place", "my flat", "our house", "our place", "our flat", "our home", "the house", "mine",
-            "ours")
+# What the user calls their own home, as _as_said leaves it, whose zone is Home Assistant's own - "home" too, as
+# that zone has the name the house was given in Home Assistant's settings, which needn't be "Home".
+OWN_HOME = ("home", "my home", "my house", "my place", "my flat", "our home", "our house", "our place", "our flat",
+            "the house", "mine", "ours")
 
 WHERE_TO = "Where to?"
 WHERE_FROM = "Where from?"
