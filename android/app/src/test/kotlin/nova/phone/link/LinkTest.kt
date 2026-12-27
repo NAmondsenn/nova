@@ -68,13 +68,14 @@ class LinkTest {
     private fun make(
         connect: () -> Socket = { dial() },
         unclean: Boolean = false,
+        drive: String? = null,
         answerWithin: Duration = 5.minutes,
         pingEvery: Duration = 5.minutes,
         silentFor: Duration = 5.minutes,
         firstWait: Duration = 20.milliseconds,
         longestWait: Duration = 50.milliseconds,
     ): Link {
-        val link = Link(connect, Hello("phone", "tablet", app = 1, unclean = unclean), PASSWORD,
+        val link = Link(connect, Hello("phone", "tablet", app = 1, unclean = unclean, drive = drive), PASSWORD,
             onMessage = { called(it.type) }, onState = { called(it.name) }, answerWithin = answerWithin,
             pingEvery = pingEvery, silentFor = silentFor, firstWait = firstWait, longestWait = longestWait)
         made = link
@@ -521,5 +522,19 @@ class LinkTest {
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(before)
         }
+    }
+
+    @Test fun `on a drive a brain which refuses the phone is tried again, and said to once`() {
+        make(drive = "car").start()
+        repeat(2) {
+            val phone = accept()
+            phone.read()
+            phone.say("refused")
+        }
+        val phone = accept()
+        phone.challenge()
+        phone.say("refused")
+        letIn()
+        expect("CONNECTING", "UNKNOWN_NAME", "WRONG_PASSWORD", "CONNECTED")
     }
 }

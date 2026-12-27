@@ -1865,4 +1865,18 @@ class SwitchboardTest {
         assertEquals(listOf(Triple(Phase.CAR, false, true), Triple(Phase.CAR, true, true), Triple(Phase.OFF, true, true),
             Triple(Phase.OFF, false, true), Triple(Phase.OFF, false, false)), seen.distinct())
     }
+
+    @Test fun `a ring is heard after the car has gone in the middle of a turn`() {
+        drive()
+        wake()
+        // He has asked for a timer, and turns the engine off before Nova has answered.
+        say("stop_listening")
+        car(false)
+        say("drive", "on" to true, "big" to false)
+        voice.finish()
+        front()
+        connect()
+        brainRings()
+        assertEquals("alarm_sound.b.wav", voice.heard["71"])
+    }
 }

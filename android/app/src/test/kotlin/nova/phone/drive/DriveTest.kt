@@ -255,6 +255,12 @@ class DriveTest {
         pass(57 * MINUTE)
         connect()
         assertEquals(listOf(resume(big = false), ending), sentNow())
+        // The link had perhaps died before that got through, which can take a while to be seen.
+        pass(19 * SECOND)
+        lose()
+        connect()
+        assertEquals(listOf(resume(big = false), ending), sentNow())
+        pass(21 * SECOND)
         lose()
         connect()
         assertEquals(listOf(resume(big = false)), sentNow())
@@ -497,6 +503,20 @@ class DriveTest {
         assertEquals(1, parted)
         pass(MINUTE)
         assertEquals(1, parted)
+
+        // Nor if she stops just before that, and the brain is still to answer.
+        lose()
+        connect()
+        start(carHere = true)
+        connect()
+        end()
+        drive.talking(true)
+        pass(18 * SECOND)
+        drive.talking(false)
+        pass(2 * SECOND - 1)
+        assertEquals(1, parted)
+        pass(1)
+        assertEquals(2, parted)
     }
 
     @Test fun `an end which was never answered doesn't end the drive after it`() {

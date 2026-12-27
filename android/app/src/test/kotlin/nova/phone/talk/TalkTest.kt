@@ -1557,4 +1557,61 @@ class TalkTest {
         linked(false)
         assertEquals(0, cantReach())
     }
+
+    @Test fun `what the brain had quieted before the drive's link isn't so on it`() {
+        connect()
+        // Nova speaks in the kitchen, and the brain says no more of that to a phone on a drive.
+        take("quiet", "on" to true)
+        // The last link goes with nothing said, as a drive begins.
+        talk.quit()
+        talk.driving(true)
+        pass()
+        linked(true)
+        wake()
+        assertEquals(1, all("wake").size)
+    }
+
+    @Test fun `a ring is heard on the next link though the last one's turn was never over`() {
+        connectInCar()
+        wake()
+        take("stop_listening", "recording" to "wake-1")
+        talk.quit()
+        pass()
+        // Its allow was on its way.
+        take("allow", "kind" to "announcement")
+        linked(true)
+        take("play_sound", "id" to "15", "name" to "alarm_sound.wav", "volume" to 1.0, "kind" to "announcement")
+        assertTrue("15" in mouth.sounds)
+    }
+
+    @Test fun `each drive says once that Nova can't be reached, whatever was said before it`() {
+        linked(false)
+        tap()
+        pass(3000)
+        assertEquals(1, cantReach())
+        repeat(2) { before ->
+            talk.driving(true)
+            repeat(2) {
+                wake()
+                pass(5000)
+            }
+            assertEquals(2 + before, cantReach())
+            talk.driving(false)
+        }
+    }
+
+    @Test fun `the listening sound which waits for the map goes with its recording`() {
+        connectInCar()
+        direction(true)
+        wake()
+        assertEquals(1, mouth.sounds.size)
+        take("stop_listening", "recording" to "wake-1")
+        assertEquals(0, mouth.sounds.size)
+        // As the drive is over, too, when nothing listens any more.
+        wake()
+        assertEquals(1, mouth.sounds.size)
+        talk.lastWords(hush = false)
+        pass()
+        assertEquals(0, mouth.sounds.size)
+    }
 }
