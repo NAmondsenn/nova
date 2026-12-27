@@ -1,6 +1,6 @@
 # The helper
 
-When you ask Nova for something none of its tools does, it can hand the job to a helper: a separate program which looks into it, or changes what you want changed, and says how it went. Nova says "I'll look into it." or "I'll work on it." and carries on. What the helper found is said at the satellite you asked at, minutes later. A change can take hours, asks you what it needs to know, and goes live only once you have said yes to it. Everything the helper did, step by step, and what it cost, is on the Jobs page.
+When you ask Nova for something none of its tools does, it can hand the job to a helper: a separate program which looks into it, or changes what you want changed, and says how it went. Nova says "I'll look into it." or "I'll work on it." and carries on. What the helper found is said at the satellite you asked at, minutes later. A change can take hours, asks you what it needs to know, and goes live only once you have said yes to it. A helper may also put something small right on a server without asking, such as starting again what has crashed. Everything the helper did, step by step, and what it cost, is on the Jobs page.
 
 The helper is not part of Nova. Nova ships only its side of it: an address and a key on the settings page, and off while the address is empty. This page says what Nova sends, what comes back, and what the two say to each other, in enough detail to write a helper of your own. The reasons are in decisions [0052](decisions/0052-the-helper.md) and, for changes, [0055](decisions/0055-the-helper-makes-changes.md).
 
@@ -62,7 +62,7 @@ What you do on the Jobs page is sent as well: your answer to a question, or what
 
 ## What it isn't
 
-- **Not a way round your yes.** A look changes nothing, and a change goes live only once you have seen its card and said yes on the helper's own page.
+- **Not a way round your yes.** A look changes nothing, and a change which was built goes live only once you have seen its card and said yes on the helper's own page. All a helper may do without that is what you have set it up to: something small on a server, such as starting again what has crashed, running a failed backup again or clearing a full disk. The Jobs page shows each of those too.
 - **Not an assistant of its own.** You talk to Nova, never to the helper.
 - **Not trusted with its words.** What the helper says is somebody else's text: it may quote a log or a web page. Nova speaks one plain line of it, with markup taken out and links as their words. What it means isn't checked: a line which reads as an order is spoken as it is, and is only words. A question or a card isn't read out at all, only that there is one. When Claude is given more of what was found ("what did you find?"), it's marked as the helper's findings, quoted, and never as instructions. On the Jobs page it is only ever drawn as text.
 
@@ -97,7 +97,7 @@ A change which is going live can't be stopped any more. Nova then says "It's too
 
 On the settings page, under Helper, "Open the jobs"; or `/jobs` at the page's address, with the page's login. It lists the last week, newest first: what each is about, when it was asked, how it stands ("Queued", "In progress", "Completed", "Failed", "Limit reached" or "Stopped") and what it cost. Tapping a job shows its full answer, then every step it took, each opening to what came back. While a job is running or waiting the page asks again every 3 seconds, if it is showing, and stops when the login has ended. Stop says "Stopping..." until the job has ended. A step the helper lists while it is still running is filled in where it is when the helper finishes it. If the helper isn't set up, or can't be reached, the page says which, and links to the settings.
 
-With a helper which makes changes there is more. Jobs which wait for you stand at the top, under "Waiting for you", with what for: "Question for you", or "Ready for your approval" for a card. The Helper line on the settings page counts them too. A running change says what it's at ("Investigating", "Planning", "Building", "Reviewing" or "Going live"), and one which waits for your Claude plan says "Paused for your Claude plan", with when it carries on if that's known.
+With a helper which makes changes there is more. Jobs which wait for you stand at the top, under "Waiting for you", with what for: "Question for you", or "Ready for your approval" for a card. The Helper line on the settings page counts them too. A running change says what it's at ("Investigating", "Planning", "Building", "Reviewing", "Going live", or "Fixing" while something small is put right on a server, which waits for no approval), and one which waits for your Claude plan says "Paused for your Claude plan", with when it carries on if that's known.
 
 - **A question** has its answers as buttons, and a box for your own words.
 - **A card** starts with a line which says "Careful" if the change is to the helper's own safety rules or to how Nova asks for your OK. Then come the project, what was, what is now, how the tests went, anything else which goes live with it, and the pictures, each of which opens large.

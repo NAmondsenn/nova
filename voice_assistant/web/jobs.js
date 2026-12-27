@@ -106,6 +106,7 @@
   const WORKING = `In progress. ${NOTHING_LIVE_YET}`;
   const ITS_TURN = `Queued. ${NOTHING_LIVE_YET}`;
   const LIVE_NOW = "Going live now. It can't be stopped at this point.";
+  const FIXING_NOW = "Putting it right on the server. This needs no approval.";
   const FOR_THE_PLAN = "Paused for your Claude plan. It continues by itself";
   const FOR_SOMETHING = "Waiting, but the reason is unknown.";
   const ELSEWHERE = "View only. To act on it, open Nova's page at its Tailscale address.";
@@ -864,6 +865,7 @@
   // What a change which wants nothing of him is doing, or waits for: "" for one which has ended.
   function doing(job) {
     if (job.stage === GOING_LIVE) return LIVE_NOW;
+    if (job.stage === "fixing") return FIXING_NOW;
     if (job.status === "running") return WORKING;
     if (job.status === "queued") return ITS_TURN;
     if (job.status !== "waiting") return "";

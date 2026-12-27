@@ -1337,6 +1337,11 @@ test("a change which goes on says that nothing goes live until he says yes, and 
   page.state.jobs[ID] = change(ID, { status: "queued", stage: "" });
   await page.polls()[0].run();
   assert.equal(page.nodes.waiting.textContent, "Queued. Nothing goes live without your approval.");
+  // Something small on a server, for which nobody is asked.
+  page.state.jobs[ID] = change(ID, { stage: "fixing" });
+  await page.polls()[0].run();
+  assert.equal(page.nodes.waiting.textContent, "Putting it right on the server. This needs no approval.");
+  assert.equal(sees(page, "stop"), true);
   page.state.jobs[ID] = change(ID, { stage: "going_live" });
   await page.polls()[0].run();
   assert.equal(page.nodes.waiting.textContent, "Going live now. It can't be stopped at this point.");
