@@ -38,11 +38,17 @@ enum class Waiting(val words: String, val grey: Boolean = true) {
 
 /**
  * What that is in a [phase], or null where the user taps to talk as with no drive. [ready] is whether there is what
- * it takes to listen, and [deaf] whether nothing has been heard for so long that it is worth saying.
- * In a call, or with the phone [muted], that comes first.
+ * it takes to listen, [deaf] whether nothing has been heard for so long that it is worth saying, [muted] whether the
+ * brain has muted this phone, and [inCall] whether a call goes on, in which nothing is heard as it should be.
  */
-fun waitingFor(phase: Phase, ready: Boolean, deaf: Boolean, muted: Boolean = false, inCall: Boolean = false): Waiting? = when (phase) {
-    Phase.CAR -> if (!ready) Waiting.FOR_FILES else if (deaf) Waiting.TO_HEAR else Waiting.FOR_WORD
+fun waitingFor(phase: Phase, ready: Boolean, deaf: Boolean, muted: Boolean, inCall: Boolean): Waiting? = when (phase) {
+    Phase.CAR -> when {
+        inCall -> Waiting.IN_CALL
+        !ready -> Waiting.FOR_FILES
+        muted -> Waiting.MUTED
+        deaf -> Waiting.TO_HEAR
+        else -> Waiting.FOR_WORD
+    }
     Phase.STOPPED -> Waiting.FOR_CAR
     Phase.OFF, Phase.WALK -> null
 }

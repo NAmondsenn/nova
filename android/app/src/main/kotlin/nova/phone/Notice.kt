@@ -21,7 +21,10 @@ enum class Notice {
     TALKING,
 
     /** A drive goes on. */
-    DRIVING;
+    DRIVING,
+
+    /** A drive has ended by itself. It isn't [DRIVING], which goes with the drive's service. */
+    DRIVE_OVER;
 
     /** From 1, as no service can be kept going by a notification 0. */
     val number get() = ordinal + 1

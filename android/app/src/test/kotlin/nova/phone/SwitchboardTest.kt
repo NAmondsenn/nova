@@ -255,10 +255,7 @@ class SwitchboardTest {
     private val ear = PretendEar()
     private val listener = PretendListener()
 
-    // Whether the ring's own screen is in front.
-    private var ringShows = false
-
-    // How often that screen was told of a change.
+    // How often the ring's own screen was told of a change, which closes once nothing rings.
     private var rang = 0
     private val voice = PretendMouth()
     private val bell = PretendMouth()
@@ -310,8 +307,7 @@ class SwitchboardTest {
             },
         )
         switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json")) { now }, bell, PretendRoom(), { now },
-            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = { rang++ }, listener = listener, files = folder.root,
-            ringShows = { ringShows })
+            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = { rang++ }, listener = listener, files = folder.root)
     }
 
     private fun pass(milliseconds: Long = 0) {
@@ -1601,8 +1597,6 @@ class SwitchboardTest {
         call(false)
         assertEquals(0, wakes())
         brainRings()
-        // With the phone locked its own screen is up, which nobody can touch as he drives.
-        ringShows = true
         // As at a Pi, the ring is quiet at once, and what he says goes to the brain: "stop", or "snooze".
         wake()
         assertEquals(1, wakes())
@@ -1626,7 +1620,6 @@ class SwitchboardTest {
         ringer.goneOff()
         pass(8000)
         assertEquals(RingState.ALARM, ringer.state)
-        ringShows = true
         call(true)
         wake()
         call(false)

@@ -66,6 +66,7 @@ fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car
 fun firstLine(refused: Boolean, pick: Boolean, failed: Boolean): String? = when {
     refused -> "Allow nearby devices so Nova knows your car"
     pick -> "Pick your car in Settings first"
+    failed -> "Couldn't start. Try again."
     else -> null
 }
 
@@ -136,11 +137,9 @@ class MainActivity : Activity() {
         if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
 
-    private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO, line = when {
-        asked && !allowed(Manifest.permission.BLUETOOTH_CONNECT) -> "Allow nearby devices so Nova knows your car"
-        sentForCar && !nova.cars.any() -> "Pick your car in Settings first"
-        else -> null
-    })
+    private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO, line = firstLine(
+        refused = asked && !allowed(Manifest.permission.BLUETOOTH_CONNECT), pick = sentForCar && !nova.cars.any(),
+        failed = nova.driveRefused))
 
     private fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -160,11 +159,11 @@ class MainActivity : Activity() {
                 draw()
                 openSettings()
             }
-            Next.START -> if (nova.startDrive()) openDrive()
+            Next.START -> if (nova.startDrive()) openDrive() else draw()
         }
     }
 
-    private fun openDrive() = startActivity(Intent(this, DriveActivity::class.java))
+    private fun openDrive() = startActivity(driveScreen(this))
 
     private fun openSettings() {
         val address = switchboard.address?.let(::pageAddress)

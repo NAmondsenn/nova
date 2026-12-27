@@ -47,7 +47,7 @@ private const val BYTES_A_SECOND = 32_000
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
  * [tap], [woken], [take], [linked], [stopRing], [driving], [lastWords] and [quit] are called on that thread, and
- * [inTurn] and [hearsWake] are asked there. [take] and [linked] are called in the order the link said them.
+ * [inTurn], [muted] and [hearsWake] are asked there. [take] and [linked] are called in the order the link said them.
  * [later] runs something on it after so many milliseconds, and with 0 as soon as whatever is running, and
  * whatever was handed over before, is done. The ear, the mouth and the room may call back from any thread and at any moment, as
  * each such call is handed over here with later(0). [onFace] and [onBusy] are called on Talk's thread.
@@ -108,8 +108,11 @@ class Talk(
     private var driving = false
     private var parting = false
 
-    // Whether the brain has muted this phone, and what its quiet is known by while it counts. Both are for wake words.
-    private var muted = false
+    /** Whether the brain has muted this phone, as far as it has said on this drive. That is for wake words alone. */
+    var muted = false
+        private set
+
+    // What the brain's quiet is known by while it counts, which is for those too.
     private var quieted: Any? = null
 
     // Whether the map speaks, on a drive, and what its direction is known by while that is waited for.

@@ -25,6 +25,7 @@ import nova.phone.drive.Cars
 import nova.phone.drive.DriveService
 import nova.phone.drive.Fingerprint
 import nova.phone.drive.PhoneKeys
+import nova.phone.drive.hideOver
 import nova.phone.drive.makeDriveChannel
 import nova.phone.drive.pairedDevices
 import nova.phone.drive.watchPaired
@@ -84,8 +85,11 @@ class NovaApp : Application() {
     /** Called when the talk is over, on Talk's thread, for its service. */
     @Volatile var onTalkOver: () -> Unit = {}
 
-    // Whether the ring's own screen can be seen.
-    @Volatile private var ringShows = false
+    /** Whether Android wouldn't have the last drive's service, until the next is started or the app is left. */
+    @Volatile var driveRefused = false
+
+    // Whether one of the two screens which ask for a fingerprint is in front.
+    @Volatile private var inFront = false
 
     /** Keeps the phone from sleeping while something rings, or is about to. */
     val awake: PowerManager.WakeLock by lazy {
@@ -128,8 +132,7 @@ class NovaApp : Application() {
             AlarmCopy(File(createDeviceProtectedStorageContext().filesDir, "alarms.json"), System::currentTimeMillis),
             bell, PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
             ringerLater = worker("ringer"), wakeAt = { wakeAt(this, it) }, onMissed = { showMissed(this, it) },
-            onRing = { for (each in onRing) each() }, listener = listener(voice, bell), files = filesDir,
-            ringShows = { ringShows })
+            onRing = { for (each in onRing) each() }, listener = listener(voice, bell), files = filesDir)
         ringer.set()
         joinDrives { user.isUserUnlocked }
         watchAddresses(this, switchboard.whereabouts::moved)
@@ -154,6 +157,7 @@ class NovaApp : Application() {
             work = { work(0, it) })
         drive.onChallenge = fingerprint::challenged
         drive.onNoKey = fingerprint::noKey
+        drive.inFront = { inFront }
         cars = Cars(File(filesDir, "bluetooth.json"), unlocked, { pairedDevices(this) }, switchboard::tellPaired)
         val changed = { for (each in onDrive) each() }
         cars.onChanged = changed
@@ -168,9 +172,11 @@ class NovaApp : Application() {
 
     /** Starts a drive, for which the app has to be in front. False if Android won't have its service, and there is none then. */
     fun startDrive(): Boolean {
+        driveRefused = false
         try {
             startForegroundService(Intent(this, DriveService::class.java))
         } catch (e: ForegroundServiceStartNotAllowedException) {
+            driveRefused = true
             return false
         }
         room.car = cars.address()
@@ -179,6 +185,7 @@ class NovaApp : Application() {
         drive.headset(room.headphonesThere)
         // The service only looks at whether there is a drive after this.
         drive.start(carHere = room.carThere)
+        hideOver(this)
         return true
     }
 
@@ -224,19 +231,27 @@ class NovaApp : Application() {
 
         // The next is started before the last is stopped, so that going from one to another isn't leaving.
         override fun onActivityStarted(activity: Activity) {
-            if (activity is RingActivity) ringShows = true else if (seen++ == 0) switchboard.front(true)
+            if (activity !is RingActivity && seen++ == 0) switchboard.front(true)
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (activity is RingActivity) ringShows = false else if (--seen == 0) switchboard.front(false)
+            if (activity is RingActivity || --seen > 0) return
+            // He has seen it, and may be back tomorrow.
+            driveRefused = false
+            switchboard.front(false)
         }
 
         // Going from one to another, the last is paused before the next is resumed.
         override fun onActivityResumed(activity: Activity) {
-            if (activity is MainActivity || activity is DriveActivity) questions.front(activity)
+            if (activity !is MainActivity && activity !is DriveActivity) return
+            inFront = true
+            questions.front(activity)
         }
 
-        override fun onActivityPaused(activity: Activity) = questions.front(null)
+        override fun onActivityPaused(activity: Activity) {
+            inFront = false
+            questions.front(null)
+        }
 
         override fun onActivityCreated(activity: Activity, saved: Bundle?) {}
         override fun onActivitySaveInstanceState(activity: Activity, saved: Bundle) {}

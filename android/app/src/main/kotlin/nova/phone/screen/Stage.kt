@@ -230,8 +230,8 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         // Only as it changes, or TalkBack would say it again each time.
         if (this.line.text.toString() != more) this.line.text = more
         this.unlock.visibility = if (first || !unlock) GONE else VISIBLE
-        // It can wait for as long as there is something to be done, which may leave no room for it.
-        newer.visibility = if (first || line != null || look.newer == null) GONE else VISIBLE
+        // It can wait for as long as there is something to be done, which may leave no room for it, and for the drive.
+        newer.visibility = if (first || driving || line != null || look.newer == null) GONE else VISIBLE
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {

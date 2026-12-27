@@ -23,6 +23,7 @@ import nova.phone.Notice
 import nova.phone.NovaApp
 import nova.phone.R
 import nova.phone.Waiting
+import nova.phone.screen.showApp
 import nova.phone.screen.showDrive
 import kotlin.math.max
 
@@ -48,8 +49,9 @@ internal fun awakeFor(phase: Phase, parting: Parting): Long = when {
 /** What the notification says, where [waiting] is what the phone waits for in the car. */
 internal fun noticeFor(phase: Phase, waiting: Waiting?) = when (phase) {
     Phase.CAR -> when (waiting) {
-        Waiting.FOR_FILES, Waiting.TO_HEAR -> waiting.words
-        else -> "Listening for Hey Nova"
+        // Each comes from a thread of its own, so it may still be the last phase's.
+        null, Waiting.FOR_WORD, Waiting.FOR_CAR -> "Listening for Hey Nova"
+        else -> waiting.words
     }
     Phase.STOPPED -> Waiting.FOR_CAR.words
     Phase.WALK -> "Walking: tap to talk"
@@ -130,6 +132,7 @@ class DriveService : Service() {
             hold(words())
         } catch (e: RuntimeException) {
             // Locked in the instant after the tap, perhaps, and the microphone would hear nothing.
+            nova.driveRefused = true
             nova.switchboard.drive.end()
             stopSelf(startId)
             return START_NOT_STICKY
@@ -153,6 +156,8 @@ class DriveService : Service() {
     private fun show() {
         if (gone) return
         if (!nova.switchboard.holding) {
+            // Nobody was there to be told, and he may think that it still waits for the car.
+            if (nova.switchboard.drive.ranOut) showOver()
             stopSelf(started)
             return
         }
@@ -195,6 +200,13 @@ class DriveService : Service() {
         shown = words
     }
 
+    /** Says that the drive is over, quietly and until it is tapped or swiped away. */
+    private fun showOver() = getSystemService(NotificationManager::class.java).notify(Notice.DRIVE_OVER.number,
+        Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
+            .setContentTitle("Driving mode is off")
+            .setContentIntent(showApp(this)).setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC).build())
+
     private fun notification(words: String): Notification {
         val end = PendingIntent.getBroadcast(this, 0, Intent(this, DriveReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
@@ -214,6 +226,9 @@ class DriveService : Service() {
 class DriveReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as NovaApp).switchboard.drive.end()
 }
+
+/** Takes away the word of a last drive's end, as there is another. */
+fun hideOver(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(Notice.DRIVE_OVER.number)
 
 /** A notification kind of its own, which makes no sound and doesn't come up over anything. */
 fun makeDriveChannel(context: Context) = context.getSystemService(NotificationManager::class.java)

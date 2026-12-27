@@ -113,7 +113,6 @@ class Switchboard(
     private lateinit var talk: Talk
     private lateinit var room: Room
     private lateinit var ears: Ears
-    private lateinit var ringShows: () -> Boolean
     private var wakeFiles: WakeFiles? = null
 
     // The connection there is. Set on the link's thread, and once that link is stopped by whoever stopped it.
@@ -238,13 +237,12 @@ class Switchboard(
      * thread. It mustn't wait for anything.
      *
      * [listener] hears the wake word in the car, and calls [woken] and [hears]. [files] is the folder in which what
-     * it listens with and the brain's limits for a drive are kept, and [ringShows] says whether the ring's own screen
-     * is in front, from any thread. Without the first two there are only a drive's links.
+     * it listens with and the brain's limits for a drive are kept. Without the two there are only a drive's links.
      */
     fun join(
         ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
         ringerLater: (Long, () -> Unit) -> Unit, wakeAt: (Long?) -> Unit, onMissed: (Alarm) -> Unit, onRing: () -> Unit,
-        listener: Listener? = null, files: File? = null, ringShows: () -> Boolean = { false },
+        listener: Listener? = null, files: File? = null,
     ) {
         this.room = room
         // Before the others, as whatever runs on Talk's thread looks at it, which may be as soon as there is a Talk.
@@ -263,7 +261,6 @@ class Switchboard(
         }
         whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
         ears = Ears(ear, listener)
-        this.ringShows = ringShows
         talk = Talk(::send, ears, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
         wakeFiles = files?.let { WakeFiles(File(it, "wake")) { type, fields -> send(up, type, fields) } }
         event { read() }
@@ -274,7 +271,8 @@ class Switchboard(
 
     /**
      * The wake word was heard. What rings is stopped by it as at a Pi: one the brain rings is quiet at once, and what
-     * the user says of it is the brain's to act on, and one the phone rings by itself is over.
+     * the user says of it is the brain's to act on, and one the phone rings by itself is over. So it is with the
+     * ring's own screen up as well, as the user can't touch the Stop there while he drives.
      */
     fun woken(wake: Woken) {
         val heardBy = listensAs
@@ -282,8 +280,7 @@ class Switchboard(
             when {
                 // The drive has gone on to something else since. The microphone may have been closed and opened again.
                 drive.phase != Phase.CAR || heardBy == null || heardBy !== listensAs -> {}
-                // He is looking at a Stop, and a yes to somebody in the car isn't one.
-                ringShows() || !talk.hearsWake() -> {}
+                !talk.hearsWake() -> {}
                 ringer.ringing -> ringer.dismiss()
                 else -> {
                     talk.woken(wake.preRoll)
@@ -680,8 +677,10 @@ class Switchboard(
 
     private fun show() {
         val phase = drive.phase
-        val waits = waitingFor(phase, ready = phase != Phase.CAR || wakeFiles?.ready != false,
-            deaf = deafFrom.let { it != null && running() - it >= DEAF })
+        // The rest is looked at in the car alone, by when there is a Talk.
+        val inCar = phase == Phase.CAR
+        val waits = waitingFor(phase, ready = !inCar || wakeFiles?.ready != false,
+            deaf = deafFrom.let { it != null && running() - it >= DEAF }, muted = inCar && talk.muted, inCall = inCar && room.inCall)
         val on = linked
         if (waits != waiting || on != shownLinked) {
             waiting = waits
@@ -689,7 +688,7 @@ class Switchboard(
             onDrive()
         }
         // A tap would say so. In the car nobody taps, and that nothing is heard then is as it should be.
-        val now = if (phase == Phase.CAR && room.inCall && (face == Face.IDLE || face == Face.NO_LINK)) Face.IN_CALL else face
+        val now = if (waits == Waiting.IN_CALL && (face == Face.IDLE || face == Face.NO_LINK)) Face.IN_CALL else face
         val new = lookFor(now, state, added, stops = tapStops(), refused = refused && !mayListen(), newer = newer, waiting = waits)
         if (new == look) return
         look = new
