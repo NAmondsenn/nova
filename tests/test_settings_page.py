@@ -322,6 +322,9 @@ class FakeRooms:
     def car(self, name):
         return ""
 
+    def forget_bluetooth(self, name):
+        pass
+
     def app_names(self, name):
         return {}
 
@@ -1523,6 +1526,12 @@ def _a_phone(tmp_path, *keys):
                  driving=FakeDrivingKeys(*keys))
     page.brain.forget_driving_key = lambda name: page.brain.driving.names.discard(name)
     return page
+
+
+def test_a_removed_phones_paired_devices_are_forgotten(files, tmp_path):
+    page = _a_phone(tmp_path)
+    assert page.remove_satellite("phone", LOGIN)["success"]
+    assert "Example" not in (tmp_path / "satellite_rooms.json").read_text()
 
 
 def test_a_phones_row_has_its_paired_devices_its_car_and_whether_its_fingerprint_is_kept(files, tmp_path):

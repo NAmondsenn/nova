@@ -79,7 +79,7 @@ Android shows its green mark at the top of the screen for as long as the microph
 - The phone's model and the app's number.
 - Whether the phone is at home, as a yes or a no. The phone works it out from the network it is on. Its position is never read.
 - Whether headphones are on, whether the microphone gives any sound, and which timers rang or were stopped on the phone.
-- **The names of the devices the phone is paired with over Bluetooth**, 50 at most, so that you can pick your car from them. They go each time the app connects, whether you use driving mode or not, once you have allowed "Nearby devices". Each has an id with it, which isn't its address: the addresses stay on the phone. The brain keeps the names in `satellite_rooms.json` and shows them on the settings page, on the phone's row. They are in no log. Removing the phone on the settings page leaves them in that file.
+- **The names of the devices the phone is paired with over Bluetooth**, 50 at most, so that you can pick your car from them. They go each time the app connects, whether you use driving mode or not, once you have allowed "Nearby devices". Each has an id with it, which isn't its address: the addresses stay on the phone. The brain keeps the names in `satellite_rooms.json` and shows them on the settings page, on the phone's row. They are in no log. Removing the phone on the settings page deletes them there.
 - That a drive or a walk has begun, stopped or ended.
 - The public half of the key your fingerprint uses on a drive, once you have approved it. It is in `driving_keys.json`, and goes with "Forget its fingerprint", a new password or Remove. The other half never leaves the phone, and nor does anything of your fingerprint.
 

@@ -425,6 +425,18 @@ class SatelliteRooms:
         """
         self._set_field(name, "car", device)
 
+    def forget_bluetooth(self, name: str):
+        """
+        Forgets the Bluetooth devices of a phone just removed, and which of them is the car, as their
+        names say something of the user. What can't be saved is logged, without them.
+        """
+        with self._lock:
+            each = self._known.get(name)
+            if each is None or not (each["bluetooth"] or each["car"]):
+                return
+            each["bluetooth"], each["car"] = [], ""
+            self._save()
+
     def bluetooth(self, name: str) -> List[Dict[str, str]]:
         """Returns the Bluetooth devices a phone last said it is paired with, as {"id", "name"} - none for one which never has."""
         with self._lock:

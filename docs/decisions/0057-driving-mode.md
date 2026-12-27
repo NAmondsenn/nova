@@ -41,7 +41,6 @@
 - Two big things asked in one breath are both read back, and a yes does neither. What is done by a yes isn't in the page's list of recent approvals.
 - Music another app plays isn't taken out of what is heard, so loud music makes the wake word harder to hear.
 - In reach of a satellite with the same wake word, as in the car just outside the house, both may answer.
-- The names of the phone's Bluetooth devices stay in the brain's `satellite_rooms.json` after the phone is removed.
 
 **Hardware.** None shapes this. The phone hears the wake word, and the brain does the rest as it does for any satellite.
 

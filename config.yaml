@@ -301,9 +301,8 @@ computer:
   # Used straight away.
   screen_orb_size: medium
 
-# The Nova app on a phone, on a drive: in the car it listens for "Hey Nova", and on a walk it
-# listens on a press of its headphones. All three are sent to the phone, so a change reaches it
-# straight away.
+# The Nova app on a phone, on a drive: in the car it listens for "Hey Nova", and on a walk
+# you tap to talk. All three are sent to the phone, so a change reaches it straight away.
 phone:
   # Minutes the car can be gone from the phone, as at a petrol station, before the drive is
   # over. A whole number from 1 to 60. Raising it on the settings page or by voice needs your

@@ -3601,6 +3601,7 @@ class SettingsPage:
         # Added again with the same name, it shouldn't be offered its old playlists.
         with self._playlists_lock:
             self._playlists.pop(name, None)
+        self.brain.rooms.forget_bluetooth(name)
         logger.info(f"Settings page: {who} removed the {name} satellite")
         clocks = self._clocks_to_the_default(name)
         # Added again with the same name, it shouldn't come back travelling with the user.

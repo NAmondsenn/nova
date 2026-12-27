@@ -667,6 +667,17 @@ def test_bluetooth_devices_are_given_as_a_copy_and_saved_only_when_they_change(t
     assert not path.exists()
 
 
+def test_a_removed_phones_bluetooth_devices_and_car_are_forgotten_on_the_disk_too(tmp_path):
+    rooms = _rooms(tmp_path)
+    rooms.forget_bluetooth("phone")  # nothing is known of it, and nothing is made up
+    assert not (tmp_path / "satellite_rooms.json").exists()
+    rooms.set_bluetooth("phone", [CAR])
+    rooms.set_car("phone", CAR["id"])
+    rooms.forget_bluetooth("phone")
+    assert rooms.bluetooth("phone") == [] and rooms.car("phone") == ""
+    assert "Example" not in (tmp_path / "satellite_rooms.json").read_text()
+
+
 def test_bluetooth_devices_which_cant_be_saved_are_logged_without_their_names(tmp_path, monkeypatch, caplog):
     rooms = _rooms(tmp_path)
 
