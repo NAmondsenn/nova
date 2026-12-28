@@ -6909,7 +6909,7 @@ def test_the_phones_key_needs_an_approval_and_a_refusal_keeps_none(named, connec
     phone.link.say("drive_key", key=key)
     assert wait_for(lambda: phone.approvals.asked)
     # Says which phone and what for, and no approval of something else a minute ago covers it.
-    assert phone.approvals.asked == [("Let your fingerprint on your phone unlock big things in driving mode", "phone")]
+    assert phone.approvals.asked == [("Let your fingerprint on your phone turn on full access in hands-free", "phone")]
     assert phone.approvals.fresh == [True]
     assert wait_for(lambda: phone.session.announced == [pending_said(["your phone"])])
     assert phone.said("drive_ask") == {**SHUT, "why": "no_key"} and not named.driving.has_key("phone")
@@ -7154,7 +7154,7 @@ def test_going_on_after_a_stop_which_ran_out_begins_a_locked_drive_and_says_so(p
     later = time.monotonic() + 15 * 60 + 1
     monkeypatch.setattr(phone.brain.driving, "_now", lambda: later)
     assert phone.said("drive_resume", big=True) == {**SHUT, "why": "restarted"}
-    said = ["Big things need your fingerprint again. Tap Unlock when you've stopped."]
+    said = ["Full access needs your fingerprint again. Turn it on when you've stopped."]
     assert wait_for(lambda: phone.session.announced == said)
     assert not phone.covered() and phone.fingerprint() == OPEN
 
@@ -7185,7 +7185,7 @@ def test_a_restart_in_the_middle_of_a_drive_says_big_things_need_the_fingerprint
     phone.on("car")
     phone.session.muted = True
     assert phone.said("drive_resume", big=True) == {**SHUT, "why": "restarted"}
-    said = ["Big things need your fingerprint again. Tap Unlock when you've stopped."]
+    said = ["Full access needs your fingerprint again. Turn it on when you've stopped."]
     assert wait_for(lambda: phone.session.announced == said)
     # At the voice's own volume with no sound first, and the same drive, so a mute he made during it stands.
     assert (phone.session.kinds, phone.session.sounds, phone.session.muted) == (["general"], [None], True)
@@ -7198,7 +7198,7 @@ def test_a_restart_in_the_middle_of_a_drive_says_big_things_need_the_fingerprint
 
 def test_a_drive_begun_with_no_link_says_once_that_big_things_are_locked_when_it_connects(phone):
     assert phone.on("car", "drive_resume", big=False) == SHUT
-    said = ["Big things are locked. Tap Unlock when you've stopped."]
+    said = ["Full access is off. Turn it on when you've stopped."]
     assert wait_for(lambda: phone.session.announced == said)
     phone.on("car", "drive_resume", big=False)
     time.sleep(0.1)
@@ -7218,6 +7218,42 @@ def test_that_big_things_are_locked_is_said_at_the_next_connection_when_it_could
     assert wait_for(lambda: phone.session.announced)
     phone.on("car", "drive_resume", big=False)
     assert wait_for(lambda: phone.session.announced)
+
+
+def test_full_access_turned_off_by_him_is_locked_at_once_and_nothing_is_said_of_it(phone):
+    phone.on("car")
+    phone.fingerprint()
+    assert phone.said("drive_resume", big=False) == SHUT and not phone.covered()
+    # Nor at the next tunnel, which finds it off as he left it.
+    phone.on("car", "drive_resume", big=False)
+    time.sleep(0.1)
+    assert phone.session.announced == [] and not phone.covered()
+    # He may have it on and off again as he likes.
+    assert phone.fingerprint() == OPEN
+    assert phone.said("drive_resume", big=False) == SHUT
+    time.sleep(0.1)
+    assert phone.session.announced == []
+    # The next drive is another matter.
+    phone.said("drive_end", aloud=False)
+    phone.on("car", "drive_resume", big=False)
+    assert wait_for(lambda: phone.session.announced == ["Full access is off. Turn it on when you've stopped."])
+
+
+def test_full_access_unlocked_on_the_walk_is_turned_off_in_the_car_as_silently(phone):
+    phone.on("walk")
+    phone.fingerprint("walk")
+    assert phone.on("car", "drive_resume", big=True) == OPEN
+    assert phone.said("drive_resume", big=False) == SHUT
+    time.sleep(0.1)
+    assert phone.session.announced == []
+
+
+def test_a_drive_locked_as_it_connects_is_not_one_he_turned_off(phone):
+    # Unlocked on the last connection, and the phone knows nothing of it: started again, say.
+    phone.on("car")
+    phone.fingerprint()
+    phone.on("car", "drive_resume", big=False)
+    assert wait_for(lambda: phone.session.announced == ["Full access is off. Turn it on when you've stopped."])
 
 
 def test_a_drive_the_phone_thinks_is_locked_is(phone):
@@ -7245,7 +7281,7 @@ def test_the_drives_end_is_said_only_when_asked_and_before_the_phone_is_told(pho
     phone.session.announce = lambda message, **how: told_by.append((message, len(phone.link.messages("drive")))) or True
     before = len(phone.link.messages("drive"))
     assert phone.said("drive_end", aloud=True) == {"on": False, "big": False}
-    assert told_by == [("Driving mode off.", before)]
+    assert told_by == [("Hands-free is off.", before)]
 
 
 def test_a_phone_muted_before_the_drive_listens_in_the_car(phone):
@@ -7274,7 +7310,7 @@ def test_a_phone_muted_before_the_drive_listens_in_the_car(phone):
 
 
 def test_a_phone_muted_before_a_walk_listens_as_that_joins_the_car(phone):
-    # He taps Start driving before he turns the ignition on, so the drive begins as a walk.
+    # He taps Hands-free mode before he turns the ignition on, so the drive begins as a walk.
     phone.on("walk")
     phone.session.muted = True
     assert phone.fingerprint("walk") == OPEN and phone.session.muted is True
@@ -7300,13 +7336,13 @@ def test_a_walk_whose_fingerprint_was_never_given_is_unmuted_by_the_car_too(phon
     assert wait_for(lambda: phone.session.muted is False)
 
 
-def test_end_driving_pressed_in_a_conversation_ends_that_before_it_is_said(phone):
+def test_end_hands_free_pressed_in_a_conversation_ends_that_before_it_is_said(phone):
     # Its announcement waits for a gap, and the phone lets go of the link after five seconds.
     phone.on("car")
     ended = []
     phone.session.announce = lambda message, **how: ended.append((message, list(phone.session.ended))) or True
     assert phone.said("drive_end", aloud=True) == {"on": False, "big": False}
-    assert ended == [("Driving mode off.", ["said"])]
+    assert ended == [("Hands-free is off.", ["said"])]
 
 
 def test_a_walk_which_is_nearly_over_is_asked_about(phone):

@@ -3762,14 +3762,17 @@ def test_the_third_album_on_a_drive_is_read_back(on_a_drive, download_settings):
 
 @pytest.mark.parametrize("said", ["end driving mode", "Stop driving mode.", "driving mode off", "turn off driving mode",
                                   "turn driving mode off", "Okay, end driving mode please", "exit driving mode",
-                                  "end the drive", "stop driving", "end walking mode", "and driving mode"])
+                                  "end the drive", "stop driving", "end walking mode", "and driving mode",
+                                  "End hands-free.", "hands-free off", "stop hands-free", "End hands-free mode.",
+                                  "turn off hands-free", "turn hands-free mode off", "Okay, end hands free please",
+                                  "exit handsfree", "switch the hands-free off now", "and hands-free"])
 @pytest.mark.parametrize("follow_up", [False, True])
 def test_end_driving_mode_ends_it_and_says_so(on_a_drive, said, follow_up):
     drive = on_a_drive()
     drive.say("cancel the dentist")
     # In answer to a question too, as he may end it whatever was asked, and no question's yes is left after.
     reply = drive.say(said, follow_up=follow_up)
-    assert reply.say == "Driving mode off." and drive.llm.asked == ["cancel the dentist"]
+    assert reply.say == "Hands-free is off." and drive.llm.asked == ["cancel the dentist"]
     assert not drive.driving.covers("phone") and not drive.driving.on("phone")
     # The phone lets go of the link when it's told, so only once that has been said.
     assert drive.told == []
@@ -3780,20 +3783,23 @@ def test_end_driving_mode_ends_it_and_says_so(on_a_drive, said, follow_up):
 def test_end_driving_mode_said_over_a_reply_ends_it(on_a_drive):
     drive = on_a_drive()
     drive.conversation.start(talked_over=True)
-    assert drive.say("driving mode off").say == "Driving mode off."
+    assert drive.say("driving mode off").say == "Hands-free is off."
 
 
 def test_end_driving_mode_with_no_drive_on_says_so(on_a_drive):
     drive = on_a_drive(_answer("Take care."))
     drive.driving.end("phone")
-    reply = drive.say("end driving mode")
-    assert (reply.say, reply.after, drive.told) == ("Driving mode isn't on here.", [], [])
+    for said in ("end hands-free", "end driving mode"):
+        reply = drive.say(said)
+        assert (reply.say, reply.after, drive.told) == ("Hands-free isn't on here.", [], [])
     # What could be about anything is Claude's then.
     assert drive.say("stop driving").say == "Take care."
 
 
 @pytest.mark.parametrize("said, tool", [("turn off driving mode", "control_home"), ("turn walking mode off", "control_home"),
-                                        ("walking mode off", None), ("end driving mode", None), ("stop driving", None)])
+                                        ("walking mode off", None), ("end driving mode", None), ("stop driving", None),
+                                        ("turn off hands-free", "control_home"), ("end hands-free", None),
+                                        ("and hands-free", None)])
 def test_ending_driving_mode_is_only_taken_at_a_phone(said, tool):
     # Anywhere else it may be a scene or a switch of the house's, so it goes where it went before: Assist or Claude.
     taken = LocalIntents(home=object(), driving=lambda: False).match(said)
@@ -3801,9 +3807,10 @@ def test_ending_driving_mode_is_only_taken_at_a_phone(said, tool):
 
 
 def test_the_name_of_driving_mode_alone_ends_nothing(on_a_drive):
-    drive = on_a_drive(_answer("What about it?"))
-    drive.say("driving mode")
-    assert drive.driving.on("phone")
+    drive = on_a_drive(_answer("What about it?"), _answer("What about it?"), _answer("It's on."))
+    for said in ("driving mode", "hands-free mode", "is hands-free on"):
+        drive.say(said)
+        assert drive.driving.on("phone")
 
 
 def test_ending_driving_mode_is_offered_to_claude_only_on_a_drive(on_a_drive):

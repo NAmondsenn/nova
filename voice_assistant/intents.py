@@ -447,14 +447,15 @@ def told_to_snooze(text: str) -> bool:
     return re.fullmatch(f"{SNOOZE}|{CANCEL_SNOOZE}", request) is not None
 
 
-# Ending a drive with the phone app, which has to work with no answer from Claude. By its name, whoever says it.
+# Ending a drive with the phone app, which has to work with no answer from Claude. By its name, whoever says it:
+# it's called hands-free, and was called driving mode at first.
 DRIVE_LEAD_IN = r"(?:(?:ok|okay|right|alright|no|actually|now|and|hey|nova) )*"
-DRIVE_MODE = r"(?:the |my )?(?:driving|drive|walking|walk) mode"
+DRIVE_MODE = r"(?:the |my )?(?:(?:driving|drive|walking|walk) mode|hands ?free(?: mode)?)"
 END_DRIVING_MODE = (rf"{DRIVE_LEAD_IN}(?:(?:end|stop|exit|leave|finish|quit|cancel|close|disable|(?:turn|switch) off) "
                     rf"{DRIVE_MODE}|(?:(?:turn|switch) )?{DRIVE_MODE} off)(?: now)?")
-# And on one, by what it is. "And driving mode" is "end driving mode" as speech-to-text may well hear it.
+# And on one, by what it is. "And hands-free" is "end hands-free" as speech-to-text may well hear it.
 END_DRIVE = (rf"{DRIVE_LEAD_IN}(?:(?:end|stop|finish) (?:driving|walking|(?:the|this|my) (?:drive|walk))|"
-             r"and driving mode)(?: now)?")
+             r"and (?:driving mode|hands ?free(?: mode)?))(?: now)?")
 
 
 def told_to_end(text: str) -> bool:
@@ -566,7 +567,7 @@ class LocalIntents:
                 otherwise left to Claude. Without it, never.
             driving: Says whether the user is on a drive here, with the phone app - see driving.py - so "stop
                 driving" is only taken then, and otherwise left to Claude. Without it, never.
-            at_phone: Says whether the user is at a phone, so "turn off driving mode" is only taken there, and
+            at_phone: Says whether the user is at a phone, so "turn off hands-free" is only taken there, and
                 elsewhere goes to Assist or Claude as anything else does. Without it, never.
         """
         self.clock = clock
@@ -616,7 +617,7 @@ class LocalIntents:
             (PLAN_START, self._plan_started),
             (END_CONVERSATION, self._conversation_ended),
             (STOP_CONVERSATION, self._conversation_ended),
-            # Ending driving mode. Before Assist's "turn off", which it would be a thing of.
+            # Ending hands-free. Before Assist's "turn off", which it would be a thing of.
             (END_DRIVING_MODE, self._drive_ended_at_phone),
             (END_DRIVE, self._drive_ended_here),
             (WRITE_UP_PLAN, self._write_up_plan),

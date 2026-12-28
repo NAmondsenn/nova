@@ -80,6 +80,7 @@ test("the groups and sections are in the contract's order", () => {
   assert.equal(section("else").icon, "i-settings");
   // Conversation is in Claude's group, straight after it.
   assert.equal(section("conversation").name, "Conversation");
+  assert.equal(section("phone").name, "Hands-free");
   assert.equal(section("conversation").group, section("claude").group);
 });
 
@@ -376,7 +377,7 @@ test("the Plans line says whether plans reach the vault", () => {
   assert.equal(said("plans", plans({ fetchFailed: false })), "Working, last sent 09:05");
 });
 
-test("the Phone line says how long a stop and a walk last", () => {
+test("the Hands-free line says how long a stop and a walk last", () => {
   assert.equal(said("phone"), "15 minutes for a stop, 60 for a walk");
   assert.equal(said("phone", { phone: { stop: 1, walk: 10 } }), "1 minute for a stop, 10 for a walk");
   assert.equal(said("phone", { phone: null }), "");

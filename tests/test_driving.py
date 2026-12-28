@@ -394,6 +394,13 @@ def test_that_big_things_are_locked_is_to_be_said_once_a_drive(world):
     assert world.driving.may_say_locked("phone") is True
 
 
+def test_a_drive_he_locked_himself_is_locked_with_nothing_to_say_of_it(world):
+    world.unlocked()
+    world.driving.turn_off("phone")
+    assert not world.driving.covers("phone") and world.driving.on("phone")
+    assert world.driving.may_say_locked("phone") is False
+
+
 def test_a_yes_and_the_end_of_the_drive_at_once_never_both_have_it(world):
     # Whichever is first, it is never done twice, nor after the end was told.
     for _ in range(50):

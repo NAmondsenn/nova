@@ -626,7 +626,7 @@ test("Devices with nothing to show says the brain's own reason, and how to conne
                "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys.");
 });
 
-test("the Phone line is read from the two times, and left empty when they can't be known", async () => {
+test("the Hands-free line is read from the two times, and left empty when they can't be known", async () => {
   const minutes = (key, value) => ({ key, label: key, used: "Used straight away", kind: "number", value });
   const settings = [minutes("phone.stop_minutes", 20), minutes("phone.walk_minutes", 90)];
   const shown = page({ state: { ...STATE, settings } });
@@ -1707,7 +1707,7 @@ test("the music choice is sent as it is changed, and the rows drawn again", asyn
   assert.equal(JSON.stringify(posts), JSON.stringify([{ path: "/api/satellites/music-in", name: "pc", value: "nova" }]));
 });
 
-// What a phone's row has for driving mode: which of its Bluetooth devices is the car, and forgetting its fingerprint.
+// What a phone's row has for hands-free: which of its Bluetooth devices is the car, and forgetting its fingerprint.
 const PHONE = { name: "phone", spoken: "your phone", connected: true, default: true, travels: true, machine: "phone", phone: true,
                 called: [], saves_notes: false, push_to_talk: true, opens: false, music_in_offered: false,
                 bluetooth: [{ id: "00112233445566aa", name: "Example Car" }, { id: "00112233445566bb", name: "Example Buds" }],
@@ -1754,7 +1754,7 @@ test("forgetting a phone's fingerprint asks first, and is there only while one i
   };
   await shown.click(forgetButton(satelliteRow(shown, "phone")));
   assert.equal(`${asked.length} ${posts.length}`, "1 0");
-  assert.equal(asked[0], "Forget your phone's fingerprint? Big things in driving mode stay locked until you let it in again.");
+  assert.equal(asked[0], "Forget your phone's fingerprint? Full access stays off in hands-free until you let it in again.");
   answer = true;
   await shown.click(forgetButton(satelliteRow(shown, "phone")));
   assert.equal(JSON.stringify(posts), JSON.stringify([{ path: "/api/satellites/forget-fingerprint", name: "phone" }]));

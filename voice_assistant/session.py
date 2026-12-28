@@ -1914,7 +1914,7 @@ class Session:
         session = self.brain.session_for(name)
         in_car = session is not None and session.satellite.drive == "car"
         if in_car and muted and name == here:
-            return {"success": False, "message": "Say end driving mode, and I'll stop listening."}
+            return {"success": False, "message": "Say end hands-free, and I'll stop listening."}
         if self.brain.rooms.push_to_talk(name) and not in_car:
             # A press works whatever the mute (0026), so muting it would change nothing.
             how = ("when you tap it" if self.brain.rooms.machine(name) == "phone"

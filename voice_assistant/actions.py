@@ -103,11 +103,11 @@ UNAVAILABLE = {
     "helper": "I haven't got a helper set up. Add its address on the settings page, under Helper.",
     "article": f"I started without the daily article. {RESTART}",
     "settings": "My settings can't be changed by voice while the settings page is switched off.",
-    "drive": "Driving mode isn't on here.",
+    "drive": "Hands-free isn't on here.",
 }
 
 # Said as a drive ends because the user ended it, or a walk ran out.
-DRIVE_OVER = "Driving mode off."
+DRIVE_OVER = "Hands-free is off."
 
 # What a job handed to the helper may be: the kinds it is told of, in this order.
 JOB_KINDS = ("look", "change", "other")
@@ -1423,10 +1423,10 @@ class ActionExecutor:
         return do()
 
     @tool(
-        "End driving mode on the user's phone, for when they say they're done driving or walking, or don't want you "
-        "listening any more, in any words. What happened is said for you, so just reply 'Okay.'",
+        "End hands-free on the user's phone, which was called driving mode once, for when they say they're done driving "
+        "or walking, or don't want you listening any more, in any words. What happened is said for you, so just reply 'Okay.'",
         needs="drive",
-        not_in_routines="A routine can't end driving mode. Tell me yourself.",
+        not_in_routines="A routine can't end hands-free. Tell me yourself.",
         changes=False,
     )
     def end_driving_mode(self):

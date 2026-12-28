@@ -2310,7 +2310,7 @@ def test_mute_the_microphone_on_a_drive_says_how_to_end_it(pi_and_phone, brain, 
     phone = brain.sessions["phone"] = make_session(_on_a_drive(brain, connect)[0])
     params = {"muted": True, **({"where": where} if where else {})}
     result = phone.actions.execute(Action("mute_microphone", params))
-    assert (result.ok, result.say) == (False, "Say end driving mode, and I'll stop listening.")
+    assert (result.ok, result.say) == (False, "Say end hands-free, and I'll stop listening.")
     assert not phone.muted and not pi_and_phone.pi.muted
 
 
@@ -2536,11 +2536,11 @@ def test_what_nova_says_by_itself_after_the_read_back_lets_go_of_it(unlocked, br
 
 
 def test_end_driving_mode_is_said_before_the_phone_is_told(unlocked, brain):
-    session, far, updates = unlocked("End driving mode.")
+    session, far, updates = unlocked("End hands-free.")
     far.wake(said())
     assert wait_for(lambda: far.messages("drive"), seconds=TURNS)
     assert far.messages("drive") == [{"type": "drive", "on": False, "big": False, "why": "said"}]
-    assert brain.tts.said == ["Driving mode off."] and not brain.driving.on("phone")
+    assert brain.tts.said == ["Hands-free is off."] and not brain.driving.on("phone")
     kinds = [message["type"] for message, _ in far.received]
     assert kinds.index("stream_end") < kinds.index("drive")
 
@@ -2557,7 +2557,7 @@ def test_end_driving_pressed_in_a_conversation_is_said_within_the_phones_wait(un
     assert wait_for(lambda: not satellite.drive_messages.empty())
     assert DriveMessages(brain)._take_one(session)
     # It keeps the link for five seconds.
-    assert wait_for(lambda: brain.tts.said[-1] == "Driving mode off.", seconds=5)
+    assert wait_for(lambda: brain.tts.said[-1] == "Hands-free is off.", seconds=5)
     assert wait_for(lambda: far.messages("drive"))
     assert not brain.open_conversation.on_at("phone")
 

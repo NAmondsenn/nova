@@ -44,8 +44,8 @@
     { id: "claude", name: "Claude", group: "nova", icon: "i-reply", starts: ["web_search.", "conversation.history_length", "conversation.history_max_age", "usage."] },
     { id: "helper", name: "Helper", group: "nova", icon: "i-server", starts: ["helper."] },
     { id: "conversation", name: "Conversation", group: "nova", icon: "i-voice", starts: ["conversation."] },
-    // The Nova app on a phone, in driving mode. Its car and its fingerprint are on its own row, under Satellites.
-    { id: "phone", name: "Phone", group: "nova", icon: "i-car", starts: ["phone."] },
+    // Hands-free, in Nova's app on a phone. Its car and its fingerprint are on its own row, under Satellites.
+    { id: "phone", name: "Hands-free", group: "nova", icon: "i-car", starts: ["phone."] },
     { id: "plans", name: "Plans", group: "nova", icon: "i-note", starts: ["plans."] },
     { id: "notifications", name: "Notifications", group: "nova", icon: "i-bell", starts: ["ntfy."] },
     { id: "memory", name: "Memory", group: "nova", icon: "i-memory", starts: [] },

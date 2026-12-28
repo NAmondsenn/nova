@@ -102,7 +102,9 @@ After the handshake, what a satellite sends the brain:
         drive_ask for, a lost link among them, or goes on after a drive_pause. big: whether it believes big
         things are unlocked, which only decides what Nova says and never unlocks them: true, and they aren't,
         and she says they need the fingerprint again; false, and she says they're locked - either once a
-        drive. False locks them. A drive which has run out here is begun again, locked. Answered by drive)
+        drive. False locks them. The phone says that as the user turns full access off as well, on the
+        connection it was unlocked on, and then she says nothing. A drive which has run out here is begun
+        again, locked. Answered by drive)
     drive_end  {"aloud": true|false}  (the drive is over. aloud: Nova says so first, so the phone keeps the
         link until the drive which answers it)
     drive_ending  {}  (a walk is over in five minutes: Nova asks whether to keep going, and a yes sends
@@ -194,8 +196,8 @@ and what the brain sends a satellite:
         phone's drive stands. on: false once it's over, true through a stop. big: whether big things are read
         back and answered aloud. why: no_key, the brain has no key for the phone; refused, the signature
         wasn't right or came too late; restarted, they were unlocked and aren't any more; said, the user told
-        Nova to end it. Sent in answer, and by itself when the user ends the drive by voice, once "Driving
-        mode off." has been said, and as the phone's key is added, turned down or forgotten)
+        Nova to end it. Sent in answer, and by itself when the user ends the drive by voice, once "Hands-free
+        is off." has been said, and as the phone's key is added, turned down or forgotten)
     drive_longer  {}  (the user wants the walk to last as long again)
     restart
 

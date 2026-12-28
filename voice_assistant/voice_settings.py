@@ -109,7 +109,7 @@ SPOKEN = {
     ("conversation", "bigger_model"): ("the model for planning", None),
     ("conversation", "switch_itself"): ("moving up to the bigger model by myself", None),
     ("conversation", "history_exchanges"): ("the number of turns a conversation remembers", None),
-    ("phone", "stop_minutes"): ("the longest stop on a drive", "minute"),
+    ("phone", "stop_minutes"): ("the longest stop in hands-free", "minute"),
     ("phone", "walk_minutes"): ("the length of a walk before I ask", "minute"),
     ("phone", "wake_word_confidence"): ("how sure your phone must be that it heard Hey Nova", None),
     ("plans", "enabled"): ("writing up plans", None),

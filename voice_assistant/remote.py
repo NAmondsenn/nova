@@ -758,6 +758,8 @@ class RemoteSatellite:
         self.drive_messages: "queue.Queue[Dict]" = queue.Queue()
         # Set as each is put there, to wake the thread which takes them.
         self.drive_said = threading.Event()
+        # Whether big things have been unlocked on this connection - see DriveMessages.
+        self.unlocked = False
         # Set by the brain: called with this satellite's name for each message it sends.
         self.on_message: Optional[Callable[[str], None]] = None
         self._stream = stream

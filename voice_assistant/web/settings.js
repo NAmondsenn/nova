@@ -229,7 +229,7 @@ const FOUND_FOR = 2000;
 // What is said under a section's settings, by the section's id.
 const SETTINGS_HINTS = {
   journeys: "Places are your zones in Home Assistant.",
-  phone: "For driving mode in Nova's app. Your car and your fingerprint are on your phone's row, under Satellites.",
+  phone: "For Nova's app on your phone. Your car and your fingerprint are on your phone's row, under Satellites.",
 };
 
 // The words a choice is shown in, by its setting and then its word in config.yaml, which is
@@ -1638,7 +1638,7 @@ function showSatellites(state) {
       actions.append(element("span",
         "Feishin needs its remote control turned on and its password in Nova's .env on that computer.", "detail"));
     }
-    // Which of the devices a phone is paired with is the car, which driving mode starts with. Nothing to choose
+    // Which of the devices a phone is paired with is the car, which hands-free listens in. Nothing to choose
     // from until its app has said them. One chosen which it's no longer paired with is still the one chosen.
     const paired = satellite.bluetooth || [];
     if (paired.length || satellite.car) {
@@ -1776,7 +1776,7 @@ function showSatellites(state) {
       forget.type = "button";
       forget.setAttribute("aria-label", `Forget the fingerprint on ${spokenOf(satellite)}`);
       forget.addEventListener("click", () => {
-        if (confirm(`Forget ${spokenOf(satellite)}'s fingerprint? Big things in driving mode stay locked until you let it in again.`)) {
+        if (confirm(`Forget ${spokenOf(satellite)}'s fingerprint? Full access stays off in hands-free until you let it in again.`)) {
           return change("/api/satellites/forget-fingerprint", { name: satellite.name });
         }
         return undefined;

@@ -24,8 +24,8 @@ logger = logging.getLogger(__name__)
 CHECK = 1.0
 
 # Said once a drive: the brain has forgotten that it was unlocked - and it began with no link, so never was.
-LOCKED_AGAIN = "Big things need your fingerprint again. Tap Unlock when you've stopped."
-LOCKED = "Big things are locked. Tap Unlock when you've stopped."
+LOCKED_AGAIN = "Full access needs your fingerprint again. Turn it on when you've stopped."
+LOCKED = "Full access is off. Turn it on when you've stopped."
 
 # What only a phone which connected on a drive may say.
 ONLY_ON_A_DRIVE = ("drive_ask", "drive_start", "drive_resume", "drive_ending")
@@ -164,7 +164,10 @@ class DriveMessages:
                 # driving: a new one then, with big things locked, as for a phone which has just connected.
                 driving.begin(name)
                 new = driving.is_new(name)
-                if not message["big"]:
+                if not message["big"] and satellite.unlocked:
+                    # It was, on this very connection, so he has turned it off himself just now, and is told nothing.
+                    driving.turn_off(name)
+                elif not message["big"]:
                     # What the phone doesn't believe is unlocked isn't: a drive which ended with no link to say
                     # so mustn't leave the next one unlocked.
                     driving.lock(name)
@@ -173,6 +176,8 @@ class DriveMessages:
                 joins = satellite.drive == "car" and driving.joins_car(name) and not (new and message["big"])
                 if not driving.resume(name) and message["big"]:
                     why = "restarted"
+            if driving.covers(name):
+                satellite.unlocked = True
         if not satellite.connected:
             return True
         if kind == "drive_key":
@@ -297,7 +302,7 @@ class DriveMessages:
         def keep() -> Dict:
             if not driving.add_asked_key(name, request, spki):
                 return {"success": False, "message": "That phone was set up again or its fingerprint forgotten, so I haven't kept it."}
-            return {"success": True, "message": "Your fingerprint on that phone unlocks big things on a drive now."}
+            return {"success": True, "message": "Your fingerprint on that phone turns on full access in hands-free now."}
 
         def ended(note: Optional[str] = None) -> None:
             driving.key_settled(name, request)
@@ -305,8 +310,8 @@ class DriveMessages:
 
         phone = brain.spoken_name(name)
         try:
-            reply = brain.approvals.gate(f"Let your fingerprint on {phone} unlock big things in driving mode", keep,
-                                         name, ended=ended, undone="set up driving mode", fresh=True)
+            reply = brain.approvals.gate(f"Let your fingerprint on {phone} turn on full access in hands-free", keep,
+                                         name, ended=ended, undone="set up full access", fresh=True)
         except Exception:
             # Or no other could be asked for until a restart.
             ended()

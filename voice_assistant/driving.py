@@ -10,6 +10,9 @@ fingerprint, and the brain keeps the public half in driving_keys.json. A challen
 signed with it unlocks big things on that drive. Everything else here takes that away
 again: a stop, the drive's end, the phone gone quiet, a new password. The drives
 themselves are kept nowhere, so a restarted brain covers nobody.
+
+The user knows a drive as hands-free, as it's for walks too, and big things unlocked on
+one as full access. The code, the messages and the settings' keys go by the older words.
 """
 
 import base64
@@ -394,6 +397,14 @@ class Driving:
         """Has big things need his fingerprint again on a drive which goes on."""
         with self._lock:
             self._lock_up(satellite)
+
+    def turn_off(self, satellite: str) -> None:
+        """As lock, asked for by the user himself, so there's no need to tell him of it on this drive."""
+        with self._lock:
+            self._lock_up(satellite)
+            drive = self._current(satellite)
+            if drive is not None:
+                drive.told = True
 
     def end(self, satellite: str) -> None:
         """Ends a phone's drive, and lets go of what was read back on it."""

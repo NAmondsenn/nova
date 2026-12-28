@@ -363,7 +363,7 @@ EDITABLE = [
     ("spotify", "pause_while_speaking", "Pause Spotify while Nova talks", "now"),
     # Sent to a phone with its state, so a save reaches it straight away - see brain.SENT_IN_STATE. Raising either
     # time needs an approval - see _approve_raises.
-    ("phone", "stop_minutes", "Minutes a stop may last before driving mode ends", "now"),
+    ("phone", "stop_minutes", "Minutes a stop may last before hands-free ends", "now"),
     ("phone", "walk_minutes", "Minutes a walk lasts before Nova asks", "now"),
     ("phone", "wake_word_confidence", "How sure the phone must be it heard Hey Nova", "now"),
     # Read at each approval asked for - see approvals.py. Raising one needs an approval - see save_settings.
@@ -3889,7 +3889,7 @@ class SettingsPage:
 
     def set_car(self, name, device, who: str) -> Dict:
         """
-        Says which of the devices a phone is paired with is the user's car, which starts driving mode there,
+        Says which of the devices a phone is paired with is the user's car, which hands-free listens in,
         and tells the phone at once if it's connected. What a device is called is his own business, so it is
         said on the page and never logged. See SatelliteRooms.set_car.
 
@@ -3953,8 +3953,8 @@ class SettingsPage:
             logger.error(f"Settings page: couldn't save that the {name} satellite's fingerprint is forgotten: {e}")
             return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} had the {name} satellite's fingerprint forgotten")
-        return {"success": True, "message": f"Forgotten. Your fingerprint on {self.brain.spoken_name(name)} unlocks "
-                                            "nothing in driving mode now."}
+        return {"success": True, "message": f"Forgotten. Your fingerprint on {self.brain.spoken_name(name)} can't "
+                                            "turn on full access now."}
 
     def set_shortcut(self, name, text, who: str) -> Dict:
         """

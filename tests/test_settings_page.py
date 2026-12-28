@@ -1587,7 +1587,7 @@ def test_a_phones_fingerprint_is_forgotten(files, tmp_path, caplog, monkeypatch)
         "success": False, "message": "There's no fingerprint kept for the Pi."}
     with caplog.at_level(logging.INFO):
         assert page.forget_fingerprint("phone", LOGIN) == {
-            "success": True, "message": "Forgotten. Your fingerprint on your phone unlocks nothing in driving mode now."}
+            "success": True, "message": "Forgotten. Your fingerprint on your phone can't turn on full access now."}
     assert not page.brain.driving.is_kept("phone")
     assert f"Settings page: {LOGIN} had the phone satellite's fingerprint forgotten" in caplog.text
 
@@ -7474,7 +7474,7 @@ def _trust_minutes_saved(files):
 
 
 @pytest.mark.parametrize("name, label, raised, lowered", [
-    ("stop_minutes", "Minutes a stop may last before driving mode ends", 30, 5),
+    ("stop_minutes", "Minutes a stop may last before hands-free ends", 30, 5),
     ("walk_minutes", "Minutes a walk lasts before Nova asks", 120, 20)])
 def test_raising_a_drives_times_needs_an_approval_of_its_own_and_lowering_doesnt(approving, name, label, raised, lowered):
     was = approving.running.section("phone")[name]
