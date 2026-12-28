@@ -106,7 +106,7 @@ internal fun othersPlay(sounds: List<Pair<Int, Int>>, own: Int): Boolean {
  * Whether a ring as loud as the media [volume] of at most [most] would be heard. Below a quarter it hardly is over a
  * car's engine, and it is an alarm then, with the volume of those.
  */
-internal fun loudEnough(volume: Int, most: Int) = volume in 1..most
+internal fun loudEnough(volume: Int, most: Int) = volume * 4 >= most
 
 /** How long after a change of what plays it is looked at again, in milliseconds - see [PhoneRoom.own]. */
 private const val SETTLED = 500L

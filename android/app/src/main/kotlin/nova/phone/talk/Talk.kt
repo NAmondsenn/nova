@@ -624,7 +624,7 @@ class Talk(
             watchesOthers = watches
             room.watchOthers(watches)
         }
-        val play = watches && room.othersPlaying && !sounds.interrupted
+        val play = watches && room.othersPlaying && !borrowed
         if (up == true && play != othersTold && tell("playing", "on" to play)) othersTold = play
     }
 
@@ -655,7 +655,7 @@ class Talk(
     /** Brings the other apps, the app's own keeping alive and the screen into line with all the above. */
     private fun settle() {
         // In the car a ring has the volume of his music, so that waits for the brain's too, as for the phone's own.
-        val quiet = !inCall && (inTurn || sounds.any { it.kind == "reply" })
+        val quiet = !inCall && (inTurn || sounds.any { it.kind == "reply" || (driving && it.rings) })
         if (quiet && !quieting) quietOthers()
         if (!quiet && quieting) {
             quieting = false

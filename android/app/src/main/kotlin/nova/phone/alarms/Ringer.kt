@@ -179,7 +179,7 @@ class Ringer(
      * the brain's rings and the phone's own, and it counts the silence between the brain's rounds too.
      */
     val unanswered: Boolean
-        @Synchronized get() = here.values.any { each -> each.noticedAt.let { it != null && running() - it < 0 } }
+        @Synchronized get() = here.values.any { each -> each.noticedAt.let { it != null && running() - it >= UNANSWERED } }
 
     init {
         mouth.onEnded = { id, _, _ -> ended(id) }
