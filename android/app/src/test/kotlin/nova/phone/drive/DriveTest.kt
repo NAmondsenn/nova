@@ -512,6 +512,40 @@ class DriveTest {
         assertEquals(emptyList<Any>(), sentNow())
     }
 
+    @Test fun `an answer which was on its way as he turned it off doesn't turn it on again`() {
+        unlocked()
+        lose()
+        connect()
+        drive.relock()
+        pass()
+        assertEquals(listOf(resume(big = true), resume(big = false)), sentNow())
+        // To what the phone said as it connected.
+        say("drive", "on" to true, "big" to true)
+        assertFalse(drive.big)
+        // The brain may never have heard that it is off, so the next connection has to say so.
+        lose()
+        connect()
+        assertEquals(listOf(resume(big = false)), sentNow())
+    }
+
+    @Test fun `nor does the answer to his fingerprint once he is asked for another`() {
+        start(carHere = true)
+        connect()
+        challenge()
+        challenges.single().third(byteArrayOf(1))
+        pass()
+        // The switch still shows it off, so he taps again. The brain locks as it hears of that.
+        drive.unlock()
+        pass()
+        say("drive", "on" to true, "big" to true)
+        assertFalse(drive.big)
+        challenge(ByteArray(32) { 8 })
+        assertEquals(2, challenges.size)
+        challenges.last().third(null)
+        pass()
+        assertFalse(drive.big)
+    }
+
     @Test fun `the brain's answer to a pause doesn't lock what was unlocked`() {
         unlocked()
         car(false)

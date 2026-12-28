@@ -7239,6 +7239,35 @@ def test_full_access_turned_off_by_him_is_locked_at_once_and_nothing_is_said_of_
     assert wait_for(lambda: phone.session.announced == ["Full access is off. Turn it on when you've stopped."])
 
 
+@pytest.mark.parametrize("by", ["as it went", "its own thread"])
+def test_full_access_turned_off_just_before_the_link_went_is_off_and_not_spoken_of(phone, by):
+    phone.on("car")
+    phone.fingerprint()
+    old = phone.session
+    phone.link.go()
+    assert wait_for(lambda: phone.session is None)
+    old.satellite.drive_messages.put({"type": "drive_resume", "big": False})
+    if by == "as it went":
+        phone.brain.drive_messages.gone(old)
+    else:
+        phone.brain.drive_messages._take_one(old)
+    assert phone.on("car", "drive_resume", big=False) == SHUT
+    time.sleep(0.1)
+    assert phone.session.announced == []
+
+
+def test_full_access_turned_off_on_a_connection_since_replaced_is_left_as_it_is_now(phone):
+    phone.on("car")
+    phone.fingerprint()
+    old = phone.session
+    phone.on("car")
+    phone.fingerprint()
+    for do in (phone.brain.drive_messages.gone, phone.brain.drive_messages._take_one):
+        old.satellite.drive_messages.put({"type": "drive_resume", "big": False})
+        do(old)
+    assert phone.covered()
+
+
 def test_full_access_unlocked_on_the_walk_is_turned_off_in_the_car_as_silently(phone):
     phone.on("walk")
     phone.fingerprint("walk")

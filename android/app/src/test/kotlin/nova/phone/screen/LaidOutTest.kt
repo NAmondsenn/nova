@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.Rect
+import android.graphics.drawable.RippleDrawable
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
@@ -344,20 +345,30 @@ class LaidOutTest {
 
     @Test fun `on a walk nobody meant it says that the car isn't there, or why, until it is or there are headphones`() {
         val on = drive(carHere = false)
-        for (big in listOf(false, true)) {
-            if (big) on.say(null)
-            assertEquals(Under.Line("Your car isn't connected yet"), under(on.drive))
-            assertEquals(Under.Line("Bluetooth is off"), under(on.drive, bluetooth = false))
-            // With no link there is nothing.
-            assertNull(under(on.drive, linked = false))
-            // Nor is there a car to wait for before he has picked one.
-            assertEquals(Under.Access(big), under(on.drive, car = false, bluetooth = false))
-        }
+        assertEquals(Under.Line("Your car isn't connected yet"), under(on.drive))
+        assertEquals(Under.Line("Bluetooth is off"), under(on.drive, bluetooth = false))
+        // With no link there is nothing.
+        assertNull(under(on.drive, linked = false))
+        // Nor is there a car to wait for before he has picked one.
+        assertEquals(Under.Access(false), under(on.drive, car = false, bluetooth = false))
         on.drive.headset(true)
-        assertEquals(Under.Access(true), under(on.drive))
+        assertEquals(Under.Access(false), under(on.drive))
         val joined = drive(carHere = false).drive
         joined.car(true)
         assertEquals(Under.Access(false), under(joined, bluetooth = false))
+    }
+
+    @Test fun `while there is full access the switch is there to turn it off, whatever else is to be said`() {
+        val on = drive(carHere = false)
+        on.say(null)
+        for (bluetooth in listOf(true, false)) for (secure in listOf(true, false)) {
+            assertEquals(Under.Access(true), under(on.drive, secure = secure, bluetooth = bluetooth))
+        }
+        assertNull(under(on.drive, linked = false))
+    }
+
+    @Test fun `the switch's row shows a touch, as what comes of one waits for the brain`() {
+        assertTrue(Stage(context, driving = true).access.background is RippleDrawable)
     }
 
     private fun ViewGroup.all(): List<View> = (0 until childCount).map(::getChildAt)
