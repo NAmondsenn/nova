@@ -89,11 +89,15 @@ interface Desk {
  */
 class Opener(private val desk: Desk, private val wantsTop: () -> Unit) {
     fun open(wanted: MapApp, way: Way): Map<String, Any?> {
-        val app = listOf(wanted, MapApp.MAPS).firstOrNull(desk::has) ?: return came(wanted, "none")
-        val address = addressOf(app, way)
+        // Maps where there is no Waze, or where Waze won't take the address.
+        val apps = listOf(wanted, MapApp.MAPS).distinct().filter(desk::has)
+        val app = apps.firstOrNull() ?: return came(wanted, "none")
         val seen = desk.seen
-        if (seen && (desk.inFront || desk.onTop)) return came(app, if (desk.open(app, address)) "open" else "none")
-        if (!desk.notify(app, way.name, address)) return came(app, "none")
+        if (seen && (desk.inFront || desk.onTop)) {
+            val opened = apps.firstOrNull { it == app && desk.open(it, addressOf(it, way)) }
+            return came(opened ?: app, if (opened != null) "open" else "none")
+        }
+        if (!desk.notify(app, way.name, addressOf(app, way))) return came(app, "none")
         if (!seen || desk.onTop) return came(app, "notification")
         wantsTop()
         return came(app, "notification") + ("on_top" to false)

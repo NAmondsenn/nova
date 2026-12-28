@@ -260,6 +260,9 @@ class PhoneRoom(context: Context, private val mode: CallMode, private val attrib
     /** As which of Android's types the phone could play through the user's car now, whatever it does play through. */
     val carTypes get() = car.let { car -> if (car == null) emptySet() else outputs().filter { it.address == car }.map { it.type }.toSet() }
 
+    /** Whether the phone could play through the device of that [address], whichever it is, such as his car with no drive. */
+    fun reaches(address: String?) = address != null && outputs().any { it.address == address }
+
     /** Whether it could at all. */
     val carThere get() = carTypes.isNotEmpty()
 

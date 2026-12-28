@@ -33,6 +33,8 @@ import nova.phone.journeys.Locating
 import nova.phone.journeys.Opener
 import nova.phone.journeys.PhoneDesk
 import nova.phone.journeys.PhoneFinder
+import nova.phone.journeys.PhoneNames
+import nova.phone.journeys.Placing
 import nova.phone.journeys.makeJourneyChannel
 import nova.phone.journeys.wayIn
 import nova.phone.link.Hello
@@ -97,6 +99,9 @@ class NovaApp : Application() {
 
     /** Whether Android wouldn't have the last drive's service, until the next is started or the app is left. */
     @Volatile var driveRefused = false
+
+    /** Whether the user's car is connected, with a drive or without. */
+    val carConnected get() = room.reaches(cars.address())
 
     /** Whether the drive's service may read where the phone is, whichever app is in front. */
     @Volatile var driveReadsPlace = false
@@ -222,13 +227,17 @@ class NovaApp : Application() {
         locating = Locating(finder, journeys, mayAsk = { firstScreen != null && !switchboard.drive.on },
             ask = { firstScreen?.askForPlace() })
         val opener = Opener(PhoneDesk(this) { seen }, wantsTop = { wantsTop = true })
+        // The last place Android knows will do for that, however old, and no new one is looked for.
+        val placing = Placing(PhoneNames(this), journeys, near = { if (finder.allowed && finder.now) finder.last() else null })
         switchboard.onJourney = { message, answer ->
             val id = message.fields.text("id")
             if (id != null) journeys(0) {
                 if (message.type == "where") {
                     locating.where(id, message.fields.optBoolean("name")) { answer("here", it) }
                 } else {
-                    wayIn(message.fields)?.let { (app, way) -> answer("journey_opened", mapOf("id" to id) + opener.open(app, way)) }
+                    wayIn(message.fields)?.let { (app, way) ->
+                        placing.place(way) { answer("journey_opened", mapOf("id" to id) + opener.open(app, it)) }
+                    }
                 }
             }
         }

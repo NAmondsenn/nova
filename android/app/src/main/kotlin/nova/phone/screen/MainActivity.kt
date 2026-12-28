@@ -36,9 +36,10 @@ fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on 
 
 /**
  * Whether to open Android's page with the switch for appearing on top, which Nova [wants] since a map app had to be left in
- * a notification: once, unless it is [on], and at a time when the app is [quiet], so never on a drive.
+ * a notification: once, unless it is [on], and at a time when the app is [quiet], so never on a drive. Nor with his [car]
+ * connected, as he may have opened the app to begin one.
  */
-fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean) = wants && !on && quiet && !led
+fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean, car: Boolean) = wants && !on && quiet && !led
 
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {
@@ -284,7 +285,8 @@ class MainActivity : Activity() {
     /** Opens Android's page with the switch for appearing on top, if [leadsToTop]. */
     private fun leadToTop() {
         val kept = getPreferences(MODE_PRIVATE)
-        if (!leadsToTop(nova.wantsTop, Settings.canDrawOverlays(this), switchboard.quiet, kept.getBoolean(LED_TO_TOP, false))) return
+        if (!leadsToTop(nova.wantsTop, Settings.canDrawOverlays(this), switchboard.quiet, kept.getBoolean(LED_TO_TOP, false),
+                nova.carConnected)) return
         kept.edit().putBoolean(LED_TO_TOP, true).apply()
         // Android opens the list of all apps, so Nova has to be found there.
         lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on so it can open Waze or Maps for you")

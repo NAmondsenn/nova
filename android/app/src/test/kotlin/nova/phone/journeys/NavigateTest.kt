@@ -14,7 +14,7 @@ class NavigateTest {
         override var seen = true
         override var inFront = true
         override var onTop = false
-        var takes = true
+        var takes = setOf(MapApp.WAZE, MapApp.MAPS)
         var notifications = true
         val opened = mutableListOf<Pair<MapApp, String>>()
         val notified = mutableListOf<Pair<MapApp, String>>()
@@ -22,8 +22,8 @@ class NavigateTest {
         override fun has(app: MapApp) = app in apps
 
         override fun open(app: MapApp, address: String): Boolean {
-            if (takes) opened += app to address
-            return takes
+            if (app in takes) opened += app to address
+            return app in takes
         }
 
         override fun notify(app: MapApp, name: String, address: String): Boolean {
@@ -105,8 +105,14 @@ class NavigateTest {
         assertEquals(1, desk.opened.size + desk.notified.size)
     }
 
+    @Test fun `where Waze is there and won't take the address it is Maps`() {
+        desk.takes = setOf(MapApp.MAPS)
+        assertEquals(came("maps", "open"), opener.open(MapApp.WAZE, way()))
+        assertEquals(listOf(MapApp.MAPS to "google.navigation:q=55.250000,3.500000&mode=d"), desk.opened)
+    }
+
     @Test fun `what can be neither opened nor shown is said to be neither`() {
-        desk.takes = false
+        desk.takes = emptySet()
         assertEquals(came("waze", "none"), opener.open(MapApp.WAZE, way()))
         desk.inFront = false
         desk.notifications = false

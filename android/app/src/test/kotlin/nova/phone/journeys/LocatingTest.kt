@@ -175,7 +175,8 @@ class LocatingTest {
         assertEquals(listOf(problem("refused")), said)
         where("where-2")
         pass(ANSWER_BY)
-        assertEquals(problem("refused", "where-2"), said.last())
+        // Not "refused", which has Nova tell him how to allow it, with the question still in front of him.
+        assertEquals(problem("none", "where-2"), said.last())
         // His yes comes later, and looks for nothing: that journey has been worked out.
         finder.allowed = true
         locating.answered()
