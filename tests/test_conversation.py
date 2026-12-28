@@ -3952,3 +3952,86 @@ def test_where_the_phone_is_is_in_nothing_a_whole_turn_logs_or_tells_claude(tmp_
     for part in ("55.5", "3.25"):
         assert part not in caplog.text and part not in told and part not in kept
     assert "Example Road" not in told
+
+
+@pytest.mark.parametrize("conversing", [False, True])
+@pytest.mark.parametrize("yes", ["Yes.", "Yes please.", "Open it.", "Yes, open it.", "Nova, yes.", "Hey Nova, yes.",
+                                 "Open it, please."])
+def test_in_the_car_a_clear_yes_opens_the_way(conversing, yes):
+    conversation, actions, llm = _offered(conversing=conversing, in_car=lambda: True)
+    conversation.handle("how long to get to work")
+    assert conversation.handle(yes, follow_up=True).say == "Opening Waze." and actions.run == ["journey", "open_journey"]
+
+
+@pytest.mark.parametrize("said", ["Yeah.", "Sure.", "Go on.", "Do it.", "Okay, do it.", "Yep.", "Go ahead.", "Yeah, open it.",
+                                  "Take me there."])
+def test_in_the_car_no_other_yes_does_as_a_passenger_or_the_radio_may_have_said_it(said):
+    conversation, actions, llm = _offered(in_car=lambda: True)
+    conversation.handle("how long to get to work")
+    # He may have meant it, so he is told how to say it, and a clear one is still the answer.
+    reply = conversation.handle(said, follow_up=True)
+    assert (reply.say, reply.listen_again) == ("Say yes and I'll open it.", True)
+    assert actions.run == ["journey"] and len(llm.asked) == 1
+    assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze."
+
+
+def test_in_a_conversation_in_the_car_a_radios_yeah_is_passed_over_and_the_question_stands():
+    conversation, actions, llm = _offered(conversing=True, in_car=lambda: True)
+    conversation.handle("how long to get to work")
+    for _ in range(5):
+        assert conversation.question_may_stand()
+        reply = conversation.handle("Yeah.", follow_up=True)
+        assert reply.ignored and not reply.say
+    assert actions.run == ["journey"] and len(llm.asked) == 1
+    assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze."
+
+
+def test_in_the_car_no_is_no_and_any_other_question_is_answered_as_ever():
+    conversation, actions, llm = _offered(in_car=lambda: True)
+    conversation.handle("how long to get to work")
+    assert conversation.handle("No.", follow_up=True).say == "Okay, I'll leave it."
+    journeys = FakeJourneys()
+    asking = Action("journey", {"place": "work", "leave": True, "arrive_at": "09:00"}, from_model=True)
+    conversation = _conversation(intents=LocalIntents(), llm=FakeLLM(_answer("Okay.", asking)),
+                                 actions=AskingActions(journeys=journeys), in_car=lambda: True)
+    conversation.handle("when should I leave for work to be there for nine")
+    assert conversation.handle("Yeah.", follow_up=True).say == "I'll remind you at 8:10 AM."
+
+
+def test_taken_somewhere_with_no_wake_word_is_claudes_to_tell_from_talk_to_somebody_else():
+    def said(**start):
+        actions = FakeActions({"journey": ActionResult(True, "It's 24 minutes to the shops.")})
+        llm = FakeLLM(NOT_FOR_ME)
+        conversation = _conversation(intents=LocalIntents(goes_places=lambda: True), llm=llm, actions=actions,
+                                     conversing=lambda: True)
+        conversation.start(**start)
+        conversation.handle("Take me to the shops.")
+        return actions.run, llm.asked
+
+    assert said(unwoken=True) == ([], ["Take me to the shops."])
+    # Woken, or begun by a press, it is plainly asked of Nova.
+    assert said() == (["journey"], []) and said(unwoken=True, pressed=True) == (["journey"], [])
+
+
+@pytest.mark.parametrize("tool, said, told", [
+    ("where_am_i", "You're near Example Road, Sometown.", "I said where you are."),
+    ("find_device", "Your phone's near Example Road, Sometown.", "I said where your phone is."),
+    ("journey", "The drive to Work is 24 minutes, 6.4 miles.", "I said how long the journey takes from where you are.")])
+def test_what_is_his_alone_is_told_apart_on_the_reply_for_whatever_keeps_it(tool, said, told):
+    stand_in = {"told_claude": told} if tool == "where_am_i" else {}
+    timer = ActionResult(True, "Timer set for 10 minutes.")
+    for reply in (_answer("Okay.", Action(tool, {}, from_model=True), Action("set_timer", {}, from_model=True)),
+                  {**_answer("Okay.", Action(tool, {}, from_model=True), Action("set_timer", {}, from_model=True)),
+                   "success": False}):
+        actions = FakeActions({tool: ActionResult(True, said, private=True, **stand_in), "set_timer": timer})
+        reply = _conversation(llm=FakeLLM(reply), actions=actions).handle("where, and set a timer")
+        assert reply.say == f"{said} Timer set for 10 minutes." and reply.told == f"{told} Timer set for 10 minutes."
+    # Nothing private, nothing to tell apart.
+    assert _conversation(llm=FakeLLM(_answer("Paris."))).handle("what's the capital of France").told is None
+
+
+def test_a_routine_which_says_what_is_his_alone_tells_it_apart_too():
+    actions = FakeActions({"find_device": ActionResult(True, "Your phone's near Example Road, Sometown.", private=True)})
+    llm = FakeLLM(_answer("Okay.", Action("find_device", {}, from_model=True)), _answer("Sunny."))
+    reply = _conversation(llm=llm, actions=actions).run_routine({"name": "morning", "steps": ["where's my phone", "weather"]})
+    assert reply.say.startswith("Your phone's near") and reply.told == "I said where your phone is. Sunny."

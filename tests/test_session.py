@@ -9461,3 +9461,41 @@ def test_a_journey_asked_for_outright_is_opened_after_the_time_and_what_came_of_
     assert order == [["It's 24 minutes to Work."]]
     assert brain.tts.said == ["It's 24 minutes to Work.", "It's in your notifications."]
     assert wait_for(lambda: phone.messages("open_journey"))
+
+
+@pytest.mark.parametrize("over", [{"talked_over": True}, {"cut_in": "voice", "talked_over": True}])
+def test_a_journey_isnt_opened_when_he_talks_over_the_time(brain, make_session, connect, monkeypatch, over):
+    # "Hey Nova, stop", or in a conversation his voice alone, over "It's 24 minutes to work.": the wake has been taken
+    # off the queue by then, so nothing else says that he is talking.
+    satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=7)
+    session = make_session(satellite)
+    done, said = [], []
+    monkeypatch.setattr(session, "_say", lambda message, timeline=None, listen=False: said.append(message) or (
+        over if listen else None))
+    session.actions.journeys = SimpleNamespace(
+        ask=lambda *args, **kwargs: {"success": True, "message": "It's 24 minutes to Work.",
+                                     "opens": Action("open_journey", {"place": "Work"})},
+        open_way=lambda **kwargs: done.append(kwargs) or {"success": True, "message": "It's in your notifications."})
+    heard_over, _ = session._reply_to("Take me to work.", follow_up=False, timeline=FakeTimeline())
+    assert heard_over == over
+    assert done == [] and said == ["It's 24 minutes to Work."] and not phone.messages("open_journey")
+
+
+def test_his_street_is_never_in_what_a_plan_is_written_up_from(brain, make_session, connect):
+    # The turns of a conversation marked to be written up go to Claude, and into his notes.
+    kept = []
+    brain.open_conversation = talk = OpenConversation(lambda: {"enabled": True}, answered=lambda turns, number: kept.append(turns))
+    satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=7, conversations=True)
+    session = make_session(satellite)
+    satellite.ask_where = lambda name=False: {"latitude": 55.5, "longitude": 3.25, "accuracy": 5.0, "age": 1.0,
+                                              "place": "Example Road, Sometown"}
+    talk.start("phone")
+    session._reply_to("Where am I?", follow_up=False, timeline=FakeTimeline())
+    assert brain.tts.said == ["You're near Example Road, Sometown."]
+    assert [(turn["user"], turn["assistant"]) for turn in kept[-1]] == [("Where am I?", "I said where you are.")]
+
+
+def test_only_a_phone_in_the_car_wants_a_clear_yes(make_session, connect):
+    for drive, in_car in (("car", True), ("walk", False), (None, False)):
+        satellite, _ = connect(name=f"phone-{drive}", machine="phone", push_to_talk=drive != "car", app=7, drive=drive)
+        assert make_session(satellite).conversation.at_phone_in_car() is in_car

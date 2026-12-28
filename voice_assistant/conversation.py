@@ -92,6 +92,11 @@ PLAN_ASKED_NOTE = ("The user is asking for a plan, and from now on this conversa
 ARTICLE_OFFER_NOTE = ('Nova has just asked the user: "Do you want to hear your daily article?" Nova reads it when it '
                       "is asked for: the read_article tool.")
 
+# The whole of what says yes to it at a phone in the car, where a passenger or the radio says "yeah" and "go on" too.
+CLEAR_YES = r"(?:hey nova )?(?:yes|(?:yes )?open it)"
+# What's said to any other yes there.
+SAY_YES = "Say yes and I'll open it."
+
 # What says yes to "Shall I open it in Waze?" besides a plain yes - AGREED - by the app which was offered.
 OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?: up)?(?: in (?:google )?{app})?|open (?:google )?{app}|"
            r"take me there)")
@@ -119,6 +124,9 @@ class Reply:
             article, and should listen for the answer, or for more, without the wake word.
         after: Things to do once the reply has been said, each giving {"success",
             "message"} - the PC's sleep, so it isn't put to sleep mid-sentence.
+        after_heard: The same, but let go of if the user talks over the reply - opening a map app.
+        told: What's kept of the reply where Claude reads it later, in place of say, when any of that is the
+            user's alone - "I said where you are." - or None when it's say itself.
         claude_answered: Whether Claude answered it, rather than Nova's own rules -
             for which model an open conversation notes answered it.
         not_for_me: Whether Claude took what was heard for speech from what's playing, so
@@ -132,6 +140,8 @@ class Reply:
     shown: str = ""
     listen_again: bool = False
     after: List[Callable[[], Dict]] = field(default_factory=list)
+    after_heard: List[Callable[[], Dict]] = field(default_factory=list)
+    told: Optional[str] = None
     claude_answered: bool = False
     not_for_me: bool = False
     ignored: bool = False
@@ -145,7 +155,7 @@ class Conversation:
                  playing: Optional[Callable[[], List[str]]] = None, progress: Optional[Callable[[], None]] = None,
                  room: Optional[Callable[[], List[str]]] = None, here: Optional[Callable[[], str]] = None,
                  conversing: Optional[Callable[[], bool]] = None,
-                 say_first: Optional[Callable[[str], None]] = None):
+                 say_first: Optional[Callable[[str], None]] = None, in_car: Callable[[], bool] = lambda: False):
         """
         Args:
             clock: The Clock, for what's ringing and for dismissing it.
@@ -182,6 +192,8 @@ class Conversation:
                 phrases are heard even in its answer. None for never.
             say_first: Says something to the user and returns once it's been said, or None to say nothing -
                 for "Let me think about that." before the slow request to the bigger model.
+            in_car: Says whether the user is at a phone in the car, hands-free, where others are heard as well as
+                him - so only a clear yes opens a journey. Never, by default.
         """
         self.clock = clock
         self.intents = intents
@@ -198,6 +210,7 @@ class Conversation:
         self.here = here
         self.conversing = conversing or (lambda: False)
         self.say_first = say_first
+        self.at_phone_in_car = in_car
         self.start()
 
     def _heard_here(self) -> Where:
@@ -383,7 +396,16 @@ class Conversation:
             # A yes to something big on a drive is said, where the question was heard: one typed in Home
             # Assistant could be anyone's.
             answers = follow_up and not (typed and _big_aloud(asked_first))
-            chosen, answer = _answer_to(asked_first, text) if answers else (None, None)
+            in_car = self.at_phone_in_car()
+            chosen, answer = _answer_to(asked_first, text, in_car) if answers else (None, None)
+            if answers and answer is None and in_car and _answer_to(asked_first, text)[1]:
+                # As good as a yes anywhere else, so the question stands for a clear one. In a conversation nothing is
+                # said to it, or a radio's "yeah" would be answered over and over.
+                self.asked_first = asked_first
+                timeline.note(outcome="unclear_yes")
+                if self.conversing():
+                    return Reply(ignored=True)
+                return Reply(say=SAY_YES, listen_again=self._may_ask())
             if answer is not None:
                 timeline.note(outcome="asked_first_answer")
                 result = self._run([Action(chosen.tool, chosen.params)])[0] if answer else None
@@ -393,7 +415,8 @@ class Conversation:
                 # usually takes a few minutes..." - as the API refuses an exchange with no reply.
                 # A private one's stand-in in its place, as for any turn - see _stand_ins.
                 stand_ins = _stand_ins([chosen], [result]) if result is not None else {}
-                self.llm.remember(text, stand_ins.get(0, said))
+                told = stand_ins.get(0)
+                self.llm.remember(text, said if told is None else told)
                 if result is None:
                     return Reply(say=said)
                 if result.ok and result.confirm == "later":
@@ -411,7 +434,7 @@ class Conversation:
                 if self._article_said([chosen], [result]) and self._listen_for_more(typed=typed):
                     self.after_article = True
                     return Reply(say=" ".join(messages), sounds=sounds, after=after, listen_again=True)
-                return Reply(say=" ".join(messages), sounds=sounds, after=after)
+                return Reply(say=" ".join(messages), sounds=sounds, after=after, told=told)
             # Anything else is a fresh request, and nothing is done.
 
         # Answering the assistant's own "shall I turn that reminder off?". Checked
@@ -492,6 +515,11 @@ class Conversation:
             result = self.intents.match(text, only=only)
         else:
             result = self.intents.match(text)
+        if result is not None and self.unwoken_turn and any(action.params.get("open_in") for action in result["actions"]):
+            # "Take me to the shops", heard with no wake word or press, may be said to somebody else, so it's
+            # Claude's to tell.
+            logger.info("Being taken somewhere wasn't plainly asked of Nova, so asking Claude")
+            result = None
         local = result is not None
         before = result.get("before") if local else None
         if before:
@@ -508,7 +536,7 @@ class Conversation:
                 self._run(result["actions"], in_routine=in_routine)
             # The end is said when nothing else was, so it's never only the falling sound.
             return reply if reply.say else Reply(say=CONVERSATION_ENDED, sounds=reply.sounds, shown=reply.shown,
-                                                 after=reply.after)
+                                                 after=reply.after, after_heard=reply.after_heard)
         # A lone word between an open conversation's turns, which none of the rules above took: most
         # likely a mishearing, so it isn't Claude's to answer - see _lone_word.
         if not local and self.ignore_lone_word and not follow_up and not in_routine and _lone_word(text):
@@ -606,7 +634,8 @@ class Conversation:
                                    answer=response_text if result.get("answers") else None)
         if action_results:
             response_text = " ".join(messages)
-        after = [r.after_said for r in action_results if r.ok and r.after_said]
+        after = [r.after_said for r in action_results if r.ok and r.after_said and not r.if_heard]
+        after_heard = [r.after_said for r in action_results if r.ok and r.after_said and r.if_heard]
         # In Claude's own words a question may have a sentence after it. In what an action says it may be a title.
         asking = (response_text.rstrip().endswith("?")
                   or claude_answered and not action_results and _asks(response_text))
@@ -635,7 +664,7 @@ class Conversation:
             if result.get("success") and any(r.ok and r.confirm == "later" for r in action_results):
                 self.llm.record_reply(text, "", _tool_answers(actions, action_results))
             logger.info(f"Action confirmed itself: {[r.say for r in action_results]}", extra=TRANSCRIPT)
-            return Reply(sounds=sounds, after=after, claude_answered=claude_answered)
+            return Reply(sounds=sounds, after=after, after_heard=after_heard, claude_answered=claude_answered)
 
         # Kept for "send that to my phone" - unless this was that, or the next one would
         # send "Sent.".
@@ -651,12 +680,12 @@ class Conversation:
         # Where the phone is - a private answer - is the user's alone, whoever asked for it:
         # Claude's history goes to Anthropic with every later request, so it only has that it
         # was said, in place of the words. Claude needs no place to answer anything it's asked.
+        # So has whatever else is kept of the turn for Claude to read, as a plan being written up - see Reply.told.
+        recorded = response_text
+        for index, stand_in in _stand_ins(actions, action_results).items():
+            if action_results[index].say:
+                recorded = recorded.replace(action_results[index].say, stand_in)
         if result.get("success"):
-            stand_ins = _stand_ins(actions, action_results)
-            recorded = response_text
-            for index, stand_in in stand_ins.items():
-                if action_results[index].say:
-                    recorded = recorded.replace(action_results[index].say, stand_in)
             self.llm.record_reply(text, recorded, _tool_answers(actions, action_results))
 
         # If the assistant asked something, it listens straight away for the answer -
@@ -685,8 +714,8 @@ class Conversation:
             # would be taken for the answer.
             if not in_routine:
                 self.asked_first = _only_question(response_text, action_results)
-        return Reply(say=response_text, sounds=sounds, listen_again=listen_again, after=after,
-                     claude_answered=claude_answered)
+        return Reply(say=response_text, sounds=sounds, listen_again=listen_again, after=after, after_heard=after_heard,
+                     told=None if recorded == response_text else recorded, claude_answered=claude_answered)
 
     def _without_offer(self, results: List[ActionResult], answered: bool) -> List[ActionResult]:
         """
@@ -942,7 +971,7 @@ class Conversation:
             The Reply.
         """
         logger.info(f"Running the {routine['name']} routine", extra=TRANSCRIPT)
-        said, shown, sounds, after = [], [], [], []
+        said, told, shown, sounds, after = [], [], [], [], []
         for number, step in enumerate(routine["steps"]):
             # One step's fault is said by its place, and the steps after it still run.
             try:
@@ -953,11 +982,13 @@ class Conversation:
                               else f"Step {number + 1} didn't work.")
             self.progress()
             said.append(reply.say)
+            told.append(reply.say if reply.told is None else reply.told)
             shown.append(reply.shown)
             sounds.extend(sound for sound in reply.sounds if sound not in sounds)
             after.extend(reply.after)
         return Reply(say=" ".join(part for part in said if part), sounds=sounds,
-                     shown=" ".join(part for part in shown if part), after=after)
+                     shown=" ".join(part for part in shown if part), after=after,
+                     told=None if told == said else " ".join(part for part in told if part))
 
     def _chime(self, message: str) -> Reply:
         """A success confirmed by the chime - or, with it switched off, only shown."""
@@ -1042,13 +1073,14 @@ def _is_article_offer(asked) -> bool:
     return isinstance(asked, Action) and asked.tool == "read_article"
 
 
-def _answer_to(asked: Union[Action, Choice], text: str) -> Tuple[Optional[Action], Optional[bool]]:
+def _answer_to(asked: Union[Action, Choice], text: str, in_car: bool = False) -> Tuple[Optional[Action], Optional[bool]]:
     """
     What the answer to a question asked first does.
 
     Args:
         asked: The Action a yes runs, or a Choice of answers.
         text: What the user said back.
+        in_car: Whether it was heard at a phone in the car, where only a clear yes opens a journey.
 
     Returns:
         (the Action to run or not, True to run it, False for a no) - or (None, None) when it isn't
@@ -1058,9 +1090,12 @@ def _answer_to(asked: Union[Action, Choice], text: str) -> Tuple[Optional[Action
         chosen = asked.chosen(_plain_answer(text))
         return (chosen, True) if chosen is not None else (None, None)
     answer = agreed(text)
-    if answer is None and asked.tool == "open_journey" and re.fullmatch(
-            OPEN_IT.format(app=asked.params["app"]), _plain_answer(text)):
-        answer = True
+    if asked.tool == "open_journey" and answer is not False:
+        said = _plain_answer(text)
+        if in_car:
+            answer = True if re.fullmatch(CLEAR_YES, said) else None
+        else:
+            answer = answer or bool(re.fullmatch(OPEN_IT.format(app=asked.params["app"]), said)) or None
     return (asked, answer) if answer is not None else (None, None)
 
 

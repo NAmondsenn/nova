@@ -1992,12 +1992,12 @@ def test_taken_there_anywhere_but_at_a_phone_is_only_the_time(store):
 
 @pytest.mark.parametrize("opened, said, as_asked", [
     ({"app": "waze", "shown": "open", "on_top": True}, "Opening Waze.", True),
-    ({"app": "maps", "shown": "open", "on_top": True}, "You haven't got Waze, so I'm opening Maps.", False),
+    ({"app": "maps", "shown": "open", "on_top": True}, "I can't open Waze on your phone, so I'm opening Maps.", False),
     ({"app": "waze", "shown": "notification", "on_top": True}, "It's in your notifications.", False),
     ({"app": "waze", "shown": "notification", "on_top": False},
      "It's in your notifications. Allow Nova to appear on top and I can open it for you.", False),
     ({"app": "maps", "shown": "notification", "on_top": True},
-     "You haven't got Waze, so it's in your notifications to open in Maps.", False)])
+     "I can't open Waze on your phone, so it's in your notifications to open in Maps.", False)])
 def test_opening_the_way_says_what_came_of_it(store, opened, said, as_asked):
     phone = FakePhone(opened=opened)
     assert at_phone(store).open_way("Work", "zone.work", "driving", "waze", phone, "phone") == {
@@ -2104,3 +2104,16 @@ def test_a_mac_nobody_switched_on_starts_from_the_user_when_they_are_out_and_is_
     # Nor does it need anybody in Home Assistant.
     home.people_list = []
     assert ask(journey, "work", satellite="mac")["success"] and home.asked[-1][0] == "zone.home"
+
+
+def test_a_phone_which_doesnt_travel_is_taken_home_all_the_same_with_no_time(store):
+    home, phone = PhoneHome(NO_DRIVE), FakePhone()
+    journey = at_phone(store, home)
+    journey.set_travels("phone", False)
+    answer = ask(journey, "home", satellite="phone", phone=phone, open_in="best")
+    # Asked only as if from home, "You're already there." would be said to him anywhere.
+    assert answer["success"] and answer["message"] == "Okay, I'll open it."
+    assert answer["opens"].params == {"place": "Home", "destination": "zone.home", "mode": "driving", "app": "waze"}
+    assert home.asked == [] and phone.asked == 0
+    # Asked how long it takes, it is as it was.
+    assert ask(journey, "home", satellite="phone", phone=phone)["message"] == "You're already there."

@@ -728,7 +728,8 @@ class Session:
                                          routines=brain.routines, satellite=satellite.name,
                                          playing=self.playing_here, progress=self._moved,
                                          room=self.actions.stop_reaches, here=self._here,
-                                         conversing=self._conversation_here, say_first=self._say_first)
+                                         conversing=self._conversation_here, say_first=self._say_first,
+                                         in_car=lambda: satellite.drive == "car")
 
     @property
     def thresholds(self) -> Dict:
@@ -2944,13 +2945,17 @@ class Session:
             heard_over = self._say(say, timeline=timeline, listen=True)
         # Once it's said, talked over or not - or when there was nothing to say.
         self._run_after(reply.after)
+        if heard_over is None:
+            # What he may have talked over the reply to stop, and which may have something more to say.
+            self._run_after(reply.after_heard)
         if number is not None:
             self._noted_in_conversation(text, reply, number)
         # A question talked over goes unanswered.
         self._asked = bool(reply.listen_again) and heard_over is None
-        if may_stand and reply.not_for_me and number is not None and heard_over is None:
-            # Speech from what's playing, heard in a conversation where the answer to Nova's question
-            # was waited for: the conversation has kept the question (see Conversation.handle).
+        if may_stand and (reply.not_for_me or reply.ignored) and number is not None and heard_over is None:
+            # Speech from what's playing, or a yes in the car which may be anybody's, heard in a conversation where
+            # the answer to Nova's question was waited for: the conversation has kept the question (see
+            # Conversation.handle).
             self._still_asked()
         if heard_over is not None:
             # Talked over, so the question goes unanswered - and anything typed for
@@ -2960,7 +2965,8 @@ class Session:
         # The day's article, once, after the first reply which leaves the user free to hear it: not a question,
         # nor in a conversation, which is busy, nor after a stop, which wants quiet, nor once the computer is put to
         # sleep or off. Typed, nothing is listened for.
-        if (not reply.listen_again and not reply.not_for_me and not reply.ignored and not reply.after
+        if (not reply.listen_again and not reply.not_for_me and not reply.ignored
+                and not reply.after and not reply.after_heard
                 and number is None and not self._typing and not quiet and not self._conversation_here()):
             added = self._add_article()
             if added is not None:
@@ -3060,7 +3066,8 @@ class Session:
                 self.end_conversation("not for nova")
             return
         model = talk.model(self.llm.model_name) if reply.claude_answered else "local"
-        talk.answered(text, reply.say, model, satellite=here, number=number)
+        # Never what is the user's alone, such as his street: these are what a plan is written up from.
+        talk.answered(text, reply.say if reply.told is None else reply.told, model, satellite=here, number=number)
 
     @staticmethod
     def _run_after(after: List[Callable[[], Dict]]) -> None:

@@ -130,6 +130,7 @@ SO_LEAVE_NOW = "so you need to leave now."
 # What each map app is called, and what's said of opening one.
 APP_NAMES = {"waze": "Waze", "maps": "Maps"}
 COULDNT_OPEN = "I couldn't open it on your phone."
+OPENING_IT = "Okay, I'll open it."
 IN_NOTIFICATIONS = "It's in your notifications."
 # What the user could allow on his phone, each said once a day at most.
 ALLOW_LOCATION = "Allow location in the Nova app and I can work it out from where you are."
@@ -503,6 +504,10 @@ class Journeys:
             way = _way(place_said, start_said)
             if start_said and destination.casefold() == origin.casefold():
                 answer = {"success": True, "message": SAME_PLACE}
+            elif destination == origin and phone is not None and open_in and not start_said:
+                # A phone which doesn't travel starts from home as Google is asked, and he may be anywhere.
+                answer = {"success": True, "message": OPENING_IT,
+                          "opens": self._way_there(destination, place_said, mode, open_in)}
             elif destination == origin:
                 # "How long to get home?" from home: there's nothing to ask Google.
                 answer = {"success": True, "message": ALREADY_THERE}
@@ -594,9 +599,10 @@ class Journeys:
             return {"success": False, "message": COULDNT_OPEN}
         instead = app == "waze" and opened["app"] == "maps"
         if opened["shown"] == "open":
-            message = "You haven't got Waze, so I'm opening Maps." if instead else f"Opening {APP_NAMES[app]}."
+            message = "I can't open Waze on your phone, so I'm opening Maps." if instead else f"Opening {APP_NAMES[app]}."
             return {"success": True, "message": message, "as_asked": not instead}
-        message = "You haven't got Waze, so it's in your notifications to open in Maps." if instead else IN_NOTIFICATIONS
+        message = ("I can't open Waze on your phone, so it's in your notifications to open in Maps." if instead
+                   else IN_NOTIFICATIONS)
         hint = "" if opened["on_top"] else self._once_a_day(satellite, ALLOW_ON_TOP)
         return {"success": True, "message": f"{message} {hint}".strip(), "as_asked": False}
 

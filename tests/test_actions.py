@@ -2564,7 +2564,7 @@ def test_find_device_is_offered_with_home_assistant():
     assert "find_device" not in {s["name"] for s in ActionExecutor().tool_schemas()}
     assert ActionExecutor().execute(Action("find_device", {"device": "phone"})).say == f"That needs Home Assistant, {NO_HOME}"
     # Its answers are the user's alone - see Conversation.handle.
-    assert ActionExecutor.private_tools() == ["find_device"]
+    assert ActionExecutor.private_tools() == ["find_device", "where_am_i"]
     # What it finds is said, never read back to Claude.
     assert "find_device" not in ActionExecutor().read_tools()
 
@@ -5730,6 +5730,8 @@ def test_a_journey_asked_for_outright_is_opened_once_the_time_has_been_said():
     executor, said = _at_a_phone(journeys=journeys)
     result = executor.execute(Action("journey", {"place": "work", "open_in": "best"}))
     assert result.say == "It's 24 minutes to Work." and journeys.opened == []
+    # Left out if he talks over the time, which "after" by itself isn't.
+    assert result.if_heard
     # Said by then, so it isn't the turn's thread which says that it was asked aloud.
     executor.asked_aloud_on = None
     assert result.after_said()["success"]
@@ -5764,6 +5766,13 @@ def test_claude_is_told_of_opening_a_journey_at_a_phone_alone():
 
 @pytest.mark.parametrize("here, ok, say", [
     ({"latitude": 55.5, "longitude": 3.25, "place": "Example Road, Sometown"}, True, "You're near Example Road, Sometown."),
+    # Too rough for a street, and one whose roughness isn't known.
+    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 301.0, "place": "Example Road, Sometown"}, True, "You're near Sometown."),
+    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 1800.0, "place": "Sometown"}, True, "You're near Sometown."),
+    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 300.0, "place": "Example Road, Sometown"}, True,
+     "You're near Example Road, Sometown."),
+    ({"latitude": 55.5, "longitude": 3.25, "accuracy": None, "place": "Example Road, Sometown"}, True,
+     "You're near Example Road, Sometown."),
     ({"latitude": 55.5, "longitude": 3.25}, False, "I couldn't find a name for where you are."),
     ({"problem": "off"}, False, "Location is switched off on your phone."),
     ({"problem": "refused"}, False, "Allow location in the Nova app and I can tell you where you are."),

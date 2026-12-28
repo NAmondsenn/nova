@@ -120,6 +120,8 @@ WHERE_TROUBLE = {"off": "Location is switched off on your phone.",
                  "refused": "Allow location in the Nova app and I can tell you where you are.",
                  "none": "I can't tell where you are right now."}
 WHERE_NO_NAME = "I couldn't find a name for where you are."
+# How far out a phone's place may be, in metres, for its street to be said.
+ROUGH_PLACE = 300
 NOT_FOUND_HERE = "I couldn't tell where you are."
 
 # Said as a drive ends because the user ended it, or a walk ran out.
@@ -430,6 +432,8 @@ class ActionResult:
         after_said: Something to do once the reply has been said, not before - putting the PC
             to sleep, so "Putting your PC to sleep." is heard - or None. Gives {"success",
             "message"} (see Reply.after).
+        if_heard: Whether that is let go of if the user talks over the reply, as opening a map app is: "stop" said
+            over it means that too.
     """
     ok: bool
     say: str = ""
@@ -442,6 +446,7 @@ class ActionResult:
     ask_first: Union[Action, Choice, None] = None
     question: str = ""
     after_said: Optional[Callable[[], Dict]] = None
+    if_heard: bool = False
 
     @classmethod
     def from_reply(cls, reply: Dict) -> "ActionResult":
@@ -461,7 +466,7 @@ class ActionResult:
         say = reply.get("message") or ""
         kept = {"private": bool(reply.get("private")), "told_claude": reply.get("told_claude"),
                 "ask_first": reply.get("ask_first"), "question": reply.get("question") or "",
-                "after_said": reply.get("after_said")}
+                "after_said": reply.get("after_said"), "if_heard": bool(reply.get("if_heard"))}
         if ok and reply.get("later"):
             return cls(ok, say, confirm="later", **kept)
         if ok and reply.get("silent"):
@@ -4028,8 +4033,8 @@ class ActionExecutor:
                                    satellite=self.satellite, day=day or None, start=start or None, **at_phone)
         opens = answer.pop("opens", None)
         if opens is not None:
-            # Once the time has been said, as the map app may well talk over it.
-            answer["after_said"] = lambda: self._open_way(phone, opens.params, after=True)
+            # Once the time has been said, as the map app may well talk over it - and not if he talks over that.
+            answer.update(after_said=lambda: self._open_way(phone, opens.params, after=True), if_heard=True)
         return answer
 
     def _open_way(self, phone, way: Dict, after: bool = False) -> Dict:
@@ -4076,6 +4081,7 @@ class ActionExecutor:
         "Say where the user is now, for 'where am I?' - the street and the town. What's found is said for you, so "
         "just reply 'Okay.'",
         needs="phone_place",
+        private=True,
         changes=False,
     )
     def where_am_i(self):
@@ -4084,7 +4090,10 @@ class ActionExecutor:
             return {"success": False, "message": UNAVAILABLE["phone_place"], "private": True, "told_claude": NOT_FOUND_HERE}
         here = phone.ask_where(name=True) or {"problem": "none"}
         if here.get("place"):
-            return {"success": True, "message": f"You're near {here['place']}.", "private": True,
+            # Not that sure of where the phone is, the street is a guess, and the town isn't.
+            rough = (here.get("accuracy") or 0) > ROUGH_PLACE
+            place = here["place"].rsplit(", ", 1)[-1] if rough else here["place"]
+            return {"success": True, "message": f"You're near {place}.", "private": True,
                     "told_claude": "I said where you are."}
         message = WHERE_NO_NAME if "latitude" in here else WHERE_TROUBLE[here["problem"]]
         return {"success": False, "message": message, "private": True, "told_claude": NOT_FOUND_HERE}
