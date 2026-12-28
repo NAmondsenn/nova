@@ -32,7 +32,7 @@ An install made before Nova had releases follows every change until you switch i
 
 ### The phone's app
 
-Update Nova can't install the app on an Android phone, as Android asks you about every app itself. When there is a new one, Nova says "There's a new app for your phone: it's under Updates." and the app shows "New version" above "Start driving".
+Update Nova can't install the app on an Android phone, as Android asks you about every app itself. When there is a new one, Nova says "There's a new app for your phone: it's under Updates." and the app shows "New version" above "Hands-free mode".
 
 1. On the phone, press "New version" in the app, or "Download app" and its number under Updates.
 2. Open the file the browser downloads, and install it. It goes over the old one and keeps the phone's place with Nova.

@@ -67,28 +67,28 @@ All of it is in `~/.local/share/nova`, in the home of the user Nova runs as.
 - When you tap the orb. It closes when you stop speaking.
 - With no tap: when Nova asks you something, for a few seconds after the news or the daily article, and between your turns in a conversation.
 - While you hold a finger on [a clock display](clock-display.md) that "Hears through" the phone.
-- [On a drive](install/phone.md#driving-mode) in the car, from start to end. It closes as the phone loses the car's Bluetooth, and through a stop.
-- Never otherwise. Half a minute after you leave the app, it lets go of the brain, and it only links to it again to ring something or when you open it. On a drive or a walk that you started it stays linked, with the app away too.
+- In [hands-free](install/phone.md#hands-free) in the car, from start to end. It closes as the phone loses the car's Bluetooth, and through a stop.
+- Never otherwise. Half a minute after you leave the app, it lets go of the brain, and it only links to it again to ring something or when you open it. With hands-free on it stays linked, with the app away too.
 
 Android shows its green mark at the top of the screen for as long as the microphone is open.
 
-**On a drive the phone listens for "Hey Nova" itself.** No sound leaves it before it has heard that. It holds the last few seconds of sound in its memory and writes none of it down. After "Hey Nova" it sends your brain what you say until you have finished, and about a third of a second before. If you say it while Nova speaks, or within three seconds after, it sends the whole second before, with Nova's own voice taken out. While a map gives a direction it sends silence. With no drive, and on a walk, it listens for no wake word.
+**In hands-free, in the car, the phone listens for "Hey Nova" itself.** No sound leaves it before it has heard that. It holds the last few seconds of sound in its memory and writes none of it down. After "Hey Nova" it sends your brain what you say until you have finished, and about a third of a second before. If you say it while Nova speaks, or within three seconds after, it sends the whole second before, with Nova's own voice taken out. While a map gives a direction it sends silence. With hands-free off, and on a walk, it listens for no wake word.
 
 **What else the brain is told**
 
 - The phone's model and the app's number.
 - Whether the phone is at home, as a yes or a no. The phone works it out from the network it is on. Its position is never read.
 - Whether headphones are on, whether the microphone gives any sound, and which timers rang or were stopped on the phone.
-- **The names of the devices the phone is paired with over Bluetooth**, 50 at most, so that you can pick your car from them. They go each time the app connects, whether you use driving mode or not, once you have allowed "Nearby devices". Each has an id with it, which isn't its address: the addresses stay on the phone. The brain keeps the names in `satellite_rooms.json` and shows them on the settings page, on the phone's row. They are in no log. Removing the phone on the settings page deletes them there.
-- That a drive or a walk has begun, stopped or ended.
-- The public half of the key your fingerprint uses on a drive, once you have approved it. It is in `driving_keys.json`, and goes with "Forget its fingerprint", a new password or Remove. The other half never leaves the phone, and nor does anything of your fingerprint.
+- **The names of the devices the phone is paired with over Bluetooth**, 50 at most, so that you can pick your car from them. They go each time the app connects, whether you use hands-free or not, once you have allowed "Nearby devices". Each has an id with it, which isn't its address: the addresses stay on the phone. The brain keeps the names in `satellite_rooms.json` and shows them on the settings page, on the phone's row. They are in no log. Removing the phone on the settings page deletes them there.
+- That hands-free has begun, stopped or ended, and whether it is for the car or a walk.
+- The public half of the key your fingerprint uses for full access, once you have approved it. It is in `driving_keys.json`, and goes with "Forget its fingerprint", a new password or Remove. The other half never leaves the phone, and nor does anything of your fingerprint.
 
 **What the phone keeps**
 
 - The brain's address, the phone's name and its password. The password is sealed with a key that Android keeps and never gives out.
 - Your timers and alarms of the next seven days: when each is due, whether it is a timer or an alarm, and its sound. Not what they are for. With them are how loud they ring, and which have rung or been stopped.
 - That list of timers and alarms is kept outside what your screen lock protects, so that they still ring if the phone restarts in the night. After a restart, the address, the name and the password can't be read until you first unlock the phone.
-- What a drive needs with no signal: the models it listens for "Hey Nova" with, which of its Bluetooth devices is your car, and how long a stop and a walk may last.
+- What hands-free needs with no signal: the models it listens for "Hey Nova" with, which of its Bluetooth devices is your car, and how long a stop and a walk may last.
 - No recording, and no log of what you say. Android's backup, and moving to a new phone, take none of the app's data.
 
 The settings page inside the app is drawn by Android's own web view, which is Google's. The app turns off two things it does by itself: checking addresses with Google, and telling Google how it is used. If the web view crashes, Google may get a report of the crash, but only if you share usage and diagnostics with Google on that phone. There are no addresses in it.
@@ -112,8 +112,8 @@ Nova's program on a satellite listens for nothing from the network: it connects 
 
 - **The brain trusts the repository its code was cloned from.** An update is whatever that repository publishes: a release, or with "Every change" any commit on its `main`. No signature is checked. [Updating](updating-and-removing.md#where-updates-come-from-and-what-is-trusted) has the rule.
 - **A satellite trusts its brain with everything its own user can do.** The brain sends each Pi, PC and Mac its code, and that code runs as the user Nova runs as there: the Pi's user, your Windows account, your Mac login. Never as root or an administrator. Whoever controls the brain controls that much of every one of them.
-- **A phone trusts its brain with less.** The brain can't change the app: you install each version yourself. The app is signed with Nova's own key, and Android takes a new version only if the same key signed it. The brain can open the phone's microphone while the app is linked to it, which is for the whole of a drive.
-- **Whoever has a satellite in front of them can talk to Nova.** On a phone that is whoever has it unlocked, and the settings are one tap away. On a drive it is anyone in the car, whose yes to [something big](notifications-and-approvals.md#on-a-drive) counts as yours.
+- **A phone trusts its brain with less.** The brain can't change the app: you install each version yourself. The app is signed with Nova's own key, and Android takes a new version only if the same key signed it. The brain can open the phone's microphone while the app is linked to it, which is for as long as hands-free is on.
+- **Whoever has a satellite in front of them can talk to Nova.** On a phone that is whoever has it unlocked, and the settings are one tap away. In hands-free it is anyone in the car, whose yes to [something big](notifications-and-approvals.md#full-access-in-hands-free) counts as yours while full access is on.
 - **The brain trusts a computer's word for an approval.** A yes from a PC or a Mac is as strong as that computer's own sign-in: see [approvals](notifications-and-approvals.md#the-three-ways-to-say-yes).
 - **The brain trusts Home Assistant, and Home Assistant's administrator token is the brain's.** Anyone who can read the brain's keys can do what that token can.
 - **Install only from the repository's own address**, `https://github.com/NAmondsenn/nova`. Nothing Nova publishes is signed by a certificate your computer or phone knows. Windows, macOS and Android may therefore warn that Nova is from an unknown publisher, and that warning cannot tell the real Nova from a copy: where you fetched it from is the only check. [The PC](install/pc.md), [The Mac](install/mac.md) and [An Android phone](install/phone.md#what-android-asks) say what each asks.

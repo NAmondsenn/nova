@@ -1,6 +1,6 @@
 # An Android phone
 
-This page takes an Android phone from nothing to "Tap to talk". Nova's app makes the phone one more place to talk to Nova, at home and away. You tap, speak, and Nova answers. In the car it can also listen for "Hey Nova", with nothing to touch: see [Driving mode](#driving-mode).
+This page takes an Android phone from nothing to "Tap to talk". Nova's app makes the phone one more place to talk to Nova, at home and away. You tap, speak, and Nova answers. In the car it can also listen for "Hey Nova", with nothing to touch: see [Hands-free](#hands-free).
 
 ## Before you start
 
@@ -29,9 +29,9 @@ Do these on the phone.
 | Android asks about | Why Nova wants it | If you say no |
 |---|---|---|
 | Installing apps from your browser | Nova is not in Google's Play Store. The file comes from Nova's own page on GitHub. | The app can't be installed. |
-| The microphone | To hear you, once you have tapped, and for the whole of a drive in the car. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
-| Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Driving mode doesn't start. |
-| Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End driving on a drive. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
+| The microphone | To hear you, once you have tapped, and in the car for as long as hands-free is on. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
+| Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Hands-free doesn't start. |
+| Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End hands-free while that is on. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
 | Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
 
 Android asks about Nearby devices and notifications only once, with the microphone. To allow them later, open the phone's Settings, Apps, Nova. Notifications is there, and Nearby devices is under Permissions.
@@ -65,7 +65,7 @@ Next: [What it can do](../what-it-can-do.md).
 
 **The settings.** The small gear in the corner opens Nova's settings inside the app. Passkeys, your Wrapped, and signing in to Google or Spotify open in the phone's browser instead.
 
-**The app closed.** Half a minute after you leave the app, it lets go of the brain. Then nothing runs and nothing listens, unless you are on a drive. An answer which comes later goes to the phone's ntfy notifications, if you have [set them up](../notifications-and-approvals.md).
+**The app closed.** Half a minute after you leave the app, it lets go of the brain. Then nothing runs and nothing listens, unless hands-free is on. An answer which comes later goes to the phone's ntfy notifications, if you have [set them up](../notifications-and-approvals.md).
 
 ## Timers and alarms
 
@@ -76,7 +76,7 @@ Next: [What it can do](../what-it-can-do.md).
 - **To choose without being asked**, say where: "set a timer for ten minutes on the Pi". That works anywhere, and at your other satellites too: "set an alarm for seven on my phone". If the one you name isn't connected to Nova at that moment, as a phone with the app closed isn't, Nova sets it all the same and says where it will go off.
 - Nova asks about each satellite which is always on and connected, by what you call it on the settings page. With none, it goes off on the phone.
 - To change your mind within five minutes, say "actually, put that on the Pi". It moves what you set in that one request. If Nova asked about some of it, it moves only that.
-- In [driving mode](#driving-mode) the phone counts as away from home from the start, though it may still be on your Wi-Fi: what you set goes off on the phone, with no question.
+- In [hands-free](#hands-free) the phone counts as away from home from the start, though it may still be on your Wi-Fi: what you set goes off on the phone, with no question.
 - The reminder to leave for a journey isn't asked about, and can't be moved. At home it rings on a satellite that is always on, and away on the phone.
 
 **When it rings on the phone**
@@ -102,9 +102,9 @@ Next: [What it can do](../what-it-can-do.md).
 - **A network elsewhere that uses the same range as yours counts as home.** An alarm you set there rings at home, and not on the phone.
 - **During a phone call, the phone buzzes twice, then twice again, and makes no sound.** A notification says that a timer went off. Its sound starts when the call ends. Nothing buzzes if vibration is off in the phone's settings.
 
-## Driving mode
+## Hands-free
 
-You press "Start driving" as you set off. From then until the drive ends you say "Hey Nova" and touch nothing, with your map in front or the screen off.
+You press "Hands-free mode" as you set off in the car. From then until you end it you say "Hey Nova" and touch nothing, with your map in front or the screen off. It is for a walk too, with one difference: [you tap to talk](#on-a-walk).
 
 ### What it needs first
 
@@ -113,9 +113,9 @@ You press "Start driving" as you set off. From then until the drive ends you say
 - **A way to approve**, such as [a passkey on the phone](../notifications-and-approvals.md#setting-up-the-phone). It is asked for once, to let your fingerprint in.
 - **A screen lock on the phone.**
 
-The last two are only for big things, such as removing an event from your calendar. The rest works without them.
+The last two are only for [full access](#full-access), which lets you say yes aloud to something big, such as removing an event from your calendar. The rest works without them.
 
-Without the model, everything here works but the listening. The driving screen says "Can't listen yet", and you tap the orb to talk.
+Without the model, everything here works but the listening. The screen says "Can't listen yet", and you tap the orb to talk.
 
 ### Putting the model on the brain
 
@@ -130,7 +130,7 @@ The file goes into the folder `phone-wake` of Nova's data folder, and has to be 
    install -o nova -g nova -m 600 /root/hey_nova.onnx phone-wake/hey_nova.new
    mv phone-wake/hey_nova.new phone-wake/hey_nova.onnx
    ```
-3. Close Nova on the phone for a minute, then open it and leave it open for another. The phone fetches the model from the brain, with the two shared ones that every wake word needs. It keeps them, so a drive can start with no signal.
+3. Close Nova on the phone for a minute, then open it and leave it open for another. The phone fetches the model from the brain, with the two shared ones that every wake word needs. It keeps them, so hands-free can start with no signal.
 
 Nova needs no restart. To change the model, do the same again: the phone fetches the new one the next time it hears from the brain.
 
@@ -138,19 +138,19 @@ Nova needs no restart. To change the model, do the same again: the phone fetches
 
 Do this in the car, parked, with its Bluetooth on and the phone connected to it. You need a signal.
 
-1. Open Nova and press "Start driving". If Android asks for the microphone, nearby devices or notifications, allow them.
+1. Open Nova and press "Hands-free mode". If Android asks for the microphone, nearby devices or notifications, allow them.
 2. Nova's settings open. Go to Satellites. On the phone's row, at "Your car", pick your car.
-3. Go back, and press "Start driving" again.
-4. The driving screen opens. It says "Say Hey Nova". Ask "Hey Nova, what time is it?"
-5. Under the words it says "Approve this phone's fingerprint in the notification". Open the notification "Approve?" and approve it, as you would any big action. Nova says "Your fingerprint on that phone unlocks big things on a drive now."
-6. The screen says "Big things are locked". Press "Unlock" and give your fingerprint, or the phone's PIN.
+3. Go back, and press "Hands-free mode" again.
+4. The hands-free screen opens. It says "Say Hey Nova". Ask "Hey Nova, what time is it?"
+5. Under the words it says "Approve this phone's fingerprint in the notification". Open the notification "Approve?" and approve it, as you would any big action. Nova says "Your fingerprint on that phone turns on full access in hands-free now."
+6. A switch, "Full access", is there instead. Tap it and give your fingerprint, or the phone's PIN.
 
-If you don't approve it in time, press "Unlock" to be asked again. Until you do, a big thing waits for your OK on the phone, as it does at home.
+If you don't approve it in time, tap "Full access" to be asked again. Until you do, something big waits for your OK on the phone, as it does at home.
 
 ### A drive
 
-1. Press "Start driving". You can do that before you start the engine. Until the phone's Bluetooth has the car, the screen says "Tap to talk" and nothing is listened for.
-2. Give your fingerprint when "Unlock big things" comes up. Leave it, and the drive goes on with big things locked.
+1. Press "Hands-free mode". You can do that before you start the engine. Until the phone's Bluetooth has the car, the screen says "Tap to talk", with "Your car isn't connected yet" under it, and nothing is listened for.
+2. Give your fingerprint when "Full access" comes up. Leave it, and everything goes on with full access off.
 3. Say "Hey Nova" and what you want, in one breath or after the short sound.
 
 - **It listens on the phone's own microphone**, never the car's, so your music keeps its quality. Keep the phone where it can hear you.
@@ -160,55 +160,57 @@ If you don't approve it in time, press "Unlock" to be asked again. Until you do,
 - **The map comes first.** While it gives a direction Nova waits, and doesn't take its words for yours.
 - **During a phone call** Nova is silent and doesn't listen. It listens again by itself afterwards.
 - **"Hey Nova, stop"** or "snooze" does that to a timer or an alarm, with the phone locked too. With no signal, "Hey Nova" alone stops it.
-- **The app can be away.** Go back to your map, turn the screen off, or swipe the app away: the drive goes on. With the driving screen in front, the phone's screen stays lit.
+- **The app can be away.** Go back to your map, turn the screen off, or swipe the app away: hands-free goes on. With its screen in front, the phone's screen stays lit.
 - **The phone stays awake for all of it**, which uses more of its battery. Charge it on a long drive.
 
 ### What the notification says
 
-It is there from start to end, on the lock screen too, with "End driving" on it.
+It is there from start to end, on the lock screen too, with "End hands-free" on it.
 
 | It says | What it means |
 |---|---|
 | "Listening for Hey Nova" | All is well. |
 | "Waiting for the car" | The car has gone. The microphone is closed. |
 | "Walking: tap to talk" | No car is connected. |
-| "Can't listen yet", "Not hearing anything", "Muted" or "You're on a call" | It isn't listening: see [Troubleshooting](../troubleshooting.md#driving-mode). |
+| "Can't listen yet", "Not hearing anything", "Muted" or "You're on a call" | It isn't listening: see [Troubleshooting](../troubleshooting.md#hands-free). |
 
-### Big things, and Unlock
+### Full access
 
-On a drive you can't put a finger on the phone each time. So your fingerprint at the start unlocks big things until the drive ends. Asked for one, Nova says what it is about to do and asks "Shall I?" Only a plain yes, as the very next thing said, does it. [Notifications and approvals](../notifications-and-approvals.md#on-a-drive) has the rules.
+As you drive you can't put a finger on the phone for each big action. So your fingerprint at the start turns on full access, until you end hands-free. Asked for something big, Nova then says what it is about to do and asks "Shall I?" Only a plain yes, as the very next thing said, does it. [Notifications and approvals](../notifications-and-approvals.md#full-access-in-hands-free) has the rules.
 
-While they are locked, the screen says "Big things are locked", with "Unlock" under it. Press that when you have stopped: it asks for your fingerprint and the drive goes on. Everything that isn't big works either way.
+The switch "Full access" on the hands-free screen shows whether it is on. Tap it to turn it on, when you have stopped: it asks for your fingerprint. Tap it again to turn it off, which asks nothing. Everything that isn't big works either way.
+
+The switch isn't there while Nova can't be reached, nor while something else has to come first, such as "Your car isn't connected yet".
 
 To have your fingerprint count for nothing again, press "Forget its fingerprint" on the phone's row, under Satellites.
 
 ### When you stop
 
-When the phone loses the car's Bluetooth, the microphone closes at once and big things lock. Nothing is said. If the car is back within 15 minutes, as after filling up, the drive carries on by itself, with big things as they were. After that the drive is over, and a quiet notification says "Driving mode is off".
+When the phone loses the car's Bluetooth, the microphone closes at once and nobody can say yes to anything big. Nothing is said. If the car is back within 15 minutes, as after filling up, it all carries on by itself, with full access as it was. After that hands-free is over, and a quiet notification says "Hands-free is off".
 
-The 15 minutes is "Minutes a stop may last before driving mode ends", on the settings page, under Phone.
+The 15 minutes is "Minutes a stop may last before hands-free ends", on the settings page, under Hands-free.
 
 ### When there is no signal
 
-- **At the start.** The drive starts and listens all the same. The screen says "Can't reach Nova". When there is a signal Nova says "Big things are locked. Tap Unlock when you've stopped."
-- **On the way.** "Hey Nova" gets "Sorry, I can't reach Nova right now.", once until the signal has been back. A conversation ends when the signal goes. The drive doesn't.
-- **For more than half an hour**, or if the brain restarts, big things lock. Nova says "Big things need your fingerprint again. Tap Unlock when you've stopped."
+- **At the start.** Hands-free starts and listens all the same. The screen says "Can't reach Nova". When there is a signal Nova says "Full access is off. Turn it on when you've stopped."
+- **On the way.** "Hey Nova" gets "Sorry, I can't reach Nova right now.", once until the signal has been back. A conversation ends when the signal goes. Hands-free doesn't.
+- **For more than half an hour**, or if the brain restarts, full access goes off. Nova says "Full access needs your fingerprint again. Turn it on when you've stopped."
 - Timers and alarms set on the phone still ring.
 
 ### What ends it
 
-- "Hey Nova, end driving mode." Nova says "Driving mode off."
-- "End driving", on the screen or on the notification. Nova says the same.
+- "Hey Nova, end hands-free." Nova says "Hands-free is off."
+- "End hands-free", on the screen or on the notification. Nova says the same.
 - Swiping the notification away.
 - A stop that lasts too long, as above.
 
 ### On a walk
 
-"Start driving" with no car connected counts as a walk. The phone keeps its link to the brain, with the screen off too, but **it doesn't listen for "Hey Nova"**: the screen says "Tap to talk", and you tap the orb. Connect the car, and the walk becomes a drive by itself.
+"Hands-free mode" with no car connected counts as a walk. The phone keeps its link to the brain, with the screen off too, but **it doesn't listen for "Hey Nova"**: the screen says "Tap to talk", and you tap the orb. Connect the car, and it listens by itself.
 
 You have to have picked your car once, even for a walk.
 
-A walk ends when your headphones disconnect, or after an hour. Five minutes before, Nova asks "Shall I keep going?" A yes gives you another hour. The hour is "Minutes a walk lasts before Nova asks", under Phone. The rest of "What ends it" ends a walk too, but for the stop.
+A walk ends when your headphones disconnect, or after an hour. Five minutes before, Nova asks "Shall I keep going?" A yes gives you another hour. The hour is "Minutes a walk lasts before Nova asks", under Hands-free. The rest of "What ends it" ends a walk too, but for the stop.
 
 ### Which app has the microphone
 
@@ -225,7 +227,7 @@ Android usually lets one app hear at a time, and gives another only silence. To 
 - **The page says your login "isn't let in".** Tailscale on the phone is signed in with another login. [The brain](brain.md#if-something-stops-you) says how to add it.
 - **"Nova doesn't know this phone. Add it again in settings."** Press the gear, then the button at the top of the page.
 - **"This Nova has no address for its app."** The `repository` setting on the brain is not a web address: see [Settings reference](../configuration.md).
-- **Something on the driving screen says that all is not well.** [Troubleshooting](../troubleshooting.md#driving-mode) has each line.
+- **Something on the hands-free screen says that all is not well.** [Troubleshooting](../troubleshooting.md#hands-free) has each line.
 - **Android won't install it.** On a Samsung phone, switch Auto Blocker off, as in step 2, and open the file again. If that isn't it, the phone has an Android older than 15, or another kind of processor.
 
 ## A second phone
@@ -246,7 +248,7 @@ Why the first has to be open: the page only knows that a phone is in use while i
 
 ## Updating
 
-Update Nova does not install a new app: Android asks you about every app itself. When there is a new one, the app shows "New version" near the bottom of its first screen, above "Start driving".
+Update Nova does not install a new app: Android asks you about every app itself. When there is a new one, the app shows "New version" near the bottom of its first screen, above "Hands-free mode".
 
 1. On a Samsung phone, switch Auto Blocker off, as you did the first time.
 2. Press "New version". The phone's browser downloads the file.
@@ -268,8 +270,8 @@ The phone's row on the settings page, under Updates, says the same: "New app to 
 
 ## Good to know
 
-- **The first satellite you add is the default one.** Nova says its alerts there. If that is your phone, it hears them only while the app is open or on a drive. To change it, press Make default beside another one, under Satellites.
+- **The first satellite you add is the default one.** Nova says its alerts there. If that is your phone, it hears them only while the app is open or hands-free is on. To change it, press Make default beside another one, under Satellites.
 - **A phone knows whether it is at home** by the network it is on. Home is the brain's own network, unless you set "Home network, for telling when a computer is away", under Satellites. The phone works this out itself, without its position.
 - **Whoever talks first hears the daily article.** Nova doesn't tell people apart. If somebody else talks to Nova first that day, it is said to them.
 - **Whoever has your phone unlocked can talk to Nova**, as at any satellite. In the car anyone in it can, with the phone locked too. Big actions can ask for your fingerprint first: see [Notifications and approvals](../notifications-and-approvals.md#approvals).
-- **What the phone sends and keeps** is on [the privacy page](../privacy.md#on-an-android-phone). Why it works this way is in decisions [0054](../decisions/0054-nova-on-the-phone.md) and, for driving mode, [0057](../decisions/0057-driving-mode.md).
+- **What the phone sends and keeps** is on [the privacy page](../privacy.md#on-an-android-phone). Why it works this way is in decisions [0054](../decisions/0054-nova-on-the-phone.md) and, for hands-free, [0057](../decisions/0057-driving-mode.md).

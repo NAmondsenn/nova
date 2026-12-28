@@ -1,19 +1,21 @@
-# 0057: Driving mode
+# 0057: Hands-free
 
 27 December 2026 · Status: In use · Agreed with the user in chat
 
 **Context.** The phone app ([0054](0054-nova-on-the-phone.md)) is tapped to talk, and he wanted it most for when his hands are busy. In a car nobody can tap, look at a screen or give a fingerprint for each big action ([0037](0037-approval-for-big-actions.md)). A test app, thrown away since, had shown that a phone's own microphone can hear "Hey Nova" in a car, and that Nova's own voice has to be taken out of what it hears.
 
+**The name.** It was called driving mode at first, which is why this file is. The user changed that on 28 December, after his first drive with it: it is for walks too, and he couldn't tell from the name what it did. What his fingerprint gives is called full access since then, as the name before said nothing to him either. The code and what the phone and the brain say to each other keep the older words, so that an older app and a newer brain go together. Saying "end" with the first name still ends it.
+
 **Decision.**
 
-1. **A drive is started by hand, and touched no more.** "Start driving", one fingerprint, and from then on "Hey Nova", with another app in front or the screen off. With no drive on, the app is as 0054 has it: the microphone closed, and nothing running once it is left.
+1. **A drive is started by hand, and touched no more.** "Hands-free mode", one fingerprint, and from then on "Hey Nova", with another app in front or the screen off. With no drive on, the app is as 0054 has it: the microphone closed, and nothing running once it is left.
 2. **The wake word is heard on the phone.** openWakeWord's two shared models and a "Hey Nova" one run there, and no sound leaves the phone until they hear it. The brain gives the phone the three files and the phone keeps them, so a drive can start with no signal. The "Hey Nova" one is put on the brain by hand, as Nova has none it may pass on.
 3. **It is always the phone's own microphone.** The car's would turn Bluetooth down to call quality, and spoil the music for the whole drive.
 4. **Nova's own voice is taken out of what is heard**, so that "Hey Nova" can stop an answer that comes from the car's speakers. The phone knows exactly what it plays, finds how late and how loud that comes back, and takes it away. The wake word is judged with and without her voice, and what is sent is without.
-5. **One fingerprint does for the drive.** The phone makes a key in Android's keystore, which signs only just after a fingerprint or the phone's PIN. The brain keeps the public half, once that has been approved by the usual way. At the start it sends 32 bytes, good for one minute and one use, and the signature over them unlocks big things for this drive, at this phone.
-6. **Big things are read back.** "Remove 'Dentist', Tue 25 Nov 10:00. Shall I?" A plain yes as the very next thing said, within a minute, does it, and anything else is a no.
+5. **One fingerprint does for the drive.** The phone makes a key in Android's keystore, which signs only just after a fingerprint or the phone's PIN. The brain keeps the public half, once that has been approved by the usual way. At the start it sends 32 bytes, good for one minute and one use, and the signature over them turns on full access for this drive, at this phone. A switch on the screen shows whether it is on, and turns it off with no question, as that only makes things safer.
+6. **Big actions are read back.** "Remove 'Dentist', Tue 25 Nov 10:00. Shall I?" A plain yes as the very next thing said, within a minute, does it, and anything else is a no.
 7. **Changes to security are never covered.** Approval settings, limits, passkeys and a phone's key always need an answer of their own.
-8. **It ends by itself.** The car's Bluetooth gone closes the microphone and locks big things at once. The same car back within 15 minutes carries on, with what was unlocked as it was. A longer stop ends it, and so do "End driving", "end driving mode" and swiping the notification away. A lost link doesn't end it: the brain keeps what was unlocked for half an hour. A restarted brain has forgotten it, and Nova says so.
+8. **It ends by itself.** The car's Bluetooth gone closes the microphone and suspends full access at once. The same car back within 15 minutes carries on, with full access as it was. A longer stop ends it, and so do "End hands-free", on the screen or said, and swiping the notification away. A lost link doesn't end it: the brain keeps full access for half an hour. A restarted brain has forgotten it, and Nova says so.
 9. **The user picks his car**, on the settings page, from the devices the phone is paired with. Android doesn't always know a car for one, as some say that they are headphones. The brain is given the names and an id made from each address with a salt which stays on the phone, never the address.
 10. **With no car connected it is a walk.** The link stays up and he taps to talk, as a phone in a pocket hears little. It ends as the headphones go or after an hour, five minutes before which Nova asks. The car connecting makes it a drive.
 11. **The brain listens on its Tailscale address itself.** Until now `tailscale serve` passed the satellites' connections on, and a phone which went from Wi-Fi to mobile data, as every drive does, sounded patchy for a long while after. A second listener on Tailscale's own interface is level again within seconds. It is kept to that interface, so nothing on the home network reaches it.
@@ -24,6 +26,8 @@
 - *The car's own microphone.* See 3. It is what is left to try, with a tap in place of the wake word, should the phone's not hear well enough.
 - *Judging the sound twice as often*, 40 ms apart. Tried, it hardly helped. Taking Nova's voice out did, and so did a model taught with the sound of a car.
 - *The newest ONNX Runtime.* See 12.
+
+**The look.** Both screens have one large button, nearly black with a hairline for its edge, as the user picked from pictures on 28 December. The first one's was gold, and outshone the orb. Between the words and that button is one place which holds one thing at a time: what has to be done first, or else the switch.
 
 **The designer's calls, not the user's.** The 15 minutes of a stop, the half an hour without a signal, and that a walk ends as the headphones go. The minute a yes counts for, and that a cough lets go of what was read back. That the same car within the stop needs no second fingerprint. A mute from before is let go as a drive joins the car, as nobody could undo it there. "Hey Nova" stops a ring with the phone locked too. A drive counts as away from home from its start, so timers set on one ring on the phone. The satellites at home and a phone on a drive never quiet each other. A drive which ended by a long stop leaves one quiet notification.
 
@@ -38,7 +42,7 @@
 - That the car has gone is known from Android's word of it. As that can be missed around the start of a drive, the phone looks ten seconds later whether anything that plays is still connected by Bluetooth. With earbuds connected it can't tell, and would then listen until the drive is ended by hand.
 - If earbuds have the phone's sound as the drive starts, with the car connected already, it begins as a walk.
 - A mute made at another satellite during the walk part is let go too as the car joins, as the brain can't tell it from an old one.
-- Two big things asked in one breath are both read back, and a yes does neither. What is done by a yes isn't in the page's list of recent approvals.
+- Two big actions asked in one breath are both read back, and a yes does neither. What is done by a yes isn't in the page's list of recent approvals.
 - Music another app plays isn't taken out of what is heard, so loud music makes the wake word harder to hear.
 - In reach of a satellite with the same wake word, as in the car just outside the house, both may answer.
 
@@ -46,4 +50,4 @@
 
 ## Hand checks
 
-They are in the [release checklist](../release-checklist.md#on-a-drive), D1 to D11. None has been run at the time of writing.
+They are in the [release checklist](../release-checklist.md#hands-free), D1 to D11. None has been run at the time of writing.

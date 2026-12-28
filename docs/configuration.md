@@ -109,9 +109,9 @@ The `helper` section of `config.yaml` has the helper's `url` (blank means no hel
 
 The `article` section of `config.yaml` has `enabled`, whether Nova writes a daily article, off on a new install; `weekday_time` and `weekend_time`, the time before which she doesn't, `"08:00"` and `"10:00"` unless changed (a bank holiday goes by its day of the week): she writes it the first time you talk to her after that time, having looked at the lab a little before it; `spoken`, whether she asks "Do you want to hear your daily article?" when you first talk to her that day, and reads a short version on a yes; and a switch for each part, all on: `lab`, `nova`, `coming_up`, `leaving`, `weather`, `football` and `news`. All are on the settings page, under Daily article, and used straight away. Asking for your article by voice works with `enabled` off too. Decision [0053](decisions/0053-the-daily-article.md) has the rest.
 
-## Driving mode
+## Hands-free
 
-The `phone` section of `config.yaml` is for driving mode in Nova's app on an Android phone. `stop_minutes` is how long the car may be gone before the drive is over: 15 unless changed, and from 1 to 60. `walk_minutes` is how long a walk lasts before Nova asks whether to keep going: 60, and from 10 to 240. `wake_word_confidence` is how sure the phone must be that it heard "Hey Nova": 0.5, and from 0.3 to 0.95. All are on the settings page, under Phone, and used straight away. Raising either time asks for an approval first. Which device is your car is kept with what Nova knows of the phone, not here. [An Android phone](install/phone.md#driving-mode) has the rest.
+The `phone` section of `config.yaml` is for hands-free in Nova's app on an Android phone. `stop_minutes` is how long the car may be gone before it ends: 15 unless changed, and from 1 to 60. `walk_minutes` is how long a walk lasts before Nova asks whether to keep going: 60, and from 10 to 240. `wake_word_confidence` is how sure the phone must be that it heard "Hey Nova": 0.5, and from 0.3 to 0.95. All are on the settings page, under Hands-free, and used straight away. Raising either time asks for an approval first. Which device is your car is kept with what Nova knows of the phone, not here. [An Android phone](install/phone.md#hands-free) has the rest.
 
 ## What Nova spends is shown in pounds
 

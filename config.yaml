@@ -301,12 +301,12 @@ computer:
   # Used straight away.
   screen_orb_size: medium
 
-# The Nova app on a phone, on a drive: in the car it listens for "Hey Nova", and on a walk
+# Hands-free, in the Nova app on a phone: in the car it listens for "Hey Nova", and on a walk
 # you tap to talk. All three are sent to the phone, so a change reaches it straight away.
 phone:
-  # Minutes the car can be gone from the phone, as at a petrol station, before the drive is
-  # over. A whole number from 1 to 60. Raising it on the settings page or by voice needs your
-  # OK, as raising the approval settings below does: big things unlock again after a stop with
+  # Minutes the car can be gone from the phone, as at a petrol station, before hands-free
+  # ends. A whole number from 1 to 60. Raising it on the settings page or by voice needs your
+  # OK, as raising the approval settings below does: full access is on again after a stop with
   # no fingerprint.
   stop_minutes: 15
   # Minutes a walk lasts before Nova asks whether to keep going. A whole number from 10 to 240.

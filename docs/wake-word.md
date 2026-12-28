@@ -4,7 +4,7 @@ This page says which wake word a satellite listens for, how to make a model for 
 
 ## Before you start
 
-- A Raspberry Pi listens for a wake word all the time, and an Android phone does [on a drive](#on-a-phone-in-the-car). The PC's and the Mac's apps listen when you press a key.
+- A Raspberry Pi listens for a wake word all the time, and an Android phone does [in the car](#on-a-phone-in-the-car), in hands-free. The PC's and the Mac's apps listen when you press a key.
 - Each Pi has a wake word of its own, chosen when it is set up. Two Pis may have different ones.
 - Nova comes with no model for "Hey Nova". These pages say "Hey Nova" in their examples; yours is the wake word you chose.
 
@@ -90,10 +90,10 @@ If the file is missing or misnamed, the log has a line starting `No wake word mo
 
 ## On a phone, in the car
 
-In [driving mode](install/phone.md#driving-mode) Nova's app on an Android phone listens for "Hey Nova", on the phone itself. It is always "Hey Nova" there: the stock wake words are for a Pi alone.
+In [hands-free](install/phone.md#hands-free) Nova's app on an Android phone listens for "Hey Nova", on the phone itself. It is always "Hey Nova" there: the stock wake words are for a Pi alone.
 
 - **Its model is on the brain**, and each phone fetches it from there: `phone-wake/hey_nova.onnx` in Nova's data folder. [Putting the model on the brain](install/phone.md#putting-the-model-on-the-brain) has the lines to type. It can be the same file as your Pi's or another one. The two are kept apart, and an update touches neither.
-- **How sure it must be** is a setting of its own, "How sure the phone must be it heard Hey Nova", on the settings page, under Phone. The Pi's two settings do nothing there, and what plays in a room at home doesn't count.
+- **How sure it must be** is a setting of its own, "How sure the phone must be it heard Hey Nova", on the settings page, under Hands-free. The Pi's two settings do nothing there, and what plays in a room at home doesn't count.
 - **Nova takes its own voice out** of what the phone hears, so "Hey Nova" can stop an answer. It can't do that with music, which another app plays, so loud music in the car makes "Hey Nova" harder to hear.
 - **A model taught in a car helps.** One which was only ever taught in quiet rooms misses you more often over the road and your music. If you train one, give it recordings of yourself saying "Hey Nova" in your own car, driving and with music on, made with the phone where it usually is. Nothing in Nova does that for you, and such a model is for the phone: leave the Pi its own.
 - **There is no voice check on a phone.** Anyone in the car can wake Nova.

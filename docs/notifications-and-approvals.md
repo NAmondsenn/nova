@@ -69,9 +69,9 @@ A big action waits for your yes before Nova does it. Today these are big:
 
 - removing an event from your calendar;
 - "update Nova", said by voice;
-- letting a phone's fingerprint unlock big things in driving mode, once for each phone;
+- letting a phone's fingerprint turn on full access in hands-free, once for each phone;
 - a download of the third album asked for within the minutes one approval lasts (the number of albums is the setting "Albums that make a download need approval");
-- on the settings page, once a way to approve exists: adding or removing a passkey, letting a computer approve, raising one of the approval settings, one of the helper's spending limits or either of driving mode's two times, having your key pay for the helper's code work, letting the page's password address do everything, and changing the ntfy server or the phone's topic.
+- on the settings page, once a way to approve exists: adding or removing a passkey, letting a computer approve, raising one of the approval settings, one of the helper's spending limits or either of hands-free's two times, having your key pay for the helper's code work, letting the page's password address do everything, and changing the ntfy server or the phone's topic.
 
 One yes covers anything else big for the next five minutes. With no answer in two minutes Nova says, for example, "You didn't approve it, so I haven't removed Dentist." and does nothing. Both times are on the settings page, under Approvals: "Minutes one approval lasts" and "Minutes to wait for an answer".
 
@@ -105,18 +105,19 @@ The notification is titled "Approve?" and says what Nova would do, such as `Remo
 
 When you refuse, Nova says "Okay, I won't." A page opened after the request ended says how it ended.
 
-### On a drive
+### Full access in hands-free
 
-In [driving mode](install/phone.md#driving-mode) nobody can put a finger on the phone each time. So your fingerprint, or the phone's PIN, unlocks big things there as you set off, and Nova reads each one back instead: "Remove 'Dentist', Tue 25 Nov 10:00. Shall I?"
+In [hands-free](install/phone.md#hands-free) nobody can put a finger on the phone each time. So your fingerprint, or the phone's PIN, turns on full access there as you set off, and Nova reads each one back instead: "Remove 'Dentist', Tue 25 Nov 10:00. Shall I?"
 
 - **Only a plain yes does it**, such as "yes" or "go ahead", as the very next thing said and within a minute. Anything else is a no: silence, a cough, or a yes after Nova has said something else. Ask again if you meant it.
 - **It counts at that phone alone**, and only for what somebody says aloud there. What a routine asks for, or something typed in Home Assistant, still goes to your phone for a yes.
-- **It locks** when the phone loses the car's Bluetooth, and unlocks again if the car is back in time. The end of the drive locks it too, and so do a restart of the brain and half an hour with nothing heard from the phone. After those it takes your fingerprint again: press "Unlock" on the driving screen, once you have stopped.
-- **A yes earlier at home doesn't skip it.** Even in the five minutes one approval lasts, a big thing on a drive is read back.
+- **It stops** when the phone loses the car's Bluetooth, and goes on again if the car is back in time. The end of hands-free turns it off, and so do a restart of the brain and half an hour with nothing heard from the phone. After those it takes your fingerprint again: tap "Full access" on the hands-free screen, once you have stopped.
+- **You can turn it off yourself**, by the same switch. Hands-free goes on without it.
+- **A yes earlier at home doesn't skip it.** Even in the five minutes one approval lasts, a big action asked for there is read back.
 - **Some things are never done this way.** Whatever changes how approving works, or loosens a limit, always needs its own yes in one of the three ways above. Those are the settings in the list at the top, passkeys, and letting a phone's fingerprint in.
-- **While big things are locked**, they wait for a yes on your phone as anywhere else.
+- **With full access off**, big actions wait for a yes on your phone as anywhere else.
 
-**Know this before you use it:** Nova doesn't check whose voice says yes. For as long as big things are unlocked, a passenger's yes counts as yours. To have none of it, don't approve the phone's fingerprint, or press "Forget its fingerprint" on the phone's row, under Satellites. [Decision 0057](decisions/0057-driving-mode.md) has the rest of what was weighed.
+**Know this before you use it:** Nova doesn't check whose voice says yes. For as long as full access is on, a passenger's yes counts as yours. To have none of it, don't approve the phone's fingerprint, or press "Forget its fingerprint" on the phone's row, under Satellites. [Decision 0057](decisions/0057-driving-mode.md) has the rest of what was weighed.
 
 What is done this way isn't among the recent approvals on the settings page.
 

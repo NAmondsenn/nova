@@ -47,7 +47,7 @@ bash setup.sh --brain
 - **Football**: scores, and a word when a team you follow plays.
 - **Routines, conversations and plans**: several things from a few words, and a talk with no wake word between turns.
 - **At a computer**: open and close apps, and put a PC to sleep or wake it.
-- **On an Android phone**: tap and talk, at home or away, with timers that ring on it even with no signal. On a drive, one fingerprint as you set off, then "Hey Nova" with nothing to touch.
+- **On an Android phone**: tap and talk, at home or away, with timers that ring on it even with no signal. Hands-free in the car: one fingerprint as you set off, then "Hey Nova" with nothing to touch.
 
 The examples say "Hey Nova". Yours is the wake word you choose at set-up, and [The wake word](docs/wake-word.md) says how to make "Hey Nova" itself. The rest is in [What it can do](docs/what-it-can-do.md).
 
