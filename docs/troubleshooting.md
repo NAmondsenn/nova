@@ -360,7 +360,9 @@ On the brain, which reads the calendars from Google itself. [The calendar and jo
 - **"Allow location in the Nova app and I can work it out from where you are."** Stop first. End hands-free, open Nova and ask for a journey: Android asks. If it doesn't, you have said no before: allow it in Android's Settings, as above. Nova says this once a day at most.
 - **"It's in your notifications."** Android let Nova open nothing, as another app was in front or the phone was locked. Tap "Open Waze" among the notifications within ten minutes. To have it opened for you with another app in front, let Nova appear on top: Android's Settings, Apps, Special access, Appear on top.
 - **"I couldn't open it on your phone."** The phone has neither Waze nor Google Maps, or Nova's notifications are off with another app in front.
-- **Waze shows a list, or a place to tap, and doesn't start.** That is what it does with some names. A place which is a zone in Home Assistant starts by itself.
+- **Waze shows a list, or a place to tap, and doesn't start.** The phone found no such place, or more than one, so Waze was given its name. Say the town as well, or make it a zone in Home Assistant, which always starts by itself.
+- **"Say yes and I'll open it."** In the car only "yes" or "open it" opens a map, as others there say "yeah" too.
+- **"I can't open Waze on your phone, so I'm opening Maps."** Waze isn't on the phone, is switched off there, or wouldn't take the place.
 - **A journey from the Mac starts from home, or from where you were.** It goes by where Home Assistant has you: see [Who "you" are](calendar-and-journeys.md#who-you-are) and "Travels with me" under Satellites.
 
 ## Nova says "I couldn't get the news just now."

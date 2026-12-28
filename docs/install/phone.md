@@ -110,11 +110,11 @@ Next: [What it can do](../what-it-can-do.md).
 This needs [journeys](../calendar-and-journeys.md#journeys-and-leaving-time) set up in Home Assistant.
 
 - **"How long will it take me to get to the station?"** is worked out from where the phone is. The first time, Android asks whether Nova may use your location: "While using the app" is enough, exact or not. Without it Nova goes by where Home Assistant has you.
-- **"Shall I open it in Waze?"** comes after the time, and "Shall I open it in Maps?" for a walk, a cycle, a bus or a train. Say "yes" or "open it". Without Waze on the phone it is Google Maps.
-- **"Take me to work"**, "navigate to the station" and "open Maps to my gran's" open it without asking. Nova says how long it takes first.
-- **"Where am I?"** says the street and the town.
+- **"Shall I open it in Waze?"** comes after the time, and "Shall I open it in Maps?" for a walk, a cycle, a bus or a train. Say "yes" or "open it". In the car it has to be one of those two: "yeah" or "sure" opens nothing, as a passenger or the radio may have said it. Without Waze on the phone it is Google Maps.
+- **"Take me to work"**, "navigate to the station" and "open Maps to my gran's" open it without asking. Nova says how long it takes first. Say "Hey Nova, stop" over that, and nothing is opened. If the place could be more than one, the map app shows what it finds, for you to pick.
+- **"Where am I?"** says the street and the town, or the town alone if the phone isn't sure enough of the street.
 
-With another app in front, Android lets Nova open Waze only if she may appear on top. Until then "Open Waze: to Work" is among your notifications for ten minutes, to be tapped, and so it is with the phone locked. The next time you open Nova after that, Android's page for it opens, once: pick Nova and switch it on.
+With another app in front, Android lets Nova open Waze only if she may appear on top. Until then "Open Waze: to Work" is among your notifications for ten minutes, to be tapped, and so it is with the phone locked. The next time you open Nova after that, away from your car, Android's page for it opens, once: pick Nova and switch it on.
 
 In [hands-free](#hands-free) all of this works by voice, and Android asks you nothing on the way. To have your journeys start from where you are with the map in front, allow location before you set off: ask Nova for a journey once with hands-free off. She draws nothing over other apps, and [Privacy](../privacy.md#on-an-android-phone) says what is done with where you are.
 
