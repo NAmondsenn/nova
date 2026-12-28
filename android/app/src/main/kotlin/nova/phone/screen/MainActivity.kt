@@ -39,7 +39,7 @@ fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on 
  * a notification: once, unless it is [on], and at a time when the app is [quiet], so never on a drive. Nor with his [car]
  * connected, as he may have opened the app to begin one.
  */
-fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean, car: Boolean) = wants && !on && quiet && !led
+fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean, car: Boolean) = wants && !on && quiet && !led && !car
 
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {

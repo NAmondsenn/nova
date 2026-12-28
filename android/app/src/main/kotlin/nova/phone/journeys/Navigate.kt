@@ -94,7 +94,7 @@ class Opener(private val desk: Desk, private val wantsTop: () -> Unit) {
         val app = apps.firstOrNull() ?: return came(wanted, "none")
         val seen = desk.seen
         if (seen && (desk.inFront || desk.onTop)) {
-            val opened = apps.firstOrNull { it == app && desk.open(it, addressOf(it, way)) }
+            val opened = apps.firstOrNull { desk.open(it, addressOf(it, way)) }
             return came(opened ?: app, if (opened != null) "open" else "none")
         }
         if (!desk.notify(app, way.name, addressOf(app, way))) return came(app, "none")

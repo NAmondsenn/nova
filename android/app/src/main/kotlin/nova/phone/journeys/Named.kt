@@ -28,7 +28,10 @@ data class Box(val south: Double, val west: Double, val north: Double, val east:
  * looking isn't told where the middle of it is.
  */
 fun boxAround(latitude: Double, longitude: Double): Box {
-    return Box(latitude, longitude, latitude, longitude)
+    val up = round(latitude * 2) / 2
+    val across = round(longitude * 2) / 2
+    return Box((up - 1).coerceAtLeast(-90.0), (across - 1.5).coerceAtLeast(-180.0), (up + 1).coerceAtMost(90.0),
+        (across + 1.5).coerceAtMost(180.0))
 }
 
 /** Which tell nothing of one place from another. */
@@ -55,7 +58,12 @@ private fun apart(one: Candidate, other: Candidate) = hypot((one.latitude - othe
  * answer to it as well as each other: then the map app is given the name, so that he picks.
  */
 fun pick(said: String, found: List<Candidate>): Candidate? {
-    return null
+    val words = wordsOf(said)
+    if (words.isEmpty()) return null
+    val ranked = found.mapNotNull { place -> missing(words, place)?.let { it to place } }
+    val best = ranked.minOfOrNull { it.first } ?: return null
+    val places = ranked.filter { it.first == best }.map { it.second }
+    return places.first().takeIf { first -> places.all { apart(first, it) <= SAME_PLACE } }
 }
 
 /** Android's looking up of names. */
@@ -74,7 +82,23 @@ fun interface Names {
 class Placing(private val names: Names, private val later: (Long, () -> Unit) -> Unit, private val near: () -> Spot?) {
     /** Calls [then] once, with the way to the point or, if there is none within [LOOK_FOR], to the name as it was. */
     fun place(way: Way, then: (Way) -> Unit) {
-        then(way)
+        if (way.latitude != null) return then(way)
+        val boxes: List<Box?> = near()?.let { listOf(boxAround(it.latitude, it.longitude), null) } ?: listOf(null)
+        val found = mutableListOf<Candidate>()
+        var left = boxes.size
+        var over = false
+        fun end(place: Candidate?) {
+            if (over) return
+            over = true
+            then(if (place == null) way else Way(way.name, way.mode, place.latitude, place.longitude))
+        }
+        later(LOOK_FOR) { end(null) }
+        for (box in boxes) names.look(way.name, box) { some ->
+            later(0) {
+                found += some
+                if (--left == 0) end(pick(way.name, found))
+            }
+        }
     }
 }
 

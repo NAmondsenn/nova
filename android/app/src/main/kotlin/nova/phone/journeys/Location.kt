@@ -107,7 +107,8 @@ class Locating(
 
     private fun timeUp(question: Question) {
         if (question.over) return
-        waiting -= question
+        // While he is still being asked, he hasn't said no, and mustn't be told how to allow it.
+        if (waiting.remove(question)) return cannot(question, "none")
         question.takeBack()
         val spot = question.spot ?: if (finder.allowed && finder.now) fresh() else null
         if (spot != null) can(question, spot, null) else cannot(question, if (finder.allowed) "none" else "refused")
