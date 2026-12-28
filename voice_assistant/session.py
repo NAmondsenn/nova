@@ -177,6 +177,9 @@ WAKE_CHECK = 0.5
 # How often a reply checks for a wake word said over it, in seconds - often, since the
 # user is waiting for it to stop.
 TALKED_OVER_CHECK = 0.05
+# Seconds after a reply in which "Hey Nova" or a press still stops what was left until it had been said, if that is
+# only to be done with nobody speaking over it: a map app being opened (see Reply.after_heard).
+LEFT_ALONE = 0.5
 
 # How much longer than the audio sent for it a sound may go on before the satellite is
 # taken never to say it has finished, in seconds - when it's stopped, rather than the
@@ -456,6 +459,8 @@ class Session:
         # conversation's turn being heard - see _just_after_nova.
         self._spoke_at: Optional[float] = None
         self._begun_at = 0.0
+        # Whether he had begun to say something else as the last reply ended - see _cut_in_over.
+        self._spoke_into_end = False
         # When the conversation here began, and the wait for the turn being heard, and that turn's words so far, as
         # speech-to-text has them - see _turned_to_music.
         self._talking_since = 0.0
@@ -2960,12 +2965,14 @@ class Session:
             # lone word taken for a mishearing.
             say = f"{CUT_SHORT} {say}".strip()
         heard_over = None
+        self._spoke_into_end = False
         if say:
             heard_over = self._say(say, timeline=timeline, listen=True)
         # Once it's said, talked over or not - or when there was nothing to say.
         self._run_after(reply.after)
-        if heard_over is None:
-            # What he may have talked over the reply to stop, and which may have something more to say.
+        if reply.after_heard and heard_over is None and not self._spoke_into_end and not self._woken_within(LEFT_ALONE):
+            # What he may have talked over the reply, or straight after it, to stop - and which may have something
+            # more to say.
             self._run_after(reply.after_heard)
         if number is not None:
             self._noted_in_conversation(text, reply, number)
@@ -3087,6 +3094,20 @@ class Session:
         model = talk.model(self.llm.model_name) if reply.claude_answered else "local"
         # Never what is the user's alone, such as his street: these are what a plan is written up from.
         talk.answered(text, reply.say if reply.told is None else reply.told, model, satellite=here, number=number)
+
+    def _woken_within(self, seconds: float) -> bool:
+        """
+        Whether he says the wake word or presses within a moment - left where it is, for the next request.
+
+        Args:
+            seconds: How long to wait for one.
+        """
+        until = time.monotonic() + seconds
+        while self.satellite.wakes.empty():
+            if time.monotonic() >= until or not self.satellite.connected:
+                return False
+            time.sleep(TALKED_OVER_CHECK)
+        return True
 
     @staticmethod
     def _run_after(after: List[Callable[[], Dict]]) -> None:
@@ -3350,6 +3371,8 @@ class Session:
                     stops, listening = self._judge_voice(listening, voice), None
                     if stops:
                         start = began
+                        # Not heard over, as the reply was said to its end, but he had begun by then.
+                        self._spoke_into_end = True
                 with self._open_lock:
                     if self._open_feed is feed:
                         self._open_from = start

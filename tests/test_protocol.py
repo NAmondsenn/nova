@@ -1010,6 +1010,7 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone.ask_where(name=True, wait=0)
     phone.open_journey("waze", "Work", "driving", (55.25, 3.5), wait=0)
     phone.open_journey("maps", "the station", "transit", wait=0)
+    phone.open_journey("waze", "the station", "driving", metres=10300, wait=0)
     # What it sends of a drive as one goes on is held to these in tests/test_brain.py.
     for one in FROM_BRAIN:
         if one["type"].startswith("drive"):
@@ -1073,6 +1074,8 @@ def test_where_a_phone_is_is_read_with_nothing_but_what_it_holds():
     assert protocol.parse_here({**SEA, "place": "Example Road, Sometown"})["place"] == "Example Road, Sometown"
     # Not knowing how sure it is keeps nobody from their answer, nor does a place which can't be one.
     assert protocol.parse_here({**SEA, "accuracy": None, "place": "two\nlines"}) == {**SEA, "accuracy": None}
+    assert protocol.parse_here({**SEA, "place": "Example Road, Sometown", "town": "Sometown"})["town"] == "Sometown"
+    assert "town" not in protocol.parse_here({**SEA, "town": 5})
     assert "place" not in protocol.parse_here({**SEA, "place": "x" * (protocol.MOST_PLACE + 1)})
 
 

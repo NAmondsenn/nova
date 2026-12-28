@@ -96,6 +96,8 @@ ARTICLE_OFFER_NOTE = ('Nova has just asked the user: "Do you want to hear your d
 CLEAR_YES = r"(?:hey nova )?(?:yes|(?:yes )?open it)"
 # What's said to any other yes there.
 SAY_YES = "Say yes and I'll open it."
+# What's said to a no, there and anywhere.
+LEFT_IT = "Okay, I'll leave it."
 
 # What says yes to "Shall I open it in Waze?" besides a plain yes - AGREED - by the app which was offered.
 OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?: up)?(?: in (?:google )?{app})?|open (?:google )?{app}|"
@@ -405,11 +407,15 @@ class Conversation:
                 timeline.note(outcome="unclear_yes")
                 if self.conversing():
                     return Reply(ignored=True)
-                return Reply(say=SAY_YES, listen_again=self._may_ask())
+                if self._may_ask():
+                    return Reply(say=SAY_YES, listen_again=True)
+                # Nobody would hear a clear one any more.
+                self.asked_first = None
+                return Reply(say=LEFT_IT)
             if answer is not None:
                 timeline.note(outcome="asked_first_answer")
                 result = self._run([Action(chosen.tool, chosen.params)])[0] if answer else None
-                said = result.say if result is not None else "Okay, I'll leave it."
+                said = result.say if result is not None else LEFT_IT
                 logger.info(f"{chosen.tool} {'run' if answer else 'not run'} on the user's answer")
                 # Kept for Claude even when nothing's said now - "Asked SoulSync for Gooba. It
                 # usually takes a few minutes..." - as the API refuses an exchange with no reply.

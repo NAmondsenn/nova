@@ -1171,7 +1171,7 @@ class RemoteSatellite:
         return self._ask(f"where-{next(_journey_ids)}", "where", b"", wait, **({"name": True} if name else {}))
 
     def open_journey(self, app: str, name: str, mode: str, spot: Optional[Tuple[float, float]] = None,
-                     wait: float = protocol.WHERE_WAIT) -> Optional[Dict]:
+                     metres: Optional[int] = None, wait: float = protocol.WHERE_WAIT) -> Optional[Dict]:
         """
         Has a phone open the way to a place in a map app. For one whose knows_journeys is True.
 
@@ -1180,6 +1180,7 @@ class RemoteSatellite:
             name: The place, as it's said.
             mode: One of protocol.JOURNEY_WAYS.
             spot: Its latitude and longitude, or None for the name to be looked for.
+            metres: With no spot, how long the journey there is from where the phone is, or None if that isn't known.
             wait: The longest to wait for its answer, in seconds.
 
         Returns:
@@ -1187,6 +1188,8 @@ class RemoteSatellite:
             or None if it didn't answer in time, or went.
         """
         where = {} if spot is None else {"latitude": spot[0], "longitude": spot[1]}
+        if spot is None and metres is not None:
+            where = {"metres": metres}
         return self._ask(f"journey-{next(_journey_ids)}", "open_journey", b"", wait, app=app, name=name, mode=mode,
                          **where)
 

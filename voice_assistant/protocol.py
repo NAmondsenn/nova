@@ -115,15 +115,17 @@ After the handshake, what a satellite sends the brain:
         link until the drive which answers it)
     drive_ending  {}  (a walk is over in five minutes: Nova asks whether to keep going, and a yes sends
         drive_longer)
-    here  {"id": ..., "latitude": ..., "longitude": ..., "accuracy": metres or null, "age": seconds, "place"?: ...}
+    here  {"id": ..., "latitude": ..., "longitude": ..., "accuracy": metres or null, "age": seconds, "place"?: ...,
+        "town"?: ...}
         or {"id": ..., "problem": one of WHERE_PROBLEMS}  (a phone's answer to a where: where it is, how sure of
         that it is and how old that is - or why it can't say: off, location is off on the phone; refused, the user
         hasn't allowed the app to read it; none, it couldn't be found in time, or Android won't tell the app now. place: "Example Road, Sometown",
-        only for a where which asked for its name. It is for the one answer it was asked for: the brain neither
+        and town: "Sometown" alone, each if it has one and only for a where which asked for its name. It is for the one answer it was asked for: the brain neither
         keeps nor logs it)
     journey_opened  {"id": ..., "app": one of JOURNEY_APPS, "shown": one of JOURNEY_SHOWN, "on_top"?: false}  (the
         answer to an open_journey. app: which it was, as with no Waze on the phone it is Maps. shown: open, it is
-        on the screen; notification, it waits in one to be tapped; none, neither could be done. on_top: false when
+        on the screen; notification, it waits in one to be tapped; none, neither could be done; dropped, the user began to
+        speak to Nova again while the phone looked up where the place is, so it was let go of. on_top: false when
         it is only in a notification as the user hasn't let the app appear on top)
 
 and what the brain sends a satellite:
@@ -224,9 +226,11 @@ and what the brain sends a satellite:
         when that is what was asked. Never sent to a phone whose app is older than JOURNEYS_APP, which knows
         neither this nor the next)
     open_journey  {"id": ..., "app": one of JOURNEY_APPS, "name": ..., "mode": one of JOURNEY_WAYS, "latitude"?: ...,
-        "longitude"?: ...}  (open the way to a place in the map app, already navigating there from where the phone
+        "longitude"?: ..., "metres"?: ...}  (open the way to a place in the map app, already navigating there from where the phone
         is. name: the place as it's said, which is what is looked for in the map app when there is no latitude and
-        longitude. Sent only when the user asked for it or said yes to it. Answered by journey_opened)
+        longitude. metres: with a name alone, how long the journey is which the user has just been told of,
+        by which the phone tells the place it was to from others of its name: without it the name is all the map app
+        gets. Sent only when the user asked for it or said yes to it. Answered by journey_opened)
     restart
 
 The handshake comes first, and proves the satellite's password to the brain and the
@@ -337,7 +341,7 @@ WHERE_PROBLEMS = ("off", "refused", "none")
 # The map apps a journey is opened in, the ways of travelling it's opened for, and what came of it.
 JOURNEY_APPS = ("waze", "maps")
 JOURNEY_WAYS = ("driving", "walking", "cycling", "transit")
-JOURNEY_SHOWN = ("open", "notification", "none")
+JOURNEY_SHOWN = ("open", "notification", "none", "dropped")
 # The longest place a here may name, in characters.
 MOST_PLACE = 120
 
@@ -788,7 +792,7 @@ def parse_here(raw: Dict) -> Dict:
         raw: The message's fields, which may be anything at all.
 
     Returns:
-        {"latitude", "longitude", "accuracy" (None if it isn't said), "age", and "place" if there is one} with
+        {"latitude", "longitude", "accuracy" (None if it isn't said), "age", and "place" and "town" if there are any} with
         nothing but those, or {"problem": one of WHERE_PROBLEMS}, which is "none" for what makes no sense.
     """
     problem = raw.get("problem")
@@ -803,6 +807,9 @@ def parse_here(raw: Dict) -> Dict:
     place = _plain(raw.get("place"), MOST_PLACE)
     if place is not None:
         here["place"] = place
+    town = _plain(raw.get("town"), MOST_PLACE)
+    if town is not None:
+        here["town"] = town
     return here
 
 

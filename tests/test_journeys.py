@@ -1853,8 +1853,8 @@ class FakePhone:
         self.asked += 1
         return self.here
 
-    def open_journey(self, app, name, mode, spot=None):
-        self.opened.append((app, name, mode, spot))
+    def open_journey(self, app, name, mode, spot=None, metres=None):
+        self.opened.append((app, name, mode, spot) if metres is None else (app, name, mode, spot, metres))
         return self.result or None
 
 
@@ -2046,7 +2046,7 @@ def test_where_the_phone_is_is_kept_nowhere_and_logged_nowhere(store, tmp_path, 
     assert reminded["success"] and reminded["private"] is True
     assert [asked[0] for asked in journey.home.asked] == [AT_SEA] * len(answers)
     kept = "".join(file.read_text() for file in tmp_path.rglob("*") if file.is_file())
-    for part in ("55.5", "3.25", "3.250"):
+    for part in ("55.5", "3.25", "3.250", "10300"):
         assert part not in caplog.text and part not in kept and part not in str(answers) + str(vars(journey))
 
 
@@ -2117,3 +2117,35 @@ def test_a_phone_which_doesnt_travel_is_taken_home_all_the_same_with_no_time(sto
     assert home.asked == [] and phone.asked == 0
     # Asked how long it takes, it is as it was.
     assert ask(journey, "home", satellite="phone", phone=phone)["message"] == "You're already there."
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"open_in": "best"}, {"mode": "transit"}, {"leave": True, "arrive_at": "08:20"}])
+def test_the_phone_is_told_how_long_the_journey_to_a_name_is_which_it_measures_places_by(store, kwargs):
+    phone, journey = FakePhone(), at_phone(store)
+    answer = ask(journey, "the station", satellite="phone", phone=phone, **kwargs)
+    way = answer.get("opens") or answer["ask_first"]
+    assert way.params["metres"] == 10300 and "metres" not in answer
+    journey.open_way(**way.params, phone=phone, satellite="phone")
+    assert phone.opened[0][1:] == ("the station", way.params["mode"], None, 10300)
+
+
+def test_a_journey_from_anywhere_but_the_phone_gives_it_no_length_to_measure_by(store):
+    journey = at_phone(store)
+    # From where Home Assistant has him, or from home, or none was worked out.
+    from_person = ask(journey, "the station", satellite="phone", phone=FakePhone(None))
+    journey.home.answer = requests.ConnectionError("down")
+    unknown = ask(journey, "the station", satellite="phone", phone=FakePhone(), open_in="best")
+    journey.home.answer = NO_DRIVE
+    journey.set_travels("phone", False)
+    from_home = ask(journey, "the station", satellite="phone", phone=FakePhone())
+    for way in (from_person["ask_first"], unknown["opens"], from_home["ask_first"]):
+        assert "metres" not in way.params
+    # Nor a zone, which has a point of its own.
+    journey.set_travels("phone", True)
+    assert "metres" not in ask(journey, "work", satellite="phone", phone=FakePhone())["ask_first"].params
+
+
+def test_one_let_go_of_at_the_phone_as_he_spoke_again_is_nothing_to_say(store):
+    phone = FakePhone(opened={"app": "waze", "shown": "dropped", "on_top": True})
+    assert at_phone(store).open_way("the station", "the station", "driving", "waze", phone, "phone") == {
+        "success": True, "message": "Okay, I'll leave it.", "as_asked": True}

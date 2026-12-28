@@ -131,6 +131,7 @@ SO_LEAVE_NOW = "so you need to leave now."
 APP_NAMES = {"waze": "Waze", "maps": "Maps"}
 COULDNT_OPEN = "I couldn't open it on your phone."
 OPENING_IT = "Okay, I'll open it."
+LEFT_IT = "Okay, I'll leave it."
 IN_NOTIFICATIONS = "It's in your notifications."
 # What the user could allow on his phone, each said once a day at most.
 ALLOW_LOCATION = "Allow location in the Nova app and I can work it out from where you are."
@@ -490,7 +491,7 @@ class Journeys:
             the Action which opens it once the answer has been said, if that is what was asked.
         """
         now = (now or datetime.now()).astimezone()
-        from_user, note = False, ""
+        from_user, from_phone, note = False, False, ""
         try:
             if mode not in HOME_MODES:
                 raise _Refused("I can only work out journeys by car, on foot, by bike or by public transport.")
@@ -499,6 +500,8 @@ class Journeys:
             if start is None or _zone_key(start) in HERE:
                 origin, note = self._origin(satellite, phone)
                 from_user = origin != "zone.home"
+                # And by the phone itself, so that a distance from there is one it can measure against.
+                from_phone = from_user and not ANY_ENTITY.fullmatch(origin)
             else:
                 origin, start_said, _ = self._place(start, WHERE_FROM, NOT_CAUGHT_FROM)
             way = _way(place_said, start_said)
@@ -512,18 +515,19 @@ class Journeys:
                 # "How long to get home?" from home: there's nothing to ask Google.
                 answer = {"success": True, "message": ALREADY_THERE}
             elif phone is not None and open_in and not start_said:
-                answer = self._take_there(origin, destination, place_said, mode, open_in)
+                answer = self._take_there(origin, destination, place_said, mode, open_in, from_phone)
             elif not leave or mode == "transit":
                 found = self._google(origin, destination, mode, way)
-                words = self._time_words(found, mode, way)
+                words, metres = self._time_words(found, mode, way), found["metres"]
                 answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
                 if phone is not None and not start_said:
-                    answer.update(self._offer_way(destination, place_said, mode))
+                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None))
             else:
                 answer = self._leave(origin, destination, place_said, name, mode, arrive_at, day, satellite, now,
                                      offer, start_said)
+                metres = answer.pop("metres", None)
                 if phone is not None and not start_said and SO_LEAVE_NOW in answer["message"]:
-                    answer.update(self._offer_way(destination, place_said, mode))
+                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None))
             if answer["message"] != ALREADY_THERE:
                 answer["message"] = _with_note(answer["message"], note)
         except _Refused as refused:
@@ -535,25 +539,31 @@ class Journeys:
         return answer
 
     @staticmethod
-    def _way_there(destination: str, place: str, mode: str, app: str = "best") -> Action:
-        """What opens the way to a place: in Waze by car and in Google Maps by any other, unless an app was named."""
+    def _way_there(destination: str, place: str, mode: str, app: str = "best", metres: Optional[int] = None) -> Action:
+        """
+        What opens the way to a place: in Waze by car and in Google Maps by any other, unless an app was named. For a
+        place which is no zone it has the journey's metres, if they are from where the phone is: the phone finds the
+        place by its name and tells it from another of that name by them.
+        """
         if app not in JOURNEY_APPS:
             app = "waze" if mode == "driving" else "maps"
-        return Action("open_journey", {"place": place, "destination": destination, "mode": mode, "app": app})
+        params = {"place": place, "destination": destination, "mode": mode, "app": app}
+        if metres is not None and not ANY_ENTITY.fullmatch(destination):
+            params["metres"] = metres
+        return Action("open_journey", params)
 
-    def _offer_way(self, destination: str, place: str, mode: str) -> Dict:
+    def _offer_way(self, destination: str, place: str, mode: str, metres: Optional[int]) -> Dict:
         """The question whether to open the way there, for the end of an answer said at a phone."""
-        opens = self._way_there(destination, place, mode)
+        opens = self._way_there(destination, place, mode, metres=metres)
         return {"question": f"Shall I open it in {APP_NAMES[opens.params['app']]}?", "ask_first": opens}
 
-    def _take_there(self, origin: str, destination: str, place: str, mode: str, app: str) -> Dict:
+    def _take_there(self, origin: str, destination: str, place: str, mode: str, app: str, from_phone: bool) -> Dict:
         """
         The answer to "take me to ...": the time in one short sentence, and the way opened once that is said. A
         time which can't be had doesn't keep it from being opened, as the map app works out its own - but a place
-        Google finds no way to does.
+        Google finds no way to does. With from_phone the origin is where the phone says it is.
         """
-        way = _way(place)
-        opens = self._way_there(destination, place, mode, app)
+        way, metres = _way(place), None
         try:
             found = self._google(origin, destination, mode, way, none_is_refused=False)
         except _Refused as refused:
@@ -561,13 +571,15 @@ class Journeys:
         else:
             if found is None:
                 raise _Refused(f"I couldn't find a way {way}.")
+            metres = found["metres"] if from_phone else None
             by = " by public transport" if mode == "transit" else ""
             said = f"It's {format_duration(_minutes(found['seconds']) * 60)} {way}{by}."
+        opens = self._way_there(destination, place, mode, app, metres)
         return {"success": True, "message": said, "opens": opens,
                 "told_claude": f"I said how long it takes, and I'm opening it in {APP_NAMES[opens.params['app']]}."}
 
     def open_way(self, place: str, destination: str, mode: str, app: str, phone,
-                 satellite: Optional[str] = None) -> Dict:
+                 satellite: Optional[str] = None, metres: Optional[int] = None) -> Dict:
         """
         Opens the way to a place in a map app on the user's phone, already navigating there.
 
@@ -578,10 +590,11 @@ class Journeys:
             app: One of JOURNEY_APPS.
             phone: The phone, as the RemoteSatellite it is.
             satellite: The phone's name.
+            metres: How long the journey is from where the phone is, or None if that isn't known.
 
         Returns:
-            Dict with 'success' and the 'message' to say, and 'as_asked', True if it was simply opened in the
-            app it was to be, of which nothing needs saying to someone who sees it.
+            Dict with 'success' and the 'message' to say, and 'as_asked', True if nothing needs saying of it: it was
+            simply opened in the app it was to be, which he sees, or he began to say something else to Nova.
         """
         spot = None
         if ANY_ENTITY.fullmatch(destination):
@@ -592,11 +605,14 @@ class Journeys:
                 logger.warning(f"Couldn't read where a zone is, to open the way there: {type(e).__name__}")
             if spot is None:
                 return {"success": False, "message": COULDNT_OPEN}
-        opened = phone.open_journey(app, place, mode, spot)
+        far = {"metres": metres} if spot is None and metres is not None else {}
+        opened = phone.open_journey(app, place, mode, spot, **far)
         if opened is None or opened["shown"] == "none":
             logger.warning(f"The way to a place couldn't be opened on the phone: "
                            f"{'no answer' if opened is None else 'nothing to open it in, or nowhere to show it'}")
             return {"success": False, "message": COULDNT_OPEN}
+        if opened["shown"] == "dropped":
+            return {"success": True, "message": LEFT_IT, "as_asked": True}
         instead = app == "waze" and opened["app"] == "maps"
         if opened["shown"] == "open":
             message = "I can't open Waze on your phone, so I'm opening Maps." if instead else f"Opening {APP_NAMES[app]}."
@@ -881,7 +897,8 @@ class Journeys:
             sentence += "." if activity else f" to be there for {_when(arrival, now)}."
         # What the traffic is like now is no use for a time of leaving which was asked for later.
         message = sentence + (self._heavy(found, mode) if not about else "")
-        answer = {"success": True, "message": message}
+        # The metres are for ask alone, which takes them out.
+        answer = {"success": True, "message": message, "metres": found["metres"]}
         if later and offer and self.clock is not None:
             # One reminder for one arrival: asked again, it's told when the one already set rings, not offered
             # another. One which rings after this arrival is for a later one.

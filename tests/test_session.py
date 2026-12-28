@@ -9536,3 +9536,60 @@ def test_only_a_phone_in_the_car_wants_a_clear_yes(make_session, connect):
     for drive, in_car in (("car", True), ("walk", False), (None, False)):
         satellite, _ = connect(name=f"phone-{drive}", machine="phone", push_to_talk=drive != "car", app=7, drive=drive)
         assert make_session(satellite).conversation.at_phone_in_car() is in_car
+
+
+def _opens_after(session, done, place=1):
+    """Has a scripted reply leave something to be done only if he lets it be said."""
+    session.conversation.replies[place].after_heard.append(lambda: done.append(True) or {"success": True})
+
+
+def test_words_begun_over_the_end_of_a_reply_keep_the_way_from_being_opened(brain, connect, make_session):
+    # The reply is said to its end, dipped, so it wasn't heard over - and his words are his next turn all the same.
+    # As in test_a_voice_still_going_as_the_reply_ends_starts_the_next_turn.
+    done = []
+    session, pi = _over_a_reply(brain, connect, make_session, _LateWords("Stop"), "Stop that.",
+                                setup=lambda session: _opens_after(session, done))
+    talking = threading.Event()
+    heard = _open_microphone(pi, talking=talking)
+    reply = pi.messages("play_stream")[1]["id"]
+    heard.put(said(seconds=1.0, before=0.96, after=0))
+    talking.set()
+    assert wait_for(lambda: _fades(pi, reply))
+    pi.say("played", id=reply)
+    assert wait_for(lambda: len(brain.stt.made) >= 4, seconds=TURNS)
+    talking.clear()
+    assert wait_for(lambda: len(pi.messages("play_stream")) >= 3, seconds=TURNS)
+    assert not _stopped(pi, reply) and done == []
+    _ended(session)
+
+
+def test_only_listening_noises_over_the_end_of_a_reply_leave_the_way_to_be_opened(brain, connect, make_session):
+    done = []
+    session, pi = _over_a_reply(brain, connect, make_session, "Yeah", "And Tuesday?",
+                                setup=lambda session: _opens_after(session, done))
+    heard = _open_microphone(pi)
+    reply = pi.messages("play_stream")[1]["id"]
+    heard.put(said(seconds=1.0, before=0.5, after=0))
+    assert wait_for(lambda: _fades(pi, reply))
+    pi.say("played", id=reply)
+    assert wait_for(lambda: done == [True], seconds=TURNS)
+    _ended(session)
+
+
+@pytest.mark.parametrize("wake", [{"talked_over": False}, {"talked_over": False, "pressed": True}, None])
+def test_hey_nova_or_a_press_straight_after_the_time_keeps_the_way_from_being_opened(connect, make_session, monkeypatch, wake):
+    satellite, _ = connect(name="phone", machine="phone", push_to_talk=True, app=7)
+    session = make_session(satellite)
+    monkeypatch.setattr(session, "_say", lambda message, timeline=None, listen=False: None)
+    done = []
+    session.conversation = ScriptedConversation(Reply(
+        say="It's 24 minutes to Work.", after_heard=[lambda: done.append(time.monotonic()) or {"success": True}]))
+    began = time.monotonic()
+    if wake is not None:
+        threading.Timer(0.2, lambda: satellite.wakes.put(wake)).start()
+    session._reply_to("Take me to work.", follow_up=False, timeline=FakeTimeline())
+    if wake is None:
+        assert len(done) == 1 and 0.5 <= done[0] - began < 3
+    else:
+        # It is still there, to be his next request.
+        assert done == [] and satellite.wakes.get_nowait() is wake

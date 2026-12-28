@@ -2509,6 +2509,7 @@ def test_a_phone_which_never_says_where_it_is_is_given_up_on(journey_phone):
 @pytest.mark.parametrize("said, given", [
     ({"app": "waze", "shown": "open"}, {"app": "waze", "shown": "open", "on_top": True}),
     ({"app": "maps", "shown": "notification", "on_top": False}, {"app": "maps", "shown": "notification", "on_top": False}),
+    ({"app": "waze", "shown": "dropped"}, {"app": "waze", "shown": "dropped", "on_top": True}),
     ({"app": "tiktok", "shown": "open"}, {"app": None, "shown": "none", "on_top": True}),
     ({"shown": 5, "app": "maps"}, {"app": None, "shown": "none", "on_top": True})])
 def test_a_journey_is_opened_on_a_phone_which_says_what_came_of_it(journey_phone, said, given):

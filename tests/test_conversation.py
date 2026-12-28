@@ -4035,3 +4035,13 @@ def test_a_routine_which_says_what_is_his_alone_tells_it_apart_too():
     llm = FakeLLM(_answer("Okay.", Action("find_device", {}, from_model=True)), _answer("Sunny."))
     reply = _conversation(llm=llm, actions=actions).run_routine({"name": "morning", "steps": ["where's my phone", "weather"]})
     assert reply.say.startswith("Your phone's near") and reply.told == "I said where your phone is. Sunny."
+
+
+def test_in_the_car_he_isnt_told_to_say_yes_once_nobody_would_hear_it():
+    conversation, actions, llm = _offered(in_car=lambda: True, max_follow_ups=2)
+    conversation.handle("how long to get to work")
+    reply = conversation.handle("Yeah.", follow_up=True)
+    assert (reply.say, reply.listen_again) == ("Say yes and I'll open it.", True)
+    reply = conversation.handle("Yeah.", follow_up=True)
+    assert (reply.say, reply.listen_again) == ("Okay, I'll leave it.", False)
+    assert conversation.asked_first is None and actions.run == ["journey"]

@@ -120,6 +120,7 @@ WHERE_TROUBLE = {"off": "Location is switched off on your phone.",
                  "refused": "Allow location in the Nova app and I can tell you where you are.",
                  "none": "I can't tell where you are right now."}
 WHERE_NO_NAME = "I couldn't find a name for where you are."
+WHERE_ROUGH = "I only know roughly where you are."
 # How far out a phone's place may be, in metres, for its street to be said.
 ROUGH_PLACE = 300
 NOT_FOUND_HERE = "I couldn't tell where you are."
@@ -255,7 +256,9 @@ NOT_A_COMMAND = "\u200b"
 # what was asked for are kept with the transcripts: without this every note would be in backend.log.
 # What's searched for on a computer is his own, too.
 NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_over", "job"), ("hand_over", "about"),
-              ("hand_over", "background"), ("hand_over", "understood"), ("stop_job", "about"), ("helper_jobs", "about")}
+              ("hand_over", "background"), ("hand_over", "understood"), ("stop_job", "about"), ("helper_jobs", "about"),
+              # How far the user is from somewhere.
+              ("open_journey", "metres")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 
@@ -4067,13 +4070,14 @@ class ActionExecutor:
         destination={"type": "string", "description": "Where to, as it was asked."},
         mode={"type": "string", "description": "How they're travelling."},
         app={"type": "string", "enum": ["waze", "maps"], "description": "The map app."},
+        metres={"type": "number", "description": "How long the journey is, if it's from where the phone is."},
     )
-    def open_journey(self, place=None, destination=None, mode=None, app=None):
+    def open_journey(self, place=None, destination=None, mode=None, app=None, metres=None):
         phone = self._phone_asked_at()
         if phone is None:
             return {"success": False, "message": "I can only open that when you ask me on your phone."}
         return self._open_way(phone, {"place": place or "", "destination": destination or "",
-                                      "mode": mode or "driving", "app": app or "maps"})
+                                      "mode": mode or "driving", "app": app or "maps", "metres": metres})
 
     # The user's own place, so what's said is private: Claude's history has only that it was said, as of where
     # their phone is.
@@ -4090,9 +4094,12 @@ class ActionExecutor:
             return {"success": False, "message": UNAVAILABLE["phone_place"], "private": True, "told_claude": NOT_FOUND_HERE}
         here = phone.ask_where(name=True) or {"problem": "none"}
         if here.get("place"):
-            # Not that sure of where the phone is, the street is a guess, and the town isn't.
-            rough = (here.get("accuracy") or 0) > ROUGH_PLACE
-            place = here["place"].rsplit(", ", 1)[-1] if rough else here["place"]
+            place = here["place"]
+            if (here.get("accuracy") or 0) > ROUGH_PLACE:
+                # Not that sure of where the phone is, the street is a guess, and the town isn't.
+                place = here.get("town")
+                if not place:
+                    return {"success": False, "message": WHERE_ROUGH, "private": True, "told_claude": NOT_FOUND_HERE}
             return {"success": True, "message": f"You're near {place}.", "private": True,
                     "told_claude": "I said where you are."}
         message = WHERE_NO_NAME if "latitude" in here else WHERE_TROUBLE[here["problem"]]

@@ -5687,14 +5687,15 @@ class PhoneJourneys(FakeJourneys):
         super().__init__()
         self.answer = answer or {"success": True, "message": "The drive to Work is 24 minutes."}
         self.result = opened or {"success": True, "message": "Opening Waze.", "as_asked": True}
-        self.kwargs, self.opened = [], []
+        self.kwargs, self.opened, self.metres = [], [], []
 
     def ask(self, *args, **kwargs):
         self.kwargs.append(kwargs)
         return dict(self.answer)
 
-    def open_way(self, place, destination, mode, app, phone, satellite=None):
+    def open_way(self, place, destination, mode, app, phone, satellite=None, metres=None):
         self.opened.append((place, destination, mode, app, phone, satellite))
+        self.metres.append(metres)
         return self.result
 
 
@@ -5749,6 +5750,10 @@ def test_a_yes_to_the_offer_opens_it_and_says_what_came_of_it_in_the_reply():
     journeys = PhoneJourneys()
     executor, said = _at_a_phone(journeys=journeys)
     assert executor.execute(Action("open_journey", WAY)).say == "Opening Waze." and said == []
+    # How far he is from it goes on, and into no log.
+    assert executor.execute(Action("open_journey", {**WAY, "metres": 10300})).ok and journeys.metres == [None, 10300]
+    assert "10300" not in str(Action("open_journey", {**WAY, "metres": 10300}).for_log())
+    journeys.opened.pop()
     # Never Claude's to do, which could open what nobody asked for.
     assert "open_journey" not in {tool["name"] for tool in executor.tool_schemas()}
     assert not executor.execute(Action("open_journey", WAY, from_model=True)).ok and len(journeys.opened) == 1
@@ -5767,8 +5772,13 @@ def test_claude_is_told_of_opening_a_journey_at_a_phone_alone():
 @pytest.mark.parametrize("here, ok, say", [
     ({"latitude": 55.5, "longitude": 3.25, "place": "Example Road, Sometown"}, True, "You're near Example Road, Sometown."),
     # Too rough for a street, and one whose roughness isn't known.
-    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 301.0, "place": "Example Road, Sometown"}, True, "You're near Sometown."),
-    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 1800.0, "place": "Sometown"}, True, "You're near Sometown."),
+    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 301.0, "place": "Example Road, Sometown", "town": "Sometown"}, True,
+     "You're near Sometown."),
+    # With no town told apart, the last of the place may be a road or a postcode.
+    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 301.0, "place": "Example Road"}, False,
+     "I only know roughly where you are."),
+    ({"latitude": 55.5, "longitude": 3.25, "accuracy": 1800.0, "place": "1 Example Road, AB1 2CD"}, False,
+     "I only know roughly where you are."),
     ({"latitude": 55.5, "longitude": 3.25, "accuracy": 300.0, "place": "Example Road, Sometown"}, True,
      "You're near Example Road, Sometown."),
     ({"latitude": 55.5, "longitude": 3.25, "accuracy": None, "place": "Example Road, Sometown"}, True,
