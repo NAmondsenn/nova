@@ -10,6 +10,14 @@
     <!-- To ask for the fingerprint which turns on full access in hands-free. Android asks nobody for this one. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
+    <!-- To work a journey out from where the phone is, asked for as the first one needs it, and only while the app is
+         used or hands-free is on. The third lets the service of that read it with another app in front. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- To open Waze or Maps for the user with another app in front, if he lets Nova appear on top. Nova draws nothing there. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- To see whether the phone is at home, and when it changes network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -24,6 +32,12 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <!-- To buzz when one goes off in a phone call, where it makes no sound. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- The two apps a journey is opened in, to know which of them the phone has. -->
+    <queries>
+        <package android:name="com.waze" />
+        <package android:name="com.google.android.apps.maps" />
+    </queries>
 
     <!-- Nothing of it is backed up: the password's key never leaves the phone, and its alarms are its own. -->
     <application android:name=".NovaApp" android:label="Nova" android:icon="@mipmap/icon" android:theme="@style/Nova"
@@ -66,7 +80,7 @@
         <service android:name=".talk.TalkService" android:exported="false" android:foregroundServiceType="microphone" />
         <receiver android:name=".talk.TalkReceiver" android:exported="false" />
 
-        <service android:name=".drive.DriveService" android:exported="false" android:foregroundServiceType="microphone" />
+        <service android:name=".drive.DriveService" android:exported="false" android:foregroundServiceType="microphone|location" />
         <receiver android:name=".drive.DriveReceiver" android:exported="false" />
 
         <!-- These two and the ring's screen alone run before the phone's first unlock since it was turned on, so

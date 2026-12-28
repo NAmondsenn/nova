@@ -29,6 +29,12 @@ import nova.phone.drive.hideOver
 import nova.phone.drive.makeDriveChannel
 import nova.phone.drive.pairedDevices
 import nova.phone.drive.watchPaired
+import nova.phone.journeys.Locating
+import nova.phone.journeys.Opener
+import nova.phone.journeys.PhoneDesk
+import nova.phone.journeys.PhoneFinder
+import nova.phone.journeys.makeJourneyChannel
+import nova.phone.journeys.wayIn
 import nova.phone.link.Hello
 import nova.phone.link.Link
 import nova.phone.link.dial
@@ -43,6 +49,7 @@ import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
 import nova.phone.talk.TalkService
 import nova.phone.talk.makeTalkChannel
+import nova.phone.talk.text
 import nova.phone.wake.Listener
 import nova.phone.wake.Listening
 import nova.phone.wake.PhoneSource
@@ -88,8 +95,27 @@ class NovaApp : Application() {
     /** Whether Android wouldn't have the last drive's service, until the next is started or the app is left. */
     @Volatile var driveRefused = false
 
+    /** Whether the drive's service may read where the phone is, whichever app is in front. */
+    @Volatile var driveReadsPlace = false
+
+    /**
+     * Whether Nova was to open a map app and could only leave it in a notification, for want of being allowed on top. It
+     * is kept, as the app may be ended before he next opens it.
+     */
+    var wantsTop: Boolean
+        get() = getSharedPreferences("journeys", MODE_PRIVATE).getBoolean("wants top", false)
+        private set(yes) = getSharedPreferences("journeys", MODE_PRIVATE).edit().putBoolean("wants top", yes).apply()
+
     // Whether one of the two screens which ask for a fingerprint is in front.
     @Volatile private var inFront = false
+
+    // Whether any of the app's screens can be seen, and the first one while it is in front, which alone asks for the place.
+    @Volatile private var seen = false
+    @Volatile private var firstScreen: MainActivity? = null
+
+    // Tells the brain where the phone is, on a thread of its own.
+    private lateinit var locating: Locating
+    private lateinit var journeys: (Long, () -> Unit) -> Unit
 
     /** Keeps the phone from sleeping while something rings, or is about to. */
     val awake: PowerManager.WakeLock by lazy {
@@ -102,6 +128,7 @@ class NovaApp : Application() {
         makeChannels(this)
         makeTalkChannel(this)
         makeDriveChannel(this)
+        makeJourneyChannel(this)
         val user = getSystemService(UserManager::class.java)
         accounts = Accounts(File(filesDir, "account.json"), { user.isUserUnlocked }, ::phoneKey)
         // The Switchboard says what runs on each of these.
@@ -138,6 +165,7 @@ class NovaApp : Application() {
             onRing = { for (each in onRing) each() }, listener = listener(voice, bell), files = filesDir)
         ringer.set()
         joinDrives { user.isUserUnlocked }
+        joinJourneys()
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)
         registerActivityLifecycleCallbacks(Fronts())
@@ -172,6 +200,29 @@ class NovaApp : Application() {
         switchboard.onCar = cars::picked
         watchPaired(this, cars::changed)
     }
+
+    /** Joins what the brain asks of where the phone is, and of journeys to open, to Android's own of both. */
+    private fun joinJourneys() {
+        journeys = worker("journeys")
+        val finder = PhoneFinder(this) { seen || driveReadsPlace }
+        // Never on a drive, when he may be at the wheel. Nor over another screen, as the settings.
+        locating = Locating(finder, journeys, mayAsk = { firstScreen != null && !switchboard.drive.on },
+            ask = { firstScreen?.askForPlace() })
+        val opener = Opener(PhoneDesk(this) { seen }, wantsTop = { wantsTop = true })
+        switchboard.onJourney = { message, answer ->
+            val id = message.fields.text("id")
+            if (id != null) journeys(0) {
+                if (message.type == "where") {
+                    locating.where(id, message.fields.optBoolean("name")) { answer("here", it) }
+                } else {
+                    wayIn(message.fields)?.let { (app, way) -> answer("journey_opened", mapOf("id" to id) + opener.open(app, way)) }
+                }
+            }
+        }
+    }
+
+    /** The user has said whether the app may read where the phone is. */
+    fun placeAnswered() = journeys(0) { locating.answered() }
 
     /** Starts a drive, for which the app has to be in front. False if Android won't have its service, and there is none then. */
     fun startDrive(): Boolean {
@@ -230,15 +281,18 @@ class NovaApp : Application() {
      * one of them: it comes by itself, with the phone locked, and what rings has the link for as long as it needs.
      */
     private inner class Fronts : ActivityLifecycleCallbacks {
-        private var seen = 0
+        private var shown = 0
 
         // The next is started before the last is stopped, so that going from one to another isn't leaving.
         override fun onActivityStarted(activity: Activity) {
-            if (activity !is RingActivity && seen++ == 0) switchboard.front(true)
+            if (activity is RingActivity || shown++ > 0) return
+            seen = true
+            switchboard.front(true)
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (activity is RingActivity || --seen > 0) return
+            if (activity is RingActivity || --shown > 0) return
+            seen = false
             // He has seen it, and may be back tomorrow.
             driveRefused = false
             switchboard.front(false)
@@ -248,11 +302,13 @@ class NovaApp : Application() {
         override fun onActivityResumed(activity: Activity) {
             if (activity !is MainActivity && activity !is DriveActivity) return
             inFront = true
+            firstScreen = activity as? MainActivity
             questions.front(activity)
         }
 
         override fun onActivityPaused(activity: Activity) {
             inFront = false
+            firstScreen = null
             questions.front(null)
         }
 

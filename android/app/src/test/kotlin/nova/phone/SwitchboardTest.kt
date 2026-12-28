@@ -2002,4 +2002,25 @@ class SwitchboardTest {
         car(false)
         assertFalse(switchboard.ringsInCar)
     }
+
+    @Test fun `what the brain asks of journeys is passed on, and the answer goes to whoever asked`() {
+        begin()
+        val asked = mutableListOf<Pair<Message, (String, Map<String, Any?>) -> Unit>>()
+        switchboard.onJourney = { message, answer -> asked += message to answer }
+        say("where", "id" to "where-1", "name" to true)
+        say("open_journey", "id" to "journey-2", "app" to "maps", "name" to "Work", "mode" to "walking")
+        say("quiet", "on" to true)
+        assertEquals(listOf("where", "open_journey"), asked.map { it.first.type })
+        val (question, answer) = asked.first()
+        assertEquals("where-1", question.fields.getString("id"))
+        answer("here", mapOf("id" to "where-1", "problem" to "none"))
+        pass()
+        assertEquals(mapOf("id" to "where-1", "problem" to "none"), line.sent.last { it.type == "here" }.fields)
+        // On another connection the question is no longer asked, and where he is goes to nobody.
+        lose()
+        connect()
+        answer("here", mapOf("id" to "where-1", "problem" to "none"))
+        pass()
+        assertEquals(1, line.types().count { it == "here" })
+    }
 }

@@ -230,6 +230,12 @@ class Switchboard(
     /** Told which of the paired devices the user has chosen as the car, by its id, or "" for none, on the link's thread. */
     @Volatile var onCar: (String) -> Unit = {}
 
+    /**
+     * Called with what the brain asks about where the phone is and a journey to open, on the link's thread, and with what
+     * sends the answer. That goes on the same connection or, once it is gone, nowhere. It mustn't wait.
+     */
+    @Volatile var onJourney: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
+
     /** Called when [look] has changed, on Talk's thread. */
     @Volatile var onLook: () -> Unit = {}
 

@@ -72,4 +72,12 @@ class MainActivityTest {
         // One he has picked is known without it, and it may come on along the way.
         assertEquals(Next.START, next(on = false))
     }
+
+    @Test fun `he is led to the switch for appearing on top once it is wanted, once, and never in the middle of anything`() {
+        assertTrue(leadsToTop(wants = true, on = false, quiet = true, led = false))
+        assertFalse(leadsToTop(wants = false, on = false, quiet = true, led = false))
+        assertFalse(leadsToTop(wants = true, on = true, quiet = true, led = false))
+        assertFalse(leadsToTop(wants = true, on = false, quiet = false, led = false))
+        assertFalse(leadsToTop(wants = true, on = false, quiet = true, led = true))
+    }
 }

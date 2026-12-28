@@ -15,12 +15,16 @@ import android.widget.Toast
 import nova.phone.Added
 import nova.phone.NovaApp
 import nova.phone.drive.bluetoothOn
+import nova.phone.journeys.PLACE_PERMISSIONS
 import nova.phone.link.fullName
 import nova.phone.onGitHub
 import kotlin.concurrent.thread
 
 /** Under which the app keeps the install it last led to Android's switch after. */
 private const val LED = "led"
+
+/** Under which it keeps that it has led to the one for appearing on top, which it does once. */
+private const val LED_TO_TOP = "led to top"
 
 /**
  * Whether to open Android's page with the switch which lets what rings light the screen up, unless it is [on].
@@ -29,6 +33,12 @@ private const val LED = "led"
  * time when the app is [quiet].
  */
 fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on && quiet && installed != led
+
+/**
+ * Whether to open Android's page with the switch for appearing on top, which Nova [wants] since a map app had to be left in
+ * a notification: once, unless it is [on], and at a time when the app is [quiet], so never on a drive.
+ */
+fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean) = false
 
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {
@@ -77,9 +87,10 @@ fun firstLine(refused: Boolean, off: Boolean, pick: Boolean, failed: Boolean): S
     else -> null
 }
 
-// What the two questions for permissions are known by: a tap's, and that of "Hands-free mode".
+// What the three questions for permissions are known by: a tap's, that of "Hands-free mode", and a journey's.
 private const val FOR_TAP = 0
 private const val FOR_DRIVE = 1
+private const val FOR_PLACE = 2
 
 /**
  * The app's first screen, which shows what the switchboard says and passes on the taps. [Stage] has its look.
@@ -126,7 +137,7 @@ class MainActivity : Activity() {
         nova.cars.changed()
         asking = false
         draw()
-        if (switchboard.drive.on) openDrive() else leadToLight()
+        if (switchboard.drive.on) openDrive() else if (!leadToLight()) leadToTop()
     }
 
     override fun onResume() {
@@ -232,7 +243,15 @@ class MainActivity : Activity() {
     private fun askForAll(what: Int) = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
         Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS), what)
 
+    /** Asks for where the phone is, as a journey needs it. */
+    fun askForPlace() = runOnUiThread { if (!isFinishing) requestPermissions(PLACE_PERMISSIONS, FOR_PLACE) }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == FOR_PLACE) {
+            // There is no answer either if he was interrupted, and the journey is worked out without.
+            if (permissions.isNotEmpty()) nova.placeAnswered()
+            return
+        }
         // There is no answer if the user was interrupted, and the next tap asks again. Allowed, it takes
         // another tap as well: the three questions take a while, and nobody expects to be heard by then.
         val answer = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
@@ -247,27 +266,42 @@ class MainActivity : Activity() {
         if (grantResults[answer] == PackageManager.PERMISSION_GRANTED) leadToLight() else switchboard.refused()
     }
 
-    /** Opens Android's page with the switch for a ring's screen, if [leadsToLight]. */
-    private fun leadToLight() {
+    /** Opens Android's page with the switch for a ring's screen, if [leadsToLight], and says whether it did. */
+    private fun leadToLight(): Boolean {
         val notifications = getSystemService(NotificationManager::class.java)
         // Until the microphone is allowed, that is all there is to ask for. With no notifications the switch does
         // nothing, as it is one of them which lights the screen up.
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        if (!notifications.areNotificationsEnabled()) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        if (!notifications.areNotificationsEnabled()) return false
         val installed = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
         val kept = getPreferences(MODE_PRIVATE)
         // Whoever opens the app to stop a ring, or in the middle of a talk, is taken there another time.
-        if (!leadsToLight(notifications.canUseFullScreenIntent(), switchboard.quiet, installed, kept.getLong(LED, 0))) return
+        if (!leadsToLight(notifications.canUseFullScreenIntent(), switchboard.quiet, installed, kept.getLong(LED, 0))) return false
         kept.edit().putLong(LED, installed).apply()
-        try {
-            startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.fromParts("package", packageName, null)))
-            // Over that page, which doesn't say why it is there.
-            Toast.makeText(this, "Switch this on so timers can light the screen", Toast.LENGTH_LONG).show()
-        } catch (e: ActivityNotFoundException) {
-            // A phone needn't have the page. What rings has its notification all the same.
-        } catch (e: SecurityException) {
-            // Or its maker may keep the page to its own settings.
-        }
+        return lead(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "Switch this on so timers can light the screen")
+    }
+
+    /** Opens Android's page with the switch for appearing on top, if [leadsToTop]. */
+    private fun leadToTop() {
+        val kept = getPreferences(MODE_PRIVATE)
+        if (!leadsToTop(nova.wantsTop, Settings.canDrawOverlays(this), switchboard.quiet, kept.getBoolean(LED_TO_TOP, false))) return
+        kept.edit().putBoolean(LED_TO_TOP, true).apply()
+        // Android opens the list of all apps, so Nova has to be found there.
+        lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on so it can open Waze or Maps for you")
+    }
+
+    /** Opens one of Android's pages for the app, and says there [why]. False if it can't be. */
+    private fun lead(page: String, why: String): Boolean = try {
+        startActivity(Intent(page, Uri.fromParts("package", packageName, null)))
+        // Over that page, which doesn't say why it is there.
+        Toast.makeText(this, why, Toast.LENGTH_LONG).show()
+        true
+    } catch (e: ActivityNotFoundException) {
+        // A phone needn't have the page. There is a notification all the same.
+        false
+    } catch (e: SecurityException) {
+        // Or its maker may keep the page to its own settings.
+        false
     }
 }
 

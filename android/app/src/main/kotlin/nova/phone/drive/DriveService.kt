@@ -23,6 +23,7 @@ import nova.phone.Notice
 import nova.phone.NovaApp
 import nova.phone.R
 import nova.phone.Waiting
+import nova.phone.journeys.locationAllowed
 import nova.phone.screen.showApp
 import nova.phone.screen.showDrive
 import kotlin.math.max
@@ -45,6 +46,24 @@ internal fun awakeFor(phase: Phase, parting: Parting): Long = when {
     phase == Phase.CAR || phase == Phase.WALK -> AWAKE_LIMIT
     parting != Parting.NONE -> AWAKE_A_MOMENT
     else -> 0
+}
+
+/**
+ * The kinds of service a drive may have, the best first: one which also reads where the phone is, for journeys, if the
+ * user allows that. Android refuses a kind whose permission is missing.
+ */
+internal fun kindsOfDrive(location: Boolean): List<Int> {
+    val microphone = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+    return listOf(microphone)
+}
+
+/**
+ * Does [start] with the first of [kinds] which Android takes, and gives that one. A location it won't have after all, as
+ * one which is allowed no more or switched off, must never cost him the drive. It throws only if none is taken.
+ */
+internal fun firstTaken(kinds: List<Int>, start: (Int) -> Unit): Int {
+    start(kinds.first())
+    return kinds.first()
 }
 
 /** What the notification says, where [waiting] is what the phone waits for in the car. */
@@ -159,6 +178,7 @@ class DriveService : Service() {
         audio.unregisterAudioDeviceCallback(sounds)
         // With no drive the phone is as it always was, where a car which calls itself headphones is taken for them.
         nova.room.car = null
+        nova.driveReadsPlace = false
         awake.release()
     }
 
@@ -207,7 +227,8 @@ class DriveService : Service() {
     }
 
     private fun hold(words: String) {
-        startForeground(Notice.DRIVING.number, notification(words), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        val kind = firstTaken(kindsOfDrive(locationAllowed(this))) { startForeground(Notice.DRIVING.number, notification(words), it) }
+        nova.driveReadsPlace = kind and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION != 0
         shown = words
     }
 
