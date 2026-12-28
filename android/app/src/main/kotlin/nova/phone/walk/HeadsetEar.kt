@@ -107,6 +107,9 @@ internal class HeadsetEar(
     private var lingers = false
     private var released = false
 
+    // What the last piece of silence which is still to be given is known by.
+    private var living: Any? = null
+
     // Who is told, and what they were last told of its turning.
     private var follower: Comings? = null
     private var turning = false
@@ -309,8 +312,11 @@ internal class HeadsetEar(
 
     /** Has the recording go on at the brain until there is something to hear. It counts what it is given, so this is next to nothing. */
     private fun stayAlive(on: (ByteArray) -> Unit) {
+        // The last one may still be waiting, as after a press within a second of the opening.
+        val now = Any()
+        living = now
         later(ALIVE) {
-            if (state != State.HERE && synchronized(lock) { onPiece === on }) {
+            if (living === now && state != State.HERE && synchronized(lock) { onPiece === on }) {
                 on(ByteArray(PIECE))
                 stayAlive(on)
             }

@@ -236,8 +236,14 @@ You have to have picked your car once, even for a walk.
 
 - Your music pauses at the press. While you speak, Bluetooth turns all sound to the quality of a phone call. It is back to normal for the answer, and for your music after it.
 - **In a conversation** ("let's talk") the headphones stay at that quality until it is over, and Nova's voice too. She has the volume of a phone call then, which the volume keys change while it lasts.
-- A press while you speak ends what you are saying, and one over an answer stops it. One before the short sound does nothing. A press also stops a timer or an alarm.
-- If the headphones' microphone hasn't come after five seconds, the phone uses its own. You hear the same short sound.
+- **While the headphones listen, they and Android take it for a phone call.** So the button you press then is the one which hangs up a call. On some headphones that is another press than the one which starts Nova.
+  - While you speak, it means that you have finished, and Nova answers.
+  - While Nova speaks in a conversation, she stops and listens again. Wait for the short sound.
+  - While a conversation waits and you have said nothing, it ends the conversation. You hear the falling sound.
+- **Press once and wait for the short sound.** Android passes on a press at most every five seconds, and one before the sound can cost you the headphones' microphone for that request.
+- Outside a conversation, a press stops a timer or an alarm.
+- If the headphones' microphone hasn't come after five seconds, the phone uses its own. You hear the same short sound. In a conversation it doesn't, as the phone may be in your pocket: the conversation ends.
+- A bad moment of Bluetooth in which the headphones drop out while they listen looks the same as a press.
 - During a phone call a press does nothing to do with Nova.
 - A tap on the orb does the same as a press.
 

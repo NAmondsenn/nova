@@ -139,6 +139,8 @@ Nova's app for Android says what is wrong in a few words, on its first screen or
 - **Nothing at all, or another assistant answers.** [Which app the press is for](install/phone.md#which-app-the-press-is-for) has the two things to set: the headphones' own app, and Android's question.
 - **Nova opens instead of listening.** Hands-free is off. Press "Hands-free mode" first.
 - **It works unlocked and not locked.** Android asked which app to use, and you picked "Just once". Press again with the phone unlocked, and pick "Always".
+- **The second press does nothing.** Android passes one on at most every five seconds. While the headphones listen it has to be the press which hangs up a call: [On a walk](install/phone.md#on-a-walk) has what it does.
+- **A conversation ends by itself.** The headphones' microphone dropped out, which looks the same as a press, or couldn't be had again. Press and say "let's talk".
 - **The short sound takes five seconds.** The headphones' microphone didn't come, and Nova hears you by the phone's own. See that the headphones are allowed calls: Android's Settings, Connected devices, the headphones, "Calls". Another app in a call has their microphone too.
 - **The screen says "Tap to talk" with headphones on.** Nova has to be allowed "Nearby devices" to tell headphones from a speaker or a car: Android's page for the app, Permissions.
 - **Everything sounds like a phone call.** That is so while you speak and through a conversation. If it stays so afterwards, end hands-free. If that doesn't help, force Nova to stop in Android's page for the app, which gives the headphones back.
