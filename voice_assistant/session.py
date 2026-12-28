@@ -1711,6 +1711,21 @@ class Session:
         if feed is not None:
             self.satellite.stop_listening(feed)
 
+    def _pressed_for_the_end(self, feed: AudioFeed) -> bool:
+        """
+        Whether a press on his headphones, on a walk, ended a turn of a conversation in which he had said
+        nothing: that is his way to end the conversation with the phone in a pocket, as "that's all" is. To the
+        phone the press looks as if the headphones' microphone had gone, so it says the same when it can't have
+        that again - and there is nothing left to hear him with then. A tap elsewhere only ends the turn.
+
+        Args:
+            feed: What the satellite sent of the turn, which is over.
+
+        Returns:
+            True if the conversation is to end.
+        """
+        return feed.pressed and self.satellite.drive == "walk"
+
     def _conversation_here(self) -> bool:
         """Whether an open conversation is on at this satellite."""
         talk = self.brain.open_conversation
@@ -2695,7 +2710,9 @@ class Session:
             listening.cancel()
             timeline.note(outcome="no_speech")
             # Between a conversation's turns, nothing heard is said nothing of: the next begins.
-            if not open_turn:
+            if conversing and self._pressed_for_the_end(feed):
+                self.end_conversation("pressed")
+            elif not open_turn:
                 self._not_heard(pressed)
             elif follow_up:
                 self._still_asked()
@@ -2723,7 +2740,9 @@ class Session:
             self._note_if_long(report, timeline, text, stt_error="error" in (transcription or {}))
         if not text.strip():
             timeline.note(outcome="nothing_transcribed")
-            if open_turn:
+            if conversing and self._pressed_for_the_end(feed):
+                self.end_conversation("pressed")
+            elif open_turn:
                 # Between a conversation's turns, sound heard as nothing - a cough, a door, words
                 # imagined in noise - is said nothing of, as the next turn simply begins. Only
                 # Nemotron failing is said.

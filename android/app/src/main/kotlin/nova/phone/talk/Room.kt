@@ -126,14 +126,29 @@ private const val MODE_LAGS = 2000L
  * Whether the phone is in a call, by its [mode], which every kind of call has. While Nova has a headset's microphone she
  * has the mode of other apps' calls herself, from [taken] to [given], and must neither take that for a call nor miss one
  * which begins meanwhile: the mode stays as it is then. So she goes by [sounds] too, the usage and the content type of
- * all which plays now. [now] is any clock in milliseconds. All of it is for any thread.
+ * all which plays now: with more of a call's than she [plays] herself there is one. [now] is any clock in milliseconds. All of it is for any thread.
  */
 class CallMode(private val mode: () -> Int, private val sounds: () -> List<Pair<Int, Int>>, private val now: () -> Long) {
     @Volatile private var own = false
     @Volatile private var lags: Long? = null
 
-    /** Nova begins a sound which plays as a call's does, or has ended one. */
-    fun plays(on: Boolean) {}
+    // How many sounds of Nova's own play as a call's do, and when those which no longer do ended. Guarded by the second.
+    private var playing = 0
+    private val ended = ArrayDeque<Long>()
+
+    /** Nova begins a sound of her own which plays as a call's does, or has ended or paused one. She says the first before she does it. */
+    fun plays(on: Boolean) {
+        synchronized(ended) {
+            playing += if (on) 1 else -1
+            if (!on) ended.addLast(now())
+        }
+    }
+
+    /** How many of all such sounds may be hers. Android goes on naming one for a moment after its end. */
+    private fun hers() = synchronized(ended) {
+        while (ended.isNotEmpty() && now() - ended.first() >= SETTLES) ended.removeFirst()
+        playing + ended.size
+    }
 
     /** Nova is about to ask for the mode. */
     fun taken() {
@@ -158,14 +173,18 @@ class CallMode(private val mode: () -> Int, private val sounds: () -> List<Pair<
                 AudioManager.MODE_IN_COMMUNICATION -> {}
                 else -> return true
             }
-            val hers = own || lags.let { it != null && now() < it }
-            return !hers || sounds().any(::isCalls)
+            val mine = own || lags.let { it != null && now() < it }
+            return !mine || sounds().count { it.first in CALLS } > hers()
         }
-}
 
-/** Whether a sound of that usage and content type is a call's. Nova's own is called music while she plays one in its way. */
-private fun isCalls(sound: Pair<Int, Int>) = sound.second != AudioAttributes.CONTENT_TYPE_MUSIC &&
-    (sound.first == AudioAttributes.USAGE_VOICE_COMMUNICATION || sound.first == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+    companion object {
+        /** How long after the end of a sound of Nova's Android may still name it, in milliseconds. */
+        const val SETTLES = 1000L
+
+        /** The usages of a call's sounds, and of Nova's own while she plays them in its way. */
+        private val CALLS = setOf(AudioAttributes.USAGE_VOICE_COMMUNICATION, AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+    }
+}
 
 /** The usage and the content type of each sound, as Android has them. */
 private fun kindsOf(configs: List<AudioPlaybackConfiguration>) = configs.map { it.audioAttributes.usage to it.audioAttributes.contentType }

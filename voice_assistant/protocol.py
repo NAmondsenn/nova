@@ -20,7 +20,9 @@ After the handshake, what a satellite sends the brain:
     audio  (payload: 16-bit samples at 16kHz)
     audio_end  {"reason": "limit"|"cancelled"|"pressed"}  (pressed: a push-to-talk
         satellite's recording ended on another press; cancelled: given up, as the satellite
-        stops or its microphone gives nothing)
+        stops or its microphone gives nothing. On a walk a turn of a conversation which is
+        pressed with nothing said in it ends the conversation, and a phone says pressed as well
+        when it can't have the headphones' microphone again)
     played  {"id": ..., "stopped": ..., "position": ...}
     progress  {"id": ..., "position": ...}
     away  {"rang": [ids], "dismissed": [ids], "ringing": [ids], "snoozed"?: {id: ...}}  (what rang

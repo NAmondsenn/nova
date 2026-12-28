@@ -156,7 +156,8 @@ class PhoneHeadsetTest {
     }
 
     @Test fun `the car is no headset, and nor is the phone itself`() {
-        Android.devices -= his
+        // Android takes the two for equal.
+        Android.devices.removeAll { it === his }
         assertFalse(headset.there)
         assertFalse(headset.take())
         assertGivenBack()

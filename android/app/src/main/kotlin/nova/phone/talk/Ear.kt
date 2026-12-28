@@ -11,6 +11,18 @@ import nova.phone.wake.Listener
 import nova.phone.walk.HeadsetEar
 import kotlin.concurrent.thread
 
+/** Told by an ear which comes and goes, as a headset does, on the thread which has it open and close. */
+interface Comings {
+    /** It begins to come or to go, or with false it has. Whatever is played meanwhile may not be heard, so it has to wait. */
+    fun turning(on: Boolean)
+
+    /** The user pressed the button of his headphones while it was here. It is on its way out, and only stays with [Ear.fetch]. */
+    fun pressed()
+
+    /** It couldn't be had again for the recording which is open, and there is no other to go on with. */
+    fun missing()
+}
+
 /** The microphone. */
 interface Ear {
     /**
@@ -34,18 +46,13 @@ interface Ear {
     /** Whether it is to stay there from one recording to the next, as through a conversation. */
     fun keep(on: Boolean) {}
 
-    /**
-     * Called with true as such a one begins to come or to go, and with false once it has, on the thread which calls the
-     * rest. Whatever is played meanwhile may not be heard, so it has to wait. Most ears never call it.
-     */
-    var onTurning: (Boolean) -> Unit
-        get() = {}
-        set(told) {}
+    /** Has [who] told of its comings and goings, of which most ears have none. */
+    fun follow(who: Comings) {}
 }
 
 /**
  * Talk's ear: the [phone]'s own microphone, what listens for the wake word while that does, or on a walk the [headset]'s,
- * which goes back to the phone's by itself where there is none. Only one of them is ever open. All of it is for Talk's
+ * which is the phone's by itself where there is none. Only one of them is ever open. All of it is for Talk's
  * thread, so that none can begin while another is being closed.
  */
 internal class Ears(private val phone: Ear, private val listener: Listener?, private val headset: HeadsetEar? = null) : Ear {
@@ -58,6 +65,8 @@ internal class Ears(private val phone: Ear, private val listener: Listener?, pri
         if (on == listening) return
         close()
         listening = on
+        // In the car nothing is heard by the headphones, so nothing has to wait for them to change back.
+        if (on) headset?.release()
         if (on) listener.start() else listener.stop()
     }
 
@@ -76,9 +85,9 @@ internal class Ears(private val phone: Ear, private val listener: Listener?, pri
 
     override fun keep(on: Boolean) = usual.keep(on)
 
-    override var onTurning: (Boolean) -> Unit
-        get() = headset?.onTurning ?: {}
-        set(told) { headset?.onTurning = told }
+    override fun follow(who: Comings) {
+        headset?.follow(who)
+    }
 
     override fun open(onPiece: (ByteArray) -> Unit) =
         if (listening) listener!!.openNow(onPiece) else usual.open(onPiece)

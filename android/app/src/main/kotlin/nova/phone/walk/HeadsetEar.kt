@@ -7,6 +7,7 @@ import android.media.AudioPlaybackConfiguration
 import android.os.Handler
 import android.os.Looper
 import nova.phone.talk.CallMode
+import nova.phone.talk.Comings
 import nova.phone.talk.Ear
 import nova.phone.talk.PIECE
 
@@ -51,13 +52,21 @@ private const val BACK_BY = 3000L
 /** How long after that something played is sure to be heard from its start, as the headphones change over too. */
 private const val SETTLED = 500L
 
+/** How long the end of the walk may take to be seen, if the music's way wasn't back as the headphones have gone. */
+private const val GONE_BY = 1000L
+
 /**
  * Talk's ear on a walk with headphones on: their own microphone, as the phone is in a pocket. It is only taken as he is
  * to be heard, and let go of in [close], or once it needn't be [keep]t any more, as it spoils the sound of everything.
  *
- * It takes a second to come, and so does the music's sound to be back after it. For both of those times [onTurning]
- * has whatever is to be played wait. A headset which doesn't come, or which goes, is done without: [instead], the
- * phone's own microphone, has the recording then, and those after it for as long as it would have been kept.
+ * It takes a second to come, and so does the music's sound to be back after it, and whatever is to be played waits for
+ * both. A headset which doesn't come is done without: [instead], the phone's own microphone, has the recording then. Not
+ * so in a conversation, nor for a recording which had the headset already: he would talk to a phone in his pocket. So
+ * that is said to be missing. Each recording tries the headset anew.
+ *
+ * **His press on the headphones' button** doesn't come from Android as a press while the headset is taken. For Android
+ * and for the headphones that is a call, so the button hangs up, and the headset goes. So a headset which goes by itself,
+ * with the headphones still connected, is his press. A short fault of Bluetooth's can't be told from that.
  *
  * [microphone] is the headset's, to be opened only while it is [Headset.here]. It stays open for as long as the headset
  * is kept, and what it hears goes nowhere while there is no recording: Android gives the headset to others after six
@@ -86,21 +95,27 @@ internal class HeadsetEar(
 
     // Whether it was asked for while it was still going, and is to be taken again once it has.
     private var again = false
+
+    // Whether it is to be kept from one recording to the next, and whether it has been here for this one or since then.
     private var kept = false
+    private var had = false
 
-    // What onTurning was last given.
-    private var turning = false
-
-    // Whether it has failed him, and isn't tried again until it is no longer to be kept.
+    // Whether it can't be had for this recording.
     private var without = false
+
+    // Whether its going is still waited for though its time is over, and whether nobody is to wait for it any more.
+    private var lingers = false
+    private var released = false
+
+    // Who is told, and what they were last told of its turning.
+    private var follower: Comings? = null
+    private var turning = false
 
     /** Whether it is taken, or on its way: what is played now is played as a call is. */
     val taken get() = state == State.COMING || state == State.HERE
 
     /** Whether it is that, or the music's own way isn't back yet. Android's list of what is connected may lack the headphones. */
     val holds get() = state != State.AWAY
-
-    override var onTurning: (Boolean) -> Unit = {}
 
     /** Called when it no longer [holds]. */
     @Volatile var onOver: () -> Unit = {}
@@ -109,28 +124,36 @@ internal class HeadsetEar(
         headset.onChanged = { later(0) { changed() } }
     }
 
+    override fun follow(who: Comings) {
+        follower = who
+    }
+
     override fun fetch() {
+        released = false
         when {
             without || taken -> {}
             // Taken now, its going could be mistaken for the next one's.
             state == State.GOING -> again = true
             headset.there -> take()
         }
+        tellTurning()
     }
 
     override fun open(onPiece: (ByteArray) -> Unit): Boolean {
         fetch()
-        if (!taken && !again) {
+        if (!taken && !again && !had && !(kept && without)) {
             insteadOpen = instead.open(onPiece)
             return insteadOpen
         }
         synchronized(lock) { this.onPiece = onPiece }
-        stayAlive(onPiece)
+        // Whoever opens it has yet to be done with that.
+        if (taken || again) stayAlive(onPiece) else later(0) { if (synchronized(lock) { this.onPiece === onPiece }) follower?.missing() }
         return true
     }
 
     override fun close() {
         end()
+        without = false
         if (!kept) leave()
     }
 
@@ -144,9 +167,17 @@ internal class HeadsetEar(
     fun leave() {
         end()
         kept = false
+        had = false
         without = false
         again = false
         if (taken) letGo()
+        tellTurning()
+    }
+
+    /** Nothing has to wait for it any more, until it is next asked for. */
+    fun release() {
+        released = true
+        tellTurning()
     }
 
     private fun recording() = insteadOpen || synchronized(lock) { onPiece != null }
@@ -161,36 +192,61 @@ internal class HeadsetEar(
 
     private fun take() {
         if (!headset.take()) {
-            doWithout()
+            fail()
             return
         }
         turn(State.COMING)
-        if (headset.here) {
-            come()
-            return
-        }
         val now = mark
-        later(COMES_BY) { if (mark === now) doWithout() }
+        later(COMES_BY) { if (mark === now) fail() }
+        if (headset.here) come()
     }
 
     private fun changed() {
         if (state == State.COMING && headset.here) come()
-        // Switched off, or a call has taken it.
-        if (state == State.HERE && !headset.here) doWithout()
+        if (state == State.HERE && !headset.here) goneByItself()
     }
 
     private fun come() {
-        // The microphone first, so that he is heard from the sound on which tells him to speak.
-        if (microphone.open { piece -> synchronized(lock) { onPiece?.invoke(piece) } }) turn(State.HERE) else doWithout()
+        val now = mark
+        val settles = headset.settles
+        if (settles > 0) later(settles) { if (mark === now && headset.here) arrive() } else arrive()
     }
 
-    private fun doWithout() {
+    private fun arrive() {
+        // The microphone first, so that he is heard from the sound on which tells him to speak.
+        if (!microphone.open { piece -> synchronized(lock) { onPiece?.invoke(piece) } }) return fail()
+        had = true
+        turn(State.HERE)
+    }
+
+    private fun goneByItself() {
+        letGo()
+        // One which goes on takes it again, and has something to live on until then.
+        synchronized(lock) { onPiece }?.let(::stayAlive)
+        if (headset.there) {
+            follower?.pressed()
+        } else {
+            // Switched off, most likely, which ends the walk. Android may only have left them out for a moment.
+            again = recording()
+            tellTurning()
+        }
+    }
+
+    /** It can't be had. */
+    private fun fail() {
         without = true
         again = false
-        val current = synchronized(lock) { onPiece.also { onPiece = null } }
+        val current = synchronized(lock) { onPiece }
         // All of this one is over before the other microphone opens.
         if (taken) letGo()
-        if (current != null) insteadOpen = instead.open(current)
+        if (current != null) {
+            if (had || kept) {
+                follower?.missing()
+            } else {
+                synchronized(lock) { onPiece = null }
+                insteadOpen = instead.open(current)
+            }
+        }
         tellTurning()
     }
 
@@ -210,33 +266,45 @@ internal class HeadsetEar(
         later(LOOK) {
             when {
                 mark !== now -> {}
-                headset.back -> later(SETTLED) { if (mark === now) over() }
+                headset.back -> later(SETTLED) { if (mark === now) over(back = true) }
                 left > LOOK -> lookBack(left - LOOK)
-                else -> over()
+                else -> over(back = false)
             }
         }
     }
 
-    private fun over() {
+    private fun over(back: Boolean) {
+        // They may have been switched off, and what Nova says would go on aloud from the phone until that is seen.
+        lingers = !back
         turn(State.AWAY)
         onOver()
+        if (lingers) {
+            val now = mark
+            later(GONE_BY) {
+                if (mark === now) {
+                    lingers = false
+                    tellTurning()
+                }
+            }
+        }
         if (!again) return
         again = false
-        if (headset.there) take() else doWithout()
+        if (headset.there) take() else fail()
     }
 
     private fun turn(to: State) {
         state = to
         mark = Any()
+        if (to != State.AWAY) lingers = false
         tellTurning()
     }
 
     private fun tellTurning() {
         // Between its going and its coming again there is no moment in which anything could be played.
-        val now = state == State.COMING || state == State.GOING || again
+        val now = !released && (state == State.COMING || state == State.GOING || again || lingers)
         if (now == turning) return
         turning = now
-        onTurning(now)
+        follower?.turning(now)
     }
 
     /** Has the recording go on at the brain until there is something to hear. It counts what it is given, so this is next to nothing. */
@@ -257,7 +325,8 @@ private val KINDS = listOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYP
 /**
  * Android's own way to one, as for a call: a phone mode, which [mode] is told of so that nobody takes it for one, and a
  * device to talk through. Both are this app's wish alone, which Android forgets if the app ends, and a call has its own.
- * So taking them back changes nothing of a call's. Which device is a headset, and not the user's car, [room] says.
+ * So taking them back changes nothing of a call's. [isUsers] is whether a device is a headset of the user's and not his
+ * car, and [throughHeadphones] whether music goes to headphones now.
  */
 class PhoneHeadset(
     context: Context, private val mode: CallMode, private val isUsers: (AudioDeviceInfo) -> Boolean, private val throughHeadphones: () -> Boolean,
@@ -281,11 +350,20 @@ class PhoneHeadset(
         onChanged()
     }
 
+    private val look = Runnable { onCall() }
     private val playing = object : AudioManager.AudioPlaybackCallback() {
-        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) = onCall()
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+            onCall()
+            // One which began just after a sound of Nova's own can only be told from that once it has settled.
+            main.removeCallbacks(look)
+            main.postDelayed(look, CallMode.SETTLES + LOOK)
+        }
     }
 
     override val there get() = headset() != null
+
+    // Of Bluetooth's usual kind Android says so once it can be heard. Of its low energy it does as soon as it is asked for.
+    override val settles: Long get() = if (wanted == AudioDeviceInfo.TYPE_BLE_HEADSET) SETTLED else 0L
 
     private fun headset() = audio.availableCommunicationDevices.filter { it.type in KINDS && isUsers(it) }
         .minByOrNull { KINDS.indexOf(it.type) }

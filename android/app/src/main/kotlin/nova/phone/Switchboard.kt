@@ -291,6 +291,8 @@ class Switchboard(
         }
         ears = Ears(ear, listener, headsetEar)
         talk = Talk(::send, ears, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
+        // In a conversation, for which any other tap is. What the brain rings then goes on.
+        talk.pressStops = { ringer.ringing.also { if (it) ringer.dismiss() } }
         wakeFiles = files?.let { WakeFiles(File(it, "wake")) { type, fields -> send(up, type, fields) } }
         event { read() }
     }

@@ -201,7 +201,8 @@ class OpenConversation:
 
         Args:
             reason: Why: "said", "switch", "idle", "not for nova", "muted", "gone",
-                "music" (the user played some on his phone) or "failed" (a turn went wrong).
+                "music" (the user played some on his phone), "pressed" (a press on his
+                headphones, on a walk) or "failed" (a turn went wrong).
             satellite: Where it is to be ended. If given and the conversation is on
                 elsewhere, it is left be - a satellite going just as one starts at another
                 can't end that one.

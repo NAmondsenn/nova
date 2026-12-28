@@ -174,6 +174,7 @@ class NovaApp : Application() {
         // Both, as the phone rings by itself with no link.
         for (mouth in listOf(voice, bell)) mouth.inCar = { switchboard.ringsInCar && room.playsInCar }
         voice.onHeadset = { switchboard.onHeadset }
+        voice.onPlaysAsCall = mode::plays
         switchboard.join(PhoneEar(this), voice, room,
             // Where it can be read before the first unlock, for what rings then. Nothing else is kept there.
             AlarmCopy(File(createDeviceProtectedStorageContext().filesDir, "alarms.json"), System::currentTimeMillis),

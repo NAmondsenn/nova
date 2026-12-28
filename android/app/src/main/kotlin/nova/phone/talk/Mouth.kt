@@ -198,6 +198,9 @@ class PhoneMouth(context: Context) : Mouth {
     /** Whether the headphones' microphone is taken now, which is asked as each sound begins, on the same thread. */
     @Volatile var onHeadset: () -> Boolean = { false }
 
+    /** Told as a sound which plays as a call's does begins and ends to play, before the one and after the other, on any thread. */
+    @Volatile var onPlaysAsCall: (Boolean) -> Unit = {}
+
     /** How many sounds Android plays from here now as it does another app's music, from any thread. */
     val asMusic get() = voices.values.count { it.asMusic }
 
@@ -243,7 +246,7 @@ class PhoneMouth(context: Context) : Mouth {
             else -> VOICE
         }
         val track = makeTrack(attributes, rate, channels) ?: return false
-        val voice = Voice(track, volume, paused, held, late) { onPlayed }
+        val voice = Voice(track, volume, paused, held, late, onPlaysAsCall.takeIf { attributes === IN_CALLS_WAY }) { onPlayed }
         voices[id] = voice
         thread(name = "mouth-$id") {
             voice.play()
@@ -283,9 +286,9 @@ class PhoneMouth(context: Context) : Mouth {
         val VOICE: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
-        /** The same through a headset whose microphone is taken. No call says that it is music, which is how [CallMode] knows this. */
+        /** The same through a headset whose microphone is taken. */
         val IN_CALLS_WAY: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
         /** What goes off by itself, which the phone's silent mode leaves alone too. */
         val ALARM: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
@@ -296,11 +299,11 @@ class PhoneMouth(context: Context) : Mouth {
 /**
  * One sound being played. A thread of its own runs [play] and then [finish], and gives Android no
  * more at a time than it has room for, so that whoever adds a long reply never waits for it. [late] is as [Outgoing]
- * has it.
+ * has it. [onPlays] is told as it begins and ends to play, paused or stopped as well.
  */
 private class Voice(
     private val track: AudioTrack, private var volume: Float, private var paused: Boolean, private var held: Boolean,
-    late: Long, private val onPlayed: () -> OnPlayed?,
+    late: Long, private val onPlays: ((Boolean) -> Unit)?, private val onPlayed: () -> OnPlayed?,
 ) {
     /** How late it was last heard, for the sound after it. */
     @Volatile var late = late
@@ -333,6 +336,9 @@ private class Voice(
     @Volatile var stopped = false
         private set
 
+    // What onPlays was last told.
+    private var plays = false
+
     // Where the volume is on its way to, and how far it goes in a millisecond.
     private var goal = volume
     private var speed = 0.0
@@ -349,7 +355,15 @@ private class Voice(
 
     init {
         track.setVolume(volume)
+        tellPlays()
         if (!waits) track.play()
+    }
+
+    private fun tellPlays() {
+        val now = !waits && !stopped && !released
+        if (now == plays) return
+        plays = now
+        onPlays?.invoke(now)
     }
 
     @Synchronized fun add(pcm: ByteArray) {
@@ -384,6 +398,7 @@ private class Voice(
         val before = waits
         change()
         if (waits == before) return
+        tellPlays()
         if (waits) track.pause() else track.play()
         resumed = System.nanoTime()
     }
@@ -393,6 +408,7 @@ private class Voice(
         stopped = true
         // At once, where the thread is a moment later.
         track.pause()
+        tellPlays()
     }
 
     fun play() {
@@ -406,6 +422,7 @@ private class Voice(
         val position = min(head, added) * Protocol.SAMPLE_RATE / rate
         released = true
         track.release()
+        tellPlays()
         return position
     }
 

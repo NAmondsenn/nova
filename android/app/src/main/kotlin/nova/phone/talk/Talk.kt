@@ -86,6 +86,9 @@ class Talk(
     // Null until the link has first said, and again from quit until the next one says.
     private var up: Boolean? = null
 
+    /** Asked at a press on the headphones which the ear heard of, whether it has stopped something else, such as a ring. */
+    var pressStops: () -> Boolean = { false }
+
     // The recording being sent. The microphone is open while there is one, and at no other time.
     private var recording: Recording? = null
 
@@ -173,16 +176,35 @@ class Talk(
         room.onChanged = { later(0) { roomChanged() } }
         room.onInterrupted = { on -> later(0) { if (quieting) interrupted(on) } }
         room.onTaken = { later(0) { soundTaken() } }
-        ear.onTurning = { on ->
-            turning = on
-            holdMouth()
-            // Whatever has it turn may not have finished.
-            later(0) { settle() }
-        }
+        ear.follow(object : Comings {
+            override fun turning(on: Boolean) {
+                turning = on
+                holdMouth()
+                // Whatever has it turn may not have finished.
+                later(0) { settle() }
+            }
+
+            override fun pressed() {
+                // With something else stopped by it, what goes on here goes on as it was.
+                if (pressStops()) ear.fetch() else act(early = false)
+            }
+
+            override fun missing() {
+                // Which has the brain end a conversation on a walk, as he has said nothing in it.
+                endRecording("pressed", answered = false)
+                settle()
+            }
+        })
     }
 
-    /** The user tapped: it starts a recording, or ends the one being made, or cuts in on a conversation's reply. */
-    fun tap() {
+    /**
+     * The user tapped: it starts a recording, or ends the one being made, or cuts in on a conversation's reply. A press on
+     * the headphones does the same, whether that comes here or by the ear.
+     */
+    fun tap() = act(early = turning)
+
+    /** With [early], nothing is heard yet of what he has yet to begin to say, and he only presses again. */
+    private fun act(early: Boolean) {
         lookForCall()
         val current = recording
         when {
@@ -191,8 +213,7 @@ class Talk(
             waiting != null -> waiting = null
             current == null -> if (up == true) begin() else waitForBrain()
             current.open && sounds.replying() -> cutIn(current)
-            // Pressed again as nothing is heard yet, of what he has yet to begin to say.
-            turning -> {}
+            early -> {}
             else -> endRecording("pressed", answered = true)
         }
         settle()
@@ -380,6 +401,8 @@ class Talk(
     private fun cutIn(current: Recording) {
         sounds.stop { it.kind == "reply" }
         quietOthers()
+        // A press on the headphones has let go of them.
+        ear.fetch()
         if (tell("cut_in", "recording" to current.id)) playTapped() else linked(false)
     }
 
