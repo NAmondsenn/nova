@@ -9439,3 +9439,25 @@ def test_an_older_app_and_every_other_satellite_is_never_asked_where_it_is(make_
     assert session.actions.phone is None and not session.intents.goes_places()
     assert session.intents.match("Where am I?") is None and session.intents.match("Take me to work.") is None
     assert not other.messages("where")
+
+
+def test_a_journey_asked_for_outright_is_opened_after_the_time_and_what_came_of_it_is_said(brain, make_session, connect):
+    satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=7)
+    session = make_session(satellite)
+    way = {"place": "Work", "destination": "the station", "mode": "driving", "app": "waze"}
+    order = []
+
+    def open_way(place, destination, mode, app, phone, satellite=None):
+        order.append(list(brain.tts.said))
+        phone.open_journey(app, place, mode, wait=0)
+        return {"success": True, "message": "It's in your notifications.", "as_asked": False}
+
+    session.actions.journeys = SimpleNamespace(
+        ask=lambda *args, phone, open_in, **kwargs: {"success": True, "message": "It's 24 minutes to Work.",
+                                                     "opens": Action("open_journey", way)} if open_in else {},
+        open_way=open_way)
+    session._reply_to("Take me to work.", follow_up=False, timeline=FakeTimeline())
+    # The time is over before anything is opened on the phone, and the rest comes after.
+    assert order == [["It's 24 minutes to Work."]]
+    assert brain.tts.said == ["It's 24 minutes to Work.", "It's in your notifications."]
+    assert wait_for(lambda: phone.messages("open_journey"))
