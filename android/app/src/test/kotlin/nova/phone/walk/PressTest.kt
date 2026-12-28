@@ -722,6 +722,23 @@ class PressTest {
         }
     }
 
+    @Test fun `headphones which Android leaves out for a moment are taken again, and he is heard on`() {
+        walk()
+        press()
+        headset.comes()
+        headset.there = false
+        headset.comes(false)
+        headset.there = true
+        headset.back = true
+        pass(700)
+        assertEquals(2, headset.takes)
+        headset.comes()
+        hear(headsets)
+        assertArrayEquals(PIECE, pieces().last())
+        assertEquals(emptyList<Any?>(), ends())
+        assertFalse("phone's microphone opens" in log)
+    }
+
     @Test fun `a headset which goes as a call begins is no press`() {
         converse()
         reply("1")
