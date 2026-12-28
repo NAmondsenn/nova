@@ -74,7 +74,7 @@ internal fun firstTaken(kinds: List<Int>, start: (Int) -> Unit): Int {
     return kinds.last()
 }
 
-/** What the notification says, where [waiting] is what the phone waits for in the car. */
+/** What the notification says, where [waiting] is what the phone waits for in the car, and [headphones] are on or not. */
 internal fun noticeFor(phase: Phase, waiting: Waiting?, headphones: Boolean = false) = when (phase) {
     Phase.CAR -> when (waiting) {
         // Each comes from a thread of its own, so it may still be the last phase's.
@@ -82,7 +82,7 @@ internal fun noticeFor(phase: Phase, waiting: Waiting?, headphones: Boolean = fa
         else -> waiting.words
     }
     Phase.STOPPED -> Waiting.FOR_CAR.words
-    Phase.WALK -> "Walking: tap to talk"
+    Phase.WALK -> if (headphones) "Walking: press to talk" else "Walking: tap to talk"
     Phase.OFF -> OVER
 }
 
@@ -206,6 +206,8 @@ class DriveService : Service() {
             watch.picked(nova.room.carTypes)
             lookAtSounds()
         }
+        // Once their microphone has been let go of, nobody else may say whether the headphones are still there.
+        nova.switchboard.drive.headset(nova.room.headphonesThere)
         stayAwake()
         val words = words()
         if (shown != null && words != shown) {
@@ -231,7 +233,7 @@ class DriveService : Service() {
     private fun words(): String {
         val drive = nova.switchboard.drive
         // The start is still on its way, and what there is before it is said of a drive which is over.
-        return if (drive.on && drive.phase == Phase.OFF) "Starting" else noticeFor(drive.phase, nova.switchboard.waiting)
+        return if (drive.on && drive.phase == Phase.OFF) "Starting" else noticeFor(drive.phase, nova.switchboard.waiting, drive.headset)
     }
 
     private fun hold(words: String) {

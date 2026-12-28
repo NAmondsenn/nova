@@ -42,18 +42,21 @@ import nova.phone.link.watchNetwork
 import nova.phone.screen.DriveActivity
 import nova.phone.screen.MainActivity
 import nova.phone.screen.OverScreen
+import nova.phone.screen.PressActivity
 import nova.phone.screen.RingActivity
 import nova.phone.screen.askFingerprint
 import nova.phone.talk.PhoneEar
 import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
 import nova.phone.talk.TalkService
+import nova.phone.talk.callMode
 import nova.phone.talk.makeTalkChannel
 import nova.phone.talk.text
 import nova.phone.wake.Listener
 import nova.phone.wake.Listening
 import nova.phone.wake.PhoneSource
 import nova.phone.wake.VoiceRemover
+import nova.phone.walk.PhoneHeadset
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -153,16 +156,26 @@ class NovaApp : Application() {
         }, IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED)
         val voice = PhoneMouth(this)
         val bell = PhoneMouth(this)
-        room = PhoneRoom(this)
+        val mode = callMode(this)
+        room = PhoneRoom(this, mode)
+        val bellsRoom = PhoneRoom(this, mode, PhoneMouth.ALARM)
+        val headset = PhoneHeadset(this, mode, room)
+        headset.onCall = {
+            room.onChanged()
+            bellsRoom.onChanged()
+        }
+        room.headsetHeld = { switchboard.headsetHeld }
         room.own = { voice.asMusic + bell.asMusic }
         // Both, as the phone rings by itself with no link.
         for (mouth in listOf(voice, bell)) mouth.inCar = { switchboard.ringsInCar && room.playsInCar }
+        voice.onHeadset = { switchboard.onHeadset }
         switchboard.join(PhoneEar(this), voice, room,
             // Where it can be read before the first unlock, for what rings then. Nothing else is kept there.
             AlarmCopy(File(createDeviceProtectedStorageContext().filesDir, "alarms.json"), System::currentTimeMillis),
-            bell, PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
+            bell, bellsRoom, now = System::currentTimeMillis,
             ringerLater = worker("ringer"), wakeAt = { wakeAt(this, it) }, onMissed = { showMissed(this, it) },
-            onRing = { for (each in onRing) each() }, listener = listener(voice, bell), files = filesDir)
+            onRing = { for (each in onRing) each() }, listener = listener(voice, bell), files = filesDir,
+            headset = headset, headsetsEar = PhoneEar(this, headset = true))
         ringer.set()
         joinDrives { user.isUserUnlocked }
         joinJourneys()
@@ -279,19 +292,20 @@ class NovaApp : Application() {
     /**
      * Tells the Switchboard as the first of the app's screens can be seen, and once none can. The ring's isn't
      * one of them: it comes by itself, with the phone locked, and what rings has the link for as long as it needs.
+     * Nor is a press's, which nobody sees.
      */
     private inner class Fronts : ActivityLifecycleCallbacks {
         private var shown = 0
 
         // The next is started before the last is stopped, so that going from one to another isn't leaving.
         override fun onActivityStarted(activity: Activity) {
-            if (activity is RingActivity || shown++ > 0) return
+            if (activity is RingActivity || activity is PressActivity || shown++ > 0) return
             seen = true
             switchboard.front(true)
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (activity is RingActivity || --shown > 0) return
+            if (activity is RingActivity || activity is PressActivity || --shown > 0) return
             seen = false
             // He has seen it, and may be back tomorrow.
             driveRefused = false

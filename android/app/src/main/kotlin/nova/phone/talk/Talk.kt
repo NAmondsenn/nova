@@ -77,8 +77,11 @@ class Talk(
         var bytes = 0L
     }
 
-    /** One wake word. [overMap] is that the map has spoken since, or in the moment before it which goes with it. */
-    private class Wake(val preRoll: ByteArray, var overMap: Boolean)
+    /**
+     * One wake word, or with [pressed] a press which does the same. [overMap] is that the map has spoken since, or in the
+     * moment before it which goes with it.
+     */
+    private class Wake(val preRoll: ByteArray, val pressed: Boolean, var overMap: Boolean)
 
     // Null until the link has first said, and again from quit until the next one says.
     private var up: Boolean? = null
@@ -114,6 +117,9 @@ class Talk(
 
     // What the brain's quiet is known by while it counts, which is for those too.
     private var quieted: Any? = null
+
+    // Whether the ear, and with it the way of all which plays, is on its way to the headphones or back.
+    private var turning = false
 
     // Whether the map speaks, on a drive, and what its direction is known by while that is waited for.
     private var mapSpeaks = false
@@ -167,6 +173,12 @@ class Talk(
         room.onChanged = { later(0) { roomChanged() } }
         room.onInterrupted = { on -> later(0) { if (quieting) interrupted(on) } }
         room.onTaken = { later(0) { soundTaken() } }
+        ear.onTurning = { on ->
+            turning = on
+            holdMouth()
+            // Whatever has it turn may not have finished.
+            later(0) { settle() }
+        }
     }
 
     /** The user tapped: it starts a recording, or ends the one being made, or cuts in on a conversation's reply. */
@@ -179,6 +191,8 @@ class Talk(
             waiting != null -> waiting = null
             current == null -> if (up == true) begin() else waitForBrain()
             current.open && sounds.replying() -> cutIn(current)
+            // Pressed again as nothing is heard yet, of what he has yet to begin to say.
+            turning -> {}
             else -> endRecording("pressed", answered = true)
         }
         settle()
@@ -197,12 +211,13 @@ class Talk(
 
     /**
      * The wake word was said, and [preRoll] is what was heard just before. It does what a tap does, except that it
-     * ends no recording, and that what the user says is sent from the wake on. Nothing unless [hearsWake].
+     * ends no recording, and that what the user says is sent from the wake on. Nothing unless [hearsWake]. With [pressed]
+     * it was a press on the headphones or in the car instead, and nothing before it was for Nova.
      */
     fun woken(preRoll: ByteArray, pressed: Boolean = false) {
         if (!hearsWake()) return
         val current = recording
-        val wake = Wake(preRoll, overMap = direction != null)
+        val wake = Wake(preRoll, pressed, overMap = direction != null)
         if (current != null) cutIn(current) else if (up == true) begin(wake) else waitForBrain(wake)
         settle()
     }
@@ -343,7 +358,7 @@ class Talk(
         quietOthers()
         turn = true
         val id = "wake-${++taps}"
-        val told = if (wake == null) {
+        val told = if (wake == null || wake.pressed) {
             tell("wake", "talked_over" to talkedOver, "pre_roll" to 0, "recording" to id, "pressed" to true)
         } else {
             // In samples, and sent as the recording's first piece.
@@ -354,6 +369,8 @@ class Talk(
             linked(false)
             return
         }
+        // Before the sound, which is to be heard where that is, and not before it is there.
+        ear.fetch()
         // The brain has one played after a wake, which comes too late over a phone's link, and is refused as a reply.
         playTapped()
         record(Recording(id, tapped = true, open = false), wake)
@@ -390,7 +407,7 @@ class Talk(
     private fun record(new: Recording, wake: Wake? = null) {
         recording = new
         val onPiece: (ByteArray) -> Unit = { piece -> later(0) { heard(new, piece) } }
-        val opened = if (wake != null && !wake.overMap) ear.openWoken(onPiece) else ear.open(onPiece)
+        val opened = if (wake != null && !wake.overMap && !wake.pressed) ear.openWoken(onPiece) else ear.open(onPiece)
         if (!opened && wake != null) {
             // It has stopped listening since, as the drive goes on to something else, and there is nothing wrong with it.
             endRecording("cancelled", answered = false)
@@ -405,9 +422,10 @@ class Talk(
     private fun endRecording(reason: String?, answered: Boolean) {
         if (recording == null) return
         recording = null
+        val waits = direction != null || turning
         ear.close()
-        // Still waiting for the map, it would say that Nova listens once nothing does.
-        if (direction != null) mouth.stop(answer)
+        // Still waiting for the map or the headphones, it would say that Nova listens once nothing does.
+        if (waits) mouth.stop(answer)
         if (answered) thinking = true
         if (reason != null) tell("audio_end", "reason" to reason)
     }
@@ -560,15 +578,18 @@ class Talk(
         if (!now && direction == null) return
         val current = Any()
         direction = current
-        mouth.hold(true)
+        holdMouth()
         if (now) (waiting as? Wake)?.overMap = true
         later(if (now) MAP_MOST else MAP_AFTER) {
             if (direction === current) {
                 direction = null
-                mouth.hold(false)
+                holdMouth()
             }
         }
     }
+
+    /** All which plays here waits for the map, and while the headphones change over, which would swallow the start of it. */
+    private fun holdMouth() = mouth.hold(direction != null || turning)
 
     /** Another app, such as the map, has taken the sound for a moment, or given it back. */
     private fun interrupted(on: Boolean) {
@@ -654,8 +675,11 @@ class Talk(
 
     /** Brings the other apps, the app's own keeping alive and the screen into line with all the above. */
     private fun settle() {
-        // In the car a ring has the volume of his music, so that waits for the brain's too, as for the phone's own.
-        val quiet = !inCall && (inTurn || sounds.any { it.kind == "reply" || (driving && it.rings) })
+        // Between his words of a conversation the ear is still there, or he would wait a second for it each time.
+        ear.keep(conversing && !inCall)
+        // In the car a ring has the volume of his music, so that waits for the brain's too, as for the phone's own. And
+        // music which came back as the headphones change over could come from the phone's own speaker.
+        val quiet = !inCall && (inTurn || (turning && quieting) || sounds.any { it.kind == "reply" || (driving && it.rings) })
         if (quiet && !quieting) quietOthers()
         if (!quiet && quieting) {
             quieting = false
@@ -672,8 +696,8 @@ class Talk(
         }
         val faceNow = when {
             inCall && callShown != null -> Face.IN_CALL
-            recording != null -> Face.LISTENING
-            waiting != null -> Face.THINKING
+            recording != null && !turning -> Face.LISTENING
+            recording != null || waiting != null -> Face.THINKING
             up == false -> Face.NO_LINK
             sounds.any { it.spoken && !it.stopped } -> Face.SPEAKING
             thinking -> Face.THINKING

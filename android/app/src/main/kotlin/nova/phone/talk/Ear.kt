@@ -27,17 +27,30 @@ interface Ear {
 
     /** Closes it, if it is open. Nothing more is given to onPiece once this has returned. */
     fun close()
+
+    /** Has it be there for a recording which is about to be opened, for one which takes a while to come. */
+    fun fetch() {}
+
+    /** Whether it is to stay there from one recording to the next, as through a conversation. */
+    fun keep(on: Boolean) {}
+
+    /**
+     * Called with true as such a one begins to come or to go, and with false once it has, on the thread which calls the
+     * rest. Whatever is played meanwhile may not be heard, so it has to wait. Most ears never call it.
+     */
+    var onTurning: (Boolean) -> Unit
+        get() = {}
+        set(told) {}
 }
 
 /**
- * Talk's ear: the [phone]'s own microphone, or what listens for the wake word while that does. Only one of the two is
- * ever open. All of it is for Talk's thread, so that neither can begin while the other is being closed.
+ * Talk's ear: the [phone]'s own microphone, what listens for the wake word while that does, or on a walk the [headset]'s,
+ * which goes back to the phone's by itself where there is none. Only one of them is ever open. All of it is for Talk's
+ * thread, so that none can begin while another is being closed.
  */
 internal class Ears(private val phone: Ear, private val listener: Listener?, private val headset: HeadsetEar? = null) : Ear {
-    /** Whether there is a walk. */
-    fun walk(on: Boolean) {}
-
     private var listening = false
+    private var walking = false
 
     /** Has the wake word listened for, or no longer. It waits until that has begun or ended, and ends a recording. */
     fun listen(on: Boolean) {
@@ -48,35 +61,57 @@ internal class Ears(private val phone: Ear, private val listener: Listener?, pri
         if (on) listener.start() else listener.stop()
     }
 
+    /** Whether there is a walk. As one begins or ends that ends a recording, and lets go of the headset. */
+    fun walk(on: Boolean) {
+        if (on == walking) return
+        close()
+        headset?.leave()
+        walking = on
+    }
+
+    // Which of them a recording is made with, but for the one which listens.
+    private val usual get() = if (walking && headset != null) headset else phone
+
+    override fun fetch() = usual.fetch()
+
+    override fun keep(on: Boolean) = usual.keep(on)
+
+    override var onTurning: (Boolean) -> Unit
+        get() = headset?.onTurning ?: {}
+        set(told) { headset?.onTurning = told }
+
     override fun open(onPiece: (ByteArray) -> Unit) =
-        if (listening) listener!!.openNow(onPiece) else phone.open(onPiece)
+        if (listening) listener!!.openNow(onPiece) else usual.open(onPiece)
 
     /** False once it isn't listened for any more: the wake was the last thing heard. */
     override fun openWoken(onPiece: (ByteArray) -> Unit) = listening && listener!!.open(onPiece)
 
-    override fun close() = if (listening) listener!!.close() else phone.close()
+    override fun close() = if (listening) listener!!.close() else usual.close()
 }
 
 /** A tenth of a second, in bytes. */
-private const val PIECE = 3200
+internal const val PIECE = 3200
 
 /**
  * Opens the phone's own microphone, for 16-bit mono sound at 16 kHz, and starts it, or gives null if it can't
  * be had. Android keeps [buffer] bytes for a reader which is late. [prepare] is called before it starts.
+ *
+ * With [headset] it is the one the phone talks through now, as in a call, which has to be a headset's by then. Android
+ * takes Nova's phone mode away from her after six seconds without a microphone of this very kind.
  */
 // Whether the user has allowed the microphone is the screen's to ask. Refused, build throws.
 @SuppressLint("MissingPermission")
-internal fun openMicrophone(audio: AudioManager, buffer: Int, prepare: (AudioRecord) -> Unit = {}): AudioRecord? {
+internal fun openMicrophone(audio: AudioManager, buffer: Int, headset: Boolean = false, prepare: (AudioRecord) -> Unit = {}): AudioRecord? {
     var made: AudioRecord? = null
     try {
         made = AudioRecord.Builder()
-            .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            .setAudioSource(if (headset) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(16_000)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
             .setBufferSizeInBytes(buffer)
             .build()
-        // Never a headset's, which would have Bluetooth play everything at the quality of a call.
-        made.setPreferredDevice(audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        // Otherwise never a headset's, which would have Bluetooth play everything at the quality of a call.
+        if (!headset) made.setPreferredDevice(audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
             .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC })
         prepare(made)
         made.startRecording()
@@ -88,8 +123,11 @@ internal fun openMicrophone(audio: AudioManager, buffer: Int, prepare: (AudioRec
     return null
 }
 
-/** The phone's own microphone. [open] and [close] are for one thread, and each piece comes from another. */
-class PhoneEar(context: Context) : Ear {
+/**
+ * The phone's own microphone, or as [openMicrophone] has it a [headset]'s. [open] and [close] are for one thread, and each
+ * piece comes from another.
+ */
+class PhoneEar(context: Context, private val headset: Boolean = false) : Ear {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var recorder: AudioRecord? = null
     private var reader: Thread? = null
@@ -97,7 +135,7 @@ class PhoneEar(context: Context) : Ear {
     override fun open(onPiece: (ByteArray) -> Unit): Boolean {
         close()
         // A second of it, so none is lost while the phone is busy.
-        val opened = openMicrophone(audio, 10 * PIECE) ?: return false
+        val opened = openMicrophone(audio, 10 * PIECE, headset) ?: return false
         recorder = opened
         reader = thread(name = "ear") { read(opened, onPiece) }
         return true

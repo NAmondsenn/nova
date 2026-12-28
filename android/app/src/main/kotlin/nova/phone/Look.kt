@@ -56,10 +56,12 @@ fun waitingFor(phase: Phase, ready: Boolean, deaf: Boolean, muted: Boolean, inCa
 /**
  * What the screen shows for Talk's [face], and [link], which is what the link last said, or null while
  * there is none. [stops] is whether a tap would stop a ring, [refused] whether the user has said no to
- * the microphone, and [newer] is as [newerApp] has it. [waiting] is what the phone waits for on a drive, if anything.
+ * the microphone, and [newer] is as [newerApp] has it. [waiting] is what the phone waits for on a drive, if anything, and
+ * [press] whether that is a press on the user's headphones, as on a walk with some on.
  */
 fun lookFor(
     face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean, newer: String? = null, waiting: Waiting? = null,
+    press: Boolean = false,
 ): Look {
     val stranger = added == Added.NO || link == LinkState.UNKNOWN_NAME || link == LinkState.WRONG_PASSWORD
     val cantReach = added == Added.UNREADABLE || link == LinkState.NO_ANSWER
@@ -81,6 +83,7 @@ fun lookFor(
         waiting == Waiting.FOR_CAR -> waiting.words
         cantReach -> "Can't reach Nova"
         waiting != null -> waiting.words
+        press -> "Press your headphones to talk"
         else -> "Tap to talk"
     }, newer)
 }

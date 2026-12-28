@@ -27,6 +27,7 @@ import nova.phone.wake.WakeFiles
 import nova.phone.wake.WakeWord
 import nova.phone.wake.Woken
 import nova.phone.walk.Headset
+import nova.phone.walk.HeadsetEar
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.locks.ReentrantLock
@@ -114,6 +115,7 @@ class Switchboard(
     private lateinit var talk: Talk
     private lateinit var room: Room
     private lateinit var ears: Ears
+    private var headsetEar: HeadsetEar? = null
     private var wakeFiles: WakeFiles? = null
 
     // The connection there is. Set on the link's thread, and once that link is stopped by whoever stopped it.
@@ -219,16 +221,15 @@ class Switchboard(
      */
     val ringsInCar get() = drive.phase == Phase.CAR && !ringer.unanswered
 
-    /** Whether the microphone of the user's headphones is taken, and whether they are still changing back. */
-    val onHeadset get() = false
-    val headsetHeld get() = false
+    /** Whether the microphone of the user's headphones is taken, and all which plays goes there as in a call, from any thread. */
+    val onHeadset get() = headsetEar?.taken == true
 
-    /** The user pressed his headphones. */
-    fun pressed() = onTalk {}
+    /** Whether it is that, or the headphones are still changing back. They may look as if they were gone meanwhile. */
+    val headsetHeld get() = headsetEar?.holds == true
 
     /**
-     * Called when [holding], [hearing], [waiting], [linked] or anything of the drive has changed. It may come from
-     * any thread, and mustn't wait.
+     * Called when [holding], [hearing], [waiting], [linked] or anything of the drive has changed, and once the headset is
+     * no longer [headsetHeld]. It may come from any thread, and mustn't wait.
      */
     @Volatile var onDrive: () -> Unit = {}
 
@@ -258,6 +259,7 @@ class Switchboard(
      *
      * [listener] hears the wake word in the car, and calls [woken] and [hears]. [files] is the folder in which what
      * it listens with and the brain's limits for a drive are kept. Without the two there are only a drive's links.
+     * [headset] is the microphone of the user's headphones for a walk, and [headsetsEar] hears by it once it is there.
      */
     fun join(
         ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
@@ -269,7 +271,11 @@ class Switchboard(
         val limits = files?.let { File(it, "drive.json") }
         drive = Drive(running, later, { type, fields -> send(drivesOn, type, fields) }, ::phaseIs, ::letGo,
             load = { limits?.let(::readLimits) }, keep = { new -> limits?.let { writeLimits(it, new) } })
-        drive.onChanged = { onDrive() }
+        drive.onChanged = {
+            onDrive()
+            // What the screen says on a walk goes by whether headphones are on.
+            onTalk {}
+        }
         ringer = Ringer(alarms, bell, bellsRoom, now, running, ringerLater, wakeAt, linked = { linked },
             tell = { report -> send(up, "away", report.fields()) }, wantLink = ::wantLink,
             hushBrain = { onTalk { talk.stopRing() } }, onMissed = onMissed)
@@ -280,7 +286,10 @@ class Switchboard(
             onTalk {}
         }
         whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
-        ears = Ears(ear, listener)
+        if (headset != null && headsetsEar != null) {
+            headsetEar = HeadsetEar(headset, headsetsEar, instead = ear, ::onTalk).also { it.onOver = { onDrive() } }
+        }
+        ears = Ears(ear, listener, headsetEar)
         talk = Talk(::send, ears, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
         wakeFiles = files?.let { WakeFiles(File(it, "wake")) { type, fields -> send(up, type, fields) } }
         event { read() }
@@ -296,17 +305,32 @@ class Switchboard(
      */
     fun woken(wake: Woken) {
         val heardBy = listensAs
-        onTalk {
-            when {
-                // The drive has gone on to something else since. The microphone may have been closed and opened again.
-                drive.phase != Phase.CAR || heardBy == null || heardBy !== listensAs -> {}
-                !talk.hearsWake() -> {}
-                ringer.ringing -> ringer.dismiss()
-                else -> {
-                    talk.woken(wake.preRoll)
-                    if (!linked) event { hurry() }
-                }
+        // The drive has gone on to something else since. The microphone may have been closed and opened again.
+        onTalk { if (heardBy != null && heardBy === listensAs) wakenBy { talk.woken(wake.preRoll) } }
+    }
+
+    private fun wakenBy(wake: () -> Unit) {
+        when {
+            drive.phase != Phase.CAR -> {}
+            !talk.hearsWake() -> {}
+            ringer.ringing -> ringer.dismiss()
+            else -> {
+                wake()
+                if (!linked) event { hurry() }
             }
+        }
+    }
+
+    /**
+     * The user pressed his headphones, or the car's own button for talking. On a walk it is a tap, and in the car it is
+     * as "Hey Nova". At any other time it is nothing here, as he isn't to be heard then.
+     */
+    fun pressed() = onTalk {
+        when (drive.phase) {
+            // He was asked for the microphone before the walk could begin.
+            Phase.WALK -> tapped {}
+            Phase.CAR -> wakenBy { talk.woken(ByteArray(0), pressed = true) }
+            Phase.OFF, Phase.STOPPED -> {}
         }
     }
 
@@ -375,7 +399,9 @@ class Switchboard(
      * The user tapped. [ask] is called on Talk's thread if the microphone isn't allowed, with whether
      * the user has said no since the app started.
      */
-    fun tap(ask: (Boolean) -> Unit) = onTalk {
+    fun tap(ask: (Boolean) -> Unit) = onTalk { tapped(ask) }
+
+    private fun tapped(ask: (Boolean) -> Unit) {
         // What he says now is for the next link, which needn't wait for the last words on this one.
         if (lastWords) quitTalk()
         if (drive.parting != Parting.NONE) event { drive.leave() }
@@ -454,7 +480,8 @@ class Switchboard(
         }
         // Before the microphone is closed or opened, as what was heard until then is for what is over.
         listensAs = if (now == Phase.CAR) Any() else null
-        // After all of the above, as this waits for the microphone.
+        // After all of the above, as both wait for the microphone. In this order, so that the headset is let go of first.
+        ears.walk(now == Phase.WALK)
         ears.listen(now == Phase.CAR)
         // Whatever was heard, or wasn't, before this.
         deafFrom = null
@@ -710,7 +737,8 @@ class Switchboard(
         }
         // A tap would say so. In the car nobody taps, and that nothing is heard then is as it should be.
         val now = if (waits == Waiting.IN_CALL && (face == Face.IDLE || face == Face.NO_LINK)) Face.IN_CALL else face
-        val new = lookFor(now, state, added, stops = tapStops(), refused = refused && !mayListen(), newer = newer, waiting = waits)
+        val new = lookFor(now, state, added, stops = tapStops(), refused = refused && !mayListen(), newer = newer, waiting = waits,
+            press = phase == Phase.WALK && drive.headset)
         if (new == look) return
         look = new
         onLook()

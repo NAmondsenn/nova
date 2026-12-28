@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibratorManager
@@ -108,24 +109,78 @@ internal fun othersPlay(sounds: List<Pair<Int, Int>>, own: Int): Boolean {
  */
 internal fun loudEnough(volume: Int, most: Int) = volume * 4 >= most
 
-/** Whether a device is a headset with a microphone which the user may talk to Nova through. */
-internal fun isHeadset(type: Int, bluetoothClass: Int?, isCar: Boolean) = false
+/**
+ * Whether a device is a headset with a microphone which the user may talk to Nova through, as [isHeadphones] has it. What
+ * Android calls a call's kind of Bluetooth is any which can hold one, so the class tells it from a car or a watch.
+ */
+internal fun isHeadset(type: Int, bluetoothClass: Int?, isCar: Boolean): Boolean = when (type) {
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> isHeadphones(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, bluetoothClass, isCar)
+    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET -> !isCar
+    else -> false
+}
 
-/** Whether the phone is in a call, by its [mode], and by [sounds] while that is Nova's own. */
+/** How long after Nova has given the phone's mode back Android may still say that, in milliseconds. */
+private const val MODE_LAGS = 2000L
+
+/**
+ * Whether the phone is in a call, by its [mode], which every kind of call has. While Nova has a headset's microphone she
+ * has the mode of other apps' calls herself, from [taken] to [given], and must neither take that for a call nor miss one
+ * which begins meanwhile: the mode stays as it is then. So she goes by [sounds] too, the usage and the content type of
+ * all which plays now. [now] is any clock in milliseconds. All of it is for any thread.
+ */
 class CallMode(private val mode: () -> Int, private val sounds: () -> List<Pair<Int, Int>>, private val now: () -> Long) {
-    fun taken() {}
-    fun given() {}
-    val inCall get() = mode() != AudioManager.MODE_NORMAL
+    @Volatile private var own = false
+    @Volatile private var lags: Long? = null
+
+    /** Nova is about to ask for the mode. */
+    fun taken() {
+        own = true
+        lags = null
+    }
+
+    /** Nova has given it back. */
+    fun given() {
+        if (own) lags = now() + MODE_LAGS
+        own = false
+    }
+
+    val inCall: Boolean
+        get() {
+            when (mode()) {
+                AudioManager.MODE_NORMAL -> {
+                    // From here on it is a call's.
+                    if (!own) lags = null
+                    return false
+                }
+                AudioManager.MODE_IN_COMMUNICATION -> {}
+                else -> return true
+            }
+            val hers = own || lags.let { it != null && now() < it }
+            return !hers || sounds().any(::isCalls)
+        }
+}
+
+/** Whether a sound of that usage and content type is a call's. Nova's own is called music while she plays one in its way. */
+private fun isCalls(sound: Pair<Int, Int>) = sound.second != AudioAttributes.CONTENT_TYPE_MUSIC &&
+    (sound.first == AudioAttributes.USAGE_VOICE_COMMUNICATION || sound.first == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+
+/** The usage and the content type of each sound, as Android has them. */
+private fun kindsOf(configs: List<AudioPlaybackConfiguration>) = configs.map { it.audioAttributes.usage to it.audioAttributes.contentType }
+
+/** The phone's own, of which there is one for the whole app. */
+fun callMode(context: Context): CallMode {
+    val audio = context.getSystemService(AudioManager::class.java)
+    return CallMode({ audio.mode }, { kindsOf(audio.activePlaybackConfigurations) }, SystemClock::elapsedRealtime)
 }
 
 /** How long after a change of what plays it is looked at again, in milliseconds - see [PhoneRoom.own]. */
 private const val SETTLED = 500L
 
 /**
- * The phone's own, for sound of these [attributes]. It lasts as long as the app does. Its calls back
- * come on Android's main thread.
+ * The phone's own, for sound of these [attributes], where [mode] tells whether there is a call. It lasts as long as the
+ * app does. Its calls back come on Android's main thread.
  */
-class PhoneRoom(context: Context, private val attributes: AudioAttributes = PhoneMouth.VOICE) : Room {
+class PhoneRoom(context: Context, private val mode: CallMode, private val attributes: AudioAttributes = PhoneMouth.VOICE) : Room {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val buzzer = context.getSystemService(VibratorManager::class.java).defaultVibrator
@@ -182,13 +237,25 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
     // WhatsApp's calls and other apps' have a mode of their own, and so has a phone which rings aloud.
     // On vibrate or silent it has none, and seeing it ring would take the permission to look at the
     // phone's calls. It is done without, as answering it ends whatever Nova is doing.
-    override val inCall get() = audio.mode != AudioManager.MODE_NORMAL
+    override val inCall get() = mode.inCall
 
-    override val headphones: Boolean
+    /**
+     * Whether the headphones' microphone is taken, or their usual sound isn't back after that, from any thread. Android
+     * may not list them meanwhile, or not as headphones, and they are there all the same.
+     */
+    @Volatile var headsetHeld: () -> Boolean = { false }
+
+    override val headphones get() = headsetHeld() || throughHeadphones
+
+    /** Whether what is played goes to headphones now, as music does. */
+    val throughHeadphones: Boolean
         get() {
             val through = audio.getAudioDevicesForAttributes(attributes)
             return through.isNotEmpty() && through.all { isHeadphones(it.type, classOf(it), isCar = it.address == car) }
         }
+
+    /** Whether a device is a headset which the user may talk through, and not his car. */
+    fun isUsersHeadset(device: AudioDeviceInfo) = isHeadset(device.type, classOf(device), isCar = device.address == car)
 
     /** As which of Android's types the phone could play through the user's car now, whatever it does play through. */
     val carTypes get() = car.let { car -> if (car == null) emptySet() else outputs().filter { it.address == car }.map { it.type }.toSet() }
@@ -197,7 +264,8 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
     val carThere get() = carTypes.isNotEmpty()
 
     /** The same of any headphones. */
-    val headphonesThere get() = outputs().any { isHeadphones(it.type, classOf(it), isCar = it.address == car) }
+    val headphonesThere
+        get() = headsetHeld() || outputs().any { isHeadphones(it.type, classOf(it), isCar = it.address == car) || isUsersHeadset(it) }
 
     private fun outputs() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
 
@@ -236,7 +304,7 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
 
     /** On Android's main thread alone, so that an older look never comes after a newer one. */
     private fun look(configs: List<AudioPlaybackConfiguration>) {
-        val sounds = configs.map { it.audioAttributes.usage to it.audioAttributes.contentType }
+        val sounds = kindsOf(configs)
         // What was on its way as it was no longer watched for is of nothing which is waited for.
         val map = watchesMap && sounds.any { it.first == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE }
         val others = watchesOthers && othersPlay(sounds, own())

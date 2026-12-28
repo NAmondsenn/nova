@@ -5,6 +5,8 @@
     <!-- To tell Bluetooth headphones from a car or a speaker, which Android gives the same type, and to know the user's
          own car as it comes and goes. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- To hear the user by his headphones' own microphone on a walk, as in a call. Android asks nobody for this one. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- To go on talking, and listening on a drive, with the phone locked. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- To ask for the fingerprint which turns on full access in hands-free. Android asks nobody for this one. -->
@@ -76,6 +78,19 @@
         <activity android:name=".screen.RingActivity" android:exported="false" android:directBootAware="true"
             android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleInstance"
             android:taskAffinity="" android:excludeFromRecents="true" android:enableOnBackInvokedCallback="true" />
+
+        <!-- What a press on the user's headphones opens, once he has chosen Nova for it, over the lock screen too: Android
+             has the first of the two for Bluetooth, and the second for a cable. It shows nothing and closes at once. In a
+             task of its own, so that nothing else of the app's comes up with it, and never lit up by itself. -->
+        <activity android:name=".screen.PressActivity" android:exported="true" android:showWhenLocked="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:taskAffinity="" android:excludeFromRecents="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <service android:name=".talk.TalkService" android:exported="false" android:foregroundServiceType="microphone" />
         <receiver android:name=".talk.TalkReceiver" android:exported="false" />

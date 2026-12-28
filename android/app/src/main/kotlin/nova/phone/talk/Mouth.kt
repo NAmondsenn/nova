@@ -96,9 +96,15 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
  *
  * Android plays an alarm through the phone's own speaker and whatever is connected by Bluetooth, both at once. [inCar]
  * that is an echo of what the car plays, so a ring is as Nova's voice is there, and comes from the car alone.
+ *
+ * While the headphones' microphone is taken, as [onHeadset] says, the phone plays to them as in a call, and that is the
+ * one kind of sound which is sure to go there. So Nova's voice is of that kind then.
  */
-internal fun usageOf(rings: Boolean, inCar: Boolean, onHeadset: Boolean = false) =
-    if (rings && !inCar) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
+internal fun usageOf(rings: Boolean, inCar: Boolean, onHeadset: Boolean = false) = when {
+    rings && !inCar -> AudioAttributes.USAGE_ALARM
+    onHeadset -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+    else -> AudioAttributes.USAGE_MEDIA
+}
 
 /** Told what is coming out: 16-bit mono sound at a rate, and when its first sample does, by System.nanoTime. */
 typealias OnPlayed = (pcm: ShortArray, rate: Int, atNanos: Long) -> Unit
@@ -189,6 +195,9 @@ class PhoneMouth(context: Context) : Mouth {
     /** Whether a ring is to come from the user's car now, which is asked as each begins, on the thread which has it played. */
     @Volatile var inCar: () -> Boolean = { false }
 
+    /** Whether the headphones' microphone is taken now, which is asked as each sound begins, on the same thread. */
+    @Volatile var onHeadset: () -> Boolean = { false }
+
     /** How many sounds Android plays from here now as it does another app's music, from any thread. */
     val asMusic get() = voices.values.count { it.asMusic }
 
@@ -228,7 +237,11 @@ class PhoneMouth(context: Context) : Mouth {
     }
 
     private fun begin(id: String, rings: Boolean, rate: Int, channels: Int, volume: Float, paused: Boolean): Boolean {
-        val attributes = if (usageOf(rings, rings && inCar()) == AudioAttributes.USAGE_ALARM) ALARM else VOICE
+        val attributes = when (usageOf(rings, rings && inCar(), onHeadset())) {
+            AudioAttributes.USAGE_ALARM -> ALARM
+            AudioAttributes.USAGE_VOICE_COMMUNICATION -> IN_CALLS_WAY
+            else -> VOICE
+        }
         val track = makeTrack(attributes, rate, channels) ?: return false
         val voice = Voice(track, volume, paused, held, late) { onPlayed }
         voices[id] = voice
@@ -269,6 +282,10 @@ class PhoneMouth(context: Context) : Mouth {
         /** Nova speaking, which is also what [PhoneRoom] asks the other apps to be quiet for. */
         val VOICE: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+        /** The same through a headset whose microphone is taken. No call says that it is music, which is how [CallMode] knows this. */
+        val IN_CALLS_WAY: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
 
         /** What goes off by itself, which the phone's silent mode leaves alone too. */
         val ALARM: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
