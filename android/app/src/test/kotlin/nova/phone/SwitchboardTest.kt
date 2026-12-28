@@ -2117,6 +2117,9 @@ class SwitchboardTest {
                 pass(MINUTE)
                 assertFalse(switchboard.headsetHeld)
                 assertNull(ear.open)
+                // The brain hears of the end on the next link, or it would take the next walk for the last.
+                connect()
+                say("drive", "on" to false, "big" to false)
             }
         }
     }
