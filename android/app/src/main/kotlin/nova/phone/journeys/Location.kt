@@ -70,15 +70,70 @@ class Locating(
     private val waiting = mutableListOf<Question>()
 
     /** Answers the brain's question [id] by [answer], once and within [ANSWER_BY]. [named] is whether it wants the street too. */
-    fun where(id: String, named: Boolean, answer: (Map<String, Any?>) -> Unit) {}
+    fun where(id: String, named: Boolean, answer: (Map<String, Any?>) -> Unit) {
+        val question = Question(id, named, answer)
+        later(ANSWER_BY) { timeUp(question) }
+        when {
+            !finder.on -> cannot(question, "off")
+            finder.allowed -> find(question)
+            mayAsk() -> {
+                waiting += question
+                ask()
+            }
+            else -> cannot(question, "refused")
+        }
+    }
 
     /** The user has been asked, and has said yes or no. */
-    fun answered() {}
+    fun answered() {
+        val all = waiting.toList()
+        waiting.clear()
+        for (question in all) if (finder.allowed) find(question) else cannot(question, "refused")
+    }
+
+    private fun find(question: Question) {
+        // Not "refused", as there is nothing more for him to allow.
+        if (!finder.now) return cannot(question, "none")
+        question.takeBack = finder.find { spot -> later(0) { found(question, spot ?: fresh()) } }
+    }
+
+    private fun found(question: Question, spot: Spot?) {
+        if (question.over) return
+        if (spot == null) return cannot(question, "none")
+        if (!question.named) return can(question, spot, null)
+        question.spot = spot
+        finder.name(spot) { name -> later(0) { can(question, spot, name) } }
+    }
+
+    private fun timeUp(question: Question) {
+        if (question.over) return
+        waiting -= question
+        question.takeBack()
+        val spot = question.spot ?: if (finder.allowed && finder.now) fresh() else null
+        if (spot != null) can(question, spot, null) else cannot(question, if (finder.allowed) "none" else "refused")
+    }
+
+    private fun fresh() = finder.last()?.takeIf { it.age < FRESH }
+
+    private fun can(question: Question, spot: Spot, name: String?) = say(question, mapOf("latitude" to spot.latitude,
+        "longitude" to spot.longitude, "accuracy" to spot.accuracy, "age" to spot.age) +
+        if (name != null) mapOf("place" to name) else emptyMap())
+
+    private fun cannot(question: Question, problem: String) = say(question, mapOf("problem" to problem))
+
+    private fun say(question: Question, fields: Map<String, Any?>) {
+        if (question.over) return
+        question.over = true
+        question.spot = null
+        question.answer(mapOf("id" to question.id) + fields)
+    }
 }
 
 /** What a place is called, by its [street] and [town], or by the first of its whole [address] where it has neither. */
 fun placeName(street: String?, town: String?, address: String?): String? {
-    return null
+    val parts = listOf(street, town).filterNot { it.isNullOrBlank() }.ifEmpty { address.orEmpty().split(",").take(2) }
+    return parts.map { it.orEmpty().replace(Regex("""\p{Cntrl}"""), " ").trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+        .take(LONGEST_NAME).trim().ifEmpty { null }
 }
 
 /** Android's finding, by the phone itself and without Google's library. [now] is as [Finder] has it. */

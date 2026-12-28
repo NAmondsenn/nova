@@ -609,6 +609,7 @@ class Switchboard(
             takeDrives(message.fields, on)
         }
         wakeFiles?.take(message)
+        if (message.type == "where" || message.type == "open_journey") onJourney(message) { type, fields -> send(on, type, fields) }
         if (message.type.startsWith("drive")) later(0) { if (on != null && on === up && on === drivesOn) drive.take(message) }
         // Nothing starts for a connection which is gone already, only to end again at once.
         onTalk { if (on === up) talk.take(message, refused) }

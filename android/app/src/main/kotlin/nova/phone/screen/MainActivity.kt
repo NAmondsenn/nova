@@ -38,7 +38,7 @@ fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on 
  * Whether to open Android's page with the switch for appearing on top, which Nova [wants] since a map app had to be left in
  * a notification: once, unless it is [on], and at a time when the app is [quiet], so never on a drive.
  */
-fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean) = false
+fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean) = wants && !on && quiet && !led
 
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {

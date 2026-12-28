@@ -54,7 +54,7 @@ internal fun awakeFor(phase: Phase, parting: Parting): Long = when {
  */
 internal fun kindsOfDrive(location: Boolean): List<Int> {
     val microphone = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-    return listOf(microphone)
+    return if (location) listOf(microphone or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, microphone) else listOf(microphone)
 }
 
 /**
@@ -62,8 +62,16 @@ internal fun kindsOfDrive(location: Boolean): List<Int> {
  * one which is allowed no more or switched off, must never cost him the drive. It throws only if none is taken.
  */
 internal fun firstTaken(kinds: List<Int>, start: (Int) -> Unit): Int {
-    start(kinds.first())
-    return kinds.first()
+    for (kind in kinds.dropLast(1)) {
+        try {
+            start(kind)
+            return kind
+        } catch (e: RuntimeException) {
+            // The next has less in it to refuse.
+        }
+    }
+    start(kinds.last())
+    return kinds.last()
 }
 
 /** What the notification says, where [waiting] is what the phone waits for in the car. */

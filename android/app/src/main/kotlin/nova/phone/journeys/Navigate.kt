@@ -36,7 +36,11 @@ class Way(val name: String, val mode: String, val latitude: Double?, val longitu
 
 /** What the brain asked to have opened, or null if that makes no sense. */
 fun wayIn(fields: JSONObject): Pair<MapApp, Way>? {
-    return null
+    val app = MapApp.entries.firstOrNull { it.word == fields.text("app") } ?: return null
+    val name = fields.text("name")?.takeIf { it.isNotBlank() } ?: return null
+    val latitude = fields.number("latitude")
+    val longitude = fields.number("longitude")
+    return app to Way(name, fields.text("mode") ?: "driving", latitude.takeIf { longitude != null }, longitude.takeIf { latitude != null })
 }
 
 /**
@@ -44,7 +48,17 @@ fun wayIn(fields: JSONObject): Pair<MapApp, Way>? {
  * intents and, for public transport, which those know nothing of, its web addresses.
  */
 fun addressOf(app: MapApp, way: Way): String {
-    return ""
+    val spot = if (way.latitude != null && way.longitude != null) "%.6f,%.6f".format(Locale.ROOT, way.latitude, way.longitude) else null
+    val to = spot ?: URLEncoder.encode(way.name, "UTF-8").replace("+", "%20")
+    return when {
+        app == MapApp.WAZE -> "https://waze.com/ul?${if (spot != null) "ll" else "q"}=$to&navigate=yes"
+        way.mode == "transit" -> "https://www.google.com/maps/dir/?api=1&destination=$to&travelmode=transit&dir_action=navigate"
+        else -> "google.navigation:q=$to&mode=" + when (way.mode) {
+            "walking" -> "w"
+            "cycling" -> "b"
+            else -> "d"
+        }
+    }
 }
 
 /** What Android lets the app do about another, each asked as it is needed. */
@@ -75,8 +89,17 @@ interface Desk {
  */
 class Opener(private val desk: Desk, private val wantsTop: () -> Unit) {
     fun open(wanted: MapApp, way: Way): Map<String, Any?> {
-        return emptyMap()
+        val app = listOf(wanted, MapApp.MAPS).firstOrNull(desk::has) ?: return came(wanted, "none")
+        val address = addressOf(app, way)
+        val seen = desk.seen
+        if (seen && (desk.inFront || desk.onTop)) return came(app, if (desk.open(app, address)) "open" else "none")
+        if (!desk.notify(app, way.name, address)) return came(app, "none")
+        if (!seen || desk.onTop) return came(app, "notification")
+        wantsTop()
+        return came(app, "notification") + ("on_top" to false)
     }
+
+    private fun came(app: MapApp, shown: String): Map<String, Any?> = mapOf("app" to app.word, "shown" to shown)
 }
 
 /** Android's own. [front] is whether one of the app's screens can be seen. */
