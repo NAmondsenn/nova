@@ -10,6 +10,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.accessibility.AccessibilityNodeInfo
@@ -34,6 +35,9 @@ private const val SWITCHED_ON = 0x9E966EF5.toInt()
 
 /** The least of the row which takes a touch, from its top to its bottom. */
 private const val ROW = 48f
+
+/** What it has beside its words and its switch, so that a finger's mark is round them. */
+private const val ROW_SIDE = 18f
 
 /** The size of the letters in the one place between Nova's words and the large button, the switch's among them. */
 internal const val UNDER_SIZE = 18f
@@ -102,6 +106,9 @@ class AccessSwitch(context: Context) : TextView(context) {
         setTextColor(FAINT)
         gravity = Gravity.CENTER_VERTICAL
         minHeight = px(ROW)
+        // The switch may take a while to move, or not move at all, so the touch itself has to be seen.
+        background = pressable(ColorDrawable(Color.TRANSPARENT), PLAIN)
+        setPadding(px(ROW_SIDE), 0, px(ROW_SIDE), 0)
         look.setBounds(0, 0, px(SWITCH_WIDTH), px(SWITCH_HEIGHT))
         setCompoundDrawables(null, null, look, null)
         compoundDrawablePadding = px(SWITCH_GAP)

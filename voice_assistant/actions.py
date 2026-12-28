@@ -1409,7 +1409,7 @@ class ActionExecutor:
     # Never the model's to call, whatever it says it heard: only Conversation runs it, for a plain yes said
     # in the very next turn.
     @tool(
-        "Do the big thing which was just read back on a drive, on the user's yes.",
+        "Do the big action which was just read back on a drive, on the user's yes.",
         for_model=False,
         required=["id"],
         not_in_routines="A routine can't say yes for you.",
@@ -1423,8 +1423,8 @@ class ActionExecutor:
         return do()
 
     @tool(
-        "End hands-free on the user's phone, which was called driving mode once, for when they say they're done driving "
-        "or walking, or don't want you listening any more, in any words. What happened is said for you, so just reply 'Okay.'",
+        "End hands-free on the user's phone (the user may still say driving mode), for when they say they're done "
+        "driving or walking, or don't want you listening any more, in any words. What happened is said for you, so just reply 'Okay.'",
         needs="drive",
         not_in_routines="A routine can't end hands-free. Tell me yourself.",
         changes=False,

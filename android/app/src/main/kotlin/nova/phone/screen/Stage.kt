@@ -137,7 +137,7 @@ fun sidePlacesFor(width: Float, height: Float, bar: Float, right: Float, words: 
  * All of the screen: the orb and its words, and a large button at the bottom, on the window's black. On the app's
  * first screen that starts a drive, which the user knows as hands-free, and there is the gear in the corner and word of a
  * newer app. On the [driving] screen it ends the drive. With the phone on its side the orb is beside all the rest.
- * Nothing on either is brighter than the orb.
+ * No button on either is filled with a colour, so that the orb is what is seen first.
  *
  * Until the phone has been added there is only the orb, and the [welcome] under it.
  */

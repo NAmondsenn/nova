@@ -90,7 +90,7 @@ class DriveMessages:
     def gone(self, session) -> None:
         """
         Does what a phone said which only locks big things, and its thread hadn't come to as its connection
-        went - see ONLY_LOCKS - and drops the rest. The caller holds the brain's lock.
+        went - see _said_before_it_went - and drops the rest. The caller holds the brain's lock.
 
         Args:
             session: The session of the connection which went, of any satellite.
@@ -101,11 +101,28 @@ class DriveMessages:
             return
         while True:
             try:
-                kind = satellite.drive_messages.get_nowait()["type"]
+                message = satellite.drive_messages.get_nowait()
             except queue.Empty:
                 return
-            if kind in ONLY_LOCKS and self._not_replaced(session):
-                self._lock_for(satellite.name, kind)
+            self._said_before_it_went(session, message)
+
+    def _said_before_it_went(self, session, message: Dict) -> None:
+        """
+        Does one thing a phone said on a connection which has gone since, if all it does is lock: what's in
+        ONLY_LOCKS, and full access turned off by the user, or he'd be told of that on the next one. The caller
+        holds the brain's lock.
+
+        Args:
+            session: The session of that connection.
+            message: What it said.
+        """
+        satellite, kind = session.satellite, message["type"]
+        if not self._not_replaced(session):
+            return
+        if kind in ONLY_LOCKS:
+            self._lock_for(satellite.name, kind)
+        elif kind == "drive_resume" and not message["big"] and satellite.unlocked:
+            self.brain.driving.turn_off(satellite.name)
 
     def _not_replaced(self, session) -> bool:
         """Whether no newer connection has taken a phone's place, gone or not. The caller holds the brain's lock."""
@@ -146,6 +163,7 @@ class DriveMessages:
                     return True
                 self._lock_for(name, kind)
             elif self.brain.sessions.get(name) is not session or not satellite.connected:
+                self._said_before_it_went(session, message)
                 return True
             elif kind in ONLY_ON_A_DRIVE and satellite.drive is None:
                 astray = True

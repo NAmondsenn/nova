@@ -149,7 +149,7 @@ If you don't approve it in time, tap "Full access" to be asked again. Until you 
 
 ### A drive
 
-1. Press "Hands-free mode". You can do that before you start the engine. Until the phone's Bluetooth has the car, the screen says "Tap to talk", with "Your car isn't connected yet" under it, and nothing is listened for.
+1. Press "Hands-free mode". You can do that before you start the engine. Until the phone's Bluetooth has the car, the screen says "Tap to talk", and nothing is listened for. Under it is "Your car isn't connected yet", until you have given your fingerprint.
 2. Give your fingerprint when "Full access" comes up. Leave it, and everything goes on with full access off.
 3. Say "Hey Nova" and what you want, in one breath or after the short sound.
 
@@ -180,7 +180,7 @@ As you drive you can't put a finger on the phone for each big action. So your fi
 
 The switch "Full access" on the hands-free screen shows whether it is on. Tap it to turn it on, when you have stopped: it asks for your fingerprint. Tap it again to turn it off, which asks nothing. Everything that isn't big works either way.
 
-The switch isn't there while Nova can't be reached, nor while something else has to come first, such as "Your car isn't connected yet".
+While full access is on, the switch is always there to turn it off, unless Nova can't be reached. While it is off, something else may stand in its place which has to come first, such as "Your car isn't connected yet".
 
 To have your fingerprint count for nothing again, press "Forget its fingerprint" on the phone's row, under Satellites.
 

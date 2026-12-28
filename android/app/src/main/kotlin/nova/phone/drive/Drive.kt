@@ -439,7 +439,8 @@ class Drive(
             go(Phase.OFF)
             partAnswered()
         } else if (phase.how != null) {
-            lock(nowBig)
+            // With another answer still to come this one is of how things were before what he has done since.
+            if (!nowBig || awaited == 0) lock(nowBig)
         } else if (phase == Phase.STOPPED) {
             // It calls them locked through a stop, and has them as they were after it.
             partAnswered()

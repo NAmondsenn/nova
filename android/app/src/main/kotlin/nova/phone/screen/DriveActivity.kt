@@ -13,17 +13,19 @@ import nova.phone.drive.Phase
 import nova.phone.drive.bluetoothOn
 
 /**
- * What stands under Nova's words on a [drive], or null for nothing, the first thing to put right first: that the phone's
- * key waits for his approval, that with no screen lock, unless it is [secure], there can't be one, or that the [car] he has
- * picked isn't there, so that nothing is listened for, or why, with [bluetooth] off. With all well it is the switch for
- * full access. With no link there is nothing, as nothing could come of it. A walk he meant has headphones.
+ * What stands under Nova's words on a [drive], or null for nothing. While there is full access it is the switch, which
+ * shows that and is the way to turn it off. Without, it is the first thing to put right first: that the phone's key
+ * waits for his approval, that with no screen lock, unless it is [secure], there can't be one, or that the [car] he has
+ * picked isn't there, so that nothing is listened for, or why, with [bluetooth] off. With all well it is the switch
+ * again. With no link there is nothing, as nothing could come of it. A walk he meant has headphones.
  */
 fun underOnDrive(drive: Drive, linked: Boolean, secure: Boolean, car: Boolean, bluetooth: Boolean): Under? = when {
     drive.phase.how == null || !linked -> null
-    !drive.big && drive.keyWaits -> Under.Line("Approve this phone's fingerprint in the notification")
-    !drive.big && !secure -> Under.Line("Set a screen lock to use full access")
+    drive.big -> Under.Access(true)
+    drive.keyWaits -> Under.Line("Approve this phone's fingerprint in the notification")
+    !secure -> Under.Line("Set a screen lock to use full access")
     drive.phase == Phase.WALK && car && !drive.headset -> Under.Line(if (bluetooth) "Your car isn't connected yet" else "Bluetooth is off")
-    else -> Under.Access(drive.big)
+    else -> Under.Access(false)
 }
 
 /**
