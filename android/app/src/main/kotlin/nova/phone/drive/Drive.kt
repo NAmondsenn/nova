@@ -78,9 +78,10 @@ private val USUAL = Limits(stopMinutes = 15, walkMinutes = 60)
 /**
  * When a drive starts, pauses and ends, and what the brain is told of it: voice_assistant/protocol.py has each of
  * the messages. It knows nothing of the link, the microphone or Android, which follow its [phase].
+ * The user knows a drive as hands-free, as it is for walks too, and big things unlocked on one as full access.
  *
  * All of it runs on one thread, by [later], which runs something there after so many milliseconds, and with 0 after
- * whatever was handed over before. [start], [car], [headset], [end], [unlock] and [key] may be called from any
+ * whatever was handed over before. [start], [car], [headset], [end], [unlock], [relock] and [key] may be called from any
  * thread, as is a challenge's answer, and only hand over. The rest are for that thread, on which every callback
  * comes too. [now] is a clock which goes on while the phone sleeps.
  *
@@ -229,7 +230,13 @@ class Drive(
     /** The user wants big things unlocked now, with his fingerprint. */
     fun unlock() = hand { if (phase.how != null) askForChallenge() }
 
-    fun relock() {}
+    /** The user wants them locked again. The brain says nothing of it, as he did that himself. */
+    fun relock() = hand {
+        if (phase.how == null) return@hand
+        // Here first, so that they stay locked whatever becomes of the link.
+        lock(false)
+        ask("drive_resume", "big" to false)
+    }
 
     /** Gives the brain the [public] half of the key this phone signs with, as DER, for the user to approve. */
     fun key(public: ByteArray) = hand {

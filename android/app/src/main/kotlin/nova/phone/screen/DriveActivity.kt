@@ -10,32 +10,25 @@ import android.window.OnBackInvokedDispatcher
 import nova.phone.NovaApp
 import nova.phone.drive.Drive
 import nova.phone.drive.Phase
-
-private const val LOCKED = "Big things are locked"
+import nova.phone.drive.bluetoothOn
 
 /**
- * What stands under Nova's words on a drive, or null for nothing, the first thing to put right first: that the phone's
- * key waits for his approval, that with no screen lock, unless it is [secure], there can't be one, that big things are
- * locked, or that his car isn't there, so that nothing is listened for. With no link none of the first three is said, as
- * nothing could be done about it. A walk he meant has headphones.
+ * What stands under Nova's words on a [drive], or null for nothing, the first thing to put right first: that the phone's
+ * key waits for his approval, that with no screen lock, unless it is [secure], there can't be one, or that the [car] he has
+ * picked isn't there, so that nothing is listened for, or why, with [bluetooth] off. With all well it is the switch for
+ * full access. With no link there is nothing, as nothing could come of it. A walk he meant has headphones.
  */
-fun underOnDrive(drive: Drive, linked: Boolean, secure: Boolean, car: Boolean, bluetooth: Boolean): Under? =
-    driveLine(drive, linked, secure)?.let(Under::Line)
-
-fun driveLine(drive: Drive, linked: Boolean, secure: Boolean): String? {
-    val locked = drive.phase.how != null && !drive.big && linked
-    return when {
-        locked && drive.keyWaits -> "Approve this phone's fingerprint in the notification"
-        locked && !secure -> "Set a screen lock to unlock big things"
-        locked -> LOCKED
-        drive.phase == Phase.WALK && !drive.headset -> "Your car isn't connected yet"
-        else -> null
-    }
+fun underOnDrive(drive: Drive, linked: Boolean, secure: Boolean, car: Boolean, bluetooth: Boolean): Under? = when {
+    drive.phase.how == null || !linked -> null
+    !drive.big && drive.keyWaits -> Under.Line("Approve this phone's fingerprint in the notification")
+    !drive.big && !secure -> Under.Line("Set a screen lock to use full access")
+    drive.phase == Phase.WALK && car && !drive.headset -> Under.Line(if (bluetooth) "Your car isn't connected yet" else "Bluetooth is off")
+    else -> Under.Access(drive.big)
 }
 
 /**
- * The screen of a drive, which stays lit but for a stop in it: how it stands, a way to end it and one to unlock big
- * things. It is there from the start of the drive to its end, and then gives way to the app's first screen.
+ * The screen of a drive, which stays lit but for a stop in it: how it stands, a way to end it and the switch for full
+ * access. It is there from the start of the drive to its end, and then gives way to the app's first screen.
  */
 class DriveActivity : Activity() {
     private val nova get() = application as NovaApp
@@ -51,7 +44,11 @@ class DriveActivity : Activity() {
         // The microphone was allowed before the drive began, and Android ends an app it is taken from.
         stage.orb.setOnClickListener { switchboard.tap {} }
         stage.big.setOnClickListener { switchboard.drive.end() }
-        stage.access.setOnClickListener { switchboard.drive.unlock() }
+        stage.access.setOnClickListener {
+            // On, it takes his fingerprint first, and the switch waits for what the brain makes of that.
+            val drive = switchboard.drive
+            if (drive.big) drive.relock() else drive.unlock()
+        }
         setContentView(stage)
         // Out of the app, as there is no other screen to go back to while the drive is on.
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { moveTaskToBack(true) }
@@ -81,8 +78,8 @@ class DriveActivity : Activity() {
             return
         }
         stage.keepScreenOn = drive.phase.how != null
-        val line = driveLine(drive, switchboard.linked, getSystemService(KeyguardManager::class.java).isDeviceSecure)
-        stage.show(switchboard.look, under = line?.let(Under::Line))
+        stage.show(switchboard.look, under = underOnDrive(drive, switchboard.linked,
+            secure = getSystemService(KeyguardManager::class.java).isDeviceSecure, car = nova.cars.any(), bluetooth = bluetoothOn(this)))
     }
 }
 

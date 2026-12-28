@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.InputType
@@ -140,11 +141,14 @@ internal fun pill(context: Context, text: String, colour: Int, letters: Int, edg
     setTextColor(letters)
     gravity = Gravity.CENTER
     val shape = rounded(colour, px(100f).toFloat()).apply { if (edge != null) setStroke(px(2f), edge) }
-    // The last is where a finger's mark goes, which without it is as see-through as the colour.
-    background = RippleDrawable(ColorStateList.valueOf(PRESSED or (letters and 0xFFFFFF)), shape,
-        rounded(Color.WHITE, px(100f).toFloat()))
+    background = pressable(shape, letters)
     setPadding(px(24f), px(15f), px(24f), px(15f))
 }
+
+/** A round button's [shape] with a finger's mark on it, for the colour of its [letters]. */
+internal fun View.pressable(shape: Drawable, letters: Int) =
+    // The last is where the mark goes, which without it is as see-through as the shape.
+    RippleDrawable(ColorStateList.valueOf(PRESSED or (letters and 0xFFFFFF)), shape, rounded(Color.WHITE, px(100f).toFloat()))
 
 private fun rounded(colour: Int, corner: Float) = GradientDrawable().apply {
     setColor(colour)

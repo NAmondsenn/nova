@@ -238,6 +238,9 @@ class CarWatch(
     }
 }
 
+/** Whether the phone's Bluetooth is on. That is for anyone to know, unlike what it is connected to. */
+fun bluetoothOn(context: Context) = context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true
+
 /** The devices the phone is paired with, or null while that can't be told: without the permission, or with Bluetooth off. */
 @SuppressLint("MissingPermission")
 fun pairedDevices(context: Context): List<Paired>? = try {

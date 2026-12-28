@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.widget.Toast
 import nova.phone.Added
 import nova.phone.NovaApp
+import nova.phone.drive.bluetoothOn
 import nova.phone.link.fullName
 import nova.phone.onGitHub
 import kotlin.concurrent.thread
@@ -29,7 +30,7 @@ private const val LED = "led"
  */
 fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on && quiet && installed != led
 
-/** What pressing "Start driving" comes to. */
+/** What pressing "Hands-free mode" comes to. */
 enum class Next {
     /** Android is to ask for what isn't allowed yet. */
     ASK,
@@ -42,12 +43,15 @@ enum class Next {
 
     /** He has yet to pick his car. */
     PICK_CAR,
+
+    /** Nor could he, as with Bluetooth off there is nothing to pick it from. */
     TURN_ON,
     START,
 }
 
 /**
- * That, where [microphone], [bluetooth] and [notifications] are allowed or not and he has picked a [car] or not.
+ * That, where [microphone], [bluetooth] and [notifications] are allowed or not, he has picked a [car] or not, and
+ * Bluetooth is [on] or off.
  * [asked] is whether Android has asked since the screen was opened, and [answered] whether this is straight after that.
  *
  * A drive does without the notification, so that is only asked for once. It can't do without the other two: with no
@@ -56,22 +60,24 @@ enum class Next {
 fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car: Boolean, on: Boolean, asked: Boolean, answered: Boolean) = when {
     !microphone || !bluetooth -> if (answered) Next.REFUSED else if (asked) Next.ALLOW else Next.ASK
     !notifications && !asked -> Next.ASK
-    !car -> Next.PICK_CAR
+    !car -> if (on) Next.PICK_CAR else Next.TURN_ON
     else -> Next.START
 }
 
 /**
- * What stands under Nova's words on the first screen, or null for nothing: that Bluetooth is [refused], that he was
- * sent to [pick] his car and hasn't, or that Android wouldn't have the last drive, which [failed] to start.
+ * What stands under Nova's words on the first screen, or null for nothing: that Bluetooth is [refused], that it is
+ * [off] and he has yet to pick his car from what it knows, that he was sent to [pick] that and hasn't, or that
+ * Android wouldn't have the last drive, which [failed] to start.
  */
 fun firstLine(refused: Boolean, off: Boolean, pick: Boolean, failed: Boolean): String? = when {
     refused -> "Allow nearby devices so Nova knows your car"
+    off -> "Turn on Bluetooth"
     pick -> "Pick your car in Settings first"
     failed -> "Couldn't start. Try again."
     else -> null
 }
 
-// What the two questions for permissions are known by: a tap's, and that of "Start driving".
+// What the two questions for permissions are known by: a tap's, and that of "Hands-free mode".
 private const val FOR_TAP = 0
 private const val FOR_DRIVE = 1
 
@@ -93,9 +99,10 @@ class MainActivity : Activity() {
     private var asking = false
 
     // Whether Android has asked for what a drive needs, whether it is to be gone on with once this screen is in front
-    // again, and whether he was sent to pick his car.
+    // again, and whether he was told to turn Bluetooth on or sent to pick his car.
     private var asked = false
     private var answered = false
+    private var toldOfBluetooth = false
     private var sentForCar = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -139,7 +146,8 @@ class MainActivity : Activity() {
     }
 
     private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO, under = firstLine(
-        refused = asked && !allowed(Manifest.permission.BLUETOOTH_CONNECT), off = false, pick = sentForCar && !nova.cars.any(),
+        refused = asked && !allowed(Manifest.permission.BLUETOOTH_CONNECT),
+        off = toldOfBluetooth && !bluetoothOn(this) && !nova.cars.any(), pick = sentForCar && !nova.cars.any(),
         failed = nova.driveRefused)?.let(Under::Line))
 
     private fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -147,7 +155,7 @@ class MainActivity : Activity() {
     /** Goes on with a drive as far as it can, which with nothing missing is its start. */
     private fun startDriving(answered: Boolean) {
         val next = nextFor(allowed(Manifest.permission.RECORD_AUDIO), allowed(Manifest.permission.BLUETOOTH_CONNECT),
-            allowed(Manifest.permission.POST_NOTIFICATIONS), nova.cars.any(), true, asked, answered)
+            allowed(Manifest.permission.POST_NOTIFICATIONS), nova.cars.any(), bluetoothOn(this), asked, answered)
         when (next) {
             Next.ASK -> askForAll(FOR_DRIVE)
             Next.REFUSED -> {
@@ -155,7 +163,10 @@ class MainActivity : Activity() {
                 draw()
             }
             Next.ALLOW -> openPermissions()
-            Next.TURN_ON -> {}
+            Next.TURN_ON -> {
+                toldOfBluetooth = true
+                draw()
+            }
             Next.PICK_CAR -> {
                 sentForCar = true
                 draw()

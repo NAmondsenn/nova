@@ -28,6 +28,7 @@ import nova.phone.screen.showDrive
 import kotlin.math.max
 
 private const val CHANNEL = "driving"
+private const val OVER = "Hands-free is off"
 
 /** Longer than any drive, in milliseconds, so that the phone goes to sleep again whatever goes wrong. */
 private const val AWAKE_LIMIT = 12 * 60 * 60_000L
@@ -55,7 +56,7 @@ internal fun noticeFor(phase: Phase, waiting: Waiting?) = when (phase) {
     }
     Phase.STOPPED -> Waiting.FOR_CAR.words
     Phase.WALK -> "Walking: tap to talk"
-    Phase.OFF -> "Driving mode off"
+    Phase.OFF -> OVER
 }
 
 /**
@@ -213,7 +214,7 @@ class DriveService : Service() {
     /** Says that the drive is over, quietly and until it is tapped or swiped away. */
     private fun showOver() = getSystemService(NotificationManager::class.java).notify(Notice.DRIVE_OVER.number,
         Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
-            .setContentTitle("Driving mode is off")
+            .setContentTitle(OVER)
             .setContentIntent(showApp(this)).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).build())
 
@@ -226,13 +227,13 @@ class DriveService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null as Icon?, "End driving", end).build())
+            .addAction(Notification.Action.Builder(null as Icon?, "End hands-free", end).build())
             // It can be swiped away all the same, which would leave a drive with nothing to show or end it.
             .setDeleteIntent(end).build()
     }
 }
 
-/** Hears that "End driving" was pressed. */
+/** Hears that "End hands-free" was pressed. */
 class DriveReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = (context.applicationContext as NovaApp).switchboard.drive.end()
 }
@@ -242,4 +243,4 @@ fun hideOver(context: Context) = context.getSystemService(NotificationManager::c
 
 /** A notification kind of its own, which makes no sound and doesn't come up over anything. */
 fun makeDriveChannel(context: Context) = context.getSystemService(NotificationManager::class.java)
-    .createNotificationChannel(NotificationChannel(CHANNEL, "While you drive", NotificationManager.IMPORTANCE_LOW))
+    .createNotificationChannel(NotificationChannel(CHANNEL, "Hands-free", NotificationManager.IMPORTANCE_LOW))

@@ -1,9 +1,7 @@
 package nova.phone.screen
 
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Insets
-import android.graphics.drawable.InsetDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -21,8 +19,8 @@ import kotlin.math.min
 // Where things stand in the picture this screen was made from, which is 860 dp tall: the orb's middle,
 // and the top of the letters under it.
 private const val PICTURE = 860f
-private const val MIDDLE = 370f
-private const val WORDS = 593f
+private const val MIDDLE = 361f
+private const val WORDS = 575f
 
 // The same with the phone on its side, 860 dp wide and 412 tall: how far across the orb's middle is, and that of
 // the words and buttons beside it, the widest those get, the top of the letters, and the bottom of the large button.
@@ -32,8 +30,8 @@ private const val SIDE_MIDDLE = 214f
 private const val SIDE_COLUMN = 630f
 private const val SIDE_WIDEST = 380f
 private const val SIDE_BIG_WIDEST = 340f
-private const val SIDE_WORDS = 133f
-private const val SIDE_BOTTOM = 312f
+private const val SIDE_WORDS = 99f
+private const val SIDE_BOTTOM = 328f
 
 // The same in its picture of the first opening, where there is more under it.
 private const val FIRST_MIDDLE = 232f
@@ -58,33 +56,33 @@ private const val TOUCH = 48f
 private const val GEAR_TOP = 44f
 private const val GEAR_SIDE = 10f
 
-/** The edge of a button which isn't the one to press: far quieter than those of what rings. */
-private const val QUIET_EDGE = 0x47FFFFFF
-
 /** The large button at the bottom: how tall it is, how far above the system's bar, and the widest it gets upright. */
 private const val BIG = 72f
 private const val BIG_UNDER = 20f
 private const val BIG_WIDEST = 480f
 
-/** What takes a touch meant for Unlock, which is seen as so much less at its top and bottom. */
-private const val EASY = 64f
-private const val UNSEEN = 8f
+/** The least there is beside the column with the phone on its side. */
+private const val SIDE_EDGE = 8f
 
-// Between the words and the line under them, between that and Unlock, and between the two buttons at the bottom.
-private const val LINE_GAP = 11f
-private const val UNLOCK_GAP = 16f
+// The least between the words and what is under them, and how much of the room there is, from the words to the large
+// button, is above that: half of it upright, and less on its side. Then what is between the two buttons at the bottom.
+private const val UNDER_GAP = 11f
+private const val UNDER_SHARE = 0.5f
+private const val SIDE_UNDER_SHARE = 0.37f
 private const val BUTTON_GAP = 16f
 
-// The size of the words and of the line under them, how tall a line of either is for that, and how many times as
+// The size of the words, how tall a line of them or of what is under them is for that, and how many times as
 // large they get at most with the phone on its side, whatever letters the user has: there is no room for more.
 private const val WORDS_SIZE = 24f
-private const val LINE_SIZE = 17f
 private const val SPACING = 1.5f
 private const val SIDE_LARGEST = 1.4f
 
-/** What stands in the one place between Nova's words and the large button. */
+/** What stands in the one place there is between Nova's words and the large button. */
 sealed interface Under {
+    /** What the user has to know or do first, in so many [words]. */
     data class Line(val words: String) : Under
+
+    /** The switch for full access, by which a drive's big things are unlocked and locked. */
     data class Access(val on: Boolean) : Under
 }
 
@@ -137,8 +135,9 @@ fun sidePlacesFor(width: Float, height: Float, bar: Float, right: Float, words: 
 
 /**
  * All of the screen: the orb and its words, and a large button at the bottom, on the window's black. On the app's
- * first screen that starts a drive, and there is the gear in the corner and word of a newer app. On the [driving]
- * screen it ends the drive, and Unlock may be there. With the phone on its side the orb is beside all the rest.
+ * first screen that starts a drive, which the user knows as hands-free, and there is the gear in the corner and word of a
+ * newer app. On the [driving] screen it ends the drive. With the phone on its side the orb is beside all the rest.
+ * Nothing on either is brighter than the orb.
  *
  * Until the phone has been added there is only the orb, and the [welcome] under it.
  */
@@ -164,22 +163,22 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
     }
 
     /** Only there while there is a newer app. It is quiet, as nothing depends on it, and stays while Nova talks. */
-    val newer = pill(context, "New version", Color.TRANSPARENT, PLAIN, QUIET_EDGE).apply { minHeight = px(TOUCH) }
+    val newer = softButton(context, "New version").apply { minHeight = px(TOUCH) }
 
     /** Starts a drive, or ends the one there is. It is as easy to hit as a phone in a holder needs. */
-    val big = (if (driving) pill(context, "End driving", Color.TRANSPARENT, PLAIN, QUIET_EDGE) else goldButton(context, "Start driving"))
-        .apply {
-            textSize = 22f
-            minHeight = px(BIG)
-            setPadding(px(24f), px(8f), px(24f), px(8f))
-        }
+    val big = softButton(context, if (driving) "End hands-free" else "Hands-free mode").apply {
+        textSize = 22f
+        minHeight = px(BIG)
+        setPadding(px(24f), px(8f), px(24f), px(8f))
+    }
 
-    /** What else there is to say, under the words, which TalkBack says as it comes. */
-    private val line = letters(context, "", LINE_SIZE, FAINT).apply {
+    // The two which the one place under the words can hold. TalkBack says the line as it comes.
+    private val line = letters(context, "", UNDER_SIZE, FAINT).apply {
         gravity = Gravity.CENTER_HORIZONTAL
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
+    /** Whether there is full access, on a drive. A tap on it is for whoever has this screen. */
     val access = AccessSwitch(context)
 
     /** The first opening. It is over the orb, whose square is wider and higher than the orb itself. */
@@ -188,13 +187,14 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
     // What the system's bars, the camera and the keyboard take of each side.
     private var bars = Insets.NONE
 
-    // How far across the middles of the orb and of all the rest are, how far down that of the orb, and the tops of the
-    // words and of the large button.
+    // How far across the middles of the orb and of all the rest are, how far down that of the orb, the tops of the words
+    // and of the large button, and how much of the room between those is above what is there.
     private var orbAcross = 0
     private var orbDown = 0
     private var column = 0
     private var wordsTop = 0
     private var bigTop = 0
+    private var share = UNDER_SHARE
 
     // How many times their usual size the words may be now, or 0 before that is known.
     private var largest = 0f
@@ -211,11 +211,10 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
     }
 
     /**
-     * Shows Nova as [look] has it, or for the [first] opening waiting, whatever it does. Under the words there is a
-     * [line] of more, or null for none, and under that Unlock, if there is something to [unlock].
+     * Shows Nova as [look] has it, or for the [first] opening waiting, whatever it does. What is [under] the words may
+     * be nothing.
      */
     fun show(look: Look, first: Boolean = false, under: Under? = null) {
-        val line = (under as? Under.Line)?.words
         orb.face = if (first) Face.IDLE else look.face
         orb.contentDescription = look.spoken
         // There it is no button, only something to see.
@@ -227,13 +226,14 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         words.text = look.words.replace('\'', '’')
         words.setTextColor(if (look.face == Face.NO_LINK) FAINT else PLAIN)
         big.visibility = words.visibility
-        this.line.visibility = if (first || line == null) GONE else VISIBLE
-        val more = line.orEmpty().replace('\'', '’')
+        line.visibility = if (!first && under is Under.Line) VISIBLE else GONE
+        val more = (under as? Under.Line)?.words.orEmpty().replace('\'', '’')
         // Only as it changes, or TalkBack would say it again each time.
-        if (this.line.text.toString() != more) this.line.text = more
-        access.visibility = if (first || under !is Under.Access) GONE else VISIBLE
+        if (line.text.toString() != more) line.text = more
+        access.visibility = if (!first && under is Under.Access) VISIBLE else GONE
+        if (under is Under.Access) access.on = under.on
         // It can wait for as long as there is something to be done, which may leave no room for it, and for the drive.
-        newer.visibility = if (first || driving || line != null || look.newer == null) GONE else VISIBLE
+        newer.visibility = if (first || driving || under != null || look.newer == null) GONE else VISIBLE
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -270,6 +270,7 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         // Upright there is room for it all as it is. In a low window the words and the orb make some.
         val bar = bars.bottom + px(BIG_UNDER) + buttonsHeight()
         placeUpright(width, placesFor(dp(width), dp(height), dp(bar), dp(words)))
+        share = UNDER_SHARE
         bigTop = height - bars.bottom - px(BIG_UNDER) - big.measuredHeight
     }
 
@@ -283,14 +284,14 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
 
     private fun measureBeside(width: Int, height: Int) {
         val bar = dp(bars.bottom) + BIG_UNDER
-        val right = dp(bars.right) + UNSEEN
+        val right = dp(bars.right) + SIDE_EDGE
         // What is beside it doesn't depend on how tall anything is.
         val room = sidePlacesFor(dp(width), dp(height), bar, right, 0f, 0f)
         val widest = px(room.widest)
         size(SIDE_LARGEST)
         big.measure(exactly(min(widest, px(room.widest * SIDE_BIG_WIDEST / SIDE_WIDEST))), any())
         // The words begin as high as the gear, and are kept clear of it.
-        val clear = if (gear.visibility == VISIBLE) 2 * (gearLeft(width) - px(UNSEEN) - px(room.column)) else widest
+        val clear = if (gear.visibility == VISIBLE) 2 * (gearLeft(width) - px(SIDE_EDGE) - px(room.column)) else widest
         val words = measureWords(min(widest, clear), widest)
         val places = sidePlacesFor(dp(width), dp(height), bar, right, dp(words), dp(buttonsHeight()))
         orbAcross = px(places.middle)
@@ -298,12 +299,13 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         column = px(places.column)
         wordsTop = px(places.words)
         bigTop = px(places.buttons) + buttonsHeight() - big.measuredHeight
+        share = SIDE_UNDER_SHARE
         measureOrb(places.scale)
     }
 
     /**
-     * How tall the words are with all under them which isn't at the bottom, where they and their line may be as wide as
-     * [room] and the buttons as [wide].
+     * How tall the words are with what is under them, close together, where they and a line there may be as wide as
+     * [room] and what can be pressed as [wide].
      */
     private fun measureWords(room: Int, wide: Int): Int {
         // No wider than they are themselves, as they take a tap. With the phone on its side, one on the black
@@ -314,18 +316,18 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         line.measure(atMost(max(0, room)), any())
         access.measure(atMost(wide), any())
         newer.measure(atMost(wide), any())
-        var height = words.measuredHeight
-        if (line.visibility == VISIBLE) height += px(LINE_GAP) + line.measuredHeight
-        if (access.visibility == VISIBLE) height += px(UNLOCK_GAP) + access.measuredHeight - 2 * px(UNSEEN)
-        return height
+        return words.measuredHeight + (under()?.let { px(UNDER_GAP) + it.measuredHeight } ?: 0)
     }
 
-    /** Has the words and the line in the size the user has his letters, up to so many times their usual one. */
+    /** What is in the one place under the words, or null for nothing. */
+    private fun under() = listOf(line, access).firstOrNull { it.visibility == VISIBLE }
+
+    /** Has the words and what is under them in the size the user has his letters, up to so many times their usual one. */
     private fun size(most: Float) {
         // It has the screen laid out once more, so only as it changes.
         if (most == largest) return
         largest = most
-        for ((text, usual) in listOf(words to WORDS_SIZE, line to LINE_SIZE)) {
+        for ((text, usual) in listOf(words to WORDS_SIZE, line to UNDER_SIZE, access to UNDER_SIZE)) {
             fun of(sp: Float) =
                 min(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics), sp * most * resources.displayMetrics.density)
             text.setTextSize(TypedValue.COMPLEX_UNIT_PX, of(usual))
@@ -344,9 +346,10 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         put(orb, orbAcross, orbDown - orb.measuredHeight / 2)
         put(words, column, wordsTop)
         put(welcome, column, wordsTop)
-        val lineTop = wordsTop + words.measuredHeight + px(LINE_GAP)
-        put(line, column, lineTop)
-        put(access, column, lineTop + line.measuredHeight + px(UNLOCK_GAP - UNSEEN))
+        under()?.let {
+            val from = wordsTop + words.measuredHeight
+            put(it, column, from + ((bigTop - from - it.measuredHeight) * share).toInt())
+        }
         put(big, column, bigTop)
         put(newer, column, bigTop - px(BUTTON_GAP) - newer.measuredHeight)
         put(gear, gearLeft(width) + gear.measuredWidth / 2, max(px(GEAR_TOP), bars.top))

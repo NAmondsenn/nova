@@ -76,7 +76,7 @@ fun askFingerprint(over: Activity, signer: Signature, done: (Signature?) -> Unit
         override fun onAuthenticationError(code: Int, words: CharSequence) = done(null)
     }
     try {
-        BiometricPrompt.Builder(over).setTitle("Unlock big things")
+        BiometricPrompt.Builder(over).setTitle("Full access")
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL).build()
             .authenticate(BiometricPrompt.CryptoObject(signer), stop, over.mainExecutor, answer)
     } catch (e: RuntimeException) {
