@@ -148,7 +148,7 @@ There is no "Hey Nova" there but in hands-free, in the car. Nova plays no music 
 
 ### Hands-free
 
-Press "Hands-free mode" in the app as you set off, and give your fingerprint once. Then say "Hey Nova" and ask, and touch nothing: with the map in front, with the screen off, and over an answer. You can ask for whatever you can ask at the phone. Something big, such as removing an event from your calendar, is read back to you, and a plain yes does it: that is what your fingerprint is for, and "Full access" on the screen turns it off. It pauses by itself when you leave the car, and "end hands-free" ends it. On a walk it keeps Nova a tap away, with the screen off too. Needs an Android phone, a car it is paired with over Bluetooth and a model for "Hey Nova": see [Hands-free](install/phone.md#hands-free).
+Press "Hands-free mode" in the app as you set off, and give your fingerprint once. Then say "Hey Nova" and ask, and touch nothing: with the map in front, with the screen off, and over an answer. You can ask for whatever you can ask at the phone. Something big, such as removing an event from your calendar, is read back to you, and a plain yes does it: that is what your fingerprint is for, and "Full access" on the screen turns it off. It pauses by itself when you leave the car, and "end hands-free" ends it. On a walk you press your headphones instead, with the phone locked in a pocket, and Nova hears you by their microphone. Needs an Android phone, a car it is paired with over Bluetooth and a model for "Hey Nova": see [Hands-free](install/phone.md#hands-free).
 
 ## The computer's power
 

@@ -134,9 +134,18 @@ Nova's app for Android says what is wrong in a few words, on its first screen or
 | "Set a screen lock to use full access" | The phone has no PIN, pattern or password. Set one in Android's settings, then go back to Nova and tap "Full access". |
 | "Couldn't start. Try again." | Android wouldn't let hands-free begin, as when the phone is locked just after the press. Press "Hands-free mode" again. |
 
+**A press on the headphones does nothing on a walk**
+
+- **Nothing at all, or another assistant answers.** [Which app the press is for](install/phone.md#which-app-the-press-is-for) has the two things to set: the headphones' own app, and Android's question.
+- **Nova opens instead of listening.** Hands-free is off. Press "Hands-free mode" first.
+- **It works unlocked and not locked.** Android asked which app to use, and you picked "Just once". Press again with the phone unlocked, and pick "Always".
+- **The short sound takes five seconds.** The headphones' microphone didn't come, and Nova hears you by the phone's own. See that the headphones are allowed calls: Android's Settings, Connected devices, the headphones, "Calls". Another app in a call has their microphone too.
+- **The screen says "Tap to talk" with headphones on.** Nova has to be allowed "Nearby devices" to tell headphones from a speaker or a car: Android's page for the app, Permissions.
+- **Everything sounds like a phone call.** That is so while you speak and through a conversation. If it stays so afterwards, end hands-free. If that doesn't help, force Nova to stop in Android's page for the app, which gives the headphones back.
+
 **"Hey Nova" isn't heard in the car**
 
-- **Look at the screen first.** It has to say "Say Hey Nova". "Tap to talk" means a walk. If the car is connected all the same, earbuds or a speaker may have had the phone's sound as you started: disconnect them, end hands-free and start again.
+- **Look at the screen first.** It has to say "Say Hey Nova". "Tap to talk" or "Press your headphones to talk" means a walk. If the car is connected all the same, earbuds or a speaker may have had the phone's sound as you started: disconnect them, end hands-free and start again.
 - **Is the phone where it can hear you?** It listens on its own microphone, not the car's. A pocket, a bag or a closed tray is too much.
 - **Is your music very loud?** Nova takes its own voice out of what it hears, and not your music. Turn it down a little.
 - **Lower "How sure the phone must be it heard Hey Nova"**, on the settings page, under Hands-free. If it then wakes when nobody called, raise it again.

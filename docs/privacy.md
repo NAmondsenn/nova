@@ -66,10 +66,11 @@ All of it is in `~/.local/share/nova`, in the home of the user Nova runs as.
 
 **When the microphone is open**
 
-- When you tap the orb. It closes when you stop speaking.
+- When you tap the orb, or press your headphones on a walk in hands-free. It closes when you stop speaking.
 - With no tap: when Nova asks you something, for a few seconds after the news or the daily article, and between your turns in a conversation.
 - While you hold a finger on [a clock display](clock-display.md) that "Hears through" the phone.
 - In [hands-free](install/phone.md#hands-free) in the car, from start to end. It closes as the phone loses the car's Bluetooth, and through a stop.
+- In a conversation on a walk with headphones on: theirs, from the conversation's start to its end. While Nova thinks, what it hears goes nowhere.
 - Never otherwise. Half a minute after you leave the app, it lets go of the brain, and it only links to it again to ring something or when you open it. With hands-free on it stays linked, with the app away too.
 
 Android shows its green mark at the top of the screen for as long as the microphone is open.

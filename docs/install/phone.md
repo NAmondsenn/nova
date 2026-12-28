@@ -1,6 +1,6 @@
 # An Android phone
 
-This page takes an Android phone from nothing to "Tap to talk". Nova's app makes the phone one more place to talk to Nova, at home and away. You tap, speak, and Nova answers. In the car it can also listen for "Hey Nova", with nothing to touch: see [Hands-free](#hands-free).
+This page takes an Android phone from nothing to "Tap to talk". Nova's app makes the phone one more place to talk to Nova, at home and away. You tap, speak, and Nova answers. In the car it can also listen for "Hey Nova", with nothing to touch, and on a walk you press your headphones: see [Hands-free](#hands-free).
 
 ## Before you start
 
@@ -29,7 +29,7 @@ Do these on the phone.
 | Android asks about | Why Nova wants it | If you say no |
 |---|---|---|
 | Installing apps from your browser | Nova is not in Google's Play Store. The file comes from Nova's own page on GitHub. | The app can't be installed. |
-| The microphone | To hear you, once you have tapped, and in the car for as long as hands-free is on. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
+| The microphone | To hear you, once you have tapped or pressed, and in the car for as long as hands-free is on. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Hands-free doesn't start. |
 | Location | To work out a journey from where you are. Asked only as [the first one](#journeys) needs it. | Journeys start from where Home Assistant has you. |
 | Appearing on top | To open Waze or Maps for you with another app in front. Shown once, the next time you open Nova after she couldn't. | It waits in a notification to be tapped. |
@@ -55,7 +55,7 @@ Next: [What it can do](../what-it-can-do.md).
 - Tap while Nova is speaking to stop the reply. Nova listens again straight away.
 - Music or a podcast on the phone pauses while you talk. It comes back after the answer, or at the end of a conversation.
 - With headphones on, you can also cut in with your voice. On the phone's own speaker, only a tap does.
-- Nova always uses the phone's own microphone, even with a headset on. So keep the phone where it can hear you.
+- Nova uses the phone's own microphone, even with a headset on. So keep the phone where it can hear you. Only [on a walk](#on-a-walk) in hands-free does it use your headphones'.
 
 **When Nova listens without a tap**
 
@@ -120,7 +120,7 @@ In [hands-free](#hands-free) all of this works by voice, and Android asks you no
 
 ## Hands-free
 
-You press "Hands-free mode" as you set off in the car. From then until you end it you say "Hey Nova" and touch nothing, with your map in front or the screen off. It is for a walk too, with one difference: [you tap to talk](#on-a-walk).
+You press "Hands-free mode" as you set off in the car. From then until you end it you say "Hey Nova" and touch nothing, with your map in front or the screen off. It is for a walk too, with one difference: [you press your headphones to talk](#on-a-walk).
 
 ### What it needs first
 
@@ -188,7 +188,8 @@ It is there from start to end, on the lock screen too, with "End hands-free" on 
 |---|---|
 | "Listening for Hey Nova" | All is well. |
 | "Waiting for the car" | The car has gone. The microphone is closed. |
-| "Walking: tap to talk" | No car is connected. |
+| "Walking: press to talk" | No car is connected. Press your headphones, or tap the orb. |
+| "Walking: tap to talk" | The same, with no headphones connected. |
 | "Can't listen yet", "Not hearing anything", "Muted" or "You're on a call" | It isn't listening: see [Troubleshooting](../troubleshooting.md#hands-free). |
 
 ### Full access
@@ -223,11 +224,40 @@ The 15 minutes is "Minutes a stop may last before hands-free ends", on the setti
 
 ### On a walk
 
-"Hands-free mode" with no car connected counts as a walk. The phone keeps its link to the brain, with the screen off too, but **it doesn't listen for "Hey Nova"**: the screen says "Tap to talk", and you tap the orb. Connect the car, and it listens by itself.
+"Hands-free mode" with no car connected counts as a walk. The phone keeps its link to the brain, with the screen off too, but **it doesn't listen for "Hey Nova"**. Connect the car, and it listens by itself.
 
 You have to have picked your car once, even for a walk.
 
+**With headphones or earbuds connected**, the screen says "Press your headphones to talk". The phone can stay locked in your pocket.
+
+1. Press the headphones, the way that calls the phone's assistant: often a long press. [Which app the press is for](#which-app-the-press-is-for) has to be set once.
+2. Wait for the short sound, about a second later, and speak. Nova hears you by the headphones' own microphone.
+3. Stop speaking, and Nova answers in the headphones.
+
+- Your music pauses at the press. While you speak, Bluetooth turns all sound to the quality of a phone call. It is back to normal for the answer, and for your music after it.
+- **In a conversation** ("let's talk") the headphones stay at that quality until it is over, and Nova's voice too. She has the volume of a phone call then, which the volume keys change while it lasts.
+- A press while you speak ends what you are saying, and one over an answer stops it. One before the short sound does nothing. A press also stops a timer or an alarm.
+- If the headphones' microphone hasn't come after five seconds, the phone uses its own. You hear the same short sound.
+- During a phone call a press does nothing to do with Nova.
+- A tap on the orb does the same as a press.
+
+**With none connected**, or with ones that have no microphone, Nova hears you by the phone's own. You tap the orb, which says "Tap to talk".
+
 A walk ends when your headphones disconnect, or after an hour. Five minutes before, Nova asks "Shall I keep going?" A yes gives you another hour. The hour is "Minutes a walk lasts before Nova asks", under Hands-free. The rest of "What ends it" ends a walk too, but for the stop.
+
+### Which app the press is for
+
+The press is Android's own way to call an assistant, and one app has it. Do this once, with the phone unlocked and your headphones connected.
+
+1. **Have the press reach the phone.** In the app of your headphones, set the button or the touch to the phone's own assistant. In Sony's app that is "Voice Assist Function of Mobile Device", under the voice assistant. Set to one by name, such as Google's, or to none, the press never reaches Nova.
+2. Press "Hands-free mode", and then the headphones. Android asks which app to use. Pick Nova, and "Always".
+3. Lock the phone and press again. You hear the short sound.
+
+From then on **Google's or Samsung's assistant no longer answers that press**, with hands-free off too. With hands-free off, a press opens Nova if the phone is unlocked and does nothing if it is locked. "Hey Google", the side button and the rest of the phone stay as they are. In the car a press, or the car's own button for talking, does the same as "Hey Nova".
+
+**To undo it**, open Android's Settings, Apps, Nova, "Set as default" (on some phones "Open by default"), and press "Clear defaults". Android asks again at the next press.
+
+If Android doesn't ask, another app has it already: clear the defaults of that one in the same place, such as Google's or Bixby's.
 
 ### Which app has the microphone
 
@@ -281,7 +311,7 @@ The phone's row on the settings page, under Updates, says the same: "New app to 
 
 ## What it can't do yet
 
-- **Hear "Hey Nova" anywhere but in the car.** At home and on a walk you tap instead.
+- **Hear "Hey Nova" anywhere but in the car.** At home you tap instead, and on a walk you press your headphones.
 - **Play music on the phone.** Asked to, Nova says "I can't play music on the phone yet."
 - **Open apps or save notes on the phone.** Those are for [a computer](../what-it-can-do.md#at-a-computer).
 
