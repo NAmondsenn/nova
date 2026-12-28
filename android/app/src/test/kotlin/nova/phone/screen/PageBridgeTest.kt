@@ -213,12 +213,24 @@ class PageBridgeTest {
         DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/$file")).getElementsByTagName(tag)
             .let { found -> List(found.length) { found.item(it) as Element } }
 
+    @Test fun `Android finds what a press on the headphones opens, over the lock and without lighting the phone up`() {
+        val press = tags("AndroidManifest.xml", "activity").single { it.getAttribute("android:name") == ".screen.PressActivity" }
+        fun inIt(tag: String) = press.getElementsByTagName(tag).let { found -> List(found.length) { (found.item(it) as Element).getAttribute("android:name") } }
+        assertEquals(listOf("android.intent.action.VOICE_COMMAND", "android.speech.action.VOICE_SEARCH_HANDS_FREE"), inIt("action"))
+        // Without which Android gives it to no app.
+        assertEquals(listOf("android.intent.category.DEFAULT"), inIt("category"))
+        assertEquals("true", press.getAttribute("android:showWhenLocked"))
+        assertEquals("", press.getAttribute("android:turnScreenOn"))
+    }
+
     @Test fun `no other app can open the page, which would be at an address of its own`() {
         val screens = tags("AndroidManifest.xml", "activity")
             .associate { it.getAttribute("android:name") to it.getAttribute("android:exported") }
         // Nor light the phone up as if something rang.
         assertEquals(mapOf(".screen.MainActivity" to "true", ".screen.DriveActivity" to "false",
-            ".screen.SettingsActivity" to "false", ".screen.RingActivity" to "false"), screens)
+            ".screen.SettingsActivity" to "false", ".screen.RingActivity" to "false",
+            // Android's own, for a press on the headphones. Another app which opens it does no more than such a press.
+            ".screen.PressActivity" to "true"), screens)
     }
 
     @Test fun `what is typed or kept in the page, and all else the app keeps, goes to no backup and no other phone`() {

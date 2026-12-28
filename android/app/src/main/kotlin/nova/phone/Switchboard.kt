@@ -26,6 +26,7 @@ import nova.phone.wake.USUAL_BAR
 import nova.phone.wake.WakeFiles
 import nova.phone.wake.WakeWord
 import nova.phone.wake.Woken
+import nova.phone.walk.Headset
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.locks.ReentrantLock
@@ -218,6 +219,13 @@ class Switchboard(
      */
     val ringsInCar get() = drive.phase == Phase.CAR && !ringer.unanswered
 
+    /** Whether the microphone of the user's headphones is taken, and whether they are still changing back. */
+    val onHeadset get() = false
+    val headsetHeld get() = false
+
+    /** The user pressed his headphones. */
+    fun pressed() = onTalk {}
+
     /**
      * Called when [holding], [hearing], [waiting], [linked] or anything of the drive has changed. It may come from
      * any thread, and mustn't wait.
@@ -254,7 +262,7 @@ class Switchboard(
     fun join(
         ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
         ringerLater: (Long, () -> Unit) -> Unit, wakeAt: (Long?) -> Unit, onMissed: (Alarm) -> Unit, onRing: () -> Unit,
-        listener: Listener? = null, files: File? = null,
+        listener: Listener? = null, files: File? = null, headset: Headset? = null, headsetsEar: Ear? = null,
     ) {
         this.room = room
         // Before the others, as whatever runs on Talk's thread looks at it, which may be as soon as there is a Talk.

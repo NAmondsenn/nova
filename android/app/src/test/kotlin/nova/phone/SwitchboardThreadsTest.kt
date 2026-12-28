@@ -10,6 +10,7 @@ import nova.phone.link.Protocol
 import nova.phone.talk.Ear
 import nova.phone.wake.Listener
 import nova.phone.wake.Woken
+import nova.phone.walk.Headset
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,7 +81,8 @@ class SwitchboardThreadsTest {
         private var listening: Thread? = null
 
         override fun start() {
-            if (ear.open != null) thrown.add(AssertionError("Two microphones at once"))
+            if (ear.open != null || headsetsEar.open != null) thrown.add(AssertionError("Two microphones at once"))
+            if (headset.taken) thrown.add(AssertionError("The headphones are still taken"))
             running = true
             listening = thread(isDaemon = true) {
                 while (running) {
@@ -112,7 +114,37 @@ class SwitchboardThreadsTest {
         }
     }
 
+    /** Headphones which come and go at any moment, as [driveAnywhere] has it. */
+    private inner class PretendHeadset : Headset {
+        @Volatile override var there = false
+        @Volatile override var here = false
+        @Volatile override var back = true
+        @Volatile override var onChanged: () -> Unit = {}
+        @Volatile var taken = false
+
+        override fun take(): Boolean {
+            if (taken) thrown.add(AssertionError("Taken twice"))
+            if (ear.open != null || listener.running) thrown.add(AssertionError("Another microphone is open"))
+            taken = true
+            here = false
+            return true
+        }
+
+        override fun letGo() {
+            taken = false
+            here = false
+        }
+
+        /** Android says so on a thread of its own, however late. */
+        fun comes(yes: Boolean) {
+            here = yes && taken
+            onChanged()
+        }
+    }
+
     private val ear = PretendEar()
+    private val headset = PretendHeadset()
+    private val headsetsEar = PretendEar()
     private val listener = PretendListener()
     private val voice = PretendMouth()
     private val room = PretendRoom()
@@ -160,7 +192,7 @@ class SwitchboardThreadsTest {
         )
         switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json"), System::currentTimeMillis),
             PretendMouth(), PretendRoom(), System::currentTimeMillis, ringerLater = worker("ringer"), wakeAt = {},
-            onMissed = {}, onRing = {}, listener = listener, files = folder.root)
+            onMissed = {}, onRing = {}, listener = listener, files = folder.root, headset = headset, headsetsEar = headsetsEar)
     }
 
     @After fun tidy() {
@@ -318,7 +350,7 @@ class SwitchboardThreadsTest {
             5 -> ringer.dismiss()
             6 -> ringer.set()
             7 -> switchboard.whereabouts.moved(listOf(InetAddress.getByName("192.168.${chance.nextInt(1, 3)}.5")))
-            8 -> ear.open?.invoke(ByteArray(3200))
+            8 -> for (each in listOf(ear, headsetsEar)) each.open?.invoke(ByteArray(3200))
             9 -> voice.finish()
             10 -> {
                 room.inCall = chance.nextInt(4) == 0
@@ -366,7 +398,7 @@ class SwitchboardThreadsTest {
     /** What a drive may do at any moment, on whichever thread. */
     private fun driveAnywhere(chance: Random) {
         val drive = switchboard.drive
-        when (chance.nextInt(9)) {
+        when (chance.nextInt(13)) {
             0 -> drive.start(chance.nextBoolean())
             1, 2 -> drive.car(chance.nextBoolean())
             3 -> drive.headset(chance.nextBoolean())
@@ -378,6 +410,9 @@ class SwitchboardThreadsTest {
             }
             7 -> drive.key(ByteArray(91))
             8 -> drive.relock()
+            9 -> switchboard.pressed()
+            10 -> headset.there = chance.nextInt(4) > 0
+            11, 12 -> headset.comes(chance.nextInt(4) > 0)
         }
     }
 
@@ -413,7 +448,8 @@ class SwitchboardThreadsTest {
         switchboard.quit()
         switchboard.drive.end()
         waitFor("with the seed $seed, for the microphone, the ring, the service, the drive and the link to be gone", seconds = 45) {
-            ear.open == null && !listener.running && ringer.state == RingState.NOTHING && !service && !switchboard.holding &&
+            ear.open == null && headsetsEar.open == null && !headset.taken && !switchboard.headsetHeld &&
+                !listener.running && ringer.state == RingState.NOTHING && !service && !switchboard.holding &&
                 !switchboard.linked && links.all { it.state == LinkState.STOPPED }
         }
     }

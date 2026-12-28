@@ -41,6 +41,26 @@ class RoomTest {
         }
     }
 
+    @Test fun `only headphones with a microphone are talked through, never the car or a watch`() {
+        val headphones = listOf(Device.AUDIO_VIDEO_HEADPHONES, Device.AUDIO_VIDEO_WEARABLE_HEADSET)
+        for (kind in headphones) {
+            assertTrue("$kind", isHeadset(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, kind, isCar = false))
+            // Which some cars say that they are.
+            assertFalse("$kind", isHeadset(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, kind, isCar = true))
+        }
+        for (kind in listOf(Device.AUDIO_VIDEO_CAR_AUDIO, Device.AUDIO_VIDEO_HANDSFREE, Device.WEARABLE_WRIST_WATCH, null)) {
+            assertFalse("$kind", isHeadset(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, kind, isCar = false))
+        }
+        for (type in listOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET)) {
+            assertTrue("$type", isHeadset(type, null, isCar = false))
+            assertFalse("$type", isHeadset(type, null, isCar = true))
+        }
+        // The ways of music alone.
+        for (type in listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)) {
+            assertFalse("$type", isHeadset(type, Device.AUDIO_VIDEO_HEADPHONES, isCar = false))
+        }
+    }
+
     private val music = AudioAttributes.USAGE_MEDIA to AudioAttributes.CONTENT_TYPE_MUSIC
     private val speech = AudioAttributes.USAGE_MEDIA to AudioAttributes.CONTENT_TYPE_SPEECH
 

@@ -199,7 +199,7 @@ class Talk(
      * The wake word was said, and [preRoll] is what was heard just before. It does what a tap does, except that it
      * ends no recording, and that what the user says is sent from the wake on. Nothing unless [hearsWake].
      */
-    fun woken(preRoll: ByteArray) {
+    fun woken(preRoll: ByteArray, pressed: Boolean = false) {
         if (!hearsWake()) return
         val current = recording
         val wake = Wake(preRoll, overMap = direction != null)

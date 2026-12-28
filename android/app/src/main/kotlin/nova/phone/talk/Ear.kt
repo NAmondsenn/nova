@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import nova.phone.wake.Listener
+import nova.phone.walk.HeadsetEar
 import kotlin.concurrent.thread
 
 /** The microphone. */
@@ -32,7 +33,10 @@ interface Ear {
  * Talk's ear: the [phone]'s own microphone, or what listens for the wake word while that does. Only one of the two is
  * ever open. All of it is for Talk's thread, so that neither can begin while the other is being closed.
  */
-internal class Ears(private val phone: Ear, private val listener: Listener?) : Ear {
+internal class Ears(private val phone: Ear, private val listener: Listener?, private val headset: HeadsetEar? = null) : Ear {
+    /** Whether there is a walk. */
+    fun walk(on: Boolean) {}
+
     private var listening = false
 
     /** Has the wake word listened for, or no longer. It waits until that has begun or ended, and ends a recording. */

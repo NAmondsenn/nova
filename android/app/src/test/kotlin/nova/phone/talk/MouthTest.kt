@@ -34,6 +34,11 @@ class MouthTest {
         for (rings in listOf(true, false)) assertEquals(AudioAttributes.USAGE_MEDIA, usageOf(rings, inCar = true))
     }
 
+    @Test fun `while the headphones' microphone is taken the voice goes there as in a call, and a ring stays one`() {
+        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, usageOf(rings = false, inCar = false, onHeadset = true))
+        assertEquals(AudioAttributes.USAGE_ALARM, usageOf(rings = true, inCar = false, onHeadset = true))
+    }
+
     @Test fun `part of a sound is taken as if it went round and round`() {
         // Five samples at five a second.
         val wav = Wav(5, byteArrayOf(0, 0, 1, 1, 2, 2, 3, 3, 4, 4))

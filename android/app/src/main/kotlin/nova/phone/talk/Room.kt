@@ -108,6 +108,16 @@ internal fun othersPlay(sounds: List<Pair<Int, Int>>, own: Int): Boolean {
  */
 internal fun loudEnough(volume: Int, most: Int) = volume * 4 >= most
 
+/** Whether a device is a headset with a microphone which the user may talk to Nova through. */
+internal fun isHeadset(type: Int, bluetoothClass: Int?, isCar: Boolean) = false
+
+/** Whether the phone is in a call, by its [mode], and by [sounds] while that is Nova's own. */
+class CallMode(private val mode: () -> Int, private val sounds: () -> List<Pair<Int, Int>>, private val now: () -> Long) {
+    fun taken() {}
+    fun given() {}
+    val inCall get() = mode() != AudioManager.MODE_NORMAL
+}
+
 /** How long after a change of what plays it is looked at again, in milliseconds - see [PhoneRoom.own]. */
 private const val SETTLED = 500L
 

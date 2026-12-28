@@ -14,6 +14,7 @@ import nova.phone.talk.Room
 import nova.phone.wake.Listener
 import nova.phone.wake.USUAL_BAR
 import nova.phone.wake.Woken
+import nova.phone.walk.Headset
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -193,13 +194,38 @@ class SwitchboardTest {
     // What happened to the microphone, the service and the link, in that order.
     private val log = mutableListOf<String>()
 
+    /** The headphones, which Android brings as soon as it is asked, or once the test says so if [slow]. */
+    private inner class PretendHeadset : Headset {
+        override var there = false
+        override var here = false
+        override var back = true
+        override var onChanged: () -> Unit = {}
+        var taken = false
+        var slow = false
+
+        override fun take(): Boolean {
+            assertSame(talks, on)
+            log += "headset taken"
+            taken = true
+            here = !slow
+            return true
+        }
+
+        override fun letGo() {
+            assertSame(talks, on)
+            log += "headset let go"
+            taken = false
+            here = false
+        }
+    }
+
     private inner class PretendEar : Ear {
         var opened = 0
         var open: ((ByteArray) -> Unit)? = null
 
         override fun open(onPiece: (ByteArray) -> Unit): Boolean {
             assertSame(talks, on)
-            assertFalse("Two microphones at once", listener.running)
+            assertFalse("Two microphones at once", listener.running || ear.open != null || headsetsEar.open != null)
             log += "ear opens"
             opened++
             open = onPiece
@@ -222,7 +248,8 @@ class SwitchboardTest {
         override fun start() {
             assertSame(talks, on)
             assertFalse("Started twice", running)
-            assertNull("Two microphones at once", ear.open)
+            assertNull("Two microphones at once", ear.open ?: headsetsEar.open)
+            assertFalse("The headphones are still taken", headset.taken)
             log += "listening starts"
             running = true
             starts++
@@ -252,8 +279,10 @@ class SwitchboardTest {
         }
     }
 
-    private val ear = PretendEar()
-    private val listener = PretendListener()
+    private val ear: PretendEar = PretendEar()
+    private val headset = PretendHeadset()
+    private val headsetsEar: PretendEar = PretendEar()
+    private val listener: PretendListener = PretendListener()
 
     // How often the ring's own screen was told of a change, which closes once nothing rings.
     private var rang = 0
@@ -307,7 +336,8 @@ class SwitchboardTest {
             },
         )
         switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json")) { now }, bell, PretendRoom(), { now },
-            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = { rang++ }, listener = listener, files = folder.root)
+            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = { rang++ }, listener = listener, files = folder.root,
+            headset = headset, headsetsEar = headsetsEar)
     }
 
     private fun pass(milliseconds: Long = 0) {
@@ -326,6 +356,7 @@ class SwitchboardTest {
         assertTrue("The microphone is open and nobody is listened to", ear.open == null || switchboard.linked)
         assertTrue("It listens and nobody is listened to", listener.open == null || switchboard.linked)
         assertEquals(switchboard.drive.phase == Phase.CAR, listener.running)
+        assertTrue("The headphones are taken off a walk", !headset.taken || switchboard.drive.phase == Phase.WALK)
         assertEquals(switchboard.serving, service)
     }
 
@@ -1957,6 +1988,166 @@ class SwitchboardTest {
         assertEquals("Say Hey Nova", switchboard.look.words)
         pass(3200)
         assertEquals("Not hearing anything", switchboard.look.words)
+    }
+
+    // On a walk
+
+    /** The phone is in the user's pocket on a walk, with his headphones on. */
+    private fun walk() {
+        begin()
+        headset.there = true
+        switchboard.drive.headset(true)
+        startDrive(carHere = false)
+        connect()
+        front(false)
+        line.sent.clear()
+        log.clear()
+    }
+
+    private fun press() {
+        switchboard.pressed()
+        pass()
+    }
+
+    @Test fun `on a walk a press is a tap, heard by the headphones`() {
+        walk()
+        press()
+        assertEquals(listOf("headset taken", "ear opens"), log)
+        assertNull(ear.open)
+        assertTrue(switchboard.onHeadset)
+        assertEquals(mapOf("talked_over" to false, "pre_roll" to 0, "recording" to "wake-1", "pressed" to true),
+            line.sent.single { it.type == "wake" }.fields)
+        headsetsEar.open!!(ByteArray(3200))
+        pass()
+        assertEquals("audio", line.types().last())
+        // A tap on the orb goes on with the same.
+        tap()
+        assertEquals("audio_end", line.types().last())
+        assertFalse(headset.taken)
+        assertFalse(switchboard.onHeadset)
+        // They may look as if they were gone, for a moment longer.
+        assertTrue(switchboard.headsetHeld)
+        pass(1000)
+        assertFalse(switchboard.headsetHeld)
+        tap()
+        assertTrue(headset.taken)
+        assertEquals(0, ear.opened)
+        // The service of the walk is there already.
+        assertFalse(service)
+    }
+
+    @Test fun `a press with no walk and no car is nothing to Talk`() {
+        begin()
+        headset.there = true
+        press()
+        startDrive()
+        connect()
+        car(false)
+        line.sent.clear()
+        log.clear()
+        press()
+        assertEquals(emptyList<String>(), log)
+        assertEquals(0, wakes())
+        assertEquals(0, ear.opened + headsetsEar.opened)
+    }
+
+    @Test fun `in the car a press is a wake, from now on`() {
+        drive()
+        headset.there = true
+        press()
+        assertEquals(mapOf("talked_over" to false, "pre_roll" to 0, "recording" to "wake-1", "pressed" to true),
+            line.sent.single { it.type == "wake" }.fields)
+        assertNotNull(listener.open)
+        assertFalse(listener.fromWake)
+        assertEquals("wake", line.types().last())
+        // It ends no recording, does nothing in a call, and stops what the phone rings by itself.
+        press()
+        assertNotNull(listener.open)
+        call(true)
+        press()
+        call(false)
+        assertEquals(1, wakes())
+        assertFalse("headset taken" in log)
+    }
+
+    @Test fun `on a walk a press stops what rings, and nothing is recorded`() {
+        walk()
+        brainRings()
+        press()
+        assertEquals(RingState.TELLING, ringer.state)
+        assertEquals(0, wakes())
+        assertEquals(emptyList<String>(), log)
+    }
+
+    @Test fun `a press in a call on a walk does nothing`() {
+        walk()
+        call(true)
+        press()
+        assertEquals(emptyList<String>(), log)
+        assertEquals(emptyList<String>(), line.types())
+    }
+
+    @Test fun `the car which joins a walk has the headphones let go before it listens`() {
+        walk()
+        press()
+        say("conversation", "on" to true)
+        log.clear()
+        car(true)
+        assertEquals(listOf("headset let go", "listening starts"), log.filter { it != "link stops" })
+        assertNull(headsetsEar.open)
+    }
+
+    @Test fun `the headphones are let go as the walk ends, by whichever way`() {
+        for (end in listOf({ switchboard.drive.end() }, { switchboard.drive.headset(false) }, { say("drive", "on" to false, "big" to false) })) {
+            for (slow in listOf(true, false)) {
+                begin()
+                headset.there = true
+                headset.slow = slow
+                switchboard.drive.headset(true)
+                startDrive(carHere = false)
+                connect()
+                press()
+                say("conversation", "on" to true)
+                assertTrue(headset.taken)
+                end()
+                pass()
+                assertEquals(Phase.OFF, switchboard.drive.phase)
+                assertFalse(headset.taken)
+                assertNull(headsetsEar.open)
+                pass(MINUTE)
+                assertFalse(switchboard.headsetHeld)
+                assertNull(ear.open)
+            }
+        }
+    }
+
+    @Test fun `once the headphones are back to music it is asked whether they are still there`() {
+        walk()
+        press()
+        var asked = 0
+        switchboard.onDrive = { if (!switchboard.headsetHeld) asked++ }
+        press()
+        assertEquals(0, asked)
+        pass(1000)
+        assertTrue(asked > 0)
+    }
+
+    @Test fun `on a walk the screen says to press, for as long as headphones are on`() {
+        begin()
+        startDrive(carHere = false)
+        connect()
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        switchboard.drive.headset(true)
+        pass()
+        assertEquals(Look(Face.IDLE, "Press your headphones to talk"), switchboard.look)
+        lose()
+        assertEquals("Can't reach Nova", switchboard.look.words)
+        connect()
+        car(true)
+        assertFalse("Press" in switchboard.look.words)
+        endDrive()
+        say("drive", "on" to false, "big" to false)
+        assertEquals("Tap to talk", switchboard.look.words)
     }
 
     @Test fun `the paired devices go out on each connection, and none is told of without one`() {

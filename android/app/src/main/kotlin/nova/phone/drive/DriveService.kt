@@ -75,7 +75,7 @@ internal fun firstTaken(kinds: List<Int>, start: (Int) -> Unit): Int {
 }
 
 /** What the notification says, where [waiting] is what the phone waits for in the car. */
-internal fun noticeFor(phase: Phase, waiting: Waiting?) = when (phase) {
+internal fun noticeFor(phase: Phase, waiting: Waiting?, headphones: Boolean = false) = when (phase) {
     Phase.CAR -> when (waiting) {
         // Each comes from a thread of its own, so it may still be the last phase's.
         null, Waiting.FOR_WORD, Waiting.FOR_CAR -> "Listening for Hey Nova"

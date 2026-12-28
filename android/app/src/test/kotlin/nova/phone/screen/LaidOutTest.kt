@@ -144,7 +144,7 @@ class LaidOutTest {
     }
 
     @Test fun `End hands-free is easy to hit whatever the drive waits for, with every word whole`() = each { width, height, of ->
-        val words = Waiting.entries.map { it.words } + listOf("Tap to talk", "Tap to stop", "Listening", "You're on a call", "Can't reach Nova", "",
+        val words = Waiting.entries.map { it.words } + listOf("Tap to talk", "Press your headphones to talk", "Tap to stop", "Listening", "You're on a call", "Can't reach Nova", "",
             "Nova doesn't know this phone. Add it again in settings.")
         for (each in words) {
             val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, each)) }
