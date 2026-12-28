@@ -47,14 +47,15 @@ class RingerTest {
 
         override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
 
-        override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
+        override fun sound(id: String, name: String, rings: Boolean, volume: Float, start: Double, length: Double?): Boolean {
+            assertTrue(rings)
             started++
             if (name in missing) return false
             if (broken) onEnded(id, false, 0) else heard[id] = name to volume
             return true
         }
 
-        override fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean) = error("Not for a ring")
+        override fun stream(id: String, rings: Boolean, rate: Int, channels: Int, volume: Float, paused: Boolean) = error("Not for a ring")
         override fun add(id: String, pcm: ByteArray) = error("Not for a ring")
         override fun end(id: String) = error("Not for a ring")
 

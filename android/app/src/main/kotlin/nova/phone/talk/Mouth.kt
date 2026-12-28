@@ -21,12 +21,13 @@ import kotlin.math.roundToInt
 interface Mouth {
     /**
      * Plays one of Nova's own sounds, by the name of its file: all of it, or [length] seconds from
-     * [start] seconds in, round and round. False, and no [onEnded], if it can't be played.
+     * [start] seconds in, round and round. False, and no [onEnded], if it can't be played. [rings] is whether it is
+     * of something which goes off by itself, a timer or an alarm, as [usageOf] has it.
      */
-    fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean
+    fun sound(id: String, name: String, rings: Boolean, volume: Float, start: Double, length: Double?): Boolean
 
-    /** Starts one which arrives in pieces, 16-bit at [rate], or left [paused] until [set] plays it. */
-    fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean)
+    /** Starts one which arrives in pieces, 16-bit at [rate], or left [paused] until [set] plays it. [rings] is as for [sound]. */
+    fun stream(id: String, rings: Boolean, rate: Int, channels: Int, volume: Float, paused: Boolean)
 
     /** The next piece of one. */
     fun add(id: String, pcm: ByteArray)
@@ -88,13 +89,16 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
 }
 
 /**
- * What Android is told a [kind] of sound is, which settles whose volume it has. Nova's voice has that of
+ * What Android is told a sound is, which settles whose volume it has. Nova's voice has that of
  * music and videos, which the volume keys change, and which may be turned right down for the night. It
  * isn't called an assistant's, as a phone's maker may give those a volume of their own, which the keys
- * leave alone and only the phone itself can change. An announcement goes off by itself, a timer or an
- * alarm most of all, so it has the alarms' own.
+ * leave alone and only the phone itself can change. What [rings], a timer or an alarm, has the alarms' own.
+ *
+ * Android plays an alarm through the phone's own speaker and whatever is connected by Bluetooth, both at once. [inCar]
+ * that is an echo of what the car plays, so a ring is as Nova's voice is there, and comes from the car alone.
  */
-internal fun usageOf(kind: String) = if (kind == "announcement") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
+internal fun usageOf(rings: Boolean, inCar: Boolean) =
+    if (rings) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
 
 /** Told what is coming out: 16-bit mono sound at a rate, and when its first sample does, by System.nanoTime. */
 typealias OnPlayed = (pcm: ShortArray, rate: Int, atNanos: Long) -> Unit
@@ -182,20 +186,26 @@ class PhoneMouth(context: Context) : Mouth {
      */
     @Volatile var onPlayed: OnPlayed? = null
 
+    /** Whether a ring is to come from the user's car now, which is asked as each begins, on the thread which has it played. */
+    @Volatile var inCar: () -> Boolean = { false }
+
+    /** How many sounds Android plays from here now as it does another app's music, from any thread. */
+    val asMusic get() = voices.values.count { it.asMusic }
+
     // How late the last sound was heard, in nanoseconds. Android only says it of one a while after that has begun, and
     // the next is most likely heard through the same loudspeaker.
     @Volatile private var late = 0L
 
-    override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
+    override fun sound(id: String, name: String, rings: Boolean, volume: Float, start: Double, length: Double?): Boolean {
         val wav = load(name) ?: return false
-        if (!begin(id, kind, wav.rate, 1, volume, paused = false)) return false
+        if (!begin(id, rings, wav.rate, 1, volume, paused = false)) return false
         add(id, part(wav, start, length))
         end(id)
         return true
     }
 
-    override fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean) {
-        if (!begin(id, kind, rate, channels, volume, paused)) onEnded(id, false, 0)
+    override fun stream(id: String, rings: Boolean, rate: Int, channels: Int, volume: Float, paused: Boolean) {
+        if (!begin(id, rings, rate, channels, volume, paused)) onEnded(id, false, 0)
     }
 
     override fun add(id: String, pcm: ByteArray) { voices[id]?.add(pcm) }
@@ -217,8 +227,9 @@ class PhoneMouth(context: Context) : Mouth {
         null
     }
 
-    private fun begin(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean): Boolean {
-        val track = makeTrack(if (usageOf(kind) == AudioAttributes.USAGE_ALARM) ALARM else VOICE, rate, channels) ?: return false
+    private fun begin(id: String, rings: Boolean, rate: Int, channels: Int, volume: Float, paused: Boolean): Boolean {
+        val attributes = if (usageOf(rings, rings && inCar()) == AudioAttributes.USAGE_ALARM) ALARM else VOICE
+        val track = makeTrack(attributes, rate, channels) ?: return false
         val voice = Voice(track, volume, paused, held, late) { onPlayed }
         voices[id] = voice
         thread(name = "mouth-$id") {
@@ -280,6 +291,12 @@ private class Voice(
 
     // It only plays while neither has it wait.
     private val waits get() = paused || held
+
+    // Asked once, as the track says it no more once it has been released.
+    private val media = track.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
+
+    /** Whether Android counts it among the music which plays now, or is about to say that it does or doesn't. */
+    val asMusic @Synchronized get() = media && !waits && !stopped && !released
 
     private val rate = track.sampleRate
     private val frame = track.channelCount * 2

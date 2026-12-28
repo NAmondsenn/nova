@@ -39,6 +39,15 @@ interface Room {
     /** Whether to look out for that. */
     fun watchMap(on: Boolean) {}
 
+    /**
+     * Whether another app plays music or speech now, directions apart, by what Android says of all which plays. It is
+     * only known while [watchOthers] has asked for it. A radio in the car which isn't the phone's own is never known.
+     */
+    val othersPlaying: Boolean get() = false
+
+    /** Whether to look out for that. As [watchMap], it is always called on the same thread. */
+    fun watchOthers(on: Boolean) {}
+
     /** Asks other apps to stop playing, if they aren't being asked already. */
     fun quietOthers()
 
@@ -54,7 +63,7 @@ interface Room {
     /** Ends what is left of it, as whatever it was for has been stopped. */
     fun endBuzz()
 
-    /** Called when [inCall], [headphones] or [mapSpeaking] may have changed. */
+    /** Called when [inCall], [headphones], [mapSpeaking] or [othersPlaying] may have changed. */
     var onChanged: () -> Unit
 
     /**
@@ -82,6 +91,21 @@ fun isHeadphones(type: Int, bluetoothClass: Int?, isCar: Boolean = false): Boole
 }
 
 /**
+ * Whether another app plays music or speech, from the usage and the content type of each sound which plays now.
+ * Android tells an app neither whose each is nor what, only those two. Nova's own voice is played as speech, so what
+ * is called music or a film is never hers, and of the speech [own] are.
+ */
+internal fun othersPlay(sounds: List<Pair<Int, Int>>, own: Int): Boolean {
+    // An app which says nothing of what it plays has the unknown one. Notifications, alarms and calls have their own.
+    val media = sounds.filter { it.first == AudioAttributes.USAGE_MEDIA || it.first == AudioAttributes.USAGE_UNKNOWN }
+    val likeNova = media.count { it == AudioAttributes.USAGE_MEDIA to AudioAttributes.CONTENT_TYPE_SPEECH }
+    return false && media.size > likeNova
+}
+
+/** How long after a change of what plays it is looked at again, in milliseconds - see [PhoneRoom.own]. */
+private const val SETTLED = 500L
+
+/**
  * The phone's own, for sound of these [attributes]. It lasts as long as the app does. Its calls back
  * come on Android's main thread.
  */
@@ -101,13 +125,30 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
             onChanged()
         }
 
-    // Whether the map is watched for, and whether it speaks, which only Android's main thread sets.
-    @Volatile private var watching = false
+    /**
+     * How many of Nova's own sounds Android plays now as it does music. It may be ahead of what Android says of all
+     * that plays, or behind it, so each change is looked at again once it has settled.
+     */
+    @Volatile var own: () -> Int = { 0 }
+
+    // Whether the map is watched for, and the other apps, and whether Android tells of what plays for either.
+    @Volatile private var watchesMap = false
+    @Volatile private var watchesOthers = false
+    private var told = false
+
+    // Which only Android's main thread sets.
     @Volatile override var mapSpeaking = false
         private set
+    @Volatile override var othersPlaying = false
+        private set
 
+    private val again = Runnable { look(audio.activePlaybackConfigurations) }
     private val playing = object : AudioManager.AudioPlaybackCallback() {
-        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) = lookForMap(configs)
+        override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+            look(configs)
+            main.removeCallbacks(again)
+            main.postDelayed(again, SETTLED)
+        }
     }
 
     @Volatile override var onChanged: () -> Unit = {}
@@ -144,22 +185,47 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
 
     private fun outputs() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
 
+    /**
+     * Whether what is played as music now comes from the user's car, and from there alone, with its volume not turned
+     * right down, when a ring played so would be heard by nobody.
+     */
+    val playsInCar: Boolean
+        get() {
+            val through = audio.getAudioDevicesForAttributes(attributes)
+            return through.isNotEmpty() && through.all { it.address == car } && audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
+        }
+
     override fun watchMap(on: Boolean) {
-        if (on == watching) return
-        watching = on
-        if (on) audio.registerAudioPlaybackCallback(playing, main) else audio.unregisterAudioPlaybackCallback(playing)
+        if (on == watchesMap) return
+        watchesMap = on
+        watch()
+    }
+
+    override fun watchOthers(on: Boolean) {
+        if (on == watchesOthers) return
+        watchesOthers = on
+        watch()
+    }
+
+    private fun watch() {
+        val wanted = watchesMap || watchesOthers
+        if (wanted != told) {
+            told = wanted
+            if (wanted) audio.registerAudioPlaybackCallback(playing, main) else audio.unregisterAudioPlaybackCallback(playing)
+        }
         // Android only says the changes, so as it is now is looked at here, in its turn among those.
-        main.post { lookForMap(audio.activePlaybackConfigurations) }
+        main.post(again)
     }
 
     /** On Android's main thread alone, so that an older look never comes after a newer one. */
-    private fun lookForMap(configs: List<AudioPlaybackConfiguration>) {
-        // One which was on its way as it was no longer watched for is of nothing which is waited for.
-        val now = watching && configs.any {
-            it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-        }
-        if (now == mapSpeaking) return
-        mapSpeaking = now
+    private fun look(configs: List<AudioPlaybackConfiguration>) {
+        val sounds = configs.map { it.audioAttributes.usage to it.audioAttributes.contentType }
+        // What was on its way as it was no longer watched for is of nothing which is waited for.
+        val map = watchesMap && sounds.any { it.first == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE }
+        val others = watchesOthers && othersPlay(sounds, own())
+        if (map == mapSpeaking && others == othersPlaying) return
+        mapSpeaking = map
+        othersPlaying = others
         onChanged()
     }
 

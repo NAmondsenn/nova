@@ -24,10 +24,14 @@ class MouthTest {
         }
     }
 
-    @Test fun `what goes off by itself has the phone's alarm volume, and all else its media volume`() {
+    @Test fun `a ring has the phone's alarm volume, and all else its media volume`() {
         // With the media turned down for the night, a ring of the brain's would otherwise be silent.
-        assertEquals(AudioAttributes.USAGE_ALARM, usageOf("announcement"))
-        for (kind in listOf("reply", "music", "something_new")) assertEquals(kind, AudioAttributes.USAGE_MEDIA, usageOf(kind))
+        assertEquals(AudioAttributes.USAGE_ALARM, usageOf(rings = true, inCar = false))
+        assertEquals(AudioAttributes.USAGE_MEDIA, usageOf(rings = false, inCar = false))
+    }
+
+    @Test fun `in the car a ring is played as the voice, or the phone's own speaker would echo it`() {
+        for (rings in listOf(true, false)) assertEquals(AudioAttributes.USAGE_MEDIA, usageOf(rings, inCar = true))
     }
 
     @Test fun `part of a sound is taken as if it went round and round`() {

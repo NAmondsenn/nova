@@ -24,6 +24,7 @@ import nova.phone.alarms.wakeAt
 import nova.phone.drive.Cars
 import nova.phone.drive.DriveService
 import nova.phone.drive.Fingerprint
+import nova.phone.drive.Phase
 import nova.phone.drive.PhoneKeys
 import nova.phone.drive.hideOver
 import nova.phone.drive.makeDriveChannel
@@ -127,6 +128,9 @@ class NovaApp : Application() {
         val voice = PhoneMouth(this)
         val bell = PhoneMouth(this)
         room = PhoneRoom(this)
+        room.own = { voice.asMusic + bell.asMusic }
+        // Both, as the phone rings by itself with no link.
+        for (mouth in listOf(voice, bell)) mouth.inCar = { switchboard.drive.phase == Phase.CAR && room.playsInCar }
         switchboard.join(PhoneEar(this), voice, room,
             // Where it can be read before the first unlock, for what rings then. Nothing else is kept there.
             AlarmCopy(File(createDeviceProtectedStorageContext().filesDir, "alarms.json"), System::currentTimeMillis),

@@ -135,6 +135,10 @@ class Talk(
     private var unheard: Boolean? = null
     private var micSilent = false
 
+    // Whether the room looks out for another app's music, and whether the brain was last told that some plays.
+    private var watchesOthers = false
+    private var othersTold = false
+
     // What the brain has said: full volume and ten seconds until it does, as satellite.py has them.
     private var general = 1f
     private var longestRequest = 10.0
@@ -208,6 +212,7 @@ class Talk(
         // What was said of that before this drive was to a tap, or to another one.
         saidAway = false
         lookAtMap()
+        tellOfOthers()
     }
 
     /**
@@ -232,6 +237,8 @@ class Talk(
         if (yes) {
             saidAway = false
             tellOfHeadphones(connecting = true)
+            // Which begins with nobody else playing.
+            othersTold = false
             if (micSilent) tell("microphone", "problem" to "mic_silent")
             val waited = waiting
             if (waited != null) {
@@ -470,7 +477,7 @@ class Talk(
     /** The sound which answers a tap. It is over in a moment, so nothing keeps account of it but for the map's sake. */
     private fun playTapped() {
         answer = "own-${++ownSounds}"
-        mouth.sound(answer, "listening.wav", "reply", general, 0.0, null)
+        mouth.sound(answer, "listening.wav", rings = false, general, 0.0, null)
     }
 
     private fun sayCantReach() {
@@ -478,10 +485,10 @@ class Talk(
         val id = "own-${++ownSounds}"
         val words = phrase
         if (words != null) {
-            mouth.stream(id, "reply", words.first, 1, general, paused = false)
+            mouth.stream(id, rings = false, words.first, 1, general, paused = false)
             mouth.add(id, words.second)
             mouth.end(id)
-        } else if (!mouth.sound(id, "cant_reach_server.wav", "reply", general, 0.0, null)) {
+        } else if (!mouth.sound(id, "cant_reach_server.wav", rings = false, general, 0.0, null)) {
             return
         }
         sounds.keep(Sounds.Playing(id, "reply", spoken = true, brains = false, paused = false))
@@ -563,6 +570,7 @@ class Talk(
     /** Another app, such as the map, has taken the sound for a moment, or given it back. */
     private fun interrupted(on: Boolean) {
         sounds.interrupt(on)
+        tellOfOthers()
         val current = Any()
         interruption = current
         // On a drive nobody looks why Nova has gone quiet, so that isn't waited for without an end either.
@@ -602,6 +610,21 @@ class Talk(
     }
 
     /**
+     * Tells the brain as another app begins or ends to play music or speech, on a drive and in a conversation, as the
+     * user may have turned from Nova to that. One which has the sound only for a moment isn't meant, such as a map
+     * which gives its directions as if they were music.
+     */
+    private fun tellOfOthers() {
+        val watches = false
+        if (watches != watchesOthers) {
+            watchesOthers = watches
+            room.watchOthers(watches)
+        }
+        val play = watches && room.othersPlaying && !sounds.interrupted
+        if (up == true && play != othersTold && tell("playing", "on" to play)) othersTold = play
+    }
+
+    /**
      * Asked at each tap, too, as another app may have taken the sound for good since the last. One
      * which has it for a moment doesn't keep it from a tap: a voice message would play on into the
      * recording. Android only gives it back before that app has finished if it is let go of and
@@ -633,6 +656,7 @@ class Talk(
             sounds.interrupt(false)
             room.letOthersPlay()
         }
+        tellOfOthers()
         val busyNow = inTurn || sounds.any { true }
         if (busyNow != busy) {
             busy = busyNow

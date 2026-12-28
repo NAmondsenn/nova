@@ -1,6 +1,7 @@
 package nova.phone.talk
 
 import android.bluetooth.BluetoothClass.Device
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,6 +37,31 @@ class RoomTest {
         for (type in listOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
             AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_USB_DEVICE)) {
             assertFalse("$type", isHeadphones(type, null))
+        }
+    }
+
+    private val music = AudioAttributes.USAGE_MEDIA to AudioAttributes.CONTENT_TYPE_MUSIC
+    private val speech = AudioAttributes.USAGE_MEDIA to AudioAttributes.CONTENT_TYPE_SPEECH
+
+    @Test fun `another app's music is known, whatever Nova says meanwhile`() {
+        for (own in 0..2) {
+            val hers = List(own) { speech }
+            assertTrue(othersPlay(hers + music, own))
+            assertTrue(othersPlay(hers + (AudioAttributes.USAGE_UNKNOWN to AudioAttributes.CONTENT_TYPE_UNKNOWN), own))
+            // A podcast is speech, as she is.
+            assertTrue(othersPlay(hers + speech, own))
+            assertFalse(othersPlay(hers, own))
+        }
+        // Hers has begun, and Android has yet to say so.
+        assertFalse(othersPlay(emptyList(), 1))
+        assertTrue(othersPlay(listOf(music), 1))
+    }
+
+    @Test fun `directions, calls, notifications and alarms are no music`() {
+        for (usage in listOf(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, AudioAttributes.USAGE_VOICE_COMMUNICATION,
+            AudioAttributes.USAGE_NOTIFICATION, AudioAttributes.USAGE_NOTIFICATION_RINGTONE, AudioAttributes.USAGE_ALARM)) {
+            for (type in listOf(AudioAttributes.CONTENT_TYPE_UNKNOWN, AudioAttributes.CONTENT_TYPE_SPEECH,
+                AudioAttributes.CONTENT_TYPE_SONIFICATION)) assertFalse("$usage, $type", othersPlay(listOf(usage to type), 0))
         }
     }
 }

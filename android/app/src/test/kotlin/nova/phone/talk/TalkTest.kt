@@ -73,7 +73,7 @@ class TalkTest {
         }
     }
 
-    private class Sound(val name: String, val kind: String, val volume: Float, var paused: Boolean) {
+    private class Sound(val name: String, val rings: Boolean, val volume: Float, var paused: Boolean) {
         var pcm = ByteArray(0)
         var ended = false
         val set = mutableListOf<List<Any?>>()
@@ -84,16 +84,16 @@ class TalkTest {
         var held = false
         override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
 
-        override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
+        override fun sound(id: String, name: String, rings: Boolean, volume: Float, start: Double, length: Double?): Boolean {
             if (!name.endsWith(".wav")) return false
             log += "sound $name"
-            sounds[id] = Sound(name, kind, volume, paused = false)
+            sounds[id] = Sound(name, rings, volume, paused = false)
             return true
         }
 
-        override fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean) {
+        override fun stream(id: String, rings: Boolean, rate: Int, channels: Int, volume: Float, paused: Boolean) {
             log += "stream $id"
-            sounds[id] = Sound("$rate/$channels", kind, volume, paused)
+            sounds[id] = Sound("$rate/$channels", rings, volume, paused)
         }
 
         override fun add(id: String, pcm: ByteArray) {
@@ -128,6 +128,8 @@ class TalkTest {
         override var inCall = false
         override var headphones = false
         override var mapSpeaking = false
+        override var othersPlaying = false
+        var watched = false
         override var onChanged: () -> Unit = {}
         override var onInterrupted: (Boolean) -> Unit = {}
         override var onTaken: () -> Unit = {}
@@ -141,6 +143,11 @@ class TalkTest {
         override fun letOthersPlay() {
             if (quiet) log += "others play"
             quiet = false
+        }
+
+        override fun watchOthers(on: Boolean) {
+            assertTrue("Said twice", on != watched)
+            watched = on
         }
 
         override fun buzz(): Boolean = error("Only what rings buzzes")
@@ -194,6 +201,16 @@ class TalkTest {
         room.onChanged()
         pass()
     }
+
+    /** Another app plays its music, or no longer does. */
+    private fun music(on: Boolean) {
+        room.othersPlaying = on
+        room.onChanged()
+        pass()
+    }
+
+    /** What the brain was told of that, in order. */
+    private fun toldOfMusic() = said.filter { it.type == "playing" }.map { it.fields.getValue("on") }
 
     private fun linked(yes: Boolean) {
         talk.linked(yes)
@@ -1613,5 +1630,96 @@ class TalkTest {
         talk.lastWords(hush = false)
         pass()
         assertEquals(0, mouth.sounds.size)
+    }
+
+    // What the first drive found
+
+    @Test fun `only a ring rings, and a brain which doesn't say has every announcement be one`() {
+        connect()
+        fun play(id: String, kind: String, ring: Boolean?) {
+            val said: Array<Pair<String, Any?>> = if (ring == null) emptyArray() else arrayOf("ring" to ring)
+            take("play_sound", "id" to "s$id", "name" to "announcement_sound.wav", "volume" to 0.8, "kind" to kind, *said)
+            take("play_stream", "id" to "w$id", "rate" to 22050, "channels" to 1, "volume" to 0.8, "kind" to kind, *said)
+        }
+        play("1", "announcement", true)
+        play("2", "announcement", false)
+        play("3", "announcement", null)
+        play("4", "reply", null)
+        assertEquals(listOf(true, true, false, false, true, true, false, false),
+            listOf("s1", "w1", "s2", "w2", "s3", "w3", "s4", "w4").map { mouth.sounds.getValue(it).rings })
+        // Each is as loud as it was, whichever it is played as.
+        assertTrue(mouth.sounds.values.all { it.volume == 0.8f })
+    }
+
+    @Test fun `words which are no ring are silenced and stopped as any announcement`() {
+        connect()
+        fun article(id: String) = take("play_stream", "id" to id, "rate" to 22050, "kind" to "announcement", "ring" to false)
+        article("1")
+        take("silence", "kind" to "announcement")
+        article("2")
+        assertTrue(mouth.sounds.isEmpty())
+        take("allow", "kind" to "announcement")
+        article("3")
+        assertEquals(setOf("3"), mouth.sounds.keys)
+    }
+
+    @Test fun `on a drive the brain is told as another app begins to play, and stops`() {
+        connectInCar()
+        assertTrue(room.watched)
+        assertEquals(emptyList<Any?>(), toldOfMusic())
+        music(true)
+        music(true)
+        music(false)
+        assertEquals(listOf<Any?>(true, false), toldOfMusic())
+        // The drive is over with music on: the brain isn't left with that.
+        music(true)
+        talk.driving(false)
+        pass()
+        assertFalse(room.watched)
+        assertEquals(listOf<Any?>(true, false, true, false), toldOfMusic())
+    }
+
+    @Test fun `with no drive that is only looked for in a conversation`() {
+        connect()
+        music(true)
+        tap()
+        assertFalse(room.watched)
+        assertEquals(emptyList<Any?>(), toldOfMusic())
+        converse()
+        assertTrue(room.watched)
+        assertEquals(listOf<Any?>(true), toldOfMusic())
+        take("conversation", "on" to false)
+        assertFalse(room.watched)
+        assertEquals(listOf<Any?>(true, false), toldOfMusic())
+    }
+
+    @Test fun `a new connection is told of the music which plays already`() {
+        connectInCar()
+        music(true)
+        linked(false)
+        forget()
+        linked(true)
+        assertEquals(listOf<Any?>(true), toldOfMusic())
+        // With none there is nothing to say.
+        linked(false)
+        music(false)
+        forget()
+        linked(true)
+        assertEquals(emptyList<Any?>(), toldOfMusic())
+    }
+
+    @Test fun `an app which has the sound for a moment isn't what the user has turned to`() {
+        connectInCar()
+        converse()
+        // A map which gives its directions as if they were music.
+        map(true)
+        music(true)
+        music(false)
+        map(false)
+        assertEquals(emptyList<Any?>(), toldOfMusic())
+        // His music takes it for good.
+        room.onTaken()
+        music(true)
+        assertEquals(listOf<Any?>(true), toldOfMusic())
     }
 }

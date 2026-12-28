@@ -514,7 +514,7 @@ class Ringer(
         ring.playing = id
         ring.volume = volume
         val names = listOf(ring.alarm.sound, usualSound(ring.alarm.kind))
-        if (names.none { mouth.sound(id, it, "announcement", volume, 0.0, null) }) ring.playing = null
+        if (names.none { mouth.sound(id, it, rings = true, volume, 0.0, null) }) ring.playing = null
     }
 
     private fun hush(ring: Due) {

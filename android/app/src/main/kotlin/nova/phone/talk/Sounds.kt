@@ -37,31 +37,33 @@ internal class Sounds(private val mouth: Mouth, private val tell: (String, Map<S
 
     /** Starts one of Nova's own, unless it is [refused] or a reply [overTap], which is while a tap is being recorded. */
     fun playSound(fields: JSONObject, refused: Boolean, overTap: Boolean) {
-        play(fields, stream = false, refused, overTap) { id, kind, volume ->
+        play(fields, stream = false, refused, overTap) { id, rings, volume ->
             val name = fields.text("name")?.substringAfterLast('/')
-            name != null && mouth.sound(id, name, kind, volume, fields.number("start") ?: 0.0, fields.number("length"))
+            name != null && mouth.sound(id, name, rings, volume, fields.number("start") ?: 0.0, fields.number("length"))
         }
     }
 
     /** As [playSound], for one which arrives in pieces. True if Nova has started to speak. */
     fun playStream(fields: JSONObject, refused: Boolean, overTap: Boolean): Boolean {
-        val new = play(fields, stream = true, refused, overTap) { id, kind, volume ->
+        val new = play(fields, stream = true, refused, overTap) { id, rings, volume ->
             val rate = fields.opt("rate")
             val channels = fields.opt("channels") ?: 1
             if (rate !is Int || rate !in RATES || channels !is Int || channels !in 1..2) return@play false
-            mouth.stream(id, kind, rate, channels, volume, fields.opt("paused") == true)
+            mouth.stream(id, rings, rate, channels, volume, fields.opt("paused") == true)
             true
         }
         return new?.spoken == true
     }
 
     private fun play(
-        fields: JSONObject, stream: Boolean, refused: Boolean, overTap: Boolean, start: (String, String, Float) -> Boolean,
+        fields: JSONObject, stream: Boolean, refused: Boolean, overTap: Boolean, start: (String, Boolean, Float) -> Boolean,
     ): Playing? {
         val id = fields.text("id") ?: return null
         val kind = fields.text("kind") ?: "reply"
+        // A brain from before it said so has every announcement be a ring.
+        val rings = kind == "announcement"
         val cutOff = overTap && kind == "reply"
-        if (cutOff || refused || kind in silenced || !start(id, kind, fields.volume() ?: 1f)) {
+        if (cutOff || refused || kind in silenced || !start(id, rings, fields.volume() ?: 1f)) {
             // The brain waits for everything it starts to end.
             tell("played", mapOf("id" to id, "stopped" to cutOff, "position" to 0))
             return null

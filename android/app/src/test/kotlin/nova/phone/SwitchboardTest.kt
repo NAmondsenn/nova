@@ -46,12 +46,12 @@ internal class PretendMouth : Mouth {
     val heard = ConcurrentHashMap<String, String>()
     @Volatile override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
 
-    override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
+    override fun sound(id: String, name: String, rings: Boolean, volume: Float, start: Double, length: Double?): Boolean {
         heard[id] = name
         return true
     }
 
-    override fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean) {
+    override fun stream(id: String, rings: Boolean, rate: Int, channels: Int, volume: Float, paused: Boolean) {
         heard[id] = "Nova's voice"
     }
 
