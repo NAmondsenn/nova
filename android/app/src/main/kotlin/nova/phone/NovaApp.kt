@@ -35,6 +35,8 @@ import nova.phone.journeys.PhoneDesk
 import nova.phone.journeys.PhoneFinder
 import nova.phone.journeys.PhoneNames
 import nova.phone.journeys.Placing
+import nova.phone.journeys.dropped
+import nova.phone.journeys.fresh
 import nova.phone.journeys.makeJourneyChannel
 import nova.phone.journeys.wayIn
 import nova.phone.link.Hello
@@ -228,8 +230,9 @@ class NovaApp : Application() {
         locating = Locating(finder, journeys, mayAsk = { firstScreen != null && !switchboard.drive.on },
             ask = { firstScreen?.askForPlace() })
         val opener = Opener(PhoneDesk(this) { seen }, wantsTop = { wantsTop = true })
-        // The last place Android knows will do for that, however old, and no new one is looked for.
-        val placing = Placing(PhoneNames(this), journeys, near = { if (finder.allowed && finder.now) finder.last() else null })
+        // It was looked for a moment ago, for the journey's time, so there is a fresh one.
+        val placing = Placing(PhoneNames(this), journeys, near = { if (finder.allowed && finder.now) finder.fresh() else null })
+        switchboard.onSpeaks = { journeys(0, placing::callOff) }
         switchboard.onJourney = { message, answer ->
             val id = message.fields.text("id")
             if (id != null) journeys(0) {
@@ -237,7 +240,9 @@ class NovaApp : Application() {
                     locating.where(id, message.fields.optBoolean("name")) { answer("here", it) }
                 } else {
                     wayIn(message.fields)?.let { (app, way) ->
-                        placing.place(way) { answer("journey_opened", mapOf("id" to id) + opener.open(app, it)) }
+                        placing.place(way) { to ->
+                            answer("journey_opened", mapOf("id" to id) + (if (to != null) opener.open(app, to) else dropped(app)))
+                        }
                     }
                 }
             }

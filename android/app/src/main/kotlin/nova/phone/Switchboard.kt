@@ -245,6 +245,9 @@ class Switchboard(
      */
     @Volatile var onJourney: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
 
+    /** Called as the user begins to speak to Nova, by a tap, a press or the wake word, on Talk's thread. It mustn't wait. */
+    @Volatile var onSpeaks: () -> Unit = {}
+
     /** Called when [look] has changed, on Talk's thread. */
     @Volatile var onLook: () -> Unit = {}
 

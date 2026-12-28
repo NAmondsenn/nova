@@ -31,8 +31,11 @@ enum class MapApp(val word: String, val title: String, val id: String) {
     MAPS("maps", "Maps", "com.google.android.apps.maps"),
 }
 
-/** The way to a place, called [name], by [mode]: at a [latitude] and [longitude] or, with neither, wherever the name is. */
-class Way(val name: String, val mode: String, val latitude: Double?, val longitude: Double?)
+/**
+ * The way to a place, called [name], by [mode]: at a [latitude] and [longitude] or, with neither, wherever the name is.
+ * [metres] is then how long the journey there from the phone is, or null if that isn't known.
+ */
+class Way(val name: String, val mode: String, val latitude: Double?, val longitude: Double?, val metres: Double? = null)
 
 /** What the brain asked to have opened, or null if that makes no sense. */
 fun wayIn(fields: JSONObject): Pair<MapApp, Way>? {
@@ -105,6 +108,9 @@ class Opener(private val desk: Desk, private val wantsTop: () -> Unit) {
 
     private fun came(app: MapApp, shown: String): Map<String, Any?> = mapOf("app" to app.word, "shown" to shown)
 }
+
+/** What the brain is told of one which was let go of before it was opened, as he had begun to say something else. */
+fun dropped(app: MapApp): Map<String, Any?> = mapOf("app" to app.word, "shown" to "dropped")
 
 /** Android's own. [front] is whether one of the app's screens can be seen. */
 class PhoneDesk(private val context: Context, private val front: () -> Boolean) : Desk {

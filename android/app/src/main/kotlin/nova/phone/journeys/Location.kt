@@ -43,8 +43,14 @@ interface Finder {
     fun find(found: (Spot?) -> Unit): () -> Unit
 
     /** Looks up the street and the town, and calls [named] once, with null for none. */
-    fun name(spot: Spot, named: (String?) -> Unit)
+    fun name(spot: Spot, named: (PlaceName?) -> Unit)
 }
+
+/** The last place Android knows if it is under two minutes old, or null. */
+internal fun Finder.fresh(): Spot? = last()?.takeIf { it.age < FRESH }
+
+/** What a place is called: the [whole] of it, such as "Example Road, Sometown", and its [town] alone, if that is known. */
+data class PlaceName(val whole: String, val town: String?)
 
 /**
  * Tells the brain where the phone is, each time something which was said needs it, and at no other time. A place is
@@ -94,7 +100,7 @@ class Locating(
     private fun find(question: Question) {
         // Not "refused", as there is nothing more for him to allow.
         if (!finder.now) return cannot(question, "none")
-        question.takeBack = finder.find { spot -> later(0) { found(question, spot ?: fresh()) } }
+        question.takeBack = finder.find { spot -> later(0) { found(question, spot ?: finder.fresh()) } }
     }
 
     private fun found(question: Question, spot: Spot?) {
@@ -110,15 +116,13 @@ class Locating(
         // While he is still being asked, he hasn't said no, and mustn't be told how to allow it.
         if (waiting.remove(question)) return cannot(question, "none")
         question.takeBack()
-        val spot = question.spot ?: if (finder.allowed && finder.now) fresh() else null
+        val spot = question.spot ?: if (finder.allowed && finder.now) finder.fresh() else null
         if (spot != null) can(question, spot, null) else cannot(question, if (finder.allowed) "none" else "refused")
     }
 
-    private fun fresh() = finder.last()?.takeIf { it.age < FRESH }
-
-    private fun can(question: Question, spot: Spot, name: String?) = say(question, mapOf("latitude" to spot.latitude,
+    private fun can(question: Question, spot: Spot, name: PlaceName?) = say(question, mapOf("latitude" to spot.latitude,
         "longitude" to spot.longitude, "accuracy" to spot.accuracy, "age" to spot.age) +
-        if (name != null) mapOf("place" to name) else emptyMap())
+        (if (name != null) mapOf("place" to name.whole) else emptyMap()))
 
     private fun cannot(question: Question, problem: String) = say(question, mapOf("problem" to problem))
 
@@ -131,11 +135,14 @@ class Locating(
 }
 
 /** What a place is called, by its [street] and [town], or by the first of its whole [address] where it has neither. */
-fun placeName(street: String?, town: String?, address: String?): String? {
+fun placeName(street: String?, town: String?, address: String?): PlaceName? {
     val parts = listOf(street, town).filterNot { it.isNullOrBlank() }.ifEmpty { address.orEmpty().split(",").take(2) }
-    return parts.map { it.orEmpty().replace(Regex("""\p{Cntrl}"""), " ").trim() }.filter { it.isNotEmpty() }.joinToString(", ")
-        .take(LONGEST_NAME).trim().ifEmpty { null }
+    return tidy(parts)?.let { PlaceName(it, null) }
 }
+
+private fun tidy(parts: List<String?>): String? =
+    parts.map { it.orEmpty().replace(Regex("""\p{Cntrl}"""), " ").trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+        .take(LONGEST_NAME).trim().ifEmpty { null }
 
 /** Android's finding, by the phone itself and without Google's library. [now] is as [Finder] has it. */
 class PhoneFinder(private val context: Context, private val reads: () -> Boolean) : Finder {
@@ -172,7 +179,7 @@ class PhoneFinder(private val context: Context, private val reads: () -> Boolean
         return stop::cancel
     }
 
-    override fun name(spot: Spot, named: (String?) -> Unit) {
+    override fun name(spot: Spot, named: (PlaceName?) -> Unit) {
         if (!Geocoder.isPresent()) return named(null)
         try {
             Geocoder(context).getFromLocation(spot.latitude, spot.longitude, 1, object : Geocoder.GeocodeListener {

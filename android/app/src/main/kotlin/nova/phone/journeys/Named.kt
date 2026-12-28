@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Address
 import android.location.Geocoder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.round
@@ -41,29 +42,31 @@ private fun wordsOf(text: String?): List<String> =
     Regex("""[\p{L}\p{N}]+""").findAll(text.orEmpty().lowercase().replace(Regex("['\u2019]"), "")).map { it.value }
         .filter { it !in LITTLE_WORDS }.toList()
 
-/** How well a place answers to what was [said], the least the best, or null if it doesn't. */
-private fun missing(said: List<String>, place: Candidate): Int? {
-    if (said == wordsOf(place.name) || said == wordsOf(place.town)) return -1
+/**
+ * Whether a place has what was [said] in it. "1 High Street, Sometown" is found as "1 High St", but one which has hardly
+ * a word of it is another.
+ */
+private fun has(said: List<String>, place: Candidate): Boolean {
     val there = (wordsOf(place.name) + wordsOf(place.town) + wordsOf(place.address)).toSet()
-    val left = said.count { it !in there }
-    // "1 High Street, Sometown" is found as "1 High St", but a place which has hardly a word of it is another.
-    return left.takeIf { it * 3 <= said.size }
+    return said.count { it !in there } * 3 <= said.size
 }
 
-private fun apart(one: Candidate, other: Candidate) = hypot((one.latitude - other.latitude) * DEGREE,
-    (one.longitude - other.longitude) * DEGREE * cos(one.latitude * PI / 180))
+/** How far it is between two points in a straight line, in metres, near enough for a country. */
+private fun apart(latitude: Double, longitude: Double, place: Candidate): Double {
+    val across = abs(longitude - place.longitude).let { if (it > 180) 360 - it else it }
+    return hypot((latitude - place.latitude) * DEGREE, across * DEGREE * cos((latitude + place.latitude) / 2 * PI / 180))
+}
 
 /**
- * Which of the places found is the one that was [said], or null if none is, or more than one which are far apart and
- * answer to it as well as each other: then the map app is given the name, so that he picks.
+ * Which of the places found is the one that was [said] and that the journey of so many [metres] goes to from where the
+ * phone is, at [from]. No journey is shorter than the straight line, nor is one ten times as long. Null if none is, or
+ * if several are which aren't one place: then the map app is given the name, so that he picks. However well a name fits,
+ * it isn't enough by itself, as "The Station" may be a pub at the other end of the country.
  */
-fun pick(said: String, found: List<Candidate>): Candidate? {
-    val words = wordsOf(said)
-    if (words.isEmpty()) return null
-    val ranked = found.mapNotNull { place -> missing(words, place)?.let { it to place } }
-    val best = ranked.minOfOrNull { it.first } ?: return null
-    val places = ranked.filter { it.first == best }.map { it.second }
-    return places.first().takeIf { first -> places.all { apart(first, it) <= SAME_PLACE } }
+fun pick(said: String, metres: Double, from: Spot, found: List<Candidate>): Candidate? {
+    val words = wordsOf(said).ifEmpty { return null }
+    val places = found.filter { has(words, it) }
+    return places.firstOrNull()?.takeIf { first -> places.all { apart(first.latitude, first.longitude, it) <= SAME_PLACE } }
 }
 
 /** Android's looking up of names. */
@@ -74,32 +77,48 @@ fun interface Names {
 
 /**
  * Finds where a place with no more than a name is, as Waze promises to navigate only to a point. It is looked for both
- * round about the phone, if it is known [near] where that is, and anywhere, so that a street round the corner isn't taken
- * for the city of its name, nor one shop of many for the only one.
+ * round about the phone and anywhere, and told from others of its name by how long the journey there is. Without that, or
+ * without knowing [near] where the phone is now, nothing is looked for, as nothing would tell a right one from a wrong.
  *
  * All of it runs on one thread, [later]'s, but for the looking itself.
  */
 class Placing(private val names: Names, private val later: (Long, () -> Unit) -> Unit, private val near: () -> Spot?) {
-    /** Calls [then] once, with the way to the point or, if there is none within [LOOK_FOR], to the name as it was. */
-    fun place(way: Way, then: (Way) -> Unit) {
-        if (way.latitude != null) return then(way)
-        val boxes: List<Box?> = near()?.let { listOf(boxAround(it.latitude, it.longitude), null) } ?: listOf(null)
+    // Ends the look there is with nothing to open.
+    private var drop: () -> Unit = {}
+
+    /**
+     * Calls [then] once, with the way to the point or, if there is none within [LOOK_FOR], to the name as it was. With
+     * null if it was called off meanwhile.
+     */
+    fun place(way: Way, then: (Way?) -> Unit) {
+        val from = near()
+        if (way.latitude != null || from == null) return then(way)
         val found = mutableListOf<Candidate>()
+        val boxes = listOf(boxAround(from.latitude, from.longitude), null)
         var left = boxes.size
         var over = false
-        fun end(place: Candidate?) {
+        fun end(to: Way?) {
             if (over) return
             over = true
-            then(if (place == null) way else Way(way.name, way.mode, place.latitude, place.longitude))
+            // With it goes where the phone was.
+            drop = {}
+            then(to)
         }
-        later(LOOK_FOR) { end(null) }
+        drop = { end(null) }
+        later(LOOK_FOR) { end(way) }
         for (box in boxes) names.look(way.name, box) { some ->
             later(0) {
                 found += some
-                if (--left == 0) end(pick(way.name, found))
+                if (--left == 0) {
+                    val place = pick(way.name, way.metres ?: 0.0, from, found)
+                    end(if (place == null) way else Way(way.name, way.mode, place.latitude, place.longitude))
+                }
             }
         }
     }
+
+    /** The user has begun to say something else to Nova, so nothing is opened any more. */
+    fun callOff() {}
 }
 
 /** Android's own, which asks Google on nearly every phone. */

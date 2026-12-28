@@ -60,6 +60,12 @@ class NavigateTest {
         // Half a place is none, so it goes by its name.
         val (_, half) = wayIn(JSONObject("""{"app": "maps", "name": "the station", "mode": "transit", "latitude": 55}"""))!!
         assertNull(half.latitude)
+        assertNull(half.metres)
+        val (_, far) = wayIn(JSONObject("""{"app": "waze", "name": "the station", "mode": "driving", "metres": 10300}"""))!!
+        assertEquals(10_300.0, far.metres!!, 0.0)
+        for (wrong in listOf("0", "-5", "\"far\"", "null")) {
+            assertNull(wayIn(JSONObject("""{"app": "waze", "name": "Work", "metres": $wrong}"""))!!.second.metres)
+        }
         for (wrong in listOf("""{"name": "Work"}""", """{"app": "browser", "name": "Work"}""", """{"app": "waze", "name": " "}""", """{"app": "waze"}""")) {
             assertNull(wrong, wayIn(JSONObject(wrong)))
         }

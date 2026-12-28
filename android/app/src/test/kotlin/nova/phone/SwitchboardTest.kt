@@ -2239,4 +2239,20 @@ class SwitchboardTest {
         pass()
         assertEquals(1, line.types().count { it == "here" })
     }
+
+    @Test fun `a tap and a wake word say that he begins to speak to Nova, and what isn't for her doesn't`() {
+        begin()
+        var spoke = 0
+        switchboard.onSpeaks = { spoke++ }
+        say("quiet", "on" to true)
+        say("quiet", "on" to false)
+        assertEquals(0, spoke)
+        tap()
+        assertEquals(1, spoke)
+        quit()
+        drive()
+        spoke = 0
+        wake()
+        assertEquals(1, spoke)
+    }
 }

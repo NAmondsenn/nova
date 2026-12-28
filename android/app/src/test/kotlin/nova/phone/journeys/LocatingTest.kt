@@ -21,7 +21,7 @@ class LocatingTest {
 
         // What Android calls back once it has found the phone, or its street, and how often a look was taken back.
         var found: (Spot?) -> Unit = {}
-        var named: (String?) -> Unit = {}
+        var named: (PlaceName?) -> Unit = {}
         var takenBack = 0
 
         override fun last() = latest
@@ -32,7 +32,7 @@ class LocatingTest {
             return { takenBack++ }
         }
 
-        override fun name(spot: Spot, named: (String?) -> Unit) {
+        override fun name(spot: Spot, named: (PlaceName?) -> Unit) {
             lookedUp++
             this.named = named
         }
@@ -84,9 +84,17 @@ class LocatingTest {
         finder.found(SEA)
         pass()
         assertEquals(emptyList<Any>(), said)
-        finder.named("Example Road, Sometown")
+        finder.named(PlaceName("Example Road, Sometown", "Sometown"))
         pass()
-        assertEquals(listOf(AT_SEA + ("place" to "Example Road, Sometown")), said)
+        assertEquals(listOf(AT_SEA + mapOf("place" to "Example Road, Sometown", "town" to "Sometown")), said)
+        // A street of no town is sent as that, so that it isn't said as one.
+        said.clear()
+        where(named = true)
+        finder.found(SEA)
+        pass()
+        finder.named(PlaceName("Example Road", null))
+        pass()
+        assertEquals(listOf(AT_SEA + ("place" to "Example Road")), said)
 
         for (slow in listOf(true, false)) {
             said.clear()
@@ -96,7 +104,7 @@ class LocatingTest {
             if (!slow) finder.named(null)
             pass(if (slow) ANSWER_BY else 0)
             assertEquals(listOf(AT_SEA), said)
-            finder.named("Example Road, Sometown")
+            finder.named(PlaceName("Example Road, Sometown", "Sometown"))
             pass()
             assertEquals(1, said.size)
         }
@@ -191,11 +199,12 @@ class LocatingTest {
     }
 
     @Test fun `a place is called by its street and town`() {
-        assertEquals("Example Road, Sometown", placeName("Example Road", "Sometown", "1 Example Road, Sometown, AB1 2CD"))
-        assertEquals("Sometown", placeName(" ", "Sometown", null))
-        assertEquals("A1, Sometown", placeName(null, null, "A1, Sometown, AB1 2CD, UK"))
-        assertEquals("Example Road", placeName("Example\nRoad", null, null))
+        assertEquals(PlaceName("Example Road, Sometown", "Sometown"), placeName("Example Road", "Sometown", "1 Example Road, Sometown, AB1 2CD"))
+        assertEquals(PlaceName("Sometown", "Sometown"), placeName(" ", "Sometown", null))
+        // Which of an address is the town can't be told.
+        assertEquals(PlaceName("A1, Sometown", null), placeName(null, null, "A1, Sometown, AB1 2CD, UK"))
+        assertEquals(PlaceName("Example Road", null), placeName("Example\nRoad", null, null))
         for (nothing in listOf(null, "", " , ")) assertNull(placeName(null, "", nothing))
-        assertEquals(120, placeName("x".repeat(500), null, null)?.length)
+        assertEquals(120, placeName("x".repeat(500), null, null)?.whole?.length)
     }
 }
