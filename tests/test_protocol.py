@@ -987,6 +987,11 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     reply.volume = 0.3
     reply.fade_to(0.15, 0.25)
     reply.stop()
+    phone.speaker.play_file("/sounds/alarm_sound.wav", kind="announcement", length=8.0, ring=True)
+    phone.speaker.play_stream([], 22050, 0.8, kind="announcement", ring=False)
+    for thread in threading.enumerate():
+        if thread.name == "remote-feed":
+            thread.join(5)
     phone.speaker.stop(["reply", "announcement"])
     phone.speaker.stop()
     phone.speaker.silence("announcement")

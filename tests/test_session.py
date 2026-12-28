@@ -2459,6 +2459,191 @@ def test_a_phone_on_a_drive_gets_no_playlist_tiles(brain, connect, make_session,
     assert make_session(_on_a_drive(brain, connect, how)[0])._device_controls().playlist_tiles is False
 
 
+def _talking_on_a_drive(brain, connect, make_session, monkeypatch, *texts, how="car", reply="It sails at noon."):
+    """
+    Has "Let's talk." said to a phone on a drive, with the real conversation and a Claude which gives the same reply
+    to all. Given what's heard after it, gives the session, its far end and what Claude was asked, each with whether
+    it was told that it was heard in the car just after Nova spoke.
+    """
+    brain.open_conversation = OpenConversation(lambda: {"enabled": True, "idle_minutes": 5})
+    satellite, far = _on_a_drive(brain, connect, how, conversations=True)
+    session, asked = make_session(satellite), []
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(
+        (text, kwargs["unwoken"], kwargs.get("in_car", False))) or {"response": reply, "actions": [], "success": True})
+    brain.stt.texts = ["Let's talk.", *texts]
+    running(session)
+    far.wake(said(), pressed=how == "walk")
+    return session, far, asked
+
+
+@pytest.mark.parametrize("reply", ["It sails at noon.", "Which ferry?"], ids=["a remark", "a question"])
+def test_in_the_car_what_is_said_just_after_nova_spoke_is_put_to_claude_as_said_to_it(
+        brain, connect, make_session, monkeypatch, reply):
+    # On the first drive a real question was dropped as the room's talk, and then a "Hello?" as a lone word.
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "Hello.",
+                                              "Hang on, does that include the ferry?", reply=reply)
+    far.answers = [said(before=0, after=2) for _ in range(2)]
+    assert wait_for(lambda: len(asked) == 2, seconds=TURNS)
+    assert asked == [("Hello.", True, True), ("Hang on, does that include the ferry?", True, True)]
+    _ended(session)
+
+
+@pytest.mark.parametrize("how, within", [("walk", 20), ("car", 0)], ids=["on a walk", "long after she spoke"])
+def test_otherwise_a_drives_open_turns_are_judged_as_any(brain, connect, make_session, monkeypatch, how, within):
+    monkeypatch.setattr(session_module, "JUST_SPOKE", within)
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "Hello.",
+                                              "Hang on, does that include the ferry?", how=how)
+    far.answers = [said(before=0, after=2) for _ in range(2)]
+    assert wait_for(lambda: len(asked) == 1 and len(far.messages("listen")) == 3, seconds=TURNS)
+    assert asked == [("Hang on, does that include the ferry?", True, False)]
+    _ended(session)
+
+
+def test_a_request_woken_in_the_car_is_never_put_as_an_open_turn(brain, connect, make_session, monkeypatch):
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "Hello.", "And the ferry?")
+    far.answers = [said(before=0, after=2)]
+    # Her answer, which he says "Hey Nova" over.
+    far.held = {2}
+    assert wait_for(lambda: len(asked) == 1 and len(far.messages("play_stream")) == 2, seconds=TURNS)
+    far.wake(said(), talked_over=True)
+    assert wait_for(lambda: len(asked) == 2, seconds=TURNS)
+    assert asked == [("Hello.", True, True), ("And the ferry?", False, False)]
+    _ended(session)
+
+
+def test_what_nova_says_by_itself_counts_as_her_last_words_too(brain, connect, make_session):
+    satellite, _ = _on_a_drive(brain, connect)
+    session = make_session(satellite)
+    session.announce(None, sound="timer_beep.wav", ringing=True)
+    assert session._spoke_at is None
+    before = time.monotonic()
+    session.announce("Your article: rain by four.")
+    assert before < session._spoke_at <= time.monotonic()
+
+
+def test_a_conversation_ended_as_not_for_nova_is_heard_to_end_in_the_car(brain, connect, make_session, monkeypatch):
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, *["Left at the lights."] * 3)
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: {
+        "response": "", "actions": [], "success": True, "not_for_me": True})
+    far.answers = [said(before=0, after=2) for _ in range(3)]
+    assert wait_for(lambda: session._idle.is_set() and far.messages("allow"), seconds=TURNS)
+    assert brain.tts.said == ["Go ahead.", "I'll leave it there."] and _sounds(far)[-1] == "not_heard.wav"
+
+
+@pytest.fixture
+def quick_music(monkeypatch):
+    """Music counts as played again half a second into a conversation, ends one in half a second, and its words count at once."""
+    for name, seconds in (("MUSIC_AGAIN_AFTER", 0.5), ("MUSIC_ENDS_AFTER", 0.5), ("WORDS_BEHIND", 0.0),
+                          ("MUSIC_TURN_MOST", 1.0)):
+        monkeypatch.setattr(session_module, name, seconds)
+
+
+def _another_app_plays(session, far, on=True):
+    """The phone says that another app plays, or doesn't any more, and the brain has heard it."""
+    far.say("playing", on=on)
+    assert wait_for(lambda: (session.satellite.others_play_since is not None) is on)
+
+
+def test_the_times_of_a_drives_music_are_as_agreed():
+    assert (session_module.MUSIC_ENDS_AFTER, session_module.JUST_SPOKE) == (3.0, 20.0)
+    assert session_module.MUSIC_AGAIN_AFTER == 10.0
+
+
+@pytest.mark.parametrize("sings", [False, True], ids=["as it waits", "as it records the song"])
+def test_music_played_in_a_conversation_ends_it_and_none_of_it_is_kept(brain, connect, make_session, monkeypatch,
+                                                                       quick_music, sings):
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "Oh my darling, oh my darling")
+    loud = threading.Event()
+    _open_microphone(far, after=1, talking=loud)
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    time.sleep(0.8)
+    _another_app_plays(session, far)
+    if sings:
+        loud.set()
+    assert wait_for(lambda: session._idle.is_set() and far.messages("allow"), seconds=TURNS)
+    # As "that's all" ends it: with the falling sound, and nothing more said, as he has turned to his music.
+    assert _sounds(far)[-1] == "not_heard.wav" and brain.tts.said == ["Go ahead."]
+    assert [message["on"] for message in far.messages("conversation")] == [True, False]
+    assert len(far.messages("listen")) == 1 and asked == []
+
+
+def test_music_which_stops_again_leaves_the_conversation_on(brain, connect, make_session, monkeypatch, quick_music):
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch)
+    _open_microphone(far, after=1)
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    time.sleep(0.8)
+    _another_app_plays(session, far)
+    time.sleep(0.2)
+    _another_app_plays(session, far, on=False)
+    time.sleep(1)
+    assert brain.open_conversation.on_at("phone")
+    _ended(session)
+
+
+def test_music_which_comes_back_by_itself_as_a_conversation_begins_doesnt_end_it(brain, connect, make_session,
+                                                                                 monkeypatch, quick_music):
+    monkeypatch.setattr(session_module, "MUSIC_AGAIN_AFTER", 2.0)
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch)
+    _open_microphone(far, after=1)
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    # Given the sound back after the request before, say: Nova pauses it a moment later, or it plays on regardless.
+    _another_app_plays(session, far)
+    time.sleep(3)
+    assert brain.open_conversation.on_at("phone")
+    # Paused and played again, it's his doing.
+    _another_app_plays(session, far, on=False)
+    _another_app_plays(session, far)
+    assert wait_for(lambda: not brain.open_conversation.on_at("phone"), seconds=TURNS)
+
+
+@pytest.mark.parametrize("words, first", [("What about the ferry", True), ("Hey Nova, what about the ferry", False)],
+                         ids=["said before it began", "said to Nova over it"])
+def test_what_he_was_heard_saying_to_nova_is_answered_and_the_music_ends_it_after(
+        brain, connect, make_session, monkeypatch, quick_music, words, first):
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, words)
+    loud = threading.Event()
+    _open_microphone(far, after=1, talking=loud)
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    time.sleep(0.8)
+    if first:
+        loud.set()
+        assert wait_for(lambda: len(brain.stt.made) == 2 and brain.stt.made[1].added, seconds=TURNS)
+        time.sleep(0.2)
+    _another_app_plays(session, far)
+    loud.set()
+    # The song goes on for as long as it likes, and his turn doesn't.
+    assert wait_for(lambda: asked, seconds=TURNS)
+    assert asked[0][0].endswith("hat about the ferry")
+    assert wait_for(lambda: session._idle.is_set(), seconds=TURNS)
+    assert brain.tts.said == ["Go ahead.", "It sails at noon."] and _sounds(far)[-1] == "not_heard.wav"
+
+
+@pytest.mark.parametrize("said_as, rings", [
+    (dict(message="Timer for ten minutes.", sound="timer_beep.wav", ringing=True), True),
+    (dict(message="This is a reminder: feed the cat", ringing=True), True),
+    (dict(message=None, sound="alarm_sound.wav", boost=True, ringing=True), True),
+    (dict(message="Homelab: a disk is full."), False),
+    (dict(message="Shall I keep going?", sound=None, volume_kind="general"), False),
+    (dict(message=None, sound="ready.wav", volume_kind="general", ringing=True), False),
+], ids=["a timer", "a reminder", "an alarm", "an alert or the article", "of a drive", "the ready sound"])
+def test_an_announcement_says_whether_it_is_a_ring(brain, connect, make_session, said_as, rings):
+    # The phone plays a ring as an alarm, and that goes to its own speaker too, with a car connected.
+    satellite, far = connect("phone", machine="phone", push_to_talk=True)
+    make_session(satellite).announce(**said_as)
+    played = far.messages("play_sound") + far.messages("play_stream")
+    assert len(played) == (said_as.get("sound", "chime") is not None) + (said_as["message"] is not None)
+    assert [message["ring"] for message in played] == [rings] * len(played)
+
+
+def test_a_routine_run_by_itself_isnt_a_ring_and_a_reply_says_nothing_of_it(brain, connect, make_session):
+    satellite, far = connect("phone", machine="phone", push_to_talk=True)
+    session = make_session(satellite)
+    session.conversation = SimpleNamespace(start=lambda: None, run_routine=lambda routine: Reply(say="Good morning."))
+    session.run_routine({"name": "Morning"})
+    session._say("Okay.")
+    assert [message.get("ring") for message in far.messages("play_stream")] == [False, None]
+
+
 UPDATE = "Update Nova on every machine. Shall I?"
 
 
@@ -3177,7 +3362,7 @@ def test_a_routine_run_by_itself_waits_its_turn_and_is_said_as_an_announcement(b
         run_routine=lambda routine: Reply(say="It's sunny.", sounds=[("success_chime.wav", "general")]))
     session._play_sound = lambda sound, volume=None: sounds.append(sound)
     session._play_announcement = lambda playback, still_wanted=None: None
-    session.speaker = SimpleNamespace(play_stream=lambda stream, rate, volume, kind: played.append(kind),
+    session.speaker = SimpleNamespace(play_stream=lambda stream, rate, volume, kind, ring: played.append(kind),
                                       close=lambda: None)
     brain.tts = SimpleNamespace(stream=lambda message: played.append(message), sample_rate=22050)
 

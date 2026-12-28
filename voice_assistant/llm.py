@@ -119,6 +119,12 @@ NOT_FOR_ME_WRITTEN = re.compile(r"\W*not[\s_-]*for[\s_-]*me\W*", re.IGNORECASE)
 
 # What the message says of a turn heard with no wake word - see LLMHandler._situation.
 UNWOKEN = "Heard with no wake word."
+# And of one heard so on a phone in the car, just after Nova spoke there. The user can't look whether he is heard, and
+# a question of his was let go as the room's talk on the first drive. It is said with the message, never in the
+# instructions, so the cached ones are the same on a drive and off one.
+UNWOKEN_IN_CAR = ("Heard with no wake word, but just after you spoke, and the user is driving and talks to you "
+                  "hands-free. So take it as said to you, unless it was plainly said to somebody else or is the car's "
+                  "radio, and if it makes no sense, ask them to say it again.")
 
 # Claude's way to say the answer has to be looked up on the web. Every search costs money and seconds, so
 # the search isn't attached to a request until Claude asks for it with this: it's then answered SEARCH_NOW,
@@ -977,7 +983,8 @@ class LLMHandler:
 
     @staticmethod
     def _situation(now: datetime, context: Optional[str], lights: Optional[str] = None,
-                   playing: Sequence[str] = (), device: Optional[str] = None, unwoken: bool = False) -> str:
+                   playing: Sequence[str] = (), device: Optional[str] = None, unwoken: bool = False,
+                   in_car: bool = False) -> str:
         """
         The details which change from one request to the next, put in front of what
         the user said - see _system_prompt.
@@ -991,6 +998,7 @@ class LLMHandler:
             device: Which satellite the user is speaking through, as words - see
                 Session._here - or None.
             unwoken: Whether it was heard with no wake word - see process_query.
+            in_car: Whether that was in the car, just after Nova spoke - see process_query.
 
         Returns:
             e.g. "[Monday 19 October 2026, 7:36 PM (BST). Timers and reminders running:
@@ -1008,12 +1016,12 @@ class LLMHandler:
         if playing:
             situation += f" Playing in this room: {', '.join(playing)}."
         if unwoken:
-            situation += f" {UNWOKEN}"
+            situation += f" {UNWOKEN_IN_CAR if in_car else UNWOKEN}"
         return situation + "] "
 
     def process_query(self, text, context=None, lights=None, read: Optional[Callable[[Action], str]] = None,
                       playing: Sequence[str] = (), device: Optional[str] = None, quiet: bool = False,
-                      progress: Optional[Callable[[], None]] = None, unwoken: bool = False):
+                      progress: Optional[Callable[[], None]] = None, unwoken: bool = False, in_car: bool = False):
         """
         Asks Claude to answer what the user said, with the recent conversation and
         the tools it may call. The keyword parser (_parse_action) is only used when
@@ -1055,6 +1063,8 @@ class LLMHandler:
                 several, or None - see Conversation.
             unwoken: Whether it was heard with no wake word, press or typing before it, through a listen
                 left open after a reply - as said to Claude, who may then take it for talk not meant for Nova.
+            in_car: Whether an unwoken one was heard on a phone in the car just after Nova spoke, when Claude is told
+                to take it for Nova unless it was plainly said to somebody else.
 
         Returns:
             Dict with 'response' (what to say), 'actions' (the Actions asked for)
@@ -1120,7 +1130,7 @@ class LLMHandler:
             # Any notes for it at its head, as the history will have them.
             notes = list(self._notes)
             messages.append({"role": "user", "content": self._noted(
-                notes, self._situation(now, context, lights, playing, device, unwoken) + text)})
+                notes, self._situation(now, context, lights, playing, device, unwoken, in_car) + text)})
 
             # The tools are always offered, so the model decides what the user meant
             # rather than a keyword match guessing at it.

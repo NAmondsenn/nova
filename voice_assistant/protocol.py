@@ -63,6 +63,10 @@ After the handshake, what a satellite sends the brain:
         each time that changes; false where it has none, or while a conversation isn't holding its
         devices open. unheard, only with ready, when there is nothing to take out: its microphone
         doesn't hear its speaker at all, as with headphones on)
+    playing  {"on": true|false}  (whether another app on a phone is playing music or speech, said each time
+        that changes in hands-free and in a conversation, and not on for anything else. Neither what nor
+        which app is said, as Android tells a phone's app neither. Nova's own sound isn't meant, nor a
+        map's directions. A phone which never says has nothing playing)
     cut_in  {"recording": ...}  (a press over a reply while an open recording was being sent, which
         stopped the reply at once and left the recording going - see listen's open)
     quitting  {}  (the satellite is going because the user chose Quit, said just before it closes
@@ -121,8 +125,12 @@ and what the brain sends a satellite:
         hears for as long as it lasts - sent only to a satellite which said conversations)
     stop_listening  {"recording": ...}  (which recording to stop - optional, for whichever
         is being sent)
-    play_sound  {"id": ..., "name": ..., "volume": ..., "kind": ..., "start": ..., "length": ...}
-    play_stream  {"id": ..., "rate": ..., "channels": ..., "volume": ..., "kind": ..., "paused": ...}
+    play_sound  {"id": ..., "name": ..., "volume": ..., "kind": ..., "start": ..., "length": ..., "ring"?: ...}
+    play_stream  {"id": ..., "rate": ..., "channels": ..., "volume": ..., "kind": ..., "paused": ..., "ring"?: ...}
+        (ring: with the kind "announcement", whether it is what the clock says - a timer, an alarm or a reminder,
+        its sound and its words - or anything else Nova says by itself, such as an alert or the day's article. A
+        phone plays a ring as an alarm, but in the car, where only its own sound goes to the car's speakers alone,
+        and the rest as Nova's voice. One which is told neither takes every announcement for a ring)
     stream_audio  {"id": ...}  (payload)
     stream_end  {"id": ...}
     set_playback  {"id": ..., "paused"?: ..., "volume"?: ...}

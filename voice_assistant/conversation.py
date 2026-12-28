@@ -41,8 +41,8 @@ NOTHING_RINGING = {"insistent": False, "insistent_entries": [], "reminder": None
 
 # What start() sets afresh for each request: what was ringing as it began, how it began, and the
 # questions asked in it - kept aside by aside().
-TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "unwoken", "follow_ups", "reminder_offered",
-        "reminder_answer_pending", "asked_first", "after_news", "after_article")
+TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "unwoken", "in_car", "follow_ups",
+        "reminder_offered", "reminder_answer_pending", "asked_first", "after_news", "after_article")
 
 # Seconds to wait for Home Assistant's lights before asking Claude without them. Every
 # request to Claude includes the lights, so a Home Assistant which is slow or down must
@@ -231,6 +231,9 @@ class Conversation:
         self.pressed = pressed
         self.ignore_lone_word = ignore_lone_word
         self.unwoken = unwoken
+        # Whether a turn of an open conversation was heard on a phone in the car just after Nova spoke, as its session
+        # says once it has been heard. Claude is told so of an unwoken one.
+        self.in_car = False
         # Whether the turn being answered was heard so - see _handle.
         self.unwoken_turn = False
         # Counted per conversation, not per question, so a long back and forth still
@@ -804,7 +807,8 @@ class Conversation:
                                         # what they say is said together at the end, with no "Let me check."
                                         # before each.
                                         device=self.here() if self.here and not in_routine else None,
-                                        quiet=in_routine, progress=self.progress, unwoken=unwoken)
+                                        quiet=in_routine, progress=self.progress, unwoken=unwoken,
+                                        **({"in_car": True} if unwoken and self.in_car else {}))
         self.progress()
         if writes_plan:
             if result.get("success") and not result.get("not_for_me"):

@@ -779,6 +779,19 @@ def test_claude_is_told_what_to_do_with_talk_heard_with_no_wake_word(llm):
     assert "heard with no wake word" in not_for_me["description"]
 
 
+def test_a_turn_heard_in_the_car_just_after_nova_spoke_is_told_so_with_the_message_alone(llm):
+    llm.client = FakeClient(_reply("Say that again?"))
+    llm.process_query("and the ferry", unwoken=True, in_car=True)
+    llm.process_query("and the ferry", unwoken=True)
+    first, second = llm.client.requests
+    told = first["messages"][-1]["content"]
+    assert told.endswith("] and the ferry") and "Heard with no wake word" in told and "driving" in told
+    assert "said to somebody else" in told and "say it again" in told
+    # Only there, so the cache holds.
+    assert first["system"] == second["system"] and first["tools"] == second["tools"]
+    assert "driving" not in second["messages"][-1]["content"]
+
+
 def test_a_refusal_of_a_turn_heard_with_no_wake_word_isnt_answered(llm):
     llm.client = FakeClient(_reply("", stop_reason="refusal"))
     assert llm.process_query("they're going to kill him", unwoken=True) == {

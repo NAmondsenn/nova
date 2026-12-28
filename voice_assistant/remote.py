@@ -359,7 +359,7 @@ class RemoteSpeaker:
 
     def play_stream(self, pieces: Iterable[np.ndarray], sample_rate: Optional[int] = None, volume: float = 1.0,
                     kind: str = "reply", paused: bool = False,
-                    most_ahead: Optional[float] = None) -> RemotePlayback:
+                    most_ahead: Optional[float] = None, ring: Optional[bool] = None) -> RemotePlayback:
         """
         Starts playing a sound which is still being made, sending each piece to the
         satellite as it arrives, on a thread of its own.
@@ -376,6 +376,8 @@ class RemoteSpeaker:
             most_ahead: For music, the most seconds of it to send ahead of what the
                 satellite has played, so it doesn't hold a whole song at once. None
                 sends it all as fast as it comes, as for speech.
+            ring: Whether an announcement is a ring - what goes off at a time the user set, its sound and its
+                words - which a phone plays as an alarm, and the rest as Nova's voice. None says nothing of it.
 
         Returns:
             The RemotePlayback, to wait for or stop. Already finished if the satellite
@@ -390,7 +392,7 @@ class RemoteSpeaker:
         volume = max(0.0, min(1.0, float(volume)))
         playback = RemotePlayback(self, str(next(_playback_ids)), kind, volume, bool(paused), rate)
         if not self._start(playback, "play_stream", rate=rate, channels=channels, volume=volume, kind=kind,
-                           paused=bool(paused)):
+                           paused=bool(paused), **({} if ring is None else {"ring": ring})):
             _close(pieces)
             return playback
         # The satellite only says how far it has got with music, so only music can be held back.
@@ -400,7 +402,7 @@ class RemoteSpeaker:
         return playback
 
     def play_file(self, filename: str, volume: float = 1.0, kind: str = "reply", cache: bool = True,
-                  start: float = 0.0, length: Optional[float] = None) -> RemotePlayback:
+                  start: float = 0.0, length: Optional[float] = None, ring: Optional[bool] = None) -> RemotePlayback:
         """
         Has the satellite play one of its own sounds, or part of one, without waiting for it.
 
@@ -412,6 +414,7 @@ class RemoteSpeaker:
             cache: Unused - the satellite keeps its own sounds once loaded.
             start: Seconds into the sound to start from, as if it were looping.
             length: Seconds to play, or None for the rest of it.
+            ring: As play_stream has it.
 
         Returns:
             The RemotePlayback, to wait for or stop. Already finished if the satellite
@@ -422,7 +425,7 @@ class RemoteSpeaker:
         volume = max(0.0, min(1.0, float(volume)))
         playback = RemotePlayback(self, str(next(_playback_ids)), kind, volume)
         self._start(playback, "play_sound", name=os.path.basename(filename), volume=volume, kind=kind,
-                    start=start, length=length)
+                    start=start, length=length, **({} if ring is None else {"ring": ring}))
         return playback
 
     def stop(self, kinds: Optional[Iterable[str]] = None):
@@ -744,6 +747,9 @@ class RemoteSatellite:
         # What it last said is wrong with its microphone, one of protocol.MIC_PROBLEMS - None
         # until it says, and from one which never does, so each connection starts with nothing wrong.
         self.mic_problem: Optional[str] = None
+        # Since when another app on a phone has been playing music or speech, by monotonic(), as the phone last
+        # said, or None for nothing now. A phone says it only in hands-free and in a conversation, and an older app never.
+        self.others_play_since: Optional[float] = None
         # Set by its session: called with the kind of each thing the satellite asks Nova to say
         # for it - see protocol's say.
         self.on_say: Optional[Callable[[str], None]] = None
@@ -796,6 +802,7 @@ class RemoteSatellite:
             "microphone": self._microphone,
             "say": self._say,
             "echo_ready": self._echo_ready,
+            "playing": self._others_playing,
             "cut_in": self._cut_in,
             "apps": self._apps,
             "windows": self._windows,
@@ -1676,6 +1683,17 @@ class RemoteSatellite:
             except Exception:
                 # Never the end of reading the satellite: only this change went unpassed.
                 logger.exception(f"Couldn't pass on what the {self.name} satellite found of its speaker")
+
+    def _others_playing(self, message: Dict, payload: bytes):
+        """Whether another app on a phone is playing music or speech, as it says each time that changes."""
+        on = message.get("on")
+        if self.machine != "phone" or not isinstance(on, bool):
+            logger.warning(f"The {self.name} satellite sent playing, which was dropped: it isn't a phone, or didn't say "
+                           f"true or false")
+        elif not on:
+            self.others_play_since = None
+        elif self.others_play_since is None:
+            self.others_play_since = monotonic()
 
     def _cut_in(self, message: Dict, payload: bytes):
         """The user pressed over a reply while the recording being sent was open: sets the feed's cut_in."""

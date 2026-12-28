@@ -1278,6 +1278,33 @@ def test_at_home_sets_away(pair, caplog):
     assert satellite.connected
 
 
+def test_a_phone_says_when_another_app_plays_and_since_when_is_kept(caplog):
+    satellite, fake, serving = connect(machine="phone")
+    try:
+        assert satellite.others_play_since is None
+        before = time.monotonic()
+        fake.say("playing", on=True)
+        assert wait_for(lambda: satellite.others_play_since is not None)
+        since = satellite.others_play_since
+        assert before <= since <= time.monotonic()
+        # Said again, or as something which isn't true or false, it is still since then.
+        fake.say("playing", on=True)
+        fake.say("playing", on="no")
+        assert wait_for(lambda: "sent playing" in caplog.text)
+        assert satellite.others_play_since == since
+        fake.say("playing", on=False)
+        assert wait_for(lambda: satellite.others_play_since is None)
+    finally:
+        disconnect(satellite, fake, serving)
+
+
+def test_only_a_phone_says_that_another_app_plays(pair, caplog):
+    satellite, fake, serving = pair
+    fake.say("playing", on=True)
+    assert wait_for(lambda: "sent playing" in caplog.text)
+    assert satellite.others_play_since is None
+
+
 def test_at_home_that_isnt_a_bool_is_ignored(pair, caplog):
     satellite, fake, serving = pair
     fake.say("at_home", home=False)

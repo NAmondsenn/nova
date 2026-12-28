@@ -1346,6 +1346,25 @@ def test_only_a_turn_heard_with_no_wake_word_press_or_typing_is_told_so():
     assert llm.unwoken == [False, True, False, True, False, False, False, False]
 
 
+def test_only_a_turn_heard_with_no_wake_word_is_told_it_was_heard_in_the_car():
+    llm, told = FakeLLM(*[_answer("Okay.") for _ in range(4)]), []
+    ask = llm.process_query
+    llm.process_query = lambda text, in_car=False, **kwargs: told.append(in_car) or ask(text, **kwargs)
+    conversation = _conversation(llm=llm)
+    conversation.start(unwoken=True)
+    conversation.in_car = True
+    conversation.handle("and the ferry")
+    conversation.handle("and the ferry", typed=True)
+    # A routine in a gap leaves the turn as it was, and none of it is its own.
+    with conversation.aside():
+        conversation.handle("what's the weather", in_routine=True)
+    assert conversation.in_car is True
+    # A wake word starts afresh.
+    conversation.start(unwoken=True)
+    conversation.handle("and the ferry")
+    assert told == [True, False, False, False]
+
+
 def test_a_routines_step_is_never_told_it_was_heard_with_no_wake_word():
     llm = FakeLLM(_answer("Okay."))
     conversation = _conversation(llm=llm)
