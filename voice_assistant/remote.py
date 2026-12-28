@@ -114,6 +114,9 @@ _computer_ids = itertools.count(1)
 # Numbers for the requests the brain makes of Feishin through a satellite, counted for the same reason.
 _feishin_ids = itertools.count(1)
 
+# Numbers for what the brain asks a phone about journeys, counted for the same reason.
+_journey_ids = itertools.count(1)
+
 # Numbers for the answers the brain asks a satellite to send, said with listen and with
 # the stop_listening which ends one - "listen-1" on, never a satellite's "wake-1", and
 # counted for as long as the brain runs, so none comes round again.
@@ -700,6 +703,10 @@ class RemoteSatellite:
         # How the user is travelling with it, one of protocol.DRIVES, for a phone on a drive - None for
         # any other. The phone connects afresh as a drive starts and ends, so it holds for the connection.
         self.drive: Optional[str] = hello.get("drive")
+        # Whether it can say where it is and open a journey in a map app, as a phone can from this app on. An
+        # older one knows neither message, and is never sent them.
+        self.knows_journeys: bool = (self.machine == "phone" and self.app is not None
+                                     and self.app >= protocol.JOURNEYS_APP)
         # What it said of its code and updates, as admit passes them on: the commit it runs
         # (40 hex digits), whether it takes an update, in what format ("zip" or "bundle"),
         # and the (its nonce, the brain's nonce) of this connection, which an update's proof
@@ -815,6 +822,8 @@ class RemoteSatellite:
             "quitting": self._quitting,
             "wake_file": self._wake_file,
             "bluetooth": self._bluetooth,
+            "here": self._here,
+            "journey_opened": self._journey_opened,
             **{kind: self._drive_message for kind in protocol.DRIVE_MESSAGES},
         }
 
@@ -1147,6 +1156,40 @@ class RemoteSatellite:
             raise ValueError("A request to Feishin is too long for one line")
         return self._ask(id, "feishin", b"", wait, action=action, **fields)
 
+    def ask_where(self, name: bool = False, wait: float = protocol.WHERE_WAIT) -> Optional[Dict]:
+        """
+        Asks a phone where it is, for something just said there. For one whose knows_journeys is True.
+
+        Args:
+            name: Whether the street and the town are wanted too.
+            wait: The longest to wait for its answer, in seconds.
+
+        Returns:
+            What it said, as protocol.parse_here gives it - or None if it didn't answer in time, or went.
+            It is the caller's to use and let go of: a position is never kept or logged.
+        """
+        return self._ask(f"where-{next(_journey_ids)}", "where", b"", wait, **({"name": True} if name else {}))
+
+    def open_journey(self, app: str, name: str, mode: str, spot: Optional[Tuple[float, float]] = None,
+                     wait: float = protocol.WHERE_WAIT) -> Optional[Dict]:
+        """
+        Has a phone open the way to a place in a map app. For one whose knows_journeys is True.
+
+        Args:
+            app: One of protocol.JOURNEY_APPS.
+            name: The place, as it's said.
+            mode: One of protocol.JOURNEY_WAYS.
+            spot: Its latitude and longitude, or None for the name to be looked for.
+            wait: The longest to wait for its answer, in seconds.
+
+        Returns:
+            {"app", "shown", "on_top"}, as journey_opened has them, on_top being True unless it said otherwise -
+            or None if it didn't answer in time, or went.
+        """
+        where = {} if spot is None else {"latitude": spot[0], "longitude": spot[1]}
+        return self._ask(f"journey-{next(_journey_ids)}", "open_journey", b"", wait, app=app, name=name, mode=mode,
+                         **where)
+
     def ask_approval(self, id: str, description: str, wait: float) -> Optional[bool]:
         """
         Asks the user's OK on the satellite, and waits for the answer.
@@ -1407,6 +1450,25 @@ class RemoteSatellite:
         if waiting is not None:
             waiting.answer = answer
             waiting.arrived.set()
+
+    def _here(self, message: Dict, payload: bytes):
+        """Where a phone says it is, given to whoever asked and to nobody else. Nothing of it is ever logged."""
+        self._answered("where-", message, protocol.parse_here(message))
+
+    def _journey_opened(self, message: Dict, payload: bytes):
+        """What came of an open_journey - none, for what makes no sense."""
+        app, shown = message.get("app"), message.get("shown")
+        if app not in protocol.JOURNEY_APPS or shown not in protocol.JOURNEY_SHOWN:
+            app, shown = None, "none"
+        self._answered("journey-", message, {"app": app, "shown": shown, "on_top": message.get("on_top") is not False})
+
+    def _answered(self, prefix: str, message: Dict, answer: Dict):
+        """Gives an answer to whoever waits for it, once. One which is late, or was never asked for, is let go."""
+        with self._notes_lock:
+            waiting = self._waiting_for(prefix, message.get("id"))
+            if waiting is not None and not waiting.arrived.is_set():
+                waiting.answer = answer
+                waiting.arrived.set()
 
     def _feishin_done(self, message: Dict, payload: bytes):
         """The satellite's answer to a feishin request: whether it was done and, if not, why - else dropped."""

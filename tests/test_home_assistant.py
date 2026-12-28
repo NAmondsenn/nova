@@ -8,7 +8,7 @@ test_google_calendar.py.
 import inspect
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Dict, Optional
 from zoneinfo import ZoneInfo
@@ -4618,3 +4618,46 @@ def test_a_states_answer_of_the_wrong_shape_is_no_reason_to_refresh_calendars(ma
     with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
         assert home.refresh_calendars() is None
     assert _paths(home) == ["/api/states"] and [record.levelname for record in caplog.records] == ["WARNING"]
+
+
+# A journey from the user's phone, and where a zone is - see docs/decisions/0058. The places are in the North Sea.
+
+def test_a_journey_may_start_from_a_latitude_and_longitude_which_no_log_line_has(make_home, caplog):
+    # With no space, as Home Assistant's find_coordinates gives one: it is split at the comma and taken as a place.
+    home = _journeys_home(make_home, {TRAVEL: _travel([ROUTE])})
+    with caplog.at_level("DEBUG"):
+        assert home.journey("55.50000,3.25000", "zone.work")["seconds"] == 1053
+        with pytest.raises(NotAllowed):
+            home.journey("55.50000,3.25000;drop", "zone.work")
+    assert home._session.requests[0][2]["json"]["origin"] == "55.50000,3.25000"
+    assert "55.5" not in caplog.text and "3.25" not in caplog.text
+
+
+@pytest.mark.parametrize("attributes, spot", [
+    ({"latitude": 55.25, "longitude": 3.5, "radius": 100}, (55.25, 3.5)), ({"latitude": 55, "longitude": -3}, (55, -3)),
+    ({"latitude": None, "longitude": 3.5}, None), ({"friendly_name": "Work"}, None),
+    ({"latitude": True, "longitude": 3.5}, None), ({"latitude": "55.25", "longitude": 3.5}, None)])
+def test_where_a_zone_is_is_read_for_a_map_app(make_home, attributes, spot):
+    home = make_home({"/api/states/zone.work": {"entity_id": "zone.work", "state": "0", "attributes": attributes}})
+    assert home.zone_spot("zone.work") == spot
+
+
+def test_only_a_zones_place_is_ever_read(make_home):
+    home = make_home({})
+    for entity in ("person.sam", "device_tracker.phone", "the Metrocentre", "zone.work/../../config"):
+        assert home.zone_spot(entity) is None
+    assert home._session.requests == []
+
+
+def test_when_someone_was_last_seen_is_when_their_tracker_last_reported(make_home):
+    person = {"entity_id": "person.sam", "state": "not_home", "last_updated": "2026-12-28T08:00:00+00:00",
+              "attributes": {"source": "device_tracker.phone", "latitude": 55.5}}
+    tracker = {"entity_id": "device_tracker.phone", "state": "not_home", "attributes": {},
+               "last_updated": "2026-12-28T08:00:00+00:00", "last_reported": "2026-12-28T09:30:00+00:00"}
+    answers = {"/api/states/person.sam": person, "/api/states/device_tracker.phone": tracker}
+    assert make_home(answers).person_seen("person.sam") == datetime(2026, 12, 28, 9, 30, tzinfo=timezone.utc).timestamp()
+    for source in (None, "light.lamp", "device_tracker.phone/../x"):
+        odd = {**answers, "/api/states/person.sam": {**person, "attributes": {"source": source}}}
+        assert make_home(odd).person_seen("person.sam") is None
+    tracker.update(last_updated="soon", last_reported=None)
+    assert make_home(answers).person_seen("person.sam") is None

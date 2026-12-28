@@ -3268,3 +3268,15 @@ def test_a_stop_beside_a_read_of_the_helper_adds_no_couldnt_find_out():
                              _reply("Okay.")])
     result = llm.process_query("what did you find, and stop that", read=lambda action: "Nothing yet.")
     assert llm_module.COULDNT_FIND_OUT not in result["response"]
+
+
+@pytest.mark.parametrize("said, opens", [
+    ("take me to my gran's for tea", True), ("Navigate to the station, would you", True), ("no, open it in Maps", True),
+    ("get me directions to Leeds", True), ("how long to work, and open it", True), ("let\u2019s go to work", True),
+    ("how long will it take me to get to work", False), ("how far is it to Leeds", False), ("when should I leave for work", False),
+    ("what's the traffic like on the way to work", False)])
+def test_a_journey_is_only_opened_when_the_users_own_words_ask_for_it(llm, said, opens):
+    # Claude could set it for any journey, or as a web page it had read told it to.
+    llm.client = FakeClient(_reply("Okay.", _tool("journey", place="work", open_in="best")))
+    [action] = llm.process_query(said)["actions"]
+    assert action.tool == "journey" and action.params == {"place": "work", **({"open_in": "best"} if opens else {})}

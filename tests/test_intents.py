@@ -2078,3 +2078,43 @@ def test_changing_a_setting_is_left_to_claude(said):
     # "Put the snooze to 5 minutes" is nearly "put the milk on the shopping list".
     intents = LocalIntents(home=HOME, can_snooze=lambda: True, names_satellite=SATELLITE_WORDS.__contains__)
     assert intents.match(said) is None
+
+
+# Being taken somewhere, and "where am I?", at a phone which can do both - see docs/decisions/0058
+
+def _at_phone(text, can=True, **kwargs):
+    result = LocalIntents(home=HOME, activities=lambda: WORK_AND_UNI, goes_places=lambda: can, **kwargs).match(text)
+    return None if result is None else result["actions"]
+
+
+@pytest.mark.parametrize("text, place, mode, app", [
+    ("Take me to work.", "work", "driving", "best"), ("Take me home.", "home", "driving", "best"),
+    ("Please take me to my gran's.", "my gran's", "driving", "best"),
+    ("Navigate to the Metrocentre.", "the metrocentre", "driving", "best"),
+    ("Navigate home.", "home", "driving", "best"), ("Start navigation to uni.", "uni", "driving", "best"),
+    ("Directions to the train station.", "the train station", "driving", "best"),
+    ("Get me directions to uni on foot.", "uni", "walking", "best"), ("Take me to uni by bike.", "uni", "cycling", "best"),
+    ("Take me to the station by bus.", "the station", "transit", "best"),
+    ("Navigate to work on public transport.", "work", "transit", "best"),
+    ("Open Maps to work.", "work", "driving", "maps"), ("Open Google Maps to the station.", "the station", "driving", "maps"),
+    ("Open Waze to my gran's.", "my gran's", "driving", "waze"), ("Drive me home.", "home", "driving", "best"),
+])
+def test_being_taken_somewhere_is_heard_without_claude_at_a_phone(text, place, mode, app):
+    assert _at_phone(text) == [Action("journey", {"place": place, "mode": mode, "leave": False, "open_in": app})]
+    # Anywhere else it is as it was.
+    assert _at_phone(text, can=False) == _actions(text)
+    assert all(action.tool != "journey" for action in _actions(text) or [])
+
+
+@pytest.mark.parametrize("text", [
+    "Take me to the settings.", "Take me to the next song.", "Take me to my playlist.", "Take me there.", "Take me to it.",
+    "Take me to work tomorrow.", "Take me to work for 9.", "Take me to work walking.", "Navigate.", "Open Maps.",
+    "Take me to work from my gran's.", "How long will it take me to get to work?", "Take the bins out."])
+def test_what_is_no_plain_journey_isnt_taken_for_one_at_a_phone(text):
+    assert all(action.tool != "journey" for action in _at_phone(text) or [])
+
+
+@pytest.mark.parametrize("text", ["Where am I?", "Where are we right now?", "What's my location?", "What is my current location?"])
+def test_where_am_i_is_the_phones_to_answer(text):
+    assert _at_phone(text) == [Action("where_am_i")]
+    assert _at_phone(text, can=False) is None and _actions(text) is None

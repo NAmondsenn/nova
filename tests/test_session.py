@@ -9416,3 +9416,26 @@ def test_something_typed_while_it_listens_after_ends_the_listen_and_is_answered(
     assert wait_for(lambda: session._answer_feed is not None)
     session.ask("What time is it?")
     assert wait_for(lambda: session._idle.is_set() and brain.tts.said[-1].startswith("It's "))
+
+
+# Where the user is, and journeys, at a phone (28 Dec)
+
+def test_a_phone_with_an_app_which_knows_of_journeys_is_asked_where_it_is(make_session, connect):
+    satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=7)
+    session = make_session(satellite)
+    assert session.actions.phone is satellite and session.intents.goes_places()
+    answers = threading.Thread(target=lambda: (wait_for(lambda: phone.messages("where")), phone.say(
+        "here", id=phone.messages("where")[0]["id"], latitude=55.5, longitude=3.25, accuracy=5, age=1,
+        place="Example Road, Sometown")), daemon=True)
+    answers.start()
+    assert session.conversation.handle("Where am I?").say == "You're near Example Road, Sometown."
+    assert phone.messages("where")[0]["name"] is True
+
+
+@pytest.mark.parametrize("hello", [{"machine": "phone", "push_to_talk": True, "app": 6}, {"machine": "pc", "push_to_talk": True}])
+def test_an_older_app_and_every_other_satellite_is_never_asked_where_it_is(make_session, connect, hello):
+    satellite, other = connect(name="phone", **hello)
+    session = make_session(satellite)
+    assert session.actions.phone is None and not session.intents.goes_places()
+    assert session.intents.match("Where am I?") is None and session.intents.match("Take me to work.") is None
+    assert not other.messages("where")

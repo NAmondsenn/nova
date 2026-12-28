@@ -113,6 +113,16 @@ After the handshake, what a satellite sends the brain:
         link until the drive which answers it)
     drive_ending  {}  (a walk is over in five minutes: Nova asks whether to keep going, and a yes sends
         drive_longer)
+    here  {"id": ..., "latitude": ..., "longitude": ..., "accuracy": metres or null, "age": seconds, "place"?: ...}
+        or {"id": ..., "problem": one of WHERE_PROBLEMS}  (a phone's answer to a where: where it is, how sure of
+        that it is and how old that is - or why it can't say: off, location is off on the phone; refused, the user
+        hasn't allowed the app to read it; none, it couldn't be found in time, or Android won't tell the app now. place: "Example Road, Sometown",
+        only for a where which asked for its name. It is for the one answer it was asked for: the brain neither
+        keeps nor logs it)
+    journey_opened  {"id": ..., "app": one of JOURNEY_APPS, "shown": one of JOURNEY_SHOWN, "on_top"?: false}  (the
+        answer to an open_journey. app: which it was, as with no Waze on the phone it is Maps. shown: open, it is
+        on the screen; notification, it waits in one to be tapped; none, neither could be done. on_top: false when
+        it is only in a notification as the user hasn't let the app appear on top)
 
 and what the brain sends a satellite:
 
@@ -207,6 +217,14 @@ and what the brain sends a satellite:
         Nova to end it. Sent in answer, and by itself when the user ends the drive by voice, once "Hands-free
         is off." has been said, and as the phone's key is added, turned down or forgotten)
     drive_longer  {}  (the user wants the walk to last as long again)
+    where  {"id": ..., "name"?: true}  (where the phone is, asked only as something said there needs it, and answered
+        by here within WHERE_WAIT. name: with the street and the town, which Android looks up elsewhere, so only
+        when that is what was asked. Never sent to a phone whose app is older than JOURNEYS_APP, which knows
+        neither this nor the next)
+    open_journey  {"id": ..., "app": one of JOURNEY_APPS, "name": ..., "mode": one of JOURNEY_WAYS, "latitude"?: ...,
+        "longitude"?: ...}  (open the way to a place in the map app, already navigating there from where the phone
+        is. name: the place as it's said, which is what is looked for in the map app when there is no latitude and
+        longitude. Sent only when the user asked for it or said yes to it. Answered by journey_opened)
     restart
 
 The handshake comes first, and proves the satellite's password to the brain and the
@@ -308,6 +326,18 @@ DRIVES = ("car", "walk")
 
 # What a phone says of its drive.
 DRIVE_MESSAGES = ("drive_key", "drive_ask", "drive_start", "drive_pause", "drive_resume", "drive_end", "drive_ending")
+
+# The first app of a phone's which answers a where and an open_journey, and how long each is waited for, in seconds.
+JOURNEYS_APP = 7
+WHERE_WAIT = 4.0
+# Why a phone can't say where it is, as here's problem.
+WHERE_PROBLEMS = ("off", "refused", "none")
+# The map apps a journey is opened in, the ways of travelling it's opened for, and what came of it.
+JOURNEY_APPS = ("waze", "maps")
+JOURNEY_WAYS = ("driving", "walking", "cycling", "transit")
+JOURNEY_SHOWN = ("open", "notification", "none")
+# The longest place a here may name, in characters.
+MOST_PLACE = 120
 
 # How much of a file one wake_file carries - well inside MAX_AUDIO, which caps every payload.
 WAKE_PIECE = 256 * 1024
@@ -746,6 +776,38 @@ def _number(value) -> bool:
     """Whether this is a finite number which isn't negative - not a bool, and not the NaN or infinity JSON lets in."""
     return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and math.isfinite(value) and value >= 0)
+
+
+def parse_here(raw: Dict) -> Dict:
+    """
+    Checks where a phone said it is, as a here carries it.
+
+    Args:
+        raw: The message's fields, which may be anything at all.
+
+    Returns:
+        {"latitude", "longitude", "accuracy" (None if it isn't said), "age", and "place" if there is one} with
+        nothing but those, or {"problem": one of WHERE_PROBLEMS}, which is "none" for what makes no sense.
+    """
+    problem = raw.get("problem")
+    if problem is not None:
+        return {"problem": problem if problem in WHERE_PROBLEMS else "none"}
+    latitude, longitude, age = raw.get("latitude"), raw.get("longitude"), raw.get("age")
+    if not (_within(latitude, 90) and _within(longitude, 180) and _number(age)):
+        return {"problem": "none"}
+    accuracy = raw.get("accuracy")
+    here = {"latitude": float(latitude), "longitude": float(longitude),
+            "accuracy": float(accuracy) if _number(accuracy) else None, "age": float(age)}
+    place = _plain(raw.get("place"), MOST_PLACE)
+    if place is not None:
+        here["place"] = place
+    return here
+
+
+def _within(value, most: int) -> bool:
+    """Whether this is a finite number from -most to most, as a latitude is with 90."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and -most <= value <= most)
 
 
 def _whole(value) -> bool:

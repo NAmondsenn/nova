@@ -628,7 +628,7 @@ class Brain:
         # home, the calendar and the clock it's made of. Its settings are read at each use - see journeys.py.
         self.journeys = (Journeys(self.home, self.calendar, self.clock,
                                   ChoiceStore(os.path.join(paths.DATA_DIR, "journeys.json"), JOURNEY_DEFAULTS),
-                                  lambda: self.config.section("journeys"))
+                                  lambda: self.config.section("journeys"), goes_out=self._goes_out)
                          if self.home else None)
         # What looks at the traffic while a reminder to leave waits, and moves it. Started by run().
         self.journey_watcher = (JourneyWatcher(self.journeys, say=self._say_journey,
@@ -3317,6 +3317,11 @@ class Brain:
             self.ntfy.send_soon(phone, f'"{about}": {message}' if about else message, title="Approval")
         except Exception:
             logger.exception("An approval's outcome couldn't be sent to the phone")
+
+    def _goes_out(self, satellite: str) -> bool:
+        """Whether a satellite is a phone or a Mac, which go out with the user, so journeys asked there start from them."""
+        machine = self.rooms.machine(satellite)
+        return machine == "mac" or satellite_names.is_phone(satellite, machine)
 
     def _say_journey(self, satellite: Optional[str], message: str) -> None:
         """

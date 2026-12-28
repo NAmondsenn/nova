@@ -1748,10 +1748,10 @@ function showSatellites(state) {
         actions.append(pc);
       }
     }
-    // Whether its journeys start from where the phone is. The label holds the switch, so
+    // Whether its journeys start from where he is, as a phone's and a Mac's do until this is off. The label holds the switch, so
     // no id is needed to join them, as a satellite's name may have a space in it.
     const travels = element("label", undefined, "choice");
-    travels.title = "Journeys are worked out from where your phone is.";
+    travels.title = satellite.phone ? "Journeys start from where this phone is." : "Journeys are worked out from where your phone is.";
     const travelsBox = element("input");
     Object.assign(travelsBox, { type: "checkbox", checked: Boolean(satellite.travels) });
     travelsBox.setAttribute("role", "switch");

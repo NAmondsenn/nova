@@ -2430,3 +2430,94 @@ def test_a_phones_bluetooth_devices_are_passed_on_and_never_logged(phone, caplog
     # No more than the fifty there may be, and neither of the two which weren't lists.
     assert len(got) == 2 and len(got[1][1]) == 50
     assert "Example" not in caplog.text
+
+
+# Where a phone is, and a journey opened on it - see docs/decisions/0058. The place is in the middle of the North Sea.
+SEA = {"latitude": 55.5, "longitude": 3.25, "accuracy": 12.5, "age": 1.5}
+
+
+@pytest.fixture
+def journey_phone():
+    made = connect(machine="phone", app=7)
+    yield made
+    disconnect(*made)
+
+
+@pytest.mark.parametrize("hello, knows", [
+    ({"machine": "phone", "app": 7}, True), ({"machine": "phone", "app": 8}, True), ({"machine": "phone", "app": 6}, False),
+    ({"machine": "phone"}, False), ({"machine": "mac", "app": 7}, False), ({}, False)])
+def test_only_a_phone_with_an_app_which_knows_of_journeys_is_asked_about_them(hello, knows):
+    made = connect(**hello)
+    try:
+        assert made[0].knows_journeys is knows
+    finally:
+        disconnect(*made)
+
+
+def _asked(ask, *args, **kwargs):
+    """Asks a phone something on a thread of its own, and gives the thread and the list its answer comes in."""
+    results = []
+    thread = threading.Thread(target=lambda: results.append(ask(*args, **kwargs)))
+    thread.start()
+    return thread, results
+
+
+def test_a_phone_is_asked_where_it_is_and_answers_once(journey_phone, caplog):
+    satellite, fake, serving = journey_phone
+    with caplog.at_level(logging.DEBUG):
+        thread, results = _asked(satellite.ask_where, wait=5)
+        assert wait_for(lambda: fake.messages("where"))
+        [asked] = fake.messages("where")
+        assert set(asked) == {"type", "id"}
+        # An answer to another question is none to this.
+        fake.say("here", id="where-0", **SEA)
+        fake.say("here", id=asked["id"], **SEA)
+        fake.say("here", id=asked["id"], problem="off")
+        thread.join(5)
+    assert results == [SEA] and satellite._note_waits == {}
+    # It is nowhere on the satellite, nor in the log.
+    assert "55.5" not in caplog.text and "3.25" not in caplog.text
+    assert "55.5" not in str(vars(satellite))
+
+
+def test_the_street_is_asked_for_only_when_it_is_wanted(journey_phone):
+    satellite, fake, serving = journey_phone
+    thread, results = _asked(satellite.ask_where, name=True, wait=5)
+    assert wait_for(lambda: fake.messages("where"))
+    assert fake.messages("where")[0]["name"] is True
+    fake.say("here", id=fake.messages("where")[0]["id"], place="Example Road, Sometown", **SEA)
+    thread.join(5)
+    assert results == [{**SEA, "place": "Example Road, Sometown"}]
+
+
+def test_a_phone_which_never_says_where_it_is_is_given_up_on(journey_phone):
+    satellite, fake, serving = journey_phone
+    before = time.monotonic()
+    assert satellite.ask_where(wait=0.2) is None
+    assert time.monotonic() - before < 3
+    assert protocol.WHERE_WAIT == 4
+    # Late, it is dropped without a word.
+    fake.say("here", id=fake.messages("where")[0]["id"], **SEA)
+    # And one which goes meanwhile ends the wait at once.
+    thread, results = _asked(satellite.ask_where, wait=30)
+    assert wait_for(lambda: len(fake.messages("where")) == 2)
+    fake.go()
+    thread.join(5)
+    assert results == [None]
+
+
+@pytest.mark.parametrize("said, given", [
+    ({"app": "waze", "shown": "open"}, {"app": "waze", "shown": "open", "on_top": True}),
+    ({"app": "maps", "shown": "notification", "on_top": False}, {"app": "maps", "shown": "notification", "on_top": False}),
+    ({"app": "tiktok", "shown": "open"}, {"app": None, "shown": "none", "on_top": True}),
+    ({"shown": 5, "app": "maps"}, {"app": None, "shown": "none", "on_top": True})])
+def test_a_journey_is_opened_on_a_phone_which_says_what_came_of_it(journey_phone, said, given):
+    satellite, fake, serving = journey_phone
+    thread, results = _asked(satellite.open_journey, "waze", "Work", "driving", (55.25, 3.5), wait=5)
+    assert wait_for(lambda: fake.messages("open_journey"))
+    [asked] = fake.messages("open_journey")
+    assert asked == {"type": "open_journey", "id": asked["id"], "app": "waze", "name": "Work", "mode": "driving",
+                     "latitude": 55.25, "longitude": 3.5}
+    fake.say("journey_opened", id=asked["id"], **said)
+    thread.join(5)
+    assert results == [given]

@@ -101,6 +101,13 @@ POWER_WORDS = re.compile(r"\b(?:pc|computer|laptop|desktop|screen|monitor|shut|s
 # which can't be undone, is only run when the user's own words this turn said it. See LLMHandler._only_as_asked.
 FORGET_WORD = re.compile(r"\bforget\b", re.IGNORECASE)
 
+# The words which ask to be taken somewhere - "navigate to the station", "open it in Maps" - and those which do
+# unless it's how long it takes that was asked: "how long will it take me to get to work?". Claude's journey only
+# opens a map app on the phone for these. See LLMHandler._only_as_asked.
+GO_WORDS = re.compile(r"\b(?:navigat\w*|directions?|open|waze|maps?|guide (?:me|us)|lead (?:me|us))\b", re.IGNORECASE)
+TAKE_WORDS = re.compile(r"\b(?:take|drive|bring|get) (?:me|us)\b|\blet's go\b", re.IGNORECASE)
+HOW_LONG_WORDS = re.compile(r"\b(?:how (?:long|far)|what time|when)\b", re.IGNORECASE)
+
 # Claude's way to say what it heard was speech from what's playing - a line from a film,
 # picked up as if said to Nova - rather than a request. Offered with every request, as is
 # what the instructions say of it, so neither changes as a film starts or stops, and the
@@ -739,6 +746,12 @@ class LLMHandler:
         """
         said = [text] + ([self.history[-1].get("user") or ""] if self.history else [])
         return any(POWER_WORDS.search(words) for words in said)
+
+    @staticmethod
+    def _asked_to_go(text: str) -> bool:
+        """Whether what the user just said asks to be taken somewhere, and not only how long that takes."""
+        text = text.replace("\u2019", "'")
+        return bool(GO_WORDS.search(text) or TAKE_WORDS.search(text) and not HOW_LONG_WORDS.search(text))
 
     def _asked_for_setting(self, setting: str, text: str) -> bool:
         """
@@ -1627,6 +1640,10 @@ class LLMHandler:
                 logger.info("Claude asked to change a setting which the user's words didn't name, or after reading from "
                             "outside, so it's asked first")
                 return Action("offer_setting", dict(action.params))
+            # The time is said and the way there offered, as for anyone who asks how long it takes.
+            if action.tool == "journey" and action.params.get("open_in") and not self._asked_to_go(text):
+                logger.info("Claude asked to open a journey the user's words didn't, so it's only offered")
+                return replace(action, params={name: value for name, value in action.params.items() if name != "open_in"})
             return action
 
         return [allowed(action) for action in actions]

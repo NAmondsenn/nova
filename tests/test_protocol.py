@@ -971,6 +971,7 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone = _phone(stream)
     monkeypatch.setattr(remote, "_listen_ids", itertools.count(4))
     monkeypatch.setattr(remote, "_playback_ids", itertools.count(12))
+    monkeypatch.setattr(remote, "_journey_ids", itertools.count(1))
     phone._handle({"type": "ping"}, b"")
     phone._handle({"type": "wake", **_example("wake")["fields"]}, b"")
     phone.stop_listening(phone.wakes.get_nowait()["feed"])
@@ -1005,6 +1006,10 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone.settle_away()
     phone.send_phrase(bytes.fromhex(_example("phrase")["payload_hex"]), **_example("phrase")["fields"])
     phone.send("quiet", on=True)
+    phone.ask_where(wait=0)
+    phone.ask_where(name=True, wait=0)
+    phone.open_journey("waze", "Work", "driving", (55.25, 3.5), wait=0)
+    phone.open_journey("maps", "the station", "transit", wait=0)
     # What it sends of a drive as one goes on is held to these in tests/test_brain.py.
     for one in FROM_BRAIN:
         if one["type"].startswith("drive"):
@@ -1056,3 +1061,28 @@ def test_a_piece_of_a_wake_word_file_fits_in_one_message():
 def test_the_examples_proofs_are_the_ones_the_brain_makes():
     for one in EXAMPLES["proofs"]:
         assert protocol.proof(one["password"], one["role"], one["first"], one["second"]) == one["proof"]
+
+
+# Where a phone says it is. The made-up places are in the middle of the North Sea.
+SEA = {"latitude": 55.5, "longitude": 3.25, "accuracy": 12.5, "age": 1.5}
+
+
+def test_where_a_phone_is_is_read_with_nothing_but_what_it_holds():
+    assert protocol.parse_here({"type": "here", "id": "where-1", "speed": 31, **SEA}) == SEA
+    assert protocol.parse_here({**SEA, "latitude": -90, "longitude": 180}) == {**SEA, "latitude": -90.0, "longitude": 180.0}
+    assert protocol.parse_here({**SEA, "place": "Example Road, Sometown"})["place"] == "Example Road, Sometown"
+    # Not knowing how sure it is keeps nobody from their answer, nor does a place which can't be one.
+    assert protocol.parse_here({**SEA, "accuracy": None, "place": "two\nlines"}) == {**SEA, "accuracy": None}
+    assert "place" not in protocol.parse_here({**SEA, "place": "x" * (protocol.MOST_PLACE + 1)})
+
+
+@pytest.mark.parametrize("problem", protocol.WHERE_PROBLEMS)
+def test_why_a_phone_cant_say_where_it_is_is_read_even_with_a_place(problem):
+    assert protocol.parse_here({**SEA, "problem": problem}) == {"problem": problem}
+
+
+@pytest.mark.parametrize("wrong", [
+    {"latitude": 91}, {"latitude": True}, {"latitude": "55.5"}, {"latitude": None}, {"latitude": float("nan")},
+    {"longitude": -180.5}, {"longitude": float("inf")}, {"age": -1}, {"age": None}, {"problem": "lost"}, {"problem": 5}])
+def test_a_place_which_makes_no_sense_is_none(wrong):
+    assert protocol.parse_here({**SEA, **wrong}) == {"problem": "none"}

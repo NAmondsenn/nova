@@ -3604,11 +3604,11 @@ class SettingsPage:
         self.brain.rooms.forget_bluetooth(name)
         logger.info(f"Settings page: {who} removed the {name} satellite")
         clocks = self._clocks_to_the_default(name)
-        # Added again with the same name, it shouldn't come back travelling with the user.
+        # Added again with the same name, it shouldn't come back travelling with the user, nor kept from it.
         # Failing to save that doesn't undo the removal, which has been made.
         if self.brain.journeys is not None:
             try:
-                self.brain.journeys.set_travels(name, False)
+                self.brain.journeys.forget_travels(name)
             except OSError as e:
                 logger.error(f"Settings page: couldn't save that the removed {name} satellite no longer "
                              f"travels with the user: {e}")
@@ -3680,7 +3680,8 @@ class SettingsPage:
     def set_travels(self, name, on, who: str) -> Dict:
         """
         Marks a satellite as one which travels with the user, so its journeys start from
-        where the user's phone is, or as one which stays at home. See Journeys.set_travels.
+        where the user is, or as one which stays at home. A phone and a Mac travel until
+        they're marked as staying. See Journeys.set_travels.
         The types are checked here, as bool("false") would be True. Journeys keeps its own
         file under its own lock, so _saving isn't held.
 

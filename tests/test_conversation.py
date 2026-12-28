@@ -3843,3 +3843,112 @@ def test_ending_driving_mode_is_offered_to_claude_only_on_a_drive(on_a_drive):
 def test_a_routine_may_not_say_yes_nor_end_a_drive(on_a_drive):
     refusals = ActionExecutor.routine_refusals()
     assert {"do_it_aloud", "end_driving_mode", "walk_longer"} <= set(refusals)
+
+
+# The offer to open a journey in a map app, at the user's phone - see docs/decisions/0058
+
+OPENS = Action("open_journey", {"place": "Work", "destination": "zone.work", "mode": "driving", "app": "waze"})
+TIME = "The drive to Work is 24 minutes, 6.4 miles."
+
+
+def _offered(*replies, conversing=False, results=None, **settings):
+    """A conversation in which a journey is asked about, whose answer offers to open it."""
+    offer = ActionResult(True, TIME, question="Shall I open it in Waze?", ask_first=OPENS, private=True)
+    actions = FakeActions({"journey": offer, "open_journey": ActionResult(True, "Opening Waze."), **(results or {})})
+    asked = _answer("Okay.", Action("journey", {"place": "work"}, from_model=True))
+    llm = FakeLLM(*(replies or (asked,)))
+    return _conversation(llm=llm, actions=actions, conversing=lambda: conversing, **settings), actions, llm
+
+
+@pytest.mark.parametrize("conversing", [False, True])
+@pytest.mark.parametrize("yes", ["Yes.", "Yeah, open it.", "Open it.", "Open that up please.", "Nova, open Waze.", "Go ahead.",
+                                 "Take me there.", "Open it in Waze."])
+def test_a_yes_or_open_it_opens_the_way_which_was_offered(conversing, yes):
+    conversation, actions, llm = _offered(conversing=conversing)
+    reply = conversation.handle("how long to get to work")
+    assert (reply.say, reply.listen_again) == (f"{TIME} Shall I open it in Waze?", True) and actions.run == ["journey"]
+    reply = conversation.handle(yes, follow_up=True)
+    assert reply.say == "Opening Waze." and actions.run == ["journey", "open_journey"]
+    assert actions.params[-1] == OPENS.params and len(llm.asked) == 1
+    # Claude has the question, and not how far he is from there.
+    assert llm.recorded[0][1] == "I said how long the journey takes from where you are. Shall I open it in Waze?"
+
+
+def test_a_no_leaves_it_and_anything_else_is_a_fresh_request():
+    conversation, actions, llm = _offered()
+    conversation.handle("how long to get to work")
+    assert conversation.handle("No thanks.", follow_up=True).say == "Okay, I'll leave it." and actions.run == ["journey"]
+    for said in ("Open it in Maps.", "Open Discord.", "What's the weather?"):
+        asked = _answer("Okay.", Action("journey", {"place": "work"}, from_model=True))
+        conversation, actions, llm = _offered(asked, _answer("Sunny."))
+        conversation.handle("how long to get to work")
+        assert conversation.handle(said, follow_up=True).say == "Sunny." and actions.run == ["journey"]
+
+
+def test_a_yes_said_after_the_question_has_gone_opens_nothing():
+    asked = _answer("Okay.", Action("journey", {"place": "work"}, from_model=True))
+    conversation, actions, llm = _offered(asked, _answer("Yes to what?"))
+    conversation.handle("how long to get to work")
+    conversation.start()
+    conversation.handle("Open it.")
+    assert actions.run == ["journey"]
+
+
+def test_in_an_open_conversation_the_offer_isnt_made_of_a_turn_about_more_than_the_journey():
+    journey = Action("journey", {"place": "work"}, from_model=True)
+    lamp = Action("control_home", {"command": "lamp off"}, from_model=True)
+    both = _answer("Okay.", journey, lamp)
+    answered = {**_answer("It's Labour's.", journey), "answers": True}
+    for conversing, reply, offered in ((True, both, False), (False, both, True), (True, answered, False), (False, answered, True)):
+        conversation, actions, llm = _offered(reply, _answer("Hm?"), conversing=conversing)
+        said = conversation.handle("how long to get to work, and the rest")
+        assert said.say.startswith(TIME[:-1]) and said.say.endswith("Waze?") is offered
+        assert (conversation.asked_first == OPENS) is offered
+
+
+def test_the_offer_gives_way_to_another_question_of_the_same_turn():
+    journey, other = (Action(tool, {}, from_model=True) for tool in ("journey", "dim_lights"))
+    for actions_, results in (([journey, other], {"dim_lights": ActionResult(False, "Which light?")}), ([journey, journey], {})):
+        conversation, actions, llm = _offered(_answer("Okay.", *actions_), results=results)
+        reply = conversation.handle("how long to get to work and dim the lights")
+        assert "Waze" not in reply.say and conversation.asked_first is None
+
+
+def test_a_routines_step_offers_and_opens_nothing():
+    conversation, actions, llm = _offered()
+    reply = conversation.handle("how long to get to work", in_routine=True)
+    assert reply.say == TIME and not reply.listen_again and conversation.asked_first is None
+
+
+def test_where_the_phone_is_is_in_nothing_a_whole_turn_logs_or_tells_claude(tmp_path, caplog):
+    # The real actions, journeys, Home Assistant's rules and Claude's history, for each way of asking. The phone is in
+    # the middle of the North Sea.
+    from tests.test_journeys import PhoneHome, FakePhone, at_phone
+    from voice_assistant.journeys import JOURNEY_DEFAULTS
+    store = ChoiceStore(str(tmp_path / "journeys.json"), JOURNEY_DEFAULTS)
+    home = PhoneHome({"seconds": 1440, "clear_seconds": None, "metres": 10300})
+    phone = FakePhone({"latitude": 55.5, "longitude": 3.25, "accuracy": 5.0, "age": 1.0, "place": "Example Road, Sometown"})
+    said = []
+    actions = ActionExecutor(satellite="phone", journeys=at_phone(store, home), phone=phone, say_after=said.append)
+    llm = FakeLLM(_answer("Okay.", Action("journey", {"place": "work"}, from_model=True)),
+                  _answer("Okay.", Action("where_am_i", {}, from_model=True)))
+    conversation = _conversation(intents=LocalIntents(satellite="phone", goes_places=lambda: True), llm=llm, actions=actions)
+    with caplog.at_level(logging.DEBUG):
+        first = conversation.handle("How long will it take me to get to work?")
+        assert first.say == f"{TIME} Shall I open it in Waze?"
+        assert conversation.handle("Open it.", follow_up=True).say == "Opening Waze."
+        conversation.start()
+        reply = conversation.handle("Take me to work.")
+        assert reply.say == "It's 24 minutes to Work." and len(phone.opened) == 1
+        for each in reply.after:
+            each()
+        assert len(phone.opened) == 2 and said == [] and len(llm.asked) == 1
+        conversation.start()
+        assert conversation.handle("Where am I?").say == "You're near Example Road, Sometown."
+        assert conversation.handle("which street is this").say == "You're near Example Road, Sometown."
+    assert [asked[0] for asked in home.asked] == ["55.50000,3.25000"] * 2
+    told = str((llm.recorded, llm.tool_answers, llm.remembered, llm.history, llm.contexts))
+    kept = "".join(file.read_text() for file in tmp_path.rglob("*") if file.is_file())
+    for part in ("55.5", "3.25"):
+        assert part not in caplog.text and part not in told and part not in kept
+    assert "Example Road" not in told

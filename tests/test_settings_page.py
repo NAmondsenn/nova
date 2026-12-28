@@ -3761,6 +3761,23 @@ def test_a_satellite_is_marked_as_travelling_with_the_user_and_logged(files, tmp
     assert [s["travels"] for s in page.state()["satellites"]] == [False, False]
 
 
+def test_a_phone_and_a_mac_show_as_travelling_until_they_are_switched_off(files, tmp_path):
+    journeys = _journeys(tmp_path)
+    journeys.goes_out = lambda name: name in ("phone", "mac")
+    page = _page(sessions={name: FakeSession() for name in ("bedroom", "phone", "mac")}, journeys=journeys)
+
+    def shown():
+        return {s["name"]: s["travels"] for s in page.state()["satellites"]}
+
+    assert shown() == {"bedroom": False, "phone": True, "mac": True}
+    assert page.set_travels("mac", False, LOGIN)["message"].endswith("stays at home now.")
+    assert shown() == {"bedroom": False, "phone": True, "mac": False}
+    # Removed and added again it is a new one, and travels.
+    assert page.remove_satellite("mac", LOGIN)["success"]
+    page.brain.known.append("mac")
+    assert shown()["mac"] is True
+
+
 def test_a_removed_satellite_doesnt_come_back_travelling(files, tmp_path, monkeypatch, caplog):
     journeys = _journeys(tmp_path)
     page = _page(sessions={"bedroom": FakeSession(), "car": FakeSession()}, journeys=journeys)

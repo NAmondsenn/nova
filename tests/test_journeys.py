@@ -1812,3 +1812,295 @@ def test_the_thread_runs_the_passes_and_stops(store, real_clock, monkeypatch):
     finally:
         watcher.stop()
     assert not any(thread.name == "journeys" for thread in threading.enumerate())
+
+
+# A journey asked for at the user's phone - see docs/decisions/0058. The phone is in the middle of the North Sea.
+
+SEA = {"latitude": 55.5, "longitude": 3.25, "accuracy": 12.5, "age": 1.5}
+AT_SEA = "55.50000,3.25000"
+NO_DRIVE = {"seconds": 1440, "clear_seconds": None, "metres": 10300}
+
+
+class PhoneHome(FakeHome):
+    """Home Assistant with the zones' places, and how long ago the user's was heard of, in minutes."""
+
+    def __init__(self, *args, seen=0, spot=(55.25, 3.5), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.seen, self.spot, self.read = seen, spot, []
+
+    def person_seen(self, entity_id):
+        self.read.append(entity_id)
+        if isinstance(self.seen, Exception):
+            raise self.seen
+        return None if self.seen is None else time.time() - self.seen * 60
+
+    def zone_spot(self, entity_id):
+        self.read.append(entity_id)
+        if isinstance(self.spot, Exception):
+            raise self.spot
+        return self.spot
+
+
+class FakePhone:
+    """The user's phone: where it says it is, and what comes of a journey opened on it."""
+
+    def __init__(self, here=SEA, opened=None):
+        self.here = here
+        self.result = {"app": "waze", "shown": "open", "on_top": True} if opened is None else opened
+        self.asked, self.opened = 0, []
+
+    def ask_where(self, name=False):
+        self.asked += 1
+        return self.here
+
+    def open_journey(self, app, name, mode, spot=None):
+        self.opened.append((app, name, mode, spot))
+        return self.result or None
+
+
+def at_phone(store, home=None, calendar=None, **kwargs):
+    journey = make(store, home or PhoneHome(NO_DRIVE), calendar, **kwargs)
+    journey.goes_out = lambda satellite: satellite in ("phone", "mac")
+    return journey
+
+
+def test_a_journey_asked_for_at_a_phone_starts_where_it_is(store):
+    home, phone = PhoneHome(NO_DRIVE), FakePhone()
+    answer = ask(at_phone(store, home), "work", satellite="phone", phone=phone)
+    assert answer["message"] == "The drive to Work is 24 minutes, 6.4 miles." and answer["private"] is True
+    assert home.asked == [(AT_SEA, "zone.work", "driving", None)]
+    # Nothing is read of Home Assistant's idea of where he is, and the ask is counted like any other.
+    assert home.read == [] and store.get("requests") == 1
+
+
+def test_a_phone_is_only_asked_where_it_is_when_that_is_where_the_journey_starts(store):
+    phone, journey = FakePhone(), at_phone(store)
+    # Nor before the place is known, nor of one which is no place.
+    for place, start in (("work", "my gran's"), ("work", "home"), ("my aunt's", None), ("person.sam", None)):
+        ask(journey, place, start=start, satellite="phone", phone=phone)
+    journey.set_travels("phone", False)
+    ask(journey, "work", satellite="phone", phone=phone)
+    assert phone.asked == 0
+    assert journey.home.asked[-1][0] == "zone.home"
+    journey.set_travels("phone", True)
+    ask(journey, "work", start="here", satellite="phone", phone=phone)
+    assert phone.asked == 1
+
+
+@pytest.mark.parametrize("here", [None, {"problem": "off"}, {"problem": "none"}])
+@pytest.mark.parametrize("seen, note", [
+    (None, ""), (3, ""), (14.5, ""), (16.5, " That's from where you were 16 minutes ago."),
+    (125, " That's from where you were 2 hours and 5 minutes ago."), (requests.ConnectionError("no"), "")])
+def test_with_no_answer_it_starts_where_home_assistant_has_the_user_and_says_if_that_is_old(store, here, seen, note):
+    home = PhoneHome(NO_DRIVE, seen=seen)
+    answer = ask(at_phone(store, home), "work", satellite="phone", phone=FakePhone(here))
+    assert answer["message"] == "The drive to Work is 24 minutes, 6.4 miles." + note and answer["private"] is True
+    assert home.asked == [("person.sam", "zone.work", "driving", None)]
+
+
+def test_that_location_could_be_allowed_is_said_once_a_day(store, monkeypatch, tmp_path):
+    journey, refused = at_phone(store), FakePhone({"problem": "refused"})
+    hint = " Allow location in the Nova app and I can work it out from where you are."
+    assert ask(journey, "work", satellite="phone", phone=refused)["message"].endswith("6.4 miles." + hint)
+    assert not ask(journey, "work", satellite="phone", phone=refused)["message"].endswith(hint)
+    # Nor after a restart, and it is another phone's too.
+    again = at_phone(ChoiceStore(str(tmp_path / "journeys.json"), JOURNEY_DEFAULTS))
+    again.goes_out = lambda satellite: True
+    assert "Allow" not in ask(again, "work", satellite="phone", phone=refused)["message"]
+    assert hint in ask(again, "work", satellite="phone-2", phone=refused)["message"]
+    monkeypatch.setattr(journeys, "date", type("Tomorrow", (date,), {"today": classmethod(lambda cls: date(2030, 1, 1))}))
+    assert hint in ask(again, "work", satellite="phone", phone=refused)["message"]
+
+
+def test_a_note_comes_before_the_question_an_answer_ends_with(store):
+    home = PhoneHome(NO_DRIVE, seen=20)
+    journey = at_phone(store, home, work_at(at(2026, 11, 18, 9)))
+    answer = ask(journey, "work", leave=True, satellite="phone", phone=FakePhone(None))
+    assert answer["message"].endswith("so leave by 8:26 AM. That's from where you were 20 minutes ago. Want a reminder?")
+
+
+def test_with_nobody_in_home_assistant_a_phone_which_cant_say_gets_no_journey(store):
+    home = PhoneHome(NO_DRIVE, people=[])
+    answer = ask(at_phone(store, home), "work", satellite="phone", phone=FakePhone({"problem": "refused"}))
+    assert answer == {"success": False, "message": "I can't tell where you are right now. Allow location in the Nova app "
+                                                   "and I can work it out from where you are."}
+    assert home.asked == []
+
+
+@pytest.mark.parametrize("mode, app, asked", [
+    ("driving", "waze", "Shall I open it in Waze?"), ("walking", "maps", "Shall I open it in Maps?"),
+    ("cycling", "maps", "Shall I open it in Maps?"), ("transit", "maps", "Shall I open it in Maps?")])
+def test_at_a_phone_the_way_there_is_offered_after_the_time(store, mode, app, asked):
+    phone = FakePhone()
+    answer = ask(at_phone(store), "work", mode, satellite="phone", phone=phone)
+    assert answer["question"] == asked
+    assert answer["ask_first"] == Action("open_journey", {"place": "Work", "destination": "zone.work", "mode": mode,
+                                                          "app": app})
+    # Nothing is opened yet, and where he is isn't in what is kept for a yes.
+    assert phone.opened == [] and "55.5" not in str(answer) and "opens" not in answer
+
+
+def test_the_way_there_isnt_offered_where_it_makes_no_sense(store):
+    journey, phone = at_phone(store, calendar=work_at(at(2026, 11, 18, 9))), FakePhone()
+    # From a start he named, he isn't there; with a time to leave which is to come he isn't leaving.
+    for kwargs in ({"start": "my gran's"}, {"leave": True}, {"leave": True, "arrive_at": "12:00"}):
+        assert "question" not in ask(journey, "work", satellite="phone", phone=phone, **kwargs)
+    # Not for a journey there is none of.
+    journey.home.answer = None
+    assert "question" not in ask(journey, "work", satellite="phone", phone=phone)
+    # Nor at anything but a phone, a Mac among them.
+    journey.home.answer = NO_DRIVE
+    for satellite in ("mac", "kitchen", "phone"):
+        assert not {"question", "ask_first", "opens"} & set(ask(journey, "work", satellite=satellite))
+
+
+def test_the_way_there_is_offered_when_it_is_time_to_go(store):
+    journey = at_phone(store, calendar=work_at(at(2026, 11, 18, 8, 20)))
+    answer = ask(journey, "work", leave=True, satellite="phone", phone=FakePhone())
+    assert answer["message"].endswith("so you need to leave now.") and answer["question"] == "Shall I open it in Waze?"
+
+
+@pytest.mark.parametrize("mode, open_in, app, said", [
+    ("driving", "best", "waze", "It's 24 minutes to Work."), ("driving", "maps", "maps", "It's 24 minutes to Work."),
+    ("walking", "best", "maps", "It's 24 minutes to Work."), ("walking", "waze", "waze", "It's 24 minutes to Work."),
+    ("transit", "best", "maps", "It's 24 minutes to Work by public transport."),
+    ("driving", "bing", "waze", "It's 24 minutes to Work.")])
+def test_asked_to_be_taken_there_it_says_the_time_and_opens_it_without_a_question(store, mode, open_in, app, said):
+    home = PhoneHome({"seconds": 1440, "clear_seconds": 600, "metres": 10300})
+    answer = ask(at_phone(store, home), "work", mode, satellite="phone", phone=FakePhone(), open_in=open_in)
+    assert answer["success"] and answer["message"] == said
+    assert answer["opens"] == Action("open_journey", {"place": "Work", "destination": "zone.work", "mode": mode, "app": app})
+    assert not {"question", "ask_first"} & set(answer) and "opening it in" in answer["told_claude"]
+
+
+def test_a_time_which_cant_be_had_doesnt_keep_him_from_being_taken_there(store):
+    journey = at_phone(store, PhoneHome(requests.ConnectionError("down")))
+    answer = ask(journey, "the Metrocentre", satellite="phone", phone=FakePhone(), open_in="best")
+    assert (answer["success"], answer["message"]) == (True, CANT_REACH)
+    assert answer["opens"].params["destination"] == "the Metrocentre"
+    # A place which Google knows no way to, or Nova no place of, is opened nowhere.
+    journey.home.answer = None
+    for place in ("the Metrocentre", "my aunt's"):
+        answer = ask(journey, place, satellite="phone", phone=FakePhone(), open_in="best")
+        assert not answer["success"] and "opens" not in answer
+
+
+def test_taken_there_anywhere_but_at_a_phone_is_only_the_time(store):
+    assert ask(at_phone(store), "work", satellite="kitchen", open_in="best") == {
+        "success": True, "message": "The drive to Work is 24 minutes, 6.4 miles."}
+
+
+@pytest.mark.parametrize("opened, said, as_asked", [
+    ({"app": "waze", "shown": "open", "on_top": True}, "Opening Waze.", True),
+    ({"app": "maps", "shown": "open", "on_top": True}, "You haven't got Waze, so I'm opening Maps.", False),
+    ({"app": "waze", "shown": "notification", "on_top": True}, "It's in your notifications.", False),
+    ({"app": "waze", "shown": "notification", "on_top": False},
+     "It's in your notifications. Allow Nova to appear on top and I can open it for you.", False),
+    ({"app": "maps", "shown": "notification", "on_top": True},
+     "You haven't got Waze, so it's in your notifications to open in Maps.", False)])
+def test_opening_the_way_says_what_came_of_it(store, opened, said, as_asked):
+    phone = FakePhone(opened=opened)
+    assert at_phone(store).open_way("Work", "zone.work", "driving", "waze", phone, "phone") == {
+        "success": True, "message": said, "as_asked": as_asked}
+    # A zone goes with where it is, as its name means nothing to a map app.
+    assert phone.opened == [("waze", "Work", "driving", (55.25, 3.5))]
+
+
+def test_that_nova_could_appear_on_top_is_said_once_a_day(store):
+    phone = FakePhone(opened={"app": "maps", "shown": "notification", "on_top": False})
+    journey = at_phone(store)
+    said = [journey.open_way("the station", "the station", "walking", "maps", phone, "phone")["message"] for _ in range(2)]
+    assert said == ["It's in your notifications. Allow Nova to appear on top and I can open it for you.",
+                    "It's in your notifications."]
+    # A place he said goes as he said it.
+    assert phone.opened[0] == ("maps", "the station", "walking", None)
+
+
+@pytest.mark.parametrize("spot", [None, requests.ConnectionError("no")])
+def test_a_zone_whose_place_cant_be_read_is_never_looked_for_by_its_name(store, spot):
+    # "Work" in Waze's search could be anything called that.
+    phone = FakePhone()
+    answer = at_phone(store, PhoneHome(spot=spot)).open_way("Work", "zone.work", "driving", "waze", phone, "phone")
+    assert answer == {"success": False, "message": "I couldn't open it on your phone."} and phone.opened == []
+
+
+@pytest.mark.parametrize("opened", [{"app": None, "shown": "none", "on_top": True}, {}])
+def test_a_phone_which_couldnt_open_it_or_never_said_is_said_so(store, opened):
+    answer = at_phone(store).open_way("Work", "zone.work", "driving", "waze", FakePhone(opened=opened), "phone")
+    assert answer == {"success": False, "message": "I couldn't open it on your phone."}
+
+
+def test_where_the_phone_is_is_kept_nowhere_and_logged_nowhere(store, tmp_path, caplog, real_clock, monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: EIGHT.timestamp())
+    journey = Journeys(PhoneHome(NO_DRIVE), work_at(at(2026, 11, 18, 9)), real_clock, store, lambda: SETTINGS,
+                       goes_out=lambda satellite: True)
+    with caplog.at_level(logging.DEBUG):
+        answers = [ask(journey, "work", satellite="phone", phone=FakePhone(), **kwargs)
+                   for kwargs in ({}, {"open_in": "best"}, {"leave": True}, {"mode": "transit"})]
+        journey.home.answer = requests.ConnectionError("down")
+        answers.append(ask(journey, "work", satellite="phone", phone=FakePhone()))
+        # The reminder to leave, too, which is set for from where he was.
+        offered = answers[2]["ask_first"].params
+        assert offered["origin"] == "here" and offered["watch"] is False
+        reminded = journey.remind(**offered, satellite="phone", now=EIGHT)
+    assert reminded["success"] and reminded["private"] is True
+    assert [asked[0] for asked in journey.home.asked] == [AT_SEA] * len(answers)
+    kept = "".join(file.read_text() for file in tmp_path.rglob("*") if file.is_file())
+    for part in ("55.5", "3.25", "3.250"):
+        assert part not in caplog.text and part not in kept and part not in str(answers) + str(vars(journey))
+
+
+# "Travels with you", which a phone and a Mac do until it is switched off
+
+def test_a_phone_and_a_mac_travel_until_they_are_switched_off(store, tmp_path):
+    journey = at_phone(store)
+    assert [journey.travels(name) for name in ("phone", "mac", "pc", "kitchen", None)] == [True, True, False, False, False]
+    # Nothing is written for them: never touched is on neither list, and off is on its own.
+    assert not (tmp_path / "journeys.json").exists()
+    journey.set_travels("mac", False)
+    kept = json.loads((tmp_path / "journeys.json").read_text())
+    assert (kept["travelling"], kept["staying"]) == ([], ["mac"])
+    again = at_phone(ChoiceStore(str(tmp_path / "journeys.json"), JOURNEY_DEFAULTS))
+    assert not again.travels("mac") and again.travels("phone")
+    again.set_travels("mac", True)
+    assert again.travels("mac") and again.store.get("staying") == []
+    again.set_travels("pc", True)
+    assert again.travels("pc")
+
+
+def test_a_file_from_before_is_read_with_whoever_was_on_still_on(tmp_path):
+    # An older version kept only those switched on, so off and never touched look the same: a phone and a Mac are on.
+    path = tmp_path / "journeys.json"
+    path.write_text(json.dumps({"month": "2026-11", "requests": 4, "watches": {}, "travelling": ["pc"]}))
+    journey = at_phone(ChoiceStore(str(path), JOURNEY_DEFAULTS))
+    assert [journey.travels(name) for name in ("pc", "mac", "phone", "kitchen")] == [True, True, True, False]
+    assert journey.store.get("requests") == 4
+
+
+def test_one_which_is_removed_is_as_if_never_touched(store):
+    journey = at_phone(store)
+    for on in (True, False):
+        journey.set_travels("mac", on)
+        journey.set_travels("pc", on)
+        journey.forget_travels("mac")
+        journey.forget_travels("pc")
+        assert journey.travels("mac") and not journey.travels("pc")
+        assert journey.store.get("travelling") == journey.store.get("staying") == []
+
+
+def test_a_mac_nobody_switched_on_starts_from_the_user_when_they_are_out_and_is_home_with_them(store):
+    out = [{"id": "person.sam", "name": "Sam", "state": "not_home", "devices": []}]
+    home = PhoneHome(NO_DRIVE, people=out, seen=600)
+    journey = at_phone(store, home, work_at(at(2026, 11, 18, 9)))
+    answer = ask(journey, "work", satellite="mac")
+    assert home.asked[-1][0] == "person.sam" and answer["private"] is True
+    # Only a phone's answer says how old the place is, as only a phone could have said better.
+    assert answer["message"] == "The drive to Work is 24 minutes, 6.4 miles."
+    # At home it is as it always was: a reminder to leave which is watched for the traffic, and nothing private.
+    home.people_list = [{**out[0], "state": "home"}]
+    answer = ask(journey, "work", leave=True, satellite="mac")
+    assert home.asked[-1][0] == "zone.home" and "private" not in answer
+    assert answer["ask_first"].params["watch"] is True
+    # Nor does it need anybody in Home Assistant.
+    home.people_list = []
+    assert ask(journey, "work", satellite="mac")["success"] and home.asked[-1][0] == "zone.home"

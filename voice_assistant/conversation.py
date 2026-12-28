@@ -92,6 +92,10 @@ PLAN_ASKED_NOTE = ("The user is asking for a plan, and from now on this conversa
 ARTICLE_OFFER_NOTE = ('Nova has just asked the user: "Do you want to hear your daily article?" Nova reads it when it '
                       "is asked for: the read_article tool.")
 
+# What says yes to "Shall I open it in Waze?" besides a plain yes - AGREED - by the app which was offered.
+OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?: up)?(?: in (?:google )?{app})?|open (?:google )?{app}|"
+           r"take me there)")
+
 # The tools of an open conversation's own phrases, whose local rules are matched even in the
 # answer to a question while one is on - as at any other turn of it, where "that's all" ends it,
 # and "think harder" moves it up to the bigger model.
@@ -580,6 +584,7 @@ class Conversation:
             actions = result.get("actions", [])
             action_results = self._run(actions, in_routine=in_routine)
         response_text = result["response"]
+        action_results = self._without_offer(action_results, answered=bool(result.get("answers")))
         if actions:
             # Marked here rather than as each run finishes, so Assist's failed attempt
             # can't leave a time from before Claude was asked if Claude's answer has no
@@ -682,6 +687,26 @@ class Conversation:
                 self.asked_first = _only_question(response_text, action_results)
         return Reply(say=response_text, sounds=sounds, listen_again=listen_again, after=after,
                      claude_answered=claude_answered)
+
+    def _without_offer(self, results: List[ActionResult], answered: bool) -> List[ActionResult]:
+        """
+        A turn's results without the offer to open a journey, if anything else of the turn asks something, as two
+        questions can't both be answered - or, in an open conversation, if the turn was about more than the journey,
+        which the talk then goes on from.
+
+        Args:
+            results: What each action of the turn said.
+            answered: Whether Claude's own words answer something in the turn as well.
+        """
+        offers = [result for result in results if isinstance(result.ask_first, Action)
+                  and result.ask_first.tool == "open_journey"]
+        others = [result for result in results if not any(result is offer for offer in offers)]
+        asks = len(offers) > 1 or any(other.ask_first or other.question or other.say.rstrip().endswith("?")
+                                      for other in others)
+        if not offers or not (asks or self.conversing() and (others or answered)):
+            return results
+        return [replace(result, question="", ask_first=None) if any(result is offer for offer in offers) else result
+                for result in results]
 
     def _article_said(self, actions: List[Action], results: List[ActionResult]) -> bool:
         """Whether the day's article was said, ending "Say tell me more...", noting it so "tell me more" is about it."""
@@ -1033,6 +1058,9 @@ def _answer_to(asked: Union[Action, Choice], text: str) -> Tuple[Optional[Action
         chosen = asked.chosen(_plain_answer(text))
         return (chosen, True) if chosen is not None else (None, None)
     answer = agreed(text)
+    if answer is None and asked.tool == "open_journey" and re.fullmatch(
+            OPEN_IT.format(app=asked.params["app"]), _plain_answer(text)):
+        answer = True
     return (asked, answer) if answer is not None else (None, None)
 
 

@@ -667,7 +667,10 @@ class Session:
                                       # Why there's no music, if there isn't, from the settings as they are now.
                                       no_music=lambda: why_no_music(config, machine), helper=brain.helper,
                                       article=brain.article, settings=brain.voice_settings,
-                                      driving=brain.driving, tell_phone=satellite.send)
+                                      driving=brain.driving, tell_phone=satellite.send,
+                                      # Where he is and the map apps, only of a phone whose app knows of them.
+                                      phone=satellite if satellite.knows_journeys else None,
+                                      say_after=lambda message: self._say_first(message))
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
@@ -688,7 +691,8 @@ class Session:
                                     plans_ready=lambda: bool(brain.plans and brain.plans.ready),
                                     article=brain.article, can_snooze=lambda: self.actions.can_snooze(),
                                     driving=lambda: brain.driving.on(satellite.name),
-                                    at_phone=lambda: brain.rooms.machine(satellite.name) == "phone")
+                                    at_phone=lambda: brain.rooms.machine(satellite.name) == "phone",
+                                    goes_places=lambda: satellite.knows_journeys)
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's

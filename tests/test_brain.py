@@ -4168,6 +4168,15 @@ def test_the_brain_has_journeys_only_with_home_assistant_and_reads_their_setting
     assert make_brain().journeys is None
 
 
+def test_a_phone_and_a_mac_go_out_with_the_user_and_nothing_else_does(make_brain, home_assistant_token):
+    brain = make_brain(home_assistant=HOME_ASSISTANT)
+    for name, machine in (("mac", "mac"), ("mobile", "phone"), ("pc", "pc"), ("kitchen", "pi")):
+        brain.rooms.seen(name, push_to_talk=True, machine=machine)
+    # A phone which was added and has yet to connect is known by its name.
+    assert [brain.journeys.travels(name) for name in ("mac", "mobile", "phone-2", "pc", "kitchen", "new")] == [
+        True, True, True, False, False, False]
+
+
 def test_the_journey_watcher_is_made_with_journeys_and_is_given_what_it_needs(
         make_brain, home_assistant_token, monkeypatch):
     brain = make_brain(home_assistant=HOME_ASSISTANT, journeys={"watch_minutes": 30})

@@ -1,7 +1,7 @@
 """
 Journeys Module
 How long a journey takes, and when to leave for it - "what time do I leave for work?" and
-"how long's the drive to my gran's?" - see docs/decisions/0025.
+"how long's the drive to my gran's?" - see docs/decisions/0025, and 0058 for those asked at a phone.
 
 Everything about a journey comes from Home Assistant: its zones are the places Nova knows by
 name, its Google Maps Travel Time integration works out the time (see HomeAssistant.journey),
@@ -16,14 +16,20 @@ one of the calendar's activities - and which no zone is, is refused rather than 
 entity's id said as a place: a zone is only ever found by its name.
 
 A journey starts from the place the user names, found in the same way, else from home, or from the user on a
-satellite which travels with them. A start which was named is said back with the answer.
+satellite which travels with them: a phone and a Mac, unless that is switched off for one. A phone is
+asked where it is, and else the user is where Home Assistant has them. A start which was named is said back
+with the answer.
 
-Nova never reads, keeps or logs a position. A place is a zone's entity id and name, or the
+Nova never keeps or logs a position. A place is a zone's entity id and name, or the
 words the user said, and the user's own place is their person's entity id, which Home
-Assistant turns into a position itself. A journey's answer holds a time and a distance, so
-nothing here can leak one - though one from the user's own place says how far they are from
+Assistant turns into a position itself. Where a phone says it is goes into the one question to Google and
+nowhere else: not into an Action, a reminder, a file or a log line. A journey's answer holds a time and a
+distance, so nothing here can leak one - though one from the user's own place says how far they are from
 somewhere, so it is private, kept from Claude as where their phone is. The place isn't put in a
 log line either: only the kind of error.
+
+At a phone the way there can be opened as well, in Waze or Google Maps: offered after the time it takes, or
+done at once if that is what was asked. Never at anything else, and never unless the user asked it aloud there.
 
 Its answers are {"success", "message"} dicts like pc.py's, with an "ask_first" Action for
 "Want a reminder?", which only a yes said next runs. Public transport gets a journey time and
@@ -53,13 +59,16 @@ from voice_assistant.clock_words import format_duration, spoken_clock_time
 from voice_assistant.config import CHOICES, limit_problem
 from voice_assistant.google_calendar import READ_FAILURES, SignInNeeded, _as_said, _sign_in_said
 from voice_assistant.home_assistant import ANY_ENTITY, HomeAssistant, NoJourneys, NotAllowed, journey_place
+from voice_assistant.protocol import JOURNEY_APPS
 
 # Logger setup
 logger = logging.getLogger(__name__)
 
 # What journeys.json holds, by key: the month the count is of, the asks of Google made in it, the
-# watched reminders (see the watcher) and the satellites which travel with the user.
-JOURNEY_DEFAULTS: Dict[str, Any] = {"month": "", "requests": 0, "watches": {}, "travelling": []}
+# watched reminders (see the watcher), the satellites which travel with the user and those which don't, as
+# each was switched on the settings page - one in neither never was - and the day each hint was last said on.
+JOURNEY_DEFAULTS: Dict[str, Any] = {"month": "", "requests": 0, "watches": {}, "travelling": [], "staying": [],
+                                    "hinted": {}}
 
 # Config.yaml's journeys: section, as a setting falls back to it.
 SETTING_DEFAULTS: Dict[str, Any] = {
@@ -113,6 +122,18 @@ TIME_GONE = "That time's already gone."
 NO_TRANSIT_TIME = " I can't say which one to catch, so I can't give a time to leave."
 WHEN_THERE = " When do you need to be there?"
 OFFER = " Want a reminder?"
+# A place Home Assistant has the user at which is older than this is said to be, at their phone.
+OLD_PLACE = 15 * 60
+# What a reminder's origin is, in place of where the phone was: that is never kept.
+FROM_THE_PHONE = "here"
+SO_LEAVE_NOW = "so you need to leave now."
+# What each map app is called, and what's said of opening one.
+APP_NAMES = {"waze": "Waze", "maps": "Maps"}
+COULDNT_OPEN = "I couldn't open it on your phone."
+IN_NOTIFICATIONS = "It's in your notifications."
+# What the user could allow on his phone, each said once a day at most.
+ALLOW_LOCATION = "Allow location in the Nova app and I can work it out from where you are."
+ALLOW_ON_TOP = "Allow Nova to appear on top and I can open it for you."
 # What Claude's history has in place of a journey worked out from where the user is - see told_claude -
 # of one refused once it was known to be from there, and of the reminder to leave for one.
 FROM_WHERE_YOU_ARE = "I said how long the journey takes from where you are."
@@ -250,6 +271,14 @@ def told_claude(said: str, worked_out: bool = True) -> str:
     return FROM_WHERE_YOU_ARE + asked
 
 
+def _with_note(message: str, note: str) -> str:
+    """An answer with a sentence more, before the question it ends with if it does."""
+    if not note:
+        return message
+    asked = next((question for question in (WHEN_THERE, OFFER) if message.endswith(question)), "")
+    return f"{message[:len(message) - len(asked)]} {note}{asked}"
+
+
 def _day_said(day: date, now: datetime) -> str:
     """A day as it's said after an event or a time: "today", "tomorrow" or "on Friday"."""
     days = (day - now.date()).days
@@ -319,7 +348,8 @@ class Journeys:
         store: journeys.json, as JOURNEY_DEFAULTS.
     """
 
-    def __init__(self, home, calendar, clock, store: ChoiceStore, settings: Callable[[], Dict]):
+    def __init__(self, home, calendar, clock, store: ChoiceStore, settings: Callable[[], Dict],
+                 goes_out: Callable[[str], bool] = lambda satellite: False):
         """
         Args:
             home: HomeAssistant.
@@ -328,19 +358,29 @@ class Journeys:
             store: The ChoiceStore of journeys.json.
             settings: Gives the journeys: section as it is now, so a change on the settings page
                 is used at the next ask.
+            goes_out: Whether a satellite is one which goes out with the user, as a phone and a Mac do, so it
+                travels with them until that is switched off. None does, by default.
         """
         self.home = home
         self.calendar = calendar
         self.clock = clock
         self.store = store
         self.settings = settings
+        self.goes_out = goes_out
 
     def _setting(self, name: str) -> Any:
         return setting(self.settings, name)
 
     def travels(self, satellite: Optional[str]) -> bool:
-        """Whether a satellite goes where the user goes, so its journeys start from the user, not from home."""
-        return bool(satellite) and satellite in self.store.get("travelling")
+        """
+        Whether a satellite goes where the user goes, so its journeys start from the user, not from home: as it
+        was switched on the settings page or, if it never was, whether it is one which goes out.
+        """
+        if not satellite:
+            return False
+        if satellite in self.store.get("travelling"):
+            return True
+        return satellite not in self.store.get("staying") and bool(self.goes_out(satellite))
 
     def set_travels(self, satellite: str, on: bool) -> None:
         """
@@ -349,10 +389,31 @@ class Journeys:
         Raises:
             OSError: If it can't be saved. Nothing is changed.
         """
-        def change(state: Dict):
-            names = [name for name in state["travelling"] if name != satellite]
-            state["travelling"] = names + [satellite] if on else names
-        self.store.change(change)
+        self.store.change(lambda state: self._switch(state, satellite, on))
+
+    def forget_travels(self, satellite: str) -> None:
+        """
+        Forgets that a satellite was switched either way, as for one which is removed: another of its name is new.
+
+        Raises:
+            OSError: If it can't be saved. Nothing is changed.
+        """
+        self.store.change(lambda state: self._switch(state, satellite, None))
+
+    @staticmethod
+    def _switch(state: Dict, satellite: str, on: Optional[bool]) -> None:
+        """Puts a satellite on the list of those switched on, or off, or on neither for None."""
+        for key, there in (("travelling", on is True), ("staying", on is False)):
+            state[key] = [name for name in state[key] if name != satellite] + ([satellite] if there else [])
+
+    def _once_a_day(self, satellite: Optional[str], hint: str) -> str:
+        """What the user could allow on his phone, or "" if it was said there today already."""
+        key, today = f"{satellite}: {hint}", date.today().isoformat()
+        with self.store.lock:
+            if self.store.state["hinted"].get(key) == today:
+                return ""
+            self.store.keep(lambda state: state["hinted"].update({key: today}), "day a hint was said")
+        return hint
 
     def used(self) -> Dict[str, int]:
         """
@@ -396,9 +457,9 @@ class Journeys:
 
     def ask(self, place: str, mode: str = "driving", leave: bool = False, arrive_at: Optional[str] = None,
             satellite: Optional[str] = None, now: Optional[datetime] = None, day: Optional[str] = None,
-            offer: bool = True, start: Optional[str] = None) -> Dict:
+            offer: bool = True, start: Optional[str] = None, phone=None, open_in: Optional[str] = None) -> Dict:
         """
-        How long a journey takes, or when to leave for it.
+        How long a journey takes, or when to leave for it - or, asked to be taken there, that and the way opened.
 
         Args:
             place: Where to, as it was said - a zone's name, or any place.
@@ -415,21 +476,28 @@ class Journeys:
                 which only reads the answer, as the daily article does.
             start: Where from, as it was said - a zone's name, or any place - or None if none was named, to
                 start from home, or from the user on a satellite which travels.
+            phone: The phone it was asked aloud at, as the RemoteSatellite it is, if that can say where it is
+                and open the way there - or None for anything else, where neither is spoken of.
+            open_in: With a phone, that the way there is to be opened: one of JOURNEY_APPS, or "best" for the
+                usual one for the mode. None if only the time was asked.
 
         Returns:
             Dict with 'success' and the 'message' to say - never a time to leave unless it was
             worked out - and 'ask_first', the Action which sets the reminder, if one is offered.
-            'private' is True on any answer once it is worked out from where the user is.
+            'private' is True on any answer once it is worked out from where the user is. At a phone
+            'question' is the offer to open the way there, with 'ask_first' what a yes does, and 'opens'
+            the Action which opens it once the answer has been said, if that is what was asked.
         """
         now = (now or datetime.now()).astimezone()
-        origin = None
+        from_user, note = False, ""
         try:
             if mode not in HOME_MODES:
                 raise _Refused("I can only work out journeys by car, on foot, by bike or by public transport.")
             destination, place_said, name = self._place(place or "")
             start_said = ""
             if start is None or _zone_key(start) in HERE:
-                origin = self._origin(satellite)
+                origin, note = self._origin(satellite, phone)
+                from_user = origin != "zone.home"
             else:
                 origin, start_said, _ = self._place(start, WHERE_FROM, NOT_CAUGHT_FROM)
             way = _way(place_said, start_said)
@@ -438,20 +506,99 @@ class Journeys:
             elif destination == origin:
                 # "How long to get home?" from home: there's nothing to ask Google.
                 answer = {"success": True, "message": ALREADY_THERE}
+            elif phone is not None and open_in and not start_said:
+                answer = self._take_there(origin, destination, place_said, mode, open_in)
             elif not leave or mode == "transit":
                 found = self._google(origin, destination, mode, way)
                 words = self._time_words(found, mode, way)
                 answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
+                if phone is not None and not start_said:
+                    answer.update(self._offer_way(destination, place_said, mode))
             else:
                 answer = self._leave(origin, destination, place_said, name, mode, arrive_at, day, satellite, now,
                                      offer, start_said)
+                if phone is not None and not start_said and SO_LEAVE_NOW in answer["message"]:
+                    answer.update(self._offer_way(destination, place_said, mode))
+            if answer["message"] != ALREADY_THERE:
+                answer["message"] = _with_note(answer["message"], note)
         except _Refused as refused:
             answer = refused.answer
-        if origin is not None and origin.startswith("person."):
+        if from_user:
             # How far the user is from a place says where they are, which Claude's history - sent to Anthropic
             # with every later request - is never told: the answer is the user's alone, as where their phone is.
             answer = {**answer, "private": True}
         return answer
+
+    @staticmethod
+    def _way_there(destination: str, place: str, mode: str, app: str = "best") -> Action:
+        """What opens the way to a place: in Waze by car and in Google Maps by any other, unless an app was named."""
+        if app not in JOURNEY_APPS:
+            app = "waze" if mode == "driving" else "maps"
+        return Action("open_journey", {"place": place, "destination": destination, "mode": mode, "app": app})
+
+    def _offer_way(self, destination: str, place: str, mode: str) -> Dict:
+        """The question whether to open the way there, for the end of an answer said at a phone."""
+        opens = self._way_there(destination, place, mode)
+        return {"question": f"Shall I open it in {APP_NAMES[opens.params['app']]}?", "ask_first": opens}
+
+    def _take_there(self, origin: str, destination: str, place: str, mode: str, app: str) -> Dict:
+        """
+        The answer to "take me to ...": the time in one short sentence, and the way opened once that is said. A
+        time which can't be had doesn't keep it from being opened, as the map app works out its own - but a place
+        Google finds no way to does.
+        """
+        way = _way(place)
+        opens = self._way_there(destination, place, mode, app)
+        try:
+            found = self._google(origin, destination, mode, way, none_is_refused=False)
+        except _Refused as refused:
+            said = refused.answer["message"]
+        else:
+            if found is None:
+                raise _Refused(f"I couldn't find a way {way}.")
+            by = " by public transport" if mode == "transit" else ""
+            said = f"It's {format_duration(_minutes(found['seconds']) * 60)} {way}{by}."
+        return {"success": True, "message": said, "opens": opens,
+                "told_claude": f"I said how long it takes, and I'm opening it in {APP_NAMES[opens.params['app']]}."}
+
+    def open_way(self, place: str, destination: str, mode: str, app: str, phone,
+                 satellite: Optional[str] = None) -> Dict:
+        """
+        Opens the way to a place in a map app on the user's phone, already navigating there.
+
+        Args:
+            place: What the place is called.
+            destination: What was asked of Google - a zone's id, or the words.
+            mode: How they travel.
+            app: One of JOURNEY_APPS.
+            phone: The phone, as the RemoteSatellite it is.
+            satellite: The phone's name.
+
+        Returns:
+            Dict with 'success' and the 'message' to say, and 'as_asked', True if it was simply opened in the
+            app it was to be, of which nothing needs saying to someone who sees it.
+        """
+        spot = None
+        if ANY_ENTITY.fullmatch(destination):
+            # A zone's name is the user's own word for it - "Work" - which a map app would look for in the world.
+            try:
+                spot = self.home.zone_spot(destination)
+            except HOME_FAILURES as e:
+                logger.warning(f"Couldn't read where a zone is, to open the way there: {type(e).__name__}")
+            if spot is None:
+                return {"success": False, "message": COULDNT_OPEN}
+        opened = phone.open_journey(app, place, mode, spot)
+        if opened is None or opened["shown"] == "none":
+            logger.warning(f"The way to a place couldn't be opened on the phone: "
+                           f"{'no answer' if opened is None else 'nothing to open it in, or nowhere to show it'}")
+            return {"success": False, "message": COULDNT_OPEN}
+        instead = app == "waze" and opened["app"] == "maps"
+        if opened["shown"] == "open":
+            message = "You haven't got Waze, so I'm opening Maps." if instead else f"Opening {APP_NAMES[app]}."
+            return {"success": True, "message": message, "as_asked": not instead}
+        message = "You haven't got Waze, so it's in your notifications to open in Maps." if instead else IN_NOTIFICATIONS
+        hint = "" if opened["on_top"] else self._once_a_day(satellite, ALLOW_ON_TOP)
+        return {"success": True, "message": f"{message} {hint}".strip(), "as_asked": False}
 
     def _failure(self, error: Exception) -> _Refused:
         """The answer for a journey Home Assistant couldn't give, with the error's kind logged once - never the place."""
@@ -547,15 +694,48 @@ class Journeys:
             logger.warning(f"Couldn't read the calendar's words for a place: {type(e).__name__}")
             return None
 
-    def _origin(self, satellite: Optional[str]) -> str:
-        """Where the journey starts: home, or the user - their person's id - for a satellite which travels."""
+    def _origin(self, satellite: Optional[str], phone=None) -> Tuple[str, str]:
+        """
+        Where the journey starts, and what's to be said of that.
+
+        Args:
+            satellite: The satellite it was asked on.
+            phone: The phone it was asked aloud at, if it can say where it is, or None.
+
+        Returns:
+            Home, or where the user is on a satellite which travels: the "latitude,longitude" the phone says, else
+            their person's id. And a sentence, or nothing: that it is from where they were a while ago, and that
+            they could allow location, both only at a phone.
+        """
         if not self.travels(satellite):
-            return "zone.home"
+            return "zone.home", ""
+        here = phone.ask_where() if phone is not None else None
+        if here and "latitude" in here:
+            return f"{here['latitude']:.5f},{here['longitude']:.5f}", ""
+        hint = self._once_a_day(satellite, ALLOW_LOCATION) if here and here["problem"] == "refused" else ""
         try:
-            return self.home.people()[0]["id"]
+            people = self.home.people()
+            if (phone is None and satellite not in self.store.get("travelling")
+                    and (not people or people[0]["state"] == "home")):
+                # One which nobody has switched on, with the user at home, or nobody in Home Assistant to follow:
+                # it is home, and its reminders to leave go on being watched for the traffic.
+                return "zone.home", ""
+            person = people[0]["id"]
         except HOME_FAILURES + (IndexError,) as e:
             logger.warning(f"Couldn't tell where the user is: {type(e).__name__}")
-            raise _Refused(WHERE_ARE_YOU) from e
+            raise _Refused(f"{WHERE_ARE_YOU} {hint}".strip()) from e
+        old = self._old_place(person) if phone is not None else ""
+        return person, f"{old} {hint}".strip()
+
+    def _old_place(self, person: str) -> str:
+        """That Home Assistant's place for the user is an old one, as a sentence, or "" if it isn't or can't be told."""
+        try:
+            seen = self.home.person_seen(person)
+        except HOME_FAILURES as e:
+            logger.warning(f"Couldn't tell how old the user's place is: {type(e).__name__}")
+            return ""
+        age = 0 if seen is None else clock_time.time() - seen
+        return f"That's from where you were {format_duration(int(age // 60) * 60)} ago." if age > OLD_PLACE else ""
 
     def _google(self, origin: str, destination: str, mode: str, way: str, departure: Optional[str] = None,
                 none_is_refused: bool = True) -> Optional[Dict]:
@@ -689,7 +869,7 @@ class Journeys:
             if activity else f"The {NOUNS[mode]} {way} is {duration}, "
         later = leave_by - now >= LEAVE_NOW
         if not later:
-            sentence += "so you need to leave now."
+            sentence += SO_LEAVE_NOW
         else:
             sentence += f"so leave by {_when(leave_by, now)}"
             sentence += "." if activity else f" to be there for {_when(arrival, now)}."
@@ -705,7 +885,9 @@ class Journeys:
                 set_for = _when(datetime.fromtimestamp(rings).astimezone(), now)
                 answer["message"] += f" Your reminder's set for {set_for}."
                 return answer
-            params = {"place": place, "destination": destination, "origin": origin, "mode": mode,
+            # The user's own position isn't kept for a reminder, which needs no more than that it was theirs.
+            params = {"place": place, "destination": destination,
+                      "origin": origin if ANY_ENTITY.fullmatch(origin) or start else FROM_THE_PHONE, "mode": mode,
                       "arrive": arrival.timestamp(), "leave_by": leave_by.timestamp(),
                       "watch": mode == "driving" and origin == "zone.home"}
             if leaving:
@@ -723,7 +905,8 @@ class Journeys:
         Args:
             place: What the place is called, for "Leave for Work" and for saying it back.
             destination: What was asked of Google - a zone's id or the words.
-            origin: Where from - zone.home, the user's person, or the place they named, as destination is.
+            origin: Where from - zone.home, the user's person, FROM_THE_PHONE for where their phone was, or the
+                place they named, as destination is.
             mode: How they travel.
             arrive: When they need to be there, in epoch seconds.
             leave_by: When they need to leave, in epoch seconds.
@@ -739,7 +922,7 @@ class Journeys:
             arrival, is how far away they are.
         """
         now = (now or datetime.now()).astimezone()
-        private = origin.startswith("person.")
+        private = origin == FROM_THE_PHONE or origin.startswith("person.")
         rings = leave_by - self._setting("reminder_minutes") * 60
         # A moment which is here or all but is a minute on, so it still rings - the clock won't set one gone.
         # Rounded up: the time to leave is on a whole minute and now isn't, so rounding down could ring a moment

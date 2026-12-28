@@ -5676,3 +5676,112 @@ def test_the_article_tools_say_when_to_use_each():
 def test_the_article_tools_are_counted_as_the_daily_article():
     assert usage.ARTICLE == "Daily article"
     assert {name: usage.KINDS.get(name) for name in ARTICLE_TOOLS} == dict.fromkeys(ARTICLE_TOOLS, usage.ARTICLE)
+
+
+# Journeys at the user's phone, and where they are - see docs/decisions/0058
+
+class PhoneJourneys(FakeJourneys):
+    """Journeys which take the phone they're asked at, and note what is opened there."""
+
+    def __init__(self, answer=None, opened=None):
+        super().__init__()
+        self.answer = answer or {"success": True, "message": "The drive to Work is 24 minutes."}
+        self.result = opened or {"success": True, "message": "Opening Waze.", "as_asked": True}
+        self.kwargs, self.opened = [], []
+
+    def ask(self, *args, **kwargs):
+        self.kwargs.append(kwargs)
+        return dict(self.answer)
+
+    def open_way(self, place, destination, mode, app, phone, satellite=None):
+        self.opened.append((place, destination, mode, app, phone, satellite))
+        return self.result
+
+
+WAY = {"place": "Work", "destination": "zone.work", "mode": "driving", "app": "waze"}
+
+
+def _at_a_phone(here=None, aloud=True, **others):
+    """Actions at a phone which can say where it is, for something said aloud there - with what is said after."""
+    said = []
+    phone = SimpleNamespace(ask_where=lambda name=False: here if name else {"problem": "none"})
+    executor = ActionExecutor(satellite="phone", phone=phone, say_after=said.append, **others)
+    executor.asked_aloud_on = threading.get_ident() if aloud else None
+    return executor, said
+
+
+def test_a_journey_asked_aloud_at_a_phone_is_given_the_phone():
+    journeys = PhoneJourneys()
+    executor, _ = _at_a_phone(journeys=journeys)
+    executor.execute(Action("journey", {"place": "work", "open_in": "best"}))
+    executor.execute(Action("journey", {"place": "work"}))
+    assert [(kwargs["phone"], kwargs["open_in"]) for kwargs in journeys.kwargs] == [
+        (executor.phone, "best"), (executor.phone, None)]
+    # A routine's step, or what was typed, is said to nobody in particular: the phone isn't asked, nor opened on.
+    executor.asked_aloud_on = None
+    executor.execute(Action("journey", {"place": "work", "open_in": "best"}))
+    assert not {"phone", "open_in"} & set(journeys.kwargs[-1])
+    assert not executor.execute(Action("open_journey", WAY)).ok and journeys.opened == []
+
+
+def test_a_journey_asked_for_outright_is_opened_once_the_time_has_been_said():
+    answer = {"success": True, "message": "It's 24 minutes to Work.", "opens": Action("open_journey", WAY)}
+    journeys = PhoneJourneys(answer)
+    executor, said = _at_a_phone(journeys=journeys)
+    result = executor.execute(Action("journey", {"place": "work", "open_in": "best"}))
+    assert result.say == "It's 24 minutes to Work." and journeys.opened == []
+    # Said by then, so it isn't the turn's thread which says that it was asked aloud.
+    executor.asked_aloud_on = None
+    assert result.after_said()["success"]
+    assert journeys.opened == [("Work", "zone.work", "driving", "waze", executor.phone, "phone")]
+    # Simply opened, which he sees. Anything else is said.
+    assert said == []
+    journeys.result = {"success": True, "message": "It's in your notifications.", "as_asked": False}
+    result.after_said()
+    journeys.result = {"success": False, "message": "I couldn't open it on your phone."}
+    result.after_said()
+    assert said == ["It's in your notifications.", "I couldn't open it on your phone."]
+
+
+def test_a_yes_to_the_offer_opens_it_and_says_what_came_of_it_in_the_reply():
+    journeys = PhoneJourneys()
+    executor, said = _at_a_phone(journeys=journeys)
+    assert executor.execute(Action("open_journey", WAY)).say == "Opening Waze." and said == []
+    # Never Claude's to do, which could open what nobody asked for.
+    assert "open_journey" not in {tool["name"] for tool in executor.tool_schemas()}
+    assert not executor.execute(Action("open_journey", WAY, from_model=True)).ok and len(journeys.opened) == 1
+
+
+def test_claude_is_told_of_opening_a_journey_at_a_phone_alone():
+    def told(executor):
+        return next(tool for tool in executor.tool_schemas() if tool["name"] == "journey")
+
+    at_phone, elsewhere = told(_at_a_phone(journeys=PhoneJourneys())[0]), told(ActionExecutor(journeys=PhoneJourneys()))
+    assert at_phone["input_schema"]["properties"]["open_in"]["enum"] == ["best", "waze", "maps"]
+    assert "set open_in for 'take me to work'" in at_phone["description"]
+    assert "open_in" not in elsewhere["input_schema"]["properties"] and "nothing can be opened here" in elsewhere["description"]
+
+
+@pytest.mark.parametrize("here, ok, say", [
+    ({"latitude": 55.5, "longitude": 3.25, "place": "Example Road, Sometown"}, True, "You're near Example Road, Sometown."),
+    ({"latitude": 55.5, "longitude": 3.25}, False, "I couldn't find a name for where you are."),
+    ({"problem": "off"}, False, "Location is switched off on your phone."),
+    ({"problem": "refused"}, False, "Allow location in the Nova app and I can tell you where you are."),
+    ({"problem": "none"}, False, "I can't tell where you are right now."),
+    (None, False, "I can't tell where you are right now.")])
+def test_where_am_i_is_answered_by_the_phone_or_says_what_stands_in_the_way(here, ok, say):
+    executor, _ = _at_a_phone(here)
+    result = executor.execute(Action("where_am_i", from_model=True))
+    assert (result.ok, result.say, result.private) == (ok, say, True)
+    # The place is his alone.
+    assert result.told_claude == ("I said where you are." if ok else "I couldn't tell where you are.")
+    assert "where_am_i" in {tool["name"] for tool in executor.tool_schemas()}
+
+
+def test_where_am_i_is_only_a_phones():
+    executor = ActionExecutor(satellite="kitchen")
+    assert "where_am_i" not in {tool["name"] for tool in executor.tool_schemas()}
+    said = "I can only tell where you are when you ask me on your phone."
+    assert executor.execute(Action("where_am_i")).say == said
+    executor, _ = _at_a_phone({"latitude": 55.5, "longitude": 3.25, "place": "Example Road, Sometown"}, aloud=False)
+    assert executor.execute(Action("where_am_i")).say == said

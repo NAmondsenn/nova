@@ -104,7 +104,23 @@ UNAVAILABLE = {
     "article": f"I started without the daily article. {RESTART}",
     "settings": "My settings can't be changed by voice while the settings page is switched off.",
     "drive": "Hands-free isn't on here.",
+    "phone_place": "I can only tell where you are when you ask me on your phone.",
 }
+
+# What Claude is told of journey besides, at a phone which can open the way there and anywhere else.
+JOURNEY_OPENS = (" On this phone the way there can be opened in a map app too: set open_in for 'take me to work', "
+                 "'navigate to the station' or 'open Maps to my gran's', and only then. Asked just how long it takes, "
+                 "leave it out, as the user is asked for you whether to open it.")
+JOURNEY_ONLY_SAID = (" For 'take me to ...' and 'navigate to ...' it's how long it takes as well: nothing can be opened "
+                     "here, so say nothing of it.")
+
+# What's said of "where am I?" on a phone which can't tell, by why - see protocol.WHERE_PROBLEMS - and of a place
+# with no street or town to its name. And what Claude's history has in its place.
+WHERE_TROUBLE = {"off": "Location is switched off on your phone.",
+                 "refused": "Allow location in the Nova app and I can tell you where you are.",
+                 "none": "I can't tell where you are right now."}
+WHERE_NO_NAME = "I couldn't find a name for where you are."
+NOT_FOUND_HERE = "I couldn't tell where you are."
 
 # Said as a drive ends because the user ended it, or a walk ran out.
 DRIVE_OVER = "Hands-free is off."
@@ -684,7 +700,8 @@ class ActionExecutor:
                  noted: Optional[Callable[[str], None]] = None,
                  updater: Optional[Callable[[], Dict]] = None, plans=None,
                  no_music: Optional[Callable[[], str]] = None, helper=None, article=None, settings=None,
-                 driving=None, tell_phone: Callable[..., None] = lambda kind, **fields: None):
+                 driving=None, tell_phone: Callable[..., None] = lambda kind, **fields: None, phone=None,
+                 say_after: Callable[[str], None] = lambda message: None):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -796,6 +813,9 @@ class ActionExecutor:
                 on one until a yes, or None for no drives.
             tell_phone: Sends this satellite one message, given its kind and fields, for what the phone app does
                 about a drive.
+            phone: The RemoteSatellite the user is at, if it's a phone whose app can say where it is and open a
+                journey in a map app (see RemoteSatellite.knows_journeys), or None.
+            say_after: Says something here once the reply has been said: what came of opening a journey.
         """
         self.music = music
         self.clock = clock
@@ -872,6 +892,8 @@ class ActionExecutor:
         self.rang = rang if rang is not None else RangLately()
         self.driving = driving
         self.tell_phone = tell_phone
+        self.phone = phone
+        self.say_after = say_after
         # The thread answering something the user said aloud here, while it is: not a routine's step, nor
         # what was typed. Set by the Conversation - see asked_aloud.
         self.asked_aloud_on: Optional[int] = None
@@ -883,6 +905,13 @@ class ActionExecutor:
         page's, may come while one here is answered.
         """
         return self.asked_aloud_on == threading.get_ident()
+
+    def _phone_asked_at(self):
+        """
+        The phone the user asked this at, aloud and just now, which may then be asked where it is and have a map
+        app opened on it - or None. What a routine does or somebody types does neither, as nobody may be there.
+        """
+        return self.phone if self.asked_aloud() else None
 
     def _ring_on_satellite(self) -> Optional[str]:
         """Returns the satellite a timer or alarm set now rings on - None if the user isn't at one in particular."""
@@ -1012,6 +1041,7 @@ class ActionExecutor:
             done = done + ["remember"]
         told = {name: method.tool for name, method in self.tools().items()}
         told["hand_over"] = self._hand_over_told()
+        told["journey"] = self._journey_told()
         return [{"name": name,
                  "description": (self._described(told[name]["description"])
                                  + (self._activities_told() if name == "get_activity" else "")
@@ -1083,6 +1113,14 @@ class ActionExecutor:
         left_out = CHANGING_ONLY if self._helper_known() else ("about_nova",)
         return {**declared, "parameters": {name: schema for name, schema in declared["parameters"].items()
                                            if name not in left_out}}
+
+    def _journey_told(self) -> Dict:
+        """What Claude is told of journey: that it can open the way there only at a phone, where it can."""
+        declared = type(self).journey.tool
+        if self.phone is not None:
+            return {**declared, "description": declared["description"] + JOURNEY_OPENS}
+        return {**declared, "description": declared["description"] + JOURNEY_ONLY_SAID,
+                "parameters": {name: schema for name, schema in declared["parameters"].items() if name != "open_in"}}
 
     def _helper_known(self) -> bool:
         """Whether the helper has said what it does. Never raises, as _helper_can_told: True if it can't be read."""
@@ -1179,7 +1217,8 @@ class ActionExecutor:
         computer's own microphone, being at one which can mute it - and for the Mac's power, being at a Mac -
         and for conversations, their being switched on and the user being at a satellite which knows them,
         and for ending one, its being on at this satellite, and for thinking harder, its being allowed to
-        move up by itself and not already being up - and for a drive, this being a phone which is on one.
+        move up by itself and not already being up - and for a drive, this being a phone which is on one, and
+        for where the user is, a phone which can say.
         """
         if name == "conversation_open":
             return self.conversation is not None and self.conversation.on_at(self.satellite)
@@ -1206,6 +1245,8 @@ class ActionExecutor:
             return self.helper is not None and bool(self.helper.set_up)
         if name == "drive":
             return self.driving is not None and self.driving.on(self.satellite)
+        if name == "phone_place":
+            return self.phone is not None
         part = getattr(self, name)
         if name == "conversation":
             return part is not None and self.satellite is not None and part.enabled and self.converses()
@@ -3977,10 +4018,76 @@ class ActionExecutor:
                    "local 24-hour 'HH:MM', or 'YYYY-MM-DD HH:MM' for another day."},
         day={"type": "string", "description": "The day asked about, as YYYY-MM-DD, worked out from today's date - "
              "only when the user names a day, e.g. tomorrow. Leave it out otherwise."},
+        open_in={"type": "string", "enum": ["best", "waze", "maps"],
+                 "description": "Only when they ask to be taken there: 'best', or the app if they name one."},
     )
-    def journey(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None):
-        return self.journeys.ask(place or "", mode or "driving", bool(leave), arrive_at or None,
-                                 satellite=self.satellite, day=day or None, start=start or None)
+    def journey(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None, open_in=None):
+        phone = self._phone_asked_at()
+        at_phone = {"phone": phone, "open_in": open_in or None} if phone is not None else {}
+        answer = self.journeys.ask(place or "", mode or "driving", bool(leave), arrive_at or None,
+                                   satellite=self.satellite, day=day or None, start=start or None, **at_phone)
+        opens = answer.pop("opens", None)
+        if opens is not None:
+            # Once the time has been said, as the map app may well talk over it.
+            answer["after_said"] = lambda: self._open_way(phone, opens.params, after=True)
+        return answer
+
+    def _open_way(self, phone, way: Dict, after: bool = False) -> Dict:
+        """
+        Opens the way to a place on the phone it was asked for at.
+
+        Args:
+            phone: The phone.
+            way: The params of an open_journey Action.
+            after: Whether the reply has been said already, so what came of it is said here - unless it is just as
+                was asked, which he sees.
+
+        Returns:
+            Dict with 'success' and the 'message' to say.
+        """
+        reply = self.journeys.open_way(**way, phone=phone, satellite=self.satellite)
+        if after and not reply.get("as_asked"):
+            self.say_after(reply["message"])
+        return reply
+
+    # Only ever run by the conversation, on the user's yes to journey's "Shall I open it in Waze?" - so Claude,
+    # which isn't offered it, opens nothing on the phone which wasn't asked for.
+    @tool(
+        "Open the way to a place in a map app on the user's phone, once they've said yes.",
+        needs="journeys",
+        required=["place", "destination", "mode", "app"],
+        for_model=False,
+        changes=False,
+        place={"type": "string", "description": "What the place is called."},
+        destination={"type": "string", "description": "Where to, as it was asked."},
+        mode={"type": "string", "description": "How they're travelling."},
+        app={"type": "string", "enum": ["waze", "maps"], "description": "The map app."},
+    )
+    def open_journey(self, place=None, destination=None, mode=None, app=None):
+        phone = self._phone_asked_at()
+        if phone is None:
+            return {"success": False, "message": "I can only open that when you ask me on your phone."}
+        return self._open_way(phone, {"place": place or "", "destination": destination or "",
+                                      "mode": mode or "driving", "app": app or "maps"})
+
+    # The user's own place, so what's said is private: Claude's history has only that it was said, as of where
+    # their phone is.
+    @tool(
+        "Say where the user is now, for 'where am I?' - the street and the town. What's found is said for you, so "
+        "just reply 'Okay.'",
+        needs="phone_place",
+        changes=False,
+    )
+    def where_am_i(self):
+        phone = self._phone_asked_at()
+        if phone is None:
+            return {"success": False, "message": UNAVAILABLE["phone_place"], "private": True, "told_claude": NOT_FOUND_HERE}
+        here = phone.ask_where(name=True) or {"problem": "none"}
+        if here.get("place"):
+            return {"success": True, "message": f"You're near {here['place']}.", "private": True,
+                    "told_claude": "I said where you are."}
+        message = WHERE_NO_NAME if "latitude" in here else WHERE_TROUBLE[here["problem"]]
+        return {"success": False, "message": message, "private": True, "told_claude": NOT_FOUND_HERE}
 
     # Only ever run by the conversation, on the user's yes to journey's "Want a reminder?" - so Claude,
     # which isn't offered it, can't set one without a yes.

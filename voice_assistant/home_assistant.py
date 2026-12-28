@@ -48,8 +48,10 @@ sensor, asks one shell command a question and writes one text box - see FOOTBALL
 football_ask and FOOTBALL_BOX, the only three names it knows of.
 
 Journeys are Home Assistant's too, from its Google Maps Travel Time: Nova asks how long it
-takes to get from a zone or the user's person to a zone or a place - never where anyone is, as
-it holds no position, only the zones' ids and names - see zones and journey. Both of its
+takes to get from a zone or the user's person to a zone or a place - never where anyone is, only
+the zones' ids and names - see zones and journey. Two positions pass through it and are kept
+nowhere: where the user's phone says it is, as a journey's origin, and a zone's own, for the map
+app on that phone to be opened at (see zone_spot and docs/decisions/0058). Both of its
 actions are asked through _call_service, which only lets them be given zones, places cut down
 by journey_place and, as the origin alone, a person - never anything else.
 
@@ -977,7 +979,8 @@ class HomeAssistant:
 
         Args:
             origin: Where from: a zone's or a person's entity id, e.g. "zone.home" - or a
-                place as it was said, if it's only what journey_place leaves of it.
+                place as it was said, if it's only what journey_place leaves of it - or a
+                "latitude,longitude", which Home Assistant takes for one with no space in it.
             destination: Where to, as origin is but never a person.
             mode: One of JOURNEY_MODES.
             departure: A time of day, "HH:MM", to leave at - or None for now. Only goes
@@ -2594,6 +2597,53 @@ class HomeAssistant:
             name = state.get("attributes", {}).get("friendly_name")
             zones.append({"id": entity, "name": name if isinstance(name, str) and name else entity.split(".", 1)[1]})
         return zones
+
+    def zone_spot(self, entity_id: str, timeout: Optional[float] = None) -> Optional[Tuple[float, float]]:
+        """
+        Where a zone is, for a map app on the user's phone to be opened at. The only position Nova reads
+        of Home Assistant, read as it's needed and never kept or logged.
+
+        Args:
+            entity_id: The zone, e.g. "zone.work".
+            timeout: Seconds to wait for Home Assistant, or None for REQUEST_TIMEOUT.
+
+        Returns:
+            Its latitude and longitude, or None if it isn't a zone or has none.
+
+        Raises:
+            requests.RequestException: If Home Assistant couldn't be asked, or has no such zone.
+            ValueError: If it didn't answer with a state.
+        """
+        if not JOURNEY_DESTINATION.fullmatch(entity_id):
+            return None
+        attributes = self.state(entity_id, timeout=timeout)["attributes"]
+        spot = attributes.get("latitude"), attributes.get("longitude")
+        return spot if all(type(each) in (int, float) and math.isfinite(each) for each in spot) else None
+
+    def person_seen(self, entity_id: str, timeout: Optional[float] = None) -> Optional[float]:
+        """
+        When Home Assistant last heard where someone is.
+
+        Args:
+            entity_id: Their person, e.g. "person.alex".
+            timeout: Seconds to wait for Home Assistant, or None for REQUEST_TIMEOUT.
+
+        Returns:
+            When the tracker which says where they are last reported, in epoch seconds, or None if that
+            can't be told. A tracker may report the same place again, which their person doesn't show.
+
+        Raises:
+            requests.RequestException: If Home Assistant couldn't be asked.
+            ValueError: If it didn't answer with a state.
+        """
+        tracker = self.state(entity_id, timeout=timeout)["attributes"].get("source")
+        if not isinstance(tracker, str) or not re.fullmatch(r"device_tracker\.[a-z0-9_]+", tracker):
+            return None
+        state = self.state(tracker, timeout=timeout)
+        try:
+            return datetime.fromisoformat(str(state.get("last_reported") or state.get("last_updated"))).timestamp()
+        except ValueError:
+            return None
 
     def weather_entities(self) -> List[Dict]:
         """

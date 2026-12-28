@@ -75,7 +75,19 @@
     {"from": "phone", "type": "drive_end", "fields": {"aloud": false}, "payload_hex": "", "line": "{\"type\":\"drive_end\",\"aloud\":false}"},
     {"from": "brain", "type": "drive", "fields": {"on": false, "big": false}, "payload_hex": "", "line": "{\"type\": \"drive\", \"on\": false, \"big\": false}"},
     {"from": "brain", "type": "drive", "fields": {"on": false, "big": false, "why": "said"}, "payload_hex": "", "line": "{\"type\": \"drive\", \"on\": false, \"big\": false, \"why\": \"said\"}"},
-    {"from": "brain", "type": "drive", "fields": {"on": false, "big": false, "why": "no_key"}, "payload_hex": "", "line": "{\"type\": \"drive\", \"on\": false, \"big\": false, \"why\": \"no_key\"}"}
+    {"from": "brain", "type": "drive", "fields": {"on": false, "big": false, "why": "no_key"}, "payload_hex": "", "line": "{\"type\": \"drive\", \"on\": false, \"big\": false, \"why\": \"no_key\"}"},
+    {"from": "brain", "type": "where", "fields": {"id": "where-1"}, "payload_hex": "", "line": "{\"type\": \"where\", \"id\": \"where-1\"}"},
+    {"from": "phone", "type": "here", "fields": {"id": "where-1", "latitude": 55.5, "longitude": 3.25, "accuracy": 12.5, "age": 1.5}, "payload_hex": "", "line": "{\"type\":\"here\",\"id\":\"where-1\",\"latitude\":55.5,\"longitude\":3.25,\"accuracy\":12.5,\"age\":1.5}"},
+    {"from": "brain", "type": "where", "fields": {"id": "where-2", "name": true}, "payload_hex": "", "line": "{\"type\": \"where\", \"id\": \"where-2\", \"name\": true}"},
+    {"from": "phone", "type": "here", "fields": {"id": "where-2", "latitude": 55.5, "longitude": 3.25, "accuracy": 1800.5, "age": 0.5, "place": "Example Road, Sometown"}, "payload_hex": "", "line": "{\"type\":\"here\",\"id\":\"where-2\",\"latitude\":55.5,\"longitude\":3.25,\"accuracy\":1800.5,\"age\":0.5,\"place\":\"Example Road, Sometown\"}"},
+    {"from": "phone", "type": "here", "fields": {"id": "where-1", "problem": "off"}, "payload_hex": "", "line": "{\"type\":\"here\",\"id\":\"where-1\",\"problem\":\"off\"}"},
+    {"from": "phone", "type": "here", "fields": {"id": "where-1", "problem": "refused"}, "payload_hex": "", "line": "{\"type\":\"here\",\"id\":\"where-1\",\"problem\":\"refused\"}"},
+    {"from": "phone", "type": "here", "fields": {"id": "where-1", "problem": "none"}, "payload_hex": "", "line": "{\"type\":\"here\",\"id\":\"where-1\",\"problem\":\"none\"}"},
+    {"from": "brain", "type": "open_journey", "fields": {"id": "journey-3", "app": "waze", "name": "Work", "mode": "driving", "latitude": 55.25, "longitude": 3.5}, "payload_hex": "", "line": "{\"type\": \"open_journey\", \"id\": \"journey-3\", \"app\": \"waze\", \"name\": \"Work\", \"mode\": \"driving\", \"latitude\": 55.25, \"longitude\": 3.5}"},
+    {"from": "phone", "type": "journey_opened", "fields": {"id": "journey-3", "app": "waze", "shown": "open"}, "payload_hex": "", "line": "{\"type\":\"journey_opened\",\"id\":\"journey-3\",\"app\":\"waze\",\"shown\":\"open\"}"},
+    {"from": "brain", "type": "open_journey", "fields": {"id": "journey-4", "app": "maps", "name": "the station", "mode": "transit"}, "payload_hex": "", "line": "{\"type\": \"open_journey\", \"id\": \"journey-4\", \"app\": \"maps\", \"name\": \"the station\", \"mode\": \"transit\"}"},
+    {"from": "phone", "type": "journey_opened", "fields": {"id": "journey-4", "app": "maps", "shown": "notification", "on_top": false}, "payload_hex": "", "line": "{\"type\":\"journey_opened\",\"id\":\"journey-4\",\"app\":\"maps\",\"shown\":\"notification\",\"on_top\":false}"},
+    {"from": "phone", "type": "journey_opened", "fields": {"id": "journey-4", "app": "maps", "shown": "none"}, "payload_hex": "", "line": "{\"type\":\"journey_opened\",\"id\":\"journey-4\",\"app\":\"maps\",\"shown\":\"none\"}"}
   ],
   "proofs": [
     {"password": "correct-horse-battery-staple", "role": "brain", "first": "000102030405060708090a0b0c0d0e0f", "second": "f0e0d0c0b0a090807060504030201000", "proof": "364b525a5acf0451c97ebcdd39cb13b565d1a4c58ec9dadcd900a04194996f30"},
