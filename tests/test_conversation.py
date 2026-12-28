@@ -3940,7 +3940,7 @@ def test_where_the_phone_is_is_in_nothing_a_whole_turn_logs_or_tells_claude(tmp_
         conversation.start()
         reply = conversation.handle("Take me to work.")
         assert reply.say == "It's 24 minutes to Work." and len(phone.opened) == 1
-        for each in reply.after:
+        for each in reply.after_heard:
             each()
         assert len(phone.opened) == 2 and said == [] and len(llm.asked) == 1
         conversation.start()
