@@ -87,7 +87,8 @@ Next: [What it can do](../what-it-can-do.md).
 - If you are using the phone, a notification with Stop and Snooze comes up over the screen instead. Or open Nova and tap: the orb says "Tap to stop".
 - That is decided as it starts to ring. If you lock the phone during a ring, the screen doesn't light up for it: open Nova and tap.
 - If the screen never lights up, open the phone's Settings and search for "full screen". Nova has to be allowed there. Android switches it off each time you install an app from a file, a new version too.
-- It uses Android's alarm volume. It sounds from the phone's own speaker, even with headphones on.
+- It uses Android's alarm volume. It sounds from the phone's own speaker, even with headphones on. In [hands-free](#hands-free) in the car it comes from the car alone, at the volume of your music there.
+- Only a timer, an alarm or a reminder is that loud. Whatever else Nova says by itself, such as an alert or your daily article, has the volume of your music, and is heard where that is.
 - It rings through Do Not Disturb, as the phone's own alarms do, unless you have told Do Not Disturb to silence alarms too.
 - **On a newer Samsung the volume buttons may leave alarms alone.** The alarm volume can be kept in the Clock app instead: open Clock, its Settings, Volume. Try a one-minute timer once you have set it.
 - While one is waiting on the phone, Android shows its alarm clock mark, as it does for its own.
@@ -156,7 +157,8 @@ If you don't approve it in time, tap "Full access" to be asked again. Until you 
 - **It listens on the phone's own microphone**, never the car's, so your music keeps its quality. Keep the phone where it can hear you.
 - **Music pauses while you talk**, and comes back after the answer.
 - **"Hey Nova" stops an answer** and listens. Your voice alone doesn't.
-- **"Hey Nova, let's talk"** starts a conversation, with no "Hey Nova" between turns.
+- **"Hey Nova, let's talk"** starts a conversation, with no "Hey Nova" between turns. What you say within 20 seconds of Nova's own words is answered, unless it is plainly for somebody else in the car.
+- **Your music ends a conversation.** Play some on the phone, and after three seconds you hear the falling sound and Nova stops listening for turns. "Hey Nova" goes on working over it. The car's own radio doesn't end one, as the phone can't tell that it plays: say "that's all".
 - **The map comes first.** While it gives a direction Nova waits, and doesn't take its words for yours.
 - **During a phone call** Nova is silent and doesn't listen. It listens again by itself afterwards.
 - **"Hey Nova, stop"** or "snooze" does that to a timer or an alarm, with the phone locked too. With no signal, "Hey Nova" alone stops it.

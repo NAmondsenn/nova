@@ -81,6 +81,7 @@ Android shows its green mark at the top of the screen for as long as the microph
 - Whether headphones are on, whether the microphone gives any sound, and which timers rang or were stopped on the phone.
 - **The names of the devices the phone is paired with over Bluetooth**, 50 at most, so that you can pick your car from them. They go each time the app connects, whether you use hands-free or not, once you have allowed "Nearby devices". Each has an id with it, which isn't its address: the addresses stay on the phone. The brain keeps the names in `satellite_rooms.json` and shows them on the settings page, on the phone's row. They are in no log. Removing the phone on the settings page deletes them there.
 - That hands-free has begun, stopped or ended, and whether it is for the car or a walk.
+- Whether another app is playing music or speech, as a yes or a no, in hands-free and in a conversation. Not which app or what it plays: Android doesn't tell Nova's app either. The brain keeps it only while the phone is connected.
 - The public half of the key your fingerprint uses for full access, once you have approved it. It is in `driving_keys.json`, and goes with "Forget its fingerprint", a new password or Remove. The other half never leaves the phone, and nor does anything of your fingerprint.
 
 **What the phone keeps**

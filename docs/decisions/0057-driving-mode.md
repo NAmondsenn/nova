@@ -20,6 +20,8 @@
 10. **With no car connected it is a walk.** The link stays up and he taps to talk, as a phone in a pocket hears little. It ends as the headphones go or after an hour, five minutes before which Nova asks. The car connecting makes it a drive.
 11. **The brain listens on its Tailscale address itself.** Until now `tailscale serve` passed the satellites' connections on, and a phone which went from Wi-Fi to mobile data, as every drive does, sounded patchy for a long while after. A second listener on Tailscale's own interface is level again within seconds. It is kept to that interface, so nothing on the home network reaches it.
 12. **ONNX Runtime is held at 1.28.0.** It runs the models. From 1.29 its build for Android reports how it is used to Microsoft by default, with an id of the phone's, and starts something for that with the app. Nova has no telemetry, so a newer one waits until that is seen to.
+13. **Only the car speaks in the car.** Android plays an alarm through the phone's own speaker and over Bluetooth at once, and everything Nova says by herself was played as one, so his article on the first drive came from the phone with a whisper of it from the car. Since 28 December only what the clock says is a ring: a timer, an alarm or a reminder, its sound and its words. All else, such as the article, an alert or a job's answer, is played as her voice, on a drive or not. In the car a ring is too, so that it comes from the car alone. It is as loud as Nova's alarm volume makes it within the car's own, which is all that Android gives. If the phone's sound isn't going to the car, or is turned right down, it stays an alarm, as an echo is better than a ring nobody hears.
+14. **In the car a conversation takes him at his word, and gives way to his music.** What begins within 20 seconds of the end of Nova's words is put to Claude as said to her, unless it is plainly for somebody else, and a lone word is answered there. The phone says when another app begins to play, and three seconds of that end the conversation. Both are in [0039](0039-conversation-mode.md)'s "Since".
 
 **Turned down.**
 
@@ -44,6 +46,9 @@
 - A mute made at another satellite during the walk part is let go too as the car joins, as the brain can't tell it from an old one.
 - Two big actions asked in one breath are both read back, and a yes does neither. What is done by a yes isn't in the page's list of recent approvals.
 - Music another app plays isn't taken out of what is heard, so loud music makes the wake word harder to hear.
+- Music on the car's own radio, or from another phone, isn't known to this one. It doesn't pause for Nova or end a conversation, which then ends as elsewhere: after three turns not meant for her, or five minutes with none answered. A voice on it within 20 seconds of Nova's own is only told from the user's by its words, so she may answer that.
+- With the car switched to its radio, what the phone plays may not be heard at all. That goes for all of Nova's answers, and for a ring too since it comes from the car alone.
+- What Nova says by herself outside a request doesn't pause the user's music, which never did. In the car the two now have the same volume, so loud music is spoken over at that.
 - In reach of a satellite with the same wake word, as in the car just outside the house, both may answer.
 
 **Hardware.** None shapes this. The phone hears the wake word, and the brain does the rest as it does for any satellite.
