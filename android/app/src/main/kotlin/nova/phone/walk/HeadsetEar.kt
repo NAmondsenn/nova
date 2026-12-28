@@ -9,7 +9,6 @@ import android.os.Looper
 import nova.phone.talk.CallMode
 import nova.phone.talk.Ear
 import nova.phone.talk.PIECE
-import nova.phone.talk.PhoneRoom
 
 /**
  * The microphone of the user's headphones, as Android has it. While it is taken, all the phone plays comes through
@@ -25,6 +24,9 @@ interface Headset {
 
     /** Whether it has come, and hasn't gone since. */
     val here: Boolean
+
+    /** How long after it is [here] it is sure to be heard, in milliseconds, of one which Android says is here at once. */
+    val settles: Long get() = 0
 
     /** Gives all of it back, whether it came or not, and whatever has become of it. */
     fun letGo()
@@ -257,7 +259,9 @@ private val KINDS = listOf(AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYP
  * device to talk through. Both are this app's wish alone, which Android forgets if the app ends, and a call has its own.
  * So taking them back changes nothing of a call's. Which device is a headset, and not the user's car, [room] says.
  */
-class PhoneHeadset(context: Context, private val mode: CallMode, private val room: PhoneRoom) : Headset {
+class PhoneHeadset(
+    context: Context, private val mode: CallMode, private val isUsers: (AudioDeviceInfo) -> Boolean, private val throughHeadphones: () -> Boolean,
+) : Headset {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
 
@@ -283,7 +287,7 @@ class PhoneHeadset(context: Context, private val mode: CallMode, private val roo
 
     override val there get() = headset() != null
 
-    private fun headset() = audio.availableCommunicationDevices.filter { it.type in KINDS && room.isUsersHeadset(it) }
+    private fun headset() = audio.availableCommunicationDevices.filter { it.type in KINDS && isUsers(it) }
         .minByOrNull { KINDS.indexOf(it.type) }
 
     override fun take(): Boolean {
@@ -328,5 +332,5 @@ class PhoneHeadset(context: Context, private val mode: CallMode, private val roo
         }
     }
 
-    override val back get() = audio.communicationDevice?.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO && room.throughHeadphones
+    override val back get() = audio.communicationDevice?.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO && throughHeadphones()
 }

@@ -86,12 +86,32 @@ def test_only_what_rings_runs_before_the_phones_first_unlock():
 
 def test_only_what_rings_shows_over_the_lock_and_only_the_app_opens_it():
     over = {one.get(f"{ANDROID}name"): one for one in _application() if one.get(f"{ANDROID}showWhenLocked") == "true"}
-    assert list(over) == [".screen.RingActivity"]
+    # The second shows nothing: see the next test.
+    assert set(over) == {".screen.RingActivity", ".screen.PressActivity"}
     screen = over[".screen.RingActivity"]
     assert screen.get(f"{ANDROID}turnScreenOn") == "true"
     assert screen.get(f"{ANDROID}exported") == "false"
     # Of a task of its own, or the app's own screen would be under it, and there once it closes.
     assert screen.get(f"{ANDROID}taskAffinity") == ""
+
+
+def test_what_a_press_on_the_headphones_opens_over_the_lock_does_no_more_than_the_press():
+    # Android itself starts it, with the phone locked too, so it has to be exported and any app may open it.
+    press, = (one for one in _application() if one.get(f"{ANDROID}name") == ".screen.PressActivity")
+    assert press.get(f"{ANDROID}exported") == "true" and press.get(f"{ANDROID}turnScreenOn") is None
+    only, = press.findall("intent-filter")
+    assert {one.get(f"{ANDROID}name") for one in only.findall("action")} == {
+        "android.intent.action.VOICE_COMMAND", "android.speech.action.VOICE_SEARCH_HANDS_FREE"}
+    assert press.findall("intent-filter/data") == []
+    # Of a task of its own, or the app's own screen would be over the lock with it.
+    assert press.get(f"{ANDROID}taskAffinity") == "" and press.get(f"{ANDROID}excludeFromRecents") == "true"
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "",
+                  (APP / "src/main/kotlin/nova/phone/screen/PressActivity.kt").read_text(encoding="utf-8"), flags=re.DOTALL)
+    # Nothing is drawn, and it is over before it could be.
+    assert not re.search(r"setContentView|addContentView|\bwindow\b|Toast|Dialog|setTurnScreenOn", code)
+    assert re.search(r"finish\(\)\s*\}", code)
+    # Of what opened it, only which of the two it was is looked at, so nobody can hand it words or an address.
+    assert set(re.findall(r"\bintent\b\??\.?(\w*)", code)) <= {"action"}
 
 
 def test_the_app_asks_for_all_a_ring_needs():

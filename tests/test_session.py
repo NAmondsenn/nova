@@ -2571,6 +2571,43 @@ def test_a_conversation_ended_as_not_for_nova_is_heard_to_end_in_the_car(brain, 
     assert brain.tts.said == ["Go ahead.", "I'll leave it there."] and _sounds(far)[-1] == "not_heard.wav"
 
 
+@pytest.mark.parametrize("sound", [np.zeros(16000, np.int16), said(before=0, after=0)], ids=["silence", "a cough"])
+def test_a_press_on_a_walk_ends_a_conversation_in_which_he_says_nothing(brain, connect, make_session, monkeypatch, sound):
+    # With the phone in his pocket the headphones' button is all he has to end it with.
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "", how="walk")
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    far.send_audio(sound)
+    far.say("audio_end", reason="pressed")
+    assert wait_for(lambda: session._idle.is_set() and far.messages("allow"), seconds=TURNS)
+    # As "that's all" ends it, with the falling sound and nothing more said.
+    assert _sounds(far)[-1] == "not_heard.wav" and brain.tts.said == ["Go ahead."]
+    assert [message["on"] for message in far.messages("conversation")] == [True, False]
+    assert len(far.messages("listen")) == 1 and asked == []
+
+
+def test_a_press_on_a_walk_after_his_words_has_them_answered_and_the_conversation_goes_on(
+        brain, connect, make_session, monkeypatch):
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "When does the ferry go?",
+                                              how="walk")
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    far.send_audio(said(before=0, after=0))
+    far.say("audio_end", reason="pressed")
+    assert wait_for(lambda: len(far.messages("listen")) >= 2, seconds=TURNS)
+    assert [text for text, *_ in asked] == ["When does the ferry go?"]
+    assert brain.open_conversation.on_at("phone")
+    _ended(session)
+
+
+def test_a_tap_in_the_car_only_ends_the_turn(brain, connect, make_session, monkeypatch):
+    session, far, _ = _talking_on_a_drive(brain, connect, make_session, monkeypatch)
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    far.send_audio(np.zeros(16000, np.int16))
+    far.say("audio_end", reason="pressed")
+    assert wait_for(lambda: len(far.messages("listen")) == 2, seconds=TURNS)
+    assert brain.open_conversation.on_at("phone")
+    _ended(session)
+
+
 @pytest.fixture
 def quick_music(monkeypatch):
     """Music counts as played again half a second into a conversation, and ends one in half a second."""

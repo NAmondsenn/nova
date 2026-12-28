@@ -124,7 +124,7 @@ class SwitchboardThreadsTest {
 
         override fun take(): Boolean {
             if (taken) thrown.add(AssertionError("Taken twice"))
-            if (ear.open != null || listener.running) thrown.add(AssertionError("Another microphone is open"))
+            if (ear.open != null || headsetsEar.open != null || listener.running) thrown.add(AssertionError("Another microphone is open"))
             taken = true
             here = false
             return true

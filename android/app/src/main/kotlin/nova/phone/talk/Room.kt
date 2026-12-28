@@ -132,6 +132,9 @@ class CallMode(private val mode: () -> Int, private val sounds: () -> List<Pair<
     @Volatile private var own = false
     @Volatile private var lags: Long? = null
 
+    /** Nova begins a sound which plays as a call's does, or has ended one. */
+    fun plays(on: Boolean) {}
+
     /** Nova is about to ask for the mode. */
     fun taken() {
         own = true

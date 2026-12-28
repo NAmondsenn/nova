@@ -2079,6 +2079,28 @@ class SwitchboardTest {
         assertEquals(emptyList<String>(), log)
     }
 
+    @Test fun `with the headphones taken a press stops what the phone rings by itself, and the talk goes on`() {
+        walk()
+        copy(alarm(due = now + 2 * MINUTE))
+        say("away_settled")
+        lose()
+        pass(2 * MINUTE)
+        ringer.goneOff()
+        pass(8000)
+        connect()
+        say("conversation", "on" to true)
+        say("listen", "recording" to "listen-1", "open" to true)
+        assertTrue(headset.taken)
+        assertTrue("${ringer.state}", ringer.ringing)
+        line.sent.clear()
+        headset.here = false
+        headset.onChanged()
+        pass(1000)
+        assertFalse(ringer.ringing)
+        assertFalse("audio_end" in line.types())
+        assertTrue(headset.taken)
+    }
+
     @Test fun `a press in a call on a walk does nothing`() {
         walk()
         call(true)

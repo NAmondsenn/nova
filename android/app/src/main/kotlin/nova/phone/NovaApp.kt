@@ -164,7 +164,7 @@ class NovaApp : Application() {
         val mode = callMode(this)
         room = PhoneRoom(this, mode)
         val bellsRoom = PhoneRoom(this, mode, PhoneMouth.ALARM)
-        val headset = PhoneHeadset(this, mode, room)
+        val headset = PhoneHeadset(this, mode, room::isUsersHeadset, { room.throughHeadphones })
         headset.onCall = {
             room.onChanged()
             bellsRoom.onChanged()

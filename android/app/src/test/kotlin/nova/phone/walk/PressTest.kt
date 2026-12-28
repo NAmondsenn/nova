@@ -57,6 +57,7 @@ class PressTest {
         override var here = false
         override var back = true
         override var onChanged: () -> Unit = {}
+        override var settles = 0L
         var taken = false
 
         // Whether Android has it, and how many times it was asked for.
@@ -82,7 +83,7 @@ class PressTest {
 
         /** Android says that it has come, or that it has gone. */
         fun comes(yes: Boolean = true) {
-            here = yes
+            here = yes && taken
             onChanged()
             pass()
         }
@@ -228,10 +229,24 @@ class PressTest {
         said.clear()
     }
 
+    /** He presses his headphones. While they are taken that hangs up, for them and for Android, and is all that is heard of it. */
     private fun press() {
+        if (headset.here) return headset.comes(false)
         talk.tap()
         pass()
     }
+
+    /** "Let's talk" has been answered, and Nova listens with the headphones. */
+    private fun converse() {
+        walk()
+        take("conversation", "on" to true)
+        listen("listen-1", open = true)
+        headset.comes()
+        log.clear()
+        said.clear()
+    }
+
+    private fun ends() = said.filter { it.type == "audio_end" }.map { it.fields.getValue("reason") }
 
     private fun take(type: String, vararg fields: Pair<String, Any?>) {
         val json = JSONObject()
@@ -478,6 +493,7 @@ class PressTest {
         press()
         headset.comes()
         press()
+        assertEquals(listOf("pressed"), ends())
         press()
         assertEquals(1, headset.takes)
         assertTrue(mouth.held)
@@ -521,26 +537,30 @@ class PressTest {
         }
     }
 
-    @Test fun `headphones which go are done without, and all is given back`() {
-        walk()
-        press()
-        headset.comes()
-        take("conversation", "on" to true)
+    @Test fun `headphones which are switched off are no press, and nothing goes on by the phone itself`() {
+        converse()
         headset.there = false
         headset.comes(false)
         assertFalse(headset.taken)
-        // He is heard on, for as long as the walk lasts.
-        hear(own)
-        take("stop_listening", "recording" to "wake-1")
-        listen("listen-1", open = true)
-        hear(own)
-        assertEquals(1, headset.takes)
-        // Which is over as soon as it is seen that they are gone.
+        reply("1")
+        // It is no press, so nothing ends until they have been waited for.
+        assertEquals(emptyList<Any?>(), ends())
         assertTrue(headsetEar.holds)
-        pass(3000)
+        pass(2900)
+        assertEquals(emptyList<Any?>(), ends())
+        pass(100)
         assertFalse(headsetEar.holds)
+        assertEquals(listOf("pressed"), ends())
+        // The phone neither listens in his pocket nor speaks aloud there, for as long as the walk's end may take.
+        listen("listen-1", open = true)
+        pass(900)
+        assertNull(own.open)
+        assertFalse("reply is heard" in log)
+        assertEquals(1, headset.takes)
+        talk.quit()
         ears.walk(false)
         assertGivenBack()
+        assertFalse("reply is heard" in log)
     }
 
     @Test fun `the headset is given back however the walk ends, and whatever became of it`() {
@@ -591,17 +611,160 @@ class PressTest {
         assertEquals("music plays", log.last())
     }
 
-    @Test fun `headphones which never say that they are back are waited for three seconds at most`() {
+    @Test fun `headphones which never say that they are back are waited for three seconds, and a walk's end one more`() {
         walk()
         press()
         headset.comes()
         press()
         reply("1")
         pass(2900)
-        assertFalse("reply is heard" in log)
+        assertTrue(headsetEar.holds)
         pass(200)
-        assertEquals("reply is heard", log.last())
+        // Only now is it asked whether they are still there, and they may be gone.
         assertFalse(headsetEar.holds)
+        assertFalse("reply is heard" in log)
+        pass(1000)
+        assertEquals("reply is heard", log.last())
+    }
+
+    // His press while the headphones are taken
+
+    @Test fun `a press while he speaks in a conversation is the end of that, and the next turn has the headset again`() {
+        converse()
+        hear(headsets)
+        press()
+        assertEquals(listOf("pressed"), ends())
+        assertEquals(listOf("headset's microphone closes", "headset let go"), log)
+        // The answer is listened over from its start.
+        listen("listen-2", open = true)
+        reply("1")
+        assertFalse("reply is heard" in log)
+        headset.back = true
+        pass(700)
+        assertEquals(2, headset.takes)
+        headset.comes()
+        assertEquals(listOf("headset taken", "headset's microphone opens", "reply is heard"), log.takeLast(3))
+        hear(headsets)
+        assertArrayEquals(PIECE, pieces().last())
+        assertFalse("phone's microphone opens" in log)
+    }
+
+    @Test fun `a press over a reply in a conversation stops Nova, who listens with the headset again`() {
+        converse()
+        reply("1")
+        press()
+        assertEquals(1, said.count { it.type == "cut_in" })
+        assertFalse(mouth.sounds.containsKey("1"))
+        assertEquals(emptyList<Any?>(), ends())
+        // The recording goes on at the brain meanwhile, and he hears when he may speak.
+        assertEquals(Face.THINKING, faces.last())
+        headset.back = true
+        pass(2100)
+        assertEquals(2, pieces().size)
+        assertEquals(2, headset.takes)
+        assertFalse("listening.wav is heard" in log)
+        headset.comes()
+        assertEquals(listOf("headset's microphone opens", "listening.wav is heard"), log.takeLast(2))
+        hear(headsets)
+        assertArrayEquals(PIECE, pieces().last())
+        assertFalse("phone's microphone opens" in log)
+    }
+
+    @Test fun `a press while a conversation waits says so to the brain, which ends it`() {
+        converse()
+        press()
+        assertEquals(listOf("pressed"), ends())
+        take("conversation", "on" to false)
+        take("play_sound", "id" to "7", "name" to "not_heard.wav", "volume" to 1.0, "kind" to "reply")
+        take("allow", "kind" to "announcement")
+        assertGivenBack()
+        assertEquals(listOf("not_heard.wav is heard"), log.filter { "heard" in it })
+        assertEquals(1, headset.takes)
+    }
+
+    @Test fun `a press while Nova thinks in a conversation is a request of its own, by the headset`() {
+        converse()
+        hear(headsets)
+        take("stop_listening", "recording" to "listen-1")
+        press()
+        assertEquals("wake", said.last().type)
+        headset.back = true
+        pass(700)
+        headset.comes()
+        hear(headsets)
+        assertArrayEquals(PIECE, pieces().last())
+    }
+
+    @Test fun `a headset which can't be had again ends the conversation, and never the phone's microphone goes on`() {
+        for (refused in listOf(true, false)) {
+            converse()
+            headset.allowed = !refused
+            reply("1")
+            press()
+            headset.back = true
+            pass(5800)
+            assertEquals("$refused", listOf("pressed"), ends())
+            assertNull(own.open)
+            assertFalse(headset.taken)
+            // Each tries it anew, should the brain ask once more.
+            val before = headset.takes
+            listen("listen-2", open = true)
+            headset.back = true
+            pass(700)
+            assertEquals(before + 1, headset.takes)
+            if (refused) assertEquals(listOf("pressed", "pressed"), ends()) else headset.comes()
+            assertEquals(refused, headsets.open == null)
+            assertNull(own.open)
+            headset.allowed = true
+            talk.quit()
+            pass()
+            assertGivenBack()
+        }
+    }
+
+    @Test fun `a headset which goes as a call begins is no press`() {
+        converse()
+        reply("1")
+        room.inCall = true
+        headset.comes(false)
+        assertEquals(0, said.count { it.type == "cut_in" })
+        pass(BACK)
+        assertEquals(1, headset.takes)
+        assertNull(own.open)
+        assertFalse(headset.taken)
+    }
+
+    @Test fun `one which Android says is here before it is has a moment to settle`() {
+        walk()
+        headset.settles = 500
+        press()
+        headset.comes()
+        pass(400)
+        assertFalse("listening.wav is heard" in log)
+        pass(100)
+        assertEquals("listening.wav is heard", log.last())
+        assertEquals(1, log.count { it == "headset's microphone opens" })
+    }
+
+    @Test fun `the car which joins in the middle of a press waits for no headphones`() {
+        for (come in listOf(false, true)) {
+            walk()
+            press()
+            if (come) headset.comes()
+            talk.quit()
+            ears.walk(false)
+            // Nova's last words of a walk still do, as they go there.
+            assertTrue(mouth.held)
+            ears.listen(true)
+            assertFalse(mouth.held)
+            pass(BACK)
+            assertFalse(mouth.held)
+            ears.listen(false)
+        }
+        // The next walk has them waited for again.
+        walk()
+        press()
+        assertTrue(mouth.held)
     }
 
     // The phone's mode, which is a call's as well
@@ -622,8 +785,17 @@ class PressTest {
         calls.taken()
         mode = AudioManager.MODE_IN_COMMUNICATION
         assertFalse(calls.inCall)
-        // Her own voice goes the same way.
-        sounds += AudioAttributes.USAGE_VOICE_COMMUNICATION to AudioAttributes.CONTENT_TYPE_MUSIC
+        // Her own voice goes the same way, and she says so before Android does.
+        calls.plays(true)
+        assertFalse(calls.inCall)
+        sounds += callsVoice
+        assertFalse(calls.inCall)
+        // Android goes on naming it for a moment.
+        calls.plays(false)
+        now += 900
+        assertFalse(calls.inCall)
+        sounds.clear()
+        now += 100
         assertFalse(calls.inCall)
         for (each in others) {
             mode = each
@@ -636,7 +808,16 @@ class PressTest {
         mode = AudioManager.MODE_IN_COMMUNICATION
         sounds += AudioAttributes.USAGE_MEDIA to AudioAttributes.CONTENT_TYPE_MUSIC
         assertFalse(calls.inCall)
+        // With hers going on as well. Many a call's sound says that it is music, as that is what Android takes it for.
+        calls.plays(true)
         sounds += callsVoice
+        assertFalse(calls.inCall)
+        sounds += AudioAttributes.USAGE_VOICE_COMMUNICATION to AudioAttributes.CONTENT_TYPE_MUSIC
+        assertTrue(calls.inCall)
+        // Hers is over, and the call goes on.
+        calls.plays(false)
+        now += 1000
+        sounds.removeAt(1)
         assertTrue(calls.inCall)
         // She has given it back for that, and it is the call's.
         calls.given()
