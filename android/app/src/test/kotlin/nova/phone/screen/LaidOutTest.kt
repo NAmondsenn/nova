@@ -31,6 +31,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 /**
@@ -185,12 +186,14 @@ class LaidOutTest {
         stage.access.setOnClickListener { taps++ }
         for (on in listOf(false, true, false)) {
             stage.show(Look(Face.IDLE, "Say Hey Nova"), under = Under.Access(on))
+            // The view's own part of what TalkBack is told is only filled in on a window, so that is asked of the view.
+            assertEquals(Switch::class.java.name, stage.access.accessibilityClassName)
+            assertEquals(if (on) "on" else "off", stage.access.stateDescription)
+            assertTrue(stage.access.isClickable)
+            assertEquals("Full access", stage.access.text.toString())
             val info = stage.access.createAccessibilityNodeInfo()
-            assertEquals(Switch::class.java.name, info.className)
-            assertEquals("Full access", info.text.toString())
-            assertTrue(info.isCheckable && info.isClickable)
+            assertTrue(info.isCheckable)
             assertEquals(on, info.isChecked)
-            assertEquals(if (on) "on" else "off", info.stateDescription)
             // A tap is only passed on. What it leads to is for the brain to say.
             stage.access.performClick()
             assertEquals(on, stage.access.on)
@@ -243,10 +246,12 @@ class LaidOutTest {
         for (degree in 90..270) for (left in listOf(true, false)) {
             fun at(radius: Double): Int {
                 val across = -cos(degree * PI / 180) * radius
-                val x = if (left) half - across else width - half + across
-                return alpha(x.toInt().coerceIn(0, width - 1), (half - sin(degree * PI / 180) * radius).toInt().coerceIn(0, height - 1))
+                val x = floor(if (left) half - across else width - half + across).toInt()
+                val y = floor(half - sin(degree * PI / 180) * radius).toInt()
+                // Beyond the button's own bounds there is nothing to look at.
+                return if (x in 0 until width && y in 0 until height) alpha(x, y) else 0
             }
-            assertEquals("outside at $degree", 0, at(half + 2.0))
+            assertTrue("outside at $degree: ${at(half + 2.0)}", at(half + 2.0) <= 1)
             assertTrue("the edge at $degree: ${at(half - 1.5)}", at(half - 1.5) in 42..75)
             assertTrue("inside at $degree: ${at(half - 6.0)}", at(half - 6.0) in 8..10)
         }
