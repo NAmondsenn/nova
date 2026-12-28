@@ -241,7 +241,7 @@ You have to have picked your car once, even for a walk.
 - During a phone call a press does nothing to do with Nova.
 - A tap on the orb does the same as a press.
 
-**With none connected**, or with ones that have no microphone, Nova hears you by the phone's own. You tap the orb, which says "Tap to talk".
+**With none connected**, the screen says "Tap to talk". You tap the orb, and Nova hears you by the phone's own microphone. So she does with headphones that have none.
 
 A walk ends when your headphones disconnect, or after an hour. Five minutes before, Nova asks "Shall I keep going?" A yes gives you another hour. The hour is "Minutes a walk lasts before Nova asks", under Hands-free. The rest of "What ends it" ends a walk too, but for the stop.
 
