@@ -2499,6 +2499,47 @@ def test_otherwise_a_drives_open_turns_are_judged_as_any(brain, connect, make_se
     _ended(session)
 
 
+@pytest.mark.parametrize("reply, renews", [("It sails at noon.", True), ("Could you say that again?", False)])
+def test_a_question_back_in_the_car_doesnt_open_another_twenty_seconds(brain, connect, make_session, monkeypatch,
+                                                                       reply, renews):
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "Does that include the ferry?",
+                                              reply=reply)
+    heard = _open_microphone(far, after=1)
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    before = session._spoke_at
+    heard.put(said(before=0, after=2))
+    assert wait_for(lambda: len(far.messages("listen")) == 2, seconds=TURNS)
+    assert asked == [("Does that include the ferry?", True, True)]
+    assert (session._spoke_at > before) is renews
+    _ended(session)
+
+
+def test_nonsense_in_the_car_isnt_answered_for_ever(brain, connect, make_session, monkeypatch):
+    # A radio which isn't the phone's own: each "say that again?" used to have the next line taken as said to Nova.
+    # The turns here take no time but Nova's own to go by, so a second stands in for the twenty.
+    monkeypatch.setattr(session_module, "JUST_SPOKE", 1)
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, *["And back to the studio."] * 60)
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(kwargs.get("in_car", False)) or (
+        {"response": "Could you say that again?", "actions": [], "success": True} if asked[-1]
+        else {"response": "", "actions": [], "success": True, "not_for_me": True}))
+    far.answers = [said(before=0, after=2) for _ in range(60)]
+    assert wait_for(lambda: session._idle.is_set() and far.messages("allow"), seconds=2 * TURNS)
+    # Asked again while it may have been him, and then let go of as anywhere.
+    assert asked[0] is True and asked[-3:] == [False] * 3 and len(asked) < 60
+    assert brain.tts.said[-1] == "I'll leave it there."
+
+
+@pytest.mark.parametrize("longest, long", [(1, 30), (90, 1)], ids=["cut off at the limit", "very long"])
+def test_a_very_long_turn_in_the_car_isnt_put_as_said_to_nova(brain, connect, make_session, monkeypatch, longest, long):
+    monkeypatch.setattr(session_module, "LONG_TURN", long)
+    brain.config.data["conversation"] = {"longest_turn": longest}
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "And back to the studio.")
+    far.answers = [said(seconds=2, before=0, after=2)]
+    assert wait_for(lambda: asked, seconds=TURNS)
+    assert asked == [("And back to the studio.", True, False)]
+    _ended(session)
+
+
 def test_a_request_woken_in_the_car_is_never_put_as_an_open_turn(brain, connect, make_session, monkeypatch):
     session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, "Hello.", "And the ferry?")
     far.answers = [said(before=0, after=2)]
@@ -2532,9 +2573,8 @@ def test_a_conversation_ended_as_not_for_nova_is_heard_to_end_in_the_car(brain, 
 
 @pytest.fixture
 def quick_music(monkeypatch):
-    """Music counts as played again half a second into a conversation, ends one in half a second, and its words count at once."""
-    for name, seconds in (("MUSIC_AGAIN_AFTER", 0.5), ("MUSIC_ENDS_AFTER", 0.5), ("WORDS_BEHIND", 0.0),
-                          ("MUSIC_TURN_MOST", 1.0)):
+    """Music counts as played again half a second into a conversation, and ends one in half a second."""
+    for name, seconds in (("MUSIC_AGAIN_AFTER", 0.5), ("MUSIC_ENDS_AFTER", 0.5), ("MUSIC_TURN_MOST", 1.0)):
         monkeypatch.setattr(session_module, name, seconds)
 
 
@@ -2546,7 +2586,7 @@ def _another_app_plays(session, far, on=True):
 
 def test_the_times_of_a_drives_music_are_as_agreed():
     assert (session_module.MUSIC_ENDS_AFTER, session_module.JUST_SPOKE) == (3.0, 20.0)
-    assert session_module.MUSIC_AGAIN_AFTER == 10.0
+    assert (session_module.MUSIC_AGAIN_AFTER, session_module.LONG_TURN) == (10.0, 30.0)
 
 
 @pytest.mark.parametrize("sings", [False, True], ids=["as it waits", "as it records the song"])
@@ -2616,6 +2656,37 @@ def test_what_he_was_heard_saying_to_nova_is_answered_and_the_music_ends_it_afte
     assert asked[0][0].endswith("hat about the ferry")
     assert wait_for(lambda: session._idle.is_set(), seconds=TURNS)
     assert brain.tts.said == ["Go ahead.", "It sails at noon."] and _sounds(far)[-1] == "not_heard.wav"
+
+
+class _WordsLate(FakeTranscription):
+    """Speech-to-text whose first words only come once the test lets them."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.caught_up = threading.Event()
+
+    def words(self):
+        return self.text if self.caught_up.is_set() else ""
+
+
+def test_what_he_began_before_the_music_is_his_however_late_its_words_come(brain, connect, make_session, monkeypatch,
+                                                                           quick_music):
+    monkeypatch.setattr(session_module, "MUSIC_ENDS_AFTER", 2.0)
+    monkeypatch.setattr(session_module, "MUSIC_TURN_MOST", 2.5)
+    late = _WordsLate("What about the ferry")
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, late)
+    loud = threading.Event()
+    _open_microphone(far, after=1, talking=loud)
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    time.sleep(0.8)
+    loud.set()
+    assert wait_for(lambda: late.added, seconds=TURNS)
+    _another_app_plays(session, far)
+    time.sleep(1.4)
+    late.caught_up.set()
+    assert wait_for(lambda: asked, seconds=TURNS)
+    assert asked[0][0] == "What about the ferry"
+    assert wait_for(lambda: session._idle.is_set(), seconds=TURNS)
 
 
 @pytest.mark.parametrize("said_as, rings", [

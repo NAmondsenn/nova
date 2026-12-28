@@ -154,15 +154,15 @@ GAP_CHECK = 0.1
 # he drives and can't look, so a word of his which got no answer leaves him wondering whether she hears at all.
 JUST_SPOKE = 20.0
 
+# The longest a turn there may be and still be taken so, in seconds: a radio talks on, and he hardly does.
+LONG_TURN = 30.0
+
 # How long another app on a phone has to have played, while Nova waits for the user's turn or records it, before the
 # conversation is over, in seconds: he has turned to his music, and a notification or a video's start is shorter.
 MUSIC_ENDS_AFTER = 3.0
 # How far into a conversation that has to have begun, in seconds. Nova pauses the music as she is spoken to, and some
 # players start again by themselves as they are given the sound back after the request before, or a moment late.
 MUSIC_AGAIN_AFTER = 10.0
-# How far behind what is said speech-to-text may be, in seconds: words which come within this of the music's start
-# were said before it.
-WORDS_BEHIND = 1.0
 # The longest a turn of the user's own goes on once the music has begun, in seconds, as a song would keep it going.
 MUSIC_TURN_MOST = 10.0
 
@@ -456,12 +456,11 @@ class Session:
         # conversation's turn being heard - see _just_after_nova.
         self._spoke_at: Optional[float] = None
         self._begun_at = 0.0
-        # When the conversation here began, and the wait for the turn being heard; that turn's words so far, as
-        # speech-to-text has them; and whether any of them are known to be the user's - see _turned_to_music.
+        # When the conversation here began, and the wait for the turn being heard, and that turn's words so far, as
+        # speech-to-text has them - see _turned_to_music.
         self._talking_since = 0.0
         self._waiting_since = 0.0
         self._turn_words: Callable[[], str] = str
-        self._his_words = False
         # The Stop count as the last announcement began, so one stopped with Stop isn't listened after.
         self._announced_stops = 0
 
@@ -2350,23 +2349,22 @@ class Session:
         heard is thrown away. Without this a song was recorded as his talk for two minutes.
 
         Only music which began well into the conversation counts (see MUSIC_AGAIN_AFTER), so not any which plays on
-        through it, nor any which came back by itself as it began. A turn in which he was heard before the music, or
-        says Nova's name over it, is his: it is stopped after MUSIC_TURN_MOST at the latest and answered, and the wait
+        through it, nor any which came back by itself as it began. A turn which has words in it and began before the
+        music, however late speech-to-text has them, or in which he says Nova's name over it, is his: it is stopped after MUSIC_TURN_MOST at the latest and answered, and the wait
         after it ends the conversation if the music still plays.
 
         Returns:
             True if that ended the conversation, or the turn.
         """
         since, now = self.satellite.others_play_since, time.monotonic()
-        if since is None or now - since < WORDS_BEHIND:
-            self._his_words = self._his_words or (self._turn_begun and bool(self._turn_words()))
         if since is None or since - self._talking_since < MUSIC_AGAIN_AFTER:
             return False
         # Counted from the wait's start if the music began over a reply, so he has a moment to answer that.
         played = now - max(since, self._waiting_since)
         if played < MUSIC_ENDS_AFTER:
             return False
-        if self._his_words or self._names_nova(self._turn_words()):
+        words = self._turn_words()
+        if (self._turn_begun and self._begun_at < since and words) or self._names_nova(words):
             if played < MUSIC_TURN_MOST:
                 return False
             with self._open_lock:
@@ -2382,13 +2380,17 @@ class Session:
         name = self.wake_word.split()[-1:]
         return bool(name) and re.search(rf"\b{re.escape(name[0])}\b", text, re.IGNORECASE) is not None
 
-    def _just_after_nova(self) -> bool:
+    def _just_after_nova(self, seconds: float, cut_short: bool) -> bool:
         """
         Whether the conversation's turn just heard began within JUST_SPOKE of Nova's own last words, on a phone in the
         car, so it's taken as said to her - see Conversation.in_car.
+
+        Args:
+            seconds: How long the turn was. One of more than LONG_TURN is never taken so.
+            cut_short: Whether it ran to its limit, which is never taken so either.
         """
-        return (self.satellite.drive == "car" and self._spoke_at is not None
-                and self._begun_at - self._spoke_at <= JUST_SPOKE)
+        return (self.satellite.drive == "car" and self._spoke_at is not None and not cut_short
+                and seconds <= LONG_TURN and self._begun_at - self._spoke_at <= JUST_SPOKE)
 
     def _begun(self, heard: Callable[[np.ndarray], None]) -> Callable[[np.ndarray], None]:
         """
@@ -2603,7 +2605,7 @@ class Session:
             # is a gap whenever it has heard no speech for a while, until they begin (see _waited).
             detector = _Moving(detector, self._moved, self._waited)
             heard = self._begun(listening.add)
-            self._turn_begun = self._gap_had = self._his_words = False
+            self._turn_begun = self._gap_had = False
             self._waiting_since = time.monotonic()
             # A stand-in for Nemotron's in a test may have none.
             self._turn_words = getattr(listening, "words", str)
@@ -2744,19 +2746,25 @@ class Session:
                 self._say(NOT_CAUGHT)
             return None
 
+        in_car = open_turn and self._just_after_nova(len(audio_data) / RATE, cut_short)
         if open_turn:
             with self._conversation_lock:
                 if self._ringing_begun is not None:
                     # What was ringing as the user began, rather than as the wait for them did - see _begun.
                     self.conversation.ringing = self._ringing_begun
-                self.conversation.in_car = self._just_after_nova()
-                if self.conversation.in_car:
+                self.conversation.in_car = in_car
+                if in_car:
                     # Nor is a lone word taken for a mishearing: "Hello?" is what he says when he wasn't answered.
                     self.conversation.ignore_lone_word = False
         # Looked at first, as the conversation may be ended from elsewhere while the reply is worked out or
         # said - a mute, or Home Assistant's switch - after which nothing more is listened for.
         conversation_on = self._conversation_here()
+        spoke_at = self._spoke_at
         heard_over, asked = self._reply_to(text, follow_up=follow_up, timeline=timeline, cut_short=cut_short)
+        if in_car and asked:
+            # A question back opens no other JUST_SPOKE, or a radio, asked again and again what it said, would be
+            # answered for ever. His answer is heard as one all the same, as the next turn after a question is.
+            self._spoke_at = spoke_at
         # In a conversation, its own next turn is the answer - see _converse.
         if heard_over is not None or not asked or conversation_on or self._conversation_here():
             return heard_over

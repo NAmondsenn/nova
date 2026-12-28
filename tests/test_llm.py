@@ -786,7 +786,7 @@ def test_a_turn_heard_in_the_car_just_after_nova_spoke_is_told_so_with_the_messa
     first, second = llm.client.requests
     told = first["messages"][-1]["content"]
     assert told.endswith("] and the ferry") and "Heard with no wake word" in told and "driving" in told
-    assert "said to somebody else" in told and "say it again" in told
+    assert "said to somebody else" in told and "could you say that again?" in told
     # Only there, so the cache holds.
     assert first["system"] == second["system"] and first["tools"] == second["tools"]
     assert "driving" not in second["messages"][-1]["content"]

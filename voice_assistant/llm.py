@@ -124,7 +124,7 @@ UNWOKEN = "Heard with no wake word."
 # instructions, so the cached ones are the same on a drive and off one.
 UNWOKEN_IN_CAR = ("Heard with no wake word, but just after you spoke, and the user is driving and talks to you "
                   "hands-free. So take it as said to you, unless it was plainly said to somebody else or is the car's "
-                  "radio, and if it makes no sense, ask them to say it again.")
+                  "radio, and if it makes no sense, just ask: could you say that again?")
 
 # Claude's way to say the answer has to be looked up on the web. Every search costs money and seconds, so
 # the search isn't attached to a request until Claude asks for it with this: it's then answered SEARCH_NOW,
