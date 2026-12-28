@@ -238,10 +238,12 @@ internal class HeadsetEar(
     }
 
     /** Has the recording go on at the brain until there is something to hear. It counts what it is given, so this is next to nothing. */
-    private fun stayAlive(on: (ByteArray) -> Unit) = later(ALIVE) {
-        if (state != State.HERE && synchronized(lock) { onPiece === on }) {
-            on(ByteArray(PIECE))
-            stayAlive(on)
+    private fun stayAlive(on: (ByteArray) -> Unit) {
+        later(ALIVE) {
+            if (state != State.HERE && synchronized(lock) { onPiece === on }) {
+                on(ByteArray(PIECE))
+                stayAlive(on)
+            }
         }
     }
 }
