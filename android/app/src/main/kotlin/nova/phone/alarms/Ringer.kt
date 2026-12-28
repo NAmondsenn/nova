@@ -28,6 +28,9 @@ internal const val EARLY = 1000L
 
 private const val MINUTE = 60_000L
 
+/** How long a ring goes on with nobody stopping it before it counts as unanswered, in milliseconds. */
+private const val UNANSWERED = 30_000L
+
 /** How far ahead the phone's alarm is while anything rings, and how often it is put off again. */
 private const val BACKSTOP = 60_000L
 private const val RENEW = 30_000L
@@ -111,8 +114,8 @@ class Ringer(
         var playing: String? = null
         var volume = 0f
 
-        // Whether the user has heard it, or felt it in a call.
-        var noticed = false
+        // Since when the user can have heard it, or felt it in a call, by the clock which can't be changed.
+        var noticedAt: Long? = null
     }
 
     /** One connection to the brain, up since [since] by the phone's clock. Whatever is only true of it ends with it. */
@@ -171,6 +174,13 @@ class Ringer(
      */
     val ringsHere get() = state >= RingState.BRAINS_TIMER
 
+    /**
+     * Whether anything has rung here for [UNANSWERED] with nobody stopping it, whoever rings it. It is the one who knows of
+     * the brain's rings and the phone's own, and it counts the silence between the brain's rounds too.
+     */
+    val unanswered: Boolean
+        @Synchronized get() = here.values.any { each -> each.noticedAt.let { it != null && running() - it < 0 } }
+
     init {
         mouth.onEnded = { id, _, _ -> ended(id) }
     }
@@ -200,7 +210,7 @@ class Ringer(
             else here[each.alarm.id] = newDue(each.alarm).apply {
                 until = began + left
                 by = By.PHONE
-                noticed = true
+                noticedAt = cameDue(each.since)
             }
         }
         val new = copy.due(EARLY).filter { it.id !in here }
@@ -212,7 +222,8 @@ class Ringer(
     private fun newDue(alarm: Alarm) = Due(alarm, cameDue(alarm), running())
 
     /** When it came due, by the clock which can't be changed. Asked at once, as the phone's may be changed later. */
-    private fun cameDue(alarm: Alarm) = running() - max(0L, now() - alarm.due)
+    private fun cameDue(alarm: Alarm) = cameDue(alarm.due)
+    private fun cameDue(at: Long) = running() - max(0L, now() - at)
 
     /** The user has stopped what rings, whoever rings it. One nobody has heard yet still will. */
     @Synchronized fun dismiss() = stop { copy.dismissed(it.id) }
@@ -298,7 +309,7 @@ class Ringer(
         connection = null
         // One which came due too long ago isn't made up for, as it wouldn't be by an app which had been closed.
         val (again, over) = here.values.filter { it.by == By.BRAIN }.partition { running() - it.since <= GRACE }
-        for (each in again) here[each.alarm.id] = Due(each.alarm, each.since, running()).apply { noticed = each.noticed }
+        for (each in again) here[each.alarm.id] = Due(each.alarm, each.since, running()).apply { noticedAt = each.noticedAt }
         for (each in over) drop(each)
         return again.isNotEmpty()
     }
@@ -385,7 +396,7 @@ class Ringer(
         copy.ended(id)
         val brains = copy.listed.find { it.snoozedFrom == id } ?: return
         leaveToBrain(brains)
-        here.getValue(brains.id).noticed = each.noticed
+        here.getValue(brains.id).noticedAt = each.noticedAt
     }
 
     /**
@@ -402,12 +413,17 @@ class Ringer(
         }
         for (alarm in rings) {
             leaveToBrain(alarm)
-            here.getValue(alarm.id).noticed = true
+            notice(here.getValue(alarm.id))
         }
         update()
         // One still to ring here has perhaps yet to be listed, by a brain which was off as it came due.
         val another = rings.isNotEmpty() || here.values.any { it.alarm.sound == sound }
         return !another && (copy.listed + stopped).any { it.sound == sound && (it.id in over || it.snoozedFrom in over) }
+    }
+
+    /** The user hears or feels it, from now if he hasn't yet. */
+    private fun notice(each: Due) {
+        if (each.noticedAt == null) each.noticedAt = running()
     }
 
     /** The brain rings this one, so it doesn't here. */
@@ -492,10 +508,10 @@ class Ringer(
         val rings = here.values.filter { it.by == By.PHONE }
         quietOthers(volume != null && rings.isNotEmpty())
         // One buzz does for all of them. One which couldn't be felt is tried again.
-        val felt = volume == null && rings.any { !it.noticed } && room.buzz()
+        val felt = volume == null && rings.any { it.noticedAt == null } && room.buzz()
         if (felt) buzzed = true
         for (ring in rings) {
-            if (volume != null || felt) ring.noticed = true
+            if (volume != null || felt) notice(ring)
             val playing = ring.playing
             if (volume == null) {
                 hush(ring)

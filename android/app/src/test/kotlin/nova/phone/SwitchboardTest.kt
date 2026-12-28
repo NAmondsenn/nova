@@ -1987,4 +1987,19 @@ class SwitchboardTest {
         pass()
         assertTrue(switchboard.holding)
     }
+
+    @Test fun `a ring comes from the car alone on a drive in it, until nobody stops it`() {
+        assertFalse(switchboard.ringsInCar)
+        drive()
+        assertTrue(switchboard.ringsInCar)
+        brainRings()
+        assertTrue(switchboard.ringsInCar)
+        pass(30_000)
+        // The car may be on its radio, so the next round is the phone's own speaker's as well.
+        assertFalse(switchboard.ringsInCar)
+        copy()
+        assertTrue(switchboard.ringsInCar)
+        car(false)
+        assertFalse(switchboard.ringsInCar)
+    }
 }

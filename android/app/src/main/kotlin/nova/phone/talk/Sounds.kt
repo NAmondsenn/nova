@@ -15,8 +15,10 @@ internal val RATES = 4000..192_000
  * others that a sound is over, which Talk hands over to [ended].
  */
 internal class Sounds(private val mouth: Mouth, private val tell: (String, Map<String, Any?>) -> Unit) {
-    /** Something being played. [spoken] is that it is Nova's voice, and [brains] that the brain started it. */
-    class Playing(val id: String, val kind: String, val spoken: Boolean, val brains: Boolean, var paused: Boolean) {
+    /** Something being played. [spoken] is that it is Nova's voice, [brains] that the brain started it, and [rings] is as Mouth has it. */
+    class Playing(
+        val id: String, val kind: String, val spoken: Boolean, val brains: Boolean, var paused: Boolean, val rings: Boolean = false,
+    ) {
         // From the moment it is told to stop, which is a little before it has.
         var stopped = false
     }
@@ -69,7 +71,7 @@ internal class Sounds(private val mouth: Mouth, private val tell: (String, Map<S
             return null
         }
         val spoken = stream && (kind == "reply" || kind == "announcement")
-        return keep(Playing(id, kind, spoken, brains = true, paused = stream && fields.opt("paused") == true))
+        return keep(Playing(id, kind, spoken, brains = true, paused = stream && fields.opt("paused") == true, rings = rings))
     }
 
     /** Keeps account of one which the mouth has started. */

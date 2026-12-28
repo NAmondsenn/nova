@@ -1676,4 +1676,38 @@ class RingerTest {
         pass(MINUTE + 4000)
         assertEquals(listOf("timer_beep.wav"), heard())
     }
+
+    @Test fun `a ring of the brain's which nobody stops is unanswered after half a minute, and the next one isn't`() {
+        arrive()
+        copy(timer(), timer("timer-3@1", NOW + 10 * MINUTE))
+        pass(MINUTE)
+        copy(timer(), timer("timer-3@1", NOW + 10 * MINUTE))
+        // The brain has it wait for a gap in a conversation.
+        pass(40_000)
+        assertFalse(ringer.unanswered)
+        brainPlays("timer_beep.wav")
+        pass(29_999)
+        assertFalse(ringer.unanswered)
+        // Its next round is still the same ring.
+        brainPlays("timer_beep.wav")
+        pass(1)
+        assertTrue(ringer.unanswered)
+        copy(timer("timer-3@1", NOW + 10 * MINUTE))
+        assertFalse(ringer.unanswered)
+        pass(NOW + 10 * MINUTE - now)
+        copy(timer("timer-3@1", NOW + 10 * MINUTE))
+        brainPlays("timer_beep.wav")
+        assertFalse(ringer.unanswered)
+    }
+
+    @Test fun `so is one of the phone's own`() {
+        left(timer())
+        pass(MINUTE + 8000)
+        assertEquals(listOf("timer_beep.wav"), heard())
+        assertFalse(ringer.unanswered)
+        pass(30_000)
+        assertTrue(ringer.unanswered)
+        dismiss()
+        assertFalse(ringer.unanswered)
+    }
 }

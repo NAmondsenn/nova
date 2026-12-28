@@ -1739,4 +1739,38 @@ class TalkTest {
         take("allow", "kind" to "announcement")
         assertFalse("others quiet" in log)
     }
+
+    @Test fun `a sound which is borrowed for long isn't music, though nothing here waits for it any more`() {
+        connectInCar()
+        converse()
+        // A long voice message.
+        map(true)
+        music(true)
+        pass(30_000)
+        room.onChanged()
+        pass()
+        assertEquals(emptyList<Any?>(), toldOfMusic())
+        // The sound is given back, and what plays then is his own.
+        music(false)
+        map(false)
+        music(true)
+        assertEquals(listOf<Any?>(true), toldOfMusic())
+    }
+
+    @Test fun `on a drive his music waits for a ring of the brain's, and for no other announcement`() {
+        fun play(id: String, ring: Boolean) =
+            take("play_sound", "id" to id, "name" to "timer_beep.wav", "volume" to 0.8, "kind" to "announcement", "ring" to ring)
+        connectInCar()
+        play("1", ring = false)
+        assertFalse(room.quiet)
+        play("2", ring = true)
+        assertTrue(room.quiet)
+        finish("2")
+        assertFalse(room.quiet)
+        finish("1")
+        // Off one it is as it always was.
+        talk.driving(false)
+        play("3", ring = true)
+        assertFalse(room.quiet)
+    }
 }

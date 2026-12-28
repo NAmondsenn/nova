@@ -122,6 +122,9 @@ class Talk(
     // The last time another app took the sound for a moment, or gave it back.
     private var interruption: Any? = null
 
+    // Whether another app only has the sound for a moment, however long that is: what plays here waits for it only so long.
+    private var borrowed = false
+
     // Whether it has been said that the brain can't be reached, since it last was.
     private var saidAway = false
 
@@ -570,6 +573,7 @@ class Talk(
     /** Another app, such as the map, has taken the sound for a moment, or given it back. */
     private fun interrupted(on: Boolean) {
         sounds.interrupt(on)
+        borrowed = on
         tellOfOthers()
         val current = Any()
         interruption = current
@@ -633,6 +637,7 @@ class Talk(
     private fun quietOthers() {
         if (sounds.interrupted) {
             sounds.interrupt(false)
+            borrowed = false
             room.letOthersPlay()
         }
         quieting = true
@@ -643,17 +648,20 @@ class Talk(
     private fun soundTaken() {
         sounds.stop { it.kind == "reply" }
         sounds.interrupt(false)
+        borrowed = false
         settle()
     }
 
     /** Brings the other apps, the app's own keeping alive and the screen into line with all the above. */
     private fun settle() {
+        // In the car a ring has the volume of his music, so that waits for the brain's too, as for the phone's own.
         val quiet = !inCall && (inTurn || sounds.any { it.kind == "reply" })
         if (quiet && !quieting) quietOthers()
         if (!quiet && quieting) {
             quieting = false
             // Nobody says when the map has finished once the sound isn't asked for.
             sounds.interrupt(false)
+            borrowed = false
             room.letOthersPlay()
         }
         tellOfOthers()

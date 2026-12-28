@@ -213,6 +213,12 @@ class Switchboard(
     val holding get() = drive.on || drive.parting != Parting.NONE
 
     /**
+     * Whether what rings is to come from the car alone, from any thread. It isn't once it has rung for a while with
+     * nobody stopping it: the car may be on its radio, and then only the phone's own speaker is heard.
+     */
+    val ringsInCar get() = drive.phase == Phase.CAR && !ringer.unanswered
+
+    /**
      * Called when [holding], [hearing], [waiting], [linked] or anything of the drive has changed. It may come from
      * any thread, and mustn't wait.
      */

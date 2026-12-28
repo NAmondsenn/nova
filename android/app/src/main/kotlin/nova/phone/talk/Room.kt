@@ -102,6 +102,12 @@ internal fun othersPlay(sounds: List<Pair<Int, Int>>, own: Int): Boolean {
     return media.size > likeNova || likeNova > own
 }
 
+/**
+ * Whether a ring as loud as the media [volume] of at most [most] would be heard. Below a quarter it hardly is over a
+ * car's engine, and it is an alarm then, with the volume of those.
+ */
+internal fun loudEnough(volume: Int, most: Int) = volume in 1..most
+
 /** How long after a change of what plays it is looked at again, in milliseconds - see [PhoneRoom.own]. */
 private const val SETTLED = 500L
 
@@ -186,13 +192,14 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
     private fun outputs() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
 
     /**
-     * Whether what is played as music now comes from the user's car, and from there alone, with its volume not turned
-     * right down, when a ring played so would be heard by nobody.
+     * Whether what is played as music now comes from the user's car, and from there alone, and is [loudEnough] for
+     * a ring to be played so.
      */
     val playsInCar: Boolean
         get() {
             val through = audio.getAudioDevicesForAttributes(attributes)
-            return through.isNotEmpty() && through.all { it.address == car } && audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
+            return through.isNotEmpty() && through.all { it.address == car } &&
+                loudEnough(audio.getStreamVolume(AudioManager.STREAM_MUSIC), audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
         }
 
     override fun watchMap(on: Boolean) {

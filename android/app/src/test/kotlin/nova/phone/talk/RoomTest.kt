@@ -3,6 +3,7 @@ package nova.phone.talk
 import android.bluetooth.BluetoothClass.Device
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,6 +63,13 @@ class RoomTest {
             AudioAttributes.USAGE_NOTIFICATION, AudioAttributes.USAGE_NOTIFICATION_RINGTONE, AudioAttributes.USAGE_ALARM)) {
             for (type in listOf(AudioAttributes.CONTENT_TYPE_UNKNOWN, AudioAttributes.CONTENT_TYPE_SPEECH,
                 AudioAttributes.CONTENT_TYPE_SONIFICATION)) assertFalse("$usage, $type", othersPlay(listOf(usage to type), 0))
+        }
+    }
+
+    @Test fun `a ring isn't played as music with that below a quarter`() {
+        // As many steps as phones have.
+        for (most in listOf(15, 25, 30, 150)) {
+            for (volume in 0..most) assertEquals("$volume of $most", volume >= most / 4.0, loudEnough(volume, most))
         }
     }
 }
