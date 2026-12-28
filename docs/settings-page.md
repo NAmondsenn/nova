@@ -44,7 +44,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 
 **Nova**
 
-- **Satellites**: each one's microphone, names and room, and adding or removing one. On a phone's row, for [hands-free](install/phone.md#hands-free): "Your car", which of its Bluetooth devices that is, and "Forget its fingerprint".
+- **Satellites**: each one's microphone, names and room, whether its journeys start from where you are ("Travels with me", on for a phone and a Mac until you switch it off), and adding or removing one. On a phone's row, for [hands-free](install/phone.md#hands-free): "Your car", which of its Bluetooth devices that is, and "Forget its fingerprint".
 - **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite, and Nova's app for an Android phone.
 - **Approvals**: your passkeys, which computers may approve, and recent approvals.
 - **Updates**: how each machine's last update went, a new version of the phone's app, Update Nova, and "Updates follow".

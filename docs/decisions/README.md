@@ -87,6 +87,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 
 - [0054](0054-nova-on-the-phone.md): an app for an Android phone, one more satellite, tapped to talk.
 - [0057](0057-driving-mode.md): hands-free, where the phone hears "Hey Nova" in the car and one fingerprint does for all of it.
+- [0058](0058-journeys-from-the-phone.md): a journey from where the phone is, opened in Waze or Google Maps.
 
 **The clock**
 
@@ -121,6 +122,7 @@ None is wholly superseded. These are in use with a part of them changed by a lat
 - [0018](0018-football-older-games.md): how far back BBC Sport is read, by [0021](0021-football-last-gaps.md).
 - [0019](0019-football-gaps.md): the names a competition goes by, by [0021](0021-football-last-gaps.md).
 - [0022](0022-clean-songs-by-ear.md): what is done with a clean copy, by [0044](0044-no-clean-songs-ever.md).
+- [0025](0025-leaving-time.md): where a journey starts at a phone and a Mac, and that Nova reads no position, by [0058](0058-journeys-from-the-phone.md).
 - [0026](0026-the-pc-as-a-push-to-talk-satellite.md): what it left for later and how the PC is updated, by [0034](0034-opening-things-and-commands-at-the-computer.md), [0038](0038-nova-on-the-computer-as-an-app.md), [0040](0040-update-once-everything-updates.md) and [0041](0041-nova-on-the-mac-as-an-app.md).
 - [0031](0031-windows-media-controls.md): what the Start menu's shortcut does, by [0038](0038-nova-on-the-computer-as-an-app.md), and where music plays, by [0046](0046-music-in-feishin.md).
 - [0034](0034-opening-things-and-commands-at-the-computer.md): shutting down without asking first, by [0037](0037-approval-for-big-actions.md).

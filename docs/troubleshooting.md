@@ -347,6 +347,12 @@ On the brain, which reads the calendars from Google itself. [The calendar and jo
 - **"Journeys need Google Maps Travel Time, which isn't set up in Home Assistant."** Add that integration: [Journeys and leaving time](calendar-and-journeys.md#journeys-and-leaving-time).
 - **"I've asked Google for all the journeys I'm allowed this month."** Raise "Most journeys Nova asks Google for in a month" on the settings page, under Journeys, or wait for the month to end.
 - **A journey "to work" goes to the wrong place.** Add a zone called Work in Home Assistant: [Places](calendar-and-journeys.md#places).
+- **"That's from where you were 40 minutes ago", at a phone.** The phone didn't say where it is, so Nova went by Home Assistant's place for you. Check that location is on for the phone, and allowed for Nova: Android's Settings, Apps, Nova, Permissions, Location, "Allow only while using the app". If you allowed it in the middle of hands-free, end that and start it again.
+- **"Allow location in the Nova app and I can work it out from where you are."** Stop first. End hands-free, open Nova and ask for a journey: Android asks. If it doesn't, you have said no before: allow it in Android's Settings, as above. Nova says this once a day at most.
+- **"It's in your notifications."** Android let Nova open nothing, as another app was in front or the phone was locked. Tap "Open Waze" among the notifications within ten minutes. To have it opened for you with another app in front, let Nova appear on top: Android's Settings, Apps, Special access, Appear on top.
+- **"I couldn't open it on your phone."** The phone has neither Waze nor Google Maps, or Nova's notifications are off with another app in front.
+- **Waze shows a list, or a place to tap, and doesn't start.** That is what it does with some names. A place which is a zone in Home Assistant starts by itself.
+- **A journey from the Mac starts from home, or from where you were.** It goes by where Home Assistant has you: see [Who "you" are](calendar-and-journeys.md#who-you-are) and "Travels with me" under Satellites.
 
 ## Nova says "I couldn't get the news just now."
 

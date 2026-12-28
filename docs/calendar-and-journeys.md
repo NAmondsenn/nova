@@ -56,7 +56,7 @@ Every extra calendar starts as an activity. Your own main calendar, Google's own
 
 With Home Assistant connected, Nova works out journeys with Google Maps through Home Assistant: "how long's the drive to Work?", "how long to walk to the station?", and "what time do I leave for work?", which takes the start of your next work event from the calendar. A leaving time ends with "Want a reminder?", and a yes sets one.
 
-A journey starts from home unless you name another start: "how long's the drive from my gran's to Work?", or "when do I leave my gran's to be at Work for 9?" Nova says the start back.
+A journey starts from home, or from where you are at a phone or a Mac ([Travels with me](#travels-with-me)), unless you name another start: "how long's the drive from my gran's to Work?", or "when do I leave my gran's to be at Work for 9?" Nova says the start back.
 
 1. In [Google Cloud's console](https://console.cloud.google.com/), in a project with **billing switched on**, switch on the Routes API and make an API key. Google's free allowance was 5,000 requests a month at the time of writing. Nova counts its own and stops at 3,000 a month ("Most journeys Nova asks Google for in a month", on the settings page under Journeys).
 2. In Home Assistant, add the [Google Maps Travel Time](https://www.home-assistant.io/integrations/google_travel_time/) integration with that key (Settings > Devices & services > Add integration). It asks for an origin and a destination: any will do, such as `zone.home` for both, because Nova gives its own each time.
@@ -67,7 +67,7 @@ A journey starts from home unless you name another start: "how long's the drive 
 
 ### Places
 
-- **A zone is found by its name.** Home Assistant always has a Home zone, and journeys start from it unless you name another start.
+- **A zone is found by its name.** Home Assistant always has a Home zone, and journeys start from it at a satellite which stays at home, unless you name another start.
 - **A start is found the same way** as where you are going: a zone, or anything else as you said it.
 - **Someone's house is found with or without "house".** "My gran's house" finds a zone called Gran's, and "my gran's" one called Gran's house. If you have both, the exact name is used.
 - **Your own home** is the Home zone, whether you call it "home", "my house", "my place" or "our house".
@@ -81,7 +81,16 @@ Nova takes the first person Home Assistant lists as you. That person's place dec
 
 ### Travels with me
 
-On the settings page, under Satellites, "Travels with me" beside a satellite makes journeys asked from it start from where you are, not from home, unless you name a start. This is for a laptop that leaves the house. Home Assistant works out your position from your person there. Nova never reads, keeps or logs it: it tells Home Assistant only which person to start from.
+On the settings page, under Satellites, "Travels with me" beside a satellite makes journeys asked from it start from where you are, not from home, unless you name a start. **It is on for a phone and a Mac until you switch it off**, and off for everything else until you switch it on.
+
+- **At a phone** Nova asks the phone where it is, if you allow the app location. If the phone can't say, it is as at any other satellite, and Nova says so when that place is over 15 minutes old.
+- **Anywhere else** Home Assistant works out your position from your person there. Nova tells it only which person to start from.
+
+Nova never keeps or logs where you are: see [Privacy](privacy.md#on-an-android-phone). If you had switched this on for a Mac and off again before version 1.0.0, switch it off once more: Nova used to keep only what was on.
+
+### Opening the way there
+
+At a phone Nova asks "Shall I open it in Waze?" after the time a drive takes, and "Shall I open it in Maps?" for a walk, a cycle or public transport. "Take me to work" opens it without asking. [Journeys on the phone](install/phone.md#journeys) has the rest. At other satellites nothing is opened.
 
 An answer worked out from where you are says how far you are from somewhere, so it is kept from Claude: Claude is told only that a journey time was said, or that one could not be worked out, and a leave reminder set this way is known to Claude by its name and not its time.
 
@@ -97,4 +106,4 @@ An answer worked out from where you are says how far you are from somewhere, so 
 - A calendar named by an email address is never said by that address or told to Claude. Yours is "your calendar" and any other "a shared calendar".
 - If Google needs the sign-in done again, Nova says so. "Sign in again", under Calendars and lists, does it, and also signs in as a different account.
 - With Google out of reach Nova says "I can't reach Google's calendar right now."
-- The designs are in decisions [0008](decisions/0008-home-assistant-first.md) (the calendar), [0030](decisions/0030-changing-playlists-and-the-calendar.md) (changing events), [0037](decisions/0037-approval-for-big-actions.md) (approvals) and [0025](decisions/0025-leaving-time.md) (journeys, and what they do not do).
+- The designs are in decisions [0008](decisions/0008-home-assistant-first.md) (the calendar), [0030](decisions/0030-changing-playlists-and-the-calendar.md) (changing events), [0037](decisions/0037-approval-for-big-actions.md) (approvals) and [0025](decisions/0025-leaving-time.md) (journeys, and what they do not do) and [0058](decisions/0058-journeys-from-the-phone.md) (journeys from the phone).

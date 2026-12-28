@@ -31,6 +31,8 @@ Do these on the phone.
 | Installing apps from your browser | Nova is not in Google's Play Store. The file comes from Nova's own page on GitHub. | The app can't be installed. |
 | The microphone | To hear you, once you have tapped, and in the car for as long as hands-free is on. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Hands-free doesn't start. |
+| Location | To work out a journey from where you are. Asked only as [the first one](#journeys) needs it. | Journeys start from where Home Assistant has you. |
+| Appearing on top | To open Waze or Maps for you with another app in front. Shown once, the next time you open Nova after she couldn't. | It waits in a notification to be tapped. |
 | Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End hands-free while that is on. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
 | Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
 
@@ -102,6 +104,19 @@ Next: [What it can do](../what-it-can-do.md).
 - **Let Nova run in the background.** That is in the phone's battery settings. Some makers' phones close apps hard, or keep them from starting with the phone. Then nothing rings.
 - **A network elsewhere that uses the same range as yours counts as home.** An alarm you set there rings at home, and not on the phone.
 - **During a phone call, the phone buzzes twice, then twice again, and makes no sound.** A notification says that a timer went off. Its sound starts when the call ends. Nothing buzzes if vibration is off in the phone's settings.
+
+## Journeys
+
+This needs [journeys](../calendar-and-journeys.md#journeys-and-leaving-time) set up in Home Assistant.
+
+- **"How long will it take me to get to the station?"** is worked out from where the phone is. The first time, Android asks whether Nova may use your location: "While using the app" is enough, exact or not. Without it Nova goes by where Home Assistant has you.
+- **"Shall I open it in Waze?"** comes after the time, and "Shall I open it in Maps?" for a walk, a cycle, a bus or a train. Say "yes" or "open it". Without Waze on the phone it is Google Maps.
+- **"Take me to work"**, "navigate to the station" and "open Maps to my gran's" open it without asking. Nova says how long it takes first.
+- **"Where am I?"** says the street and the town.
+
+With another app in front, Android lets Nova open Waze only if she may appear on top. Until then "Open Waze: to Work" is among your notifications for ten minutes, to be tapped, and so it is with the phone locked. The next time you open Nova after that, Android's page for it opens, once: pick Nova and switch it on.
+
+In [hands-free](#hands-free) all of this works by voice, and Android asks you nothing on the way. To have your journeys start from where you are with the map in front, allow location before you set off: ask Nova for a journey once with hands-free off. She draws nothing over other apps, and [Privacy](../privacy.md#on-an-android-phone) says what is done with where you are.
 
 ## Hands-free
 
