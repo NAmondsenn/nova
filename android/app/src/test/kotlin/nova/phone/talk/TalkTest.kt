@@ -1722,4 +1722,21 @@ class TalkTest {
         music(true)
         assertEquals(listOf<Any?>(true), toldOfMusic())
     }
+
+    @Test fun `the falling sound of a conversation which his music has ended leaves that playing`() {
+        connectInCar()
+        converse()
+        // Android gives the music the sound for good, and Nova has it no more.
+        room.quiet = false
+        room.onTaken()
+        music(true)
+        forget()
+        take("stop_listening", "recording" to "listen-1")
+        take("conversation", "on" to false)
+        take("play_sound", "id" to "20", "name" to "not_heard.wav", "volume" to 0.6, "kind" to "reply")
+        assertEquals("not_heard.wav", mouth.sounds.getValue("20").name)
+        finish("20")
+        take("allow", "kind" to "announcement")
+        assertFalse("others quiet" in log)
+    }
 }

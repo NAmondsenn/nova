@@ -99,7 +99,7 @@ internal fun othersPlay(sounds: List<Pair<Int, Int>>, own: Int): Boolean {
     // An app which says nothing of what it plays has the unknown one. Notifications, alarms and calls have their own.
     val media = sounds.filter { it.first == AudioAttributes.USAGE_MEDIA || it.first == AudioAttributes.USAGE_UNKNOWN }
     val likeNova = media.count { it == AudioAttributes.USAGE_MEDIA to AudioAttributes.CONTENT_TYPE_SPEECH }
-    return false && media.size > likeNova
+    return media.size > likeNova || likeNova > own
 }
 
 /** How long after a change of what plays it is looked at again, in milliseconds - see [PhoneRoom.own]. */

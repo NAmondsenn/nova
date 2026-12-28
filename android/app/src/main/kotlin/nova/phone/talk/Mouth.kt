@@ -98,7 +98,7 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
  * that is an echo of what the car plays, so a ring is as Nova's voice is there, and comes from the car alone.
  */
 internal fun usageOf(rings: Boolean, inCar: Boolean) =
-    if (rings) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
+    if (rings && !inCar) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
 
 /** Told what is coming out: 16-bit mono sound at a rate, and when its first sample does, by System.nanoTime. */
 typealias OnPlayed = (pcm: ShortArray, rate: Int, atNanos: Long) -> Unit

@@ -61,7 +61,7 @@ internal class Sounds(private val mouth: Mouth, private val tell: (String, Map<S
         val id = fields.text("id") ?: return null
         val kind = fields.text("kind") ?: "reply"
         // A brain from before it said so has every announcement be a ring.
-        val rings = kind == "announcement"
+        val rings = kind == "announcement" && fields.opt("ring") != false
         val cutOff = overTap && kind == "reply"
         if (cutOff || refused || kind in silenced || !start(id, rings, fields.volume() ?: 1f)) {
             // The brain waits for everything it starts to end.

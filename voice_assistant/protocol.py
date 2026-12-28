@@ -129,8 +129,8 @@ and what the brain sends a satellite:
     play_stream  {"id": ..., "rate": ..., "channels": ..., "volume": ..., "kind": ..., "paused": ..., "ring"?: ...}
         (ring: with the kind "announcement", whether it is what the clock says - a timer, an alarm or a reminder,
         its sound and its words - or anything else Nova says by itself, such as an alert or the day's article. A
-        phone plays a ring as an alarm, but in the car, where only its own sound goes to the car's speakers alone,
-        and the rest as Nova's voice. One which is told neither takes every announcement for a ring)
+        phone plays a ring as an alarm, which sounds from its own speaker too, but in the car as Nova's voice, and
+        the rest as that anywhere. One which is told neither takes every announcement for a ring)
     stream_audio  {"id": ...}  (payload)
     stream_end  {"id": ...}
     set_playback  {"id": ..., "paused"?: ..., "volume"?: ...}

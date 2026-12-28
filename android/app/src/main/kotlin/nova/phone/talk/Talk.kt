@@ -615,7 +615,7 @@ class Talk(
      * which gives its directions as if they were music.
      */
     private fun tellOfOthers() {
-        val watches = false
+        val watches = driving || conversing
         if (watches != watchesOthers) {
             watchesOthers = watches
             room.watchOthers(watches)
