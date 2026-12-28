@@ -82,6 +82,12 @@ private const val LINE_SIZE = 17f
 private const val SPACING = 1.5f
 private const val SIDE_LARGEST = 1.4f
 
+/** What stands in the one place between Nova's words and the large button. */
+sealed interface Under {
+    data class Line(val words: String) : Under
+    data class Access(val on: Boolean) : Under
+}
+
 /** Where the orb's [middle] and the top of its [words] are, in dp from the top, and the orb's [scale], 1 for its full size. */
 class Places(val middle: Float, val scale: Float, val words: Float)
 
@@ -174,12 +180,7 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
-    /** Asks for the fingerprint, on a drive. More of it takes a touch than is seen. */
-    val unlock = goldButton(context, "Unlock").apply {
-        minHeight = px(EASY)
-        background = InsetDrawable(background, 0, px(UNSEEN), 0, px(UNSEEN))
-        setPadding(px(30f), px(UNSEEN + 11f), px(30f), px(UNSEEN + 11f))
-    }
+    val access = AccessSwitch(context)
 
     /** The first opening. It is over the orb, whose square is wider and higher than the orb itself. */
     val welcome = Welcome(context)
@@ -204,7 +205,7 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         addView(gear)
         addView(newer)
         addView(line)
-        addView(unlock)
+        addView(access)
         addView(big)
         addView(welcome)
     }
@@ -213,7 +214,8 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
      * Shows Nova as [look] has it, or for the [first] opening waiting, whatever it does. Under the words there is a
      * [line] of more, or null for none, and under that Unlock, if there is something to [unlock].
      */
-    fun show(look: Look, first: Boolean = false, line: String? = null, unlock: Boolean = false) {
+    fun show(look: Look, first: Boolean = false, under: Under? = null) {
+        val line = (under as? Under.Line)?.words
         orb.face = if (first) Face.IDLE else look.face
         orb.contentDescription = look.spoken
         // There it is no button, only something to see.
@@ -229,7 +231,7 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         val more = line.orEmpty().replace('\'', '’')
         // Only as it changes, or TalkBack would say it again each time.
         if (this.line.text.toString() != more) this.line.text = more
-        this.unlock.visibility = if (first || !unlock) GONE else VISIBLE
+        access.visibility = if (first || under !is Under.Access) GONE else VISIBLE
         // It can wait for as long as there is something to be done, which may leave no room for it, and for the drive.
         newer.visibility = if (first || driving || line != null || look.newer == null) GONE else VISIBLE
     }
@@ -310,11 +312,11 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         // there is no width, but still the height of a line, so the orb stays where it is.
         words.measure(atMost(max(0, room)), any())
         line.measure(atMost(max(0, room)), any())
-        unlock.measure(atMost(wide), any())
+        access.measure(atMost(wide), any())
         newer.measure(atMost(wide), any())
         var height = words.measuredHeight
         if (line.visibility == VISIBLE) height += px(LINE_GAP) + line.measuredHeight
-        if (unlock.visibility == VISIBLE) height += px(UNLOCK_GAP) + unlock.measuredHeight - 2 * px(UNSEEN)
+        if (access.visibility == VISIBLE) height += px(UNLOCK_GAP) + access.measuredHeight - 2 * px(UNSEEN)
         return height
     }
 
@@ -344,7 +346,7 @@ class Stage(context: Context, private val driving: Boolean = false) : ViewGroup(
         put(welcome, column, wordsTop)
         val lineTop = wordsTop + words.measuredHeight + px(LINE_GAP)
         put(line, column, lineTop)
-        put(unlock, column, lineTop + line.measuredHeight + px(UNLOCK_GAP - UNSEEN))
+        put(access, column, lineTop + line.measuredHeight + px(UNLOCK_GAP - UNSEEN))
         put(big, column, bigTop)
         put(newer, column, bigTop - px(BUTTON_GAP) - newer.measuredHeight)
         put(gear, gearLeft(width) + gear.measuredWidth / 2, max(px(GEAR_TOP), bars.top))

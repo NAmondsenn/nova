@@ -366,7 +366,7 @@ class SwitchboardThreadsTest {
     /** What a drive may do at any moment, on whichever thread. */
     private fun driveAnywhere(chance: Random) {
         val drive = switchboard.drive
-        when (chance.nextInt(8)) {
+        when (chance.nextInt(9)) {
             0 -> drive.start(chance.nextBoolean())
             1, 2 -> drive.car(chance.nextBoolean())
             3 -> drive.headset(chance.nextBoolean())
@@ -377,6 +377,7 @@ class SwitchboardThreadsTest {
                 room.onChanged()
             }
             7 -> drive.key(ByteArray(91))
+            8 -> drive.relock()
         }
     }
 

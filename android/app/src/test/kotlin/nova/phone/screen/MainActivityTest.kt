@@ -23,8 +23,8 @@ class MainActivityTest {
 
     private fun next(
         microphone: Boolean = true, bluetooth: Boolean = true, notifications: Boolean = true, car: Boolean = true,
-        asked: Boolean = false, answered: Boolean = false,
-    ) = nextFor(microphone, bluetooth, notifications, car, asked, answered)
+        on: Boolean = true, asked: Boolean = false, answered: Boolean = false,
+    ) = nextFor(microphone, bluetooth, notifications, car, on, asked, answered)
 
     @Test fun `with nothing missing a drive starts`() {
         assertEquals(Next.START, next())
@@ -52,15 +52,24 @@ class MainActivityTest {
     }
 
     @Test fun `why a drive didn't start is said, the first thing to put right first`() {
-        assertNull(firstLine(refused = false, pick = false, failed = false))
-        assertEquals("Couldn't start. Try again.", firstLine(refused = false, pick = false, failed = true))
-        assertEquals("Pick your car in Settings first", firstLine(refused = false, pick = true, failed = true))
-        assertEquals("Allow nearby devices so Nova knows your car", firstLine(refused = true, pick = true, failed = true))
+        assertNull(firstLine(refused = false, off = false, pick = false, failed = false))
+        assertEquals("Couldn't start. Try again.", firstLine(refused = false, off = false, pick = false, failed = true))
+        assertEquals("Pick your car in Settings first", firstLine(refused = false, off = false, pick = true, failed = true))
+        assertEquals("Turn on Bluetooth", firstLine(refused = false, off = true, pick = true, failed = true))
+        assertEquals("Allow nearby devices so Nova knows your car", firstLine(refused = true, off = true, pick = true, failed = true))
     }
 
     @Test fun `with no car picked that comes first, once Android has nothing left to ask`() {
         assertEquals(Next.PICK_CAR, next(car = false))
         assertEquals(Next.PICK_CAR, next(car = false, asked = true, answered = true))
         assertEquals(Next.ASK, next(car = false, bluetooth = false))
+    }
+
+    @Test fun `with Bluetooth off there is no list to pick a car from, so that comes before the settings`() {
+        assertEquals(Next.TURN_ON, next(car = false, on = false))
+        assertEquals(Next.TURN_ON, next(car = false, on = false, asked = true, answered = true))
+        assertEquals(Next.ASK, next(car = false, on = false, bluetooth = false))
+        // One he has picked is known without it, and it may come on along the way.
+        assertEquals(Next.START, next(on = false))
     }
 }

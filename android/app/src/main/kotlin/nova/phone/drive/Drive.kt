@@ -229,6 +229,8 @@ class Drive(
     /** The user wants big things unlocked now, with his fingerprint. */
     fun unlock() = hand { if (phase.how != null) askForChallenge() }
 
+    fun relock() {}
+
     /** Gives the brain the [public] half of the key this phone signs with, as DER, for the user to approve. */
     fun key(public: ByteArray) = hand {
         if (send("drive_key", mapOf("key" to Base64.getEncoder().encodeToString(public)))) waitForKey(true)

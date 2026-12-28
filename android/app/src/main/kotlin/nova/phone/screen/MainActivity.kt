@@ -42,6 +42,7 @@ enum class Next {
 
     /** He has yet to pick his car. */
     PICK_CAR,
+    TURN_ON,
     START,
 }
 
@@ -52,7 +53,7 @@ enum class Next {
  * A drive does without the notification, so that is only asked for once. It can't do without the other two: with no
  * Bluetooth the car can't be known, and every drive would quietly be a walk.
  */
-fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car: Boolean, asked: Boolean, answered: Boolean) = when {
+fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car: Boolean, on: Boolean, asked: Boolean, answered: Boolean) = when {
     !microphone || !bluetooth -> if (answered) Next.REFUSED else if (asked) Next.ALLOW else Next.ASK
     !notifications && !asked -> Next.ASK
     !car -> Next.PICK_CAR
@@ -63,7 +64,7 @@ fun nextFor(microphone: Boolean, bluetooth: Boolean, notifications: Boolean, car
  * What stands under Nova's words on the first screen, or null for nothing: that Bluetooth is [refused], that he was
  * sent to [pick] his car and hasn't, or that Android wouldn't have the last drive, which [failed] to start.
  */
-fun firstLine(refused: Boolean, pick: Boolean, failed: Boolean): String? = when {
+fun firstLine(refused: Boolean, off: Boolean, pick: Boolean, failed: Boolean): String? = when {
     refused -> "Allow nearby devices so Nova knows your car"
     pick -> "Pick your car in Settings first"
     failed -> "Couldn't start. Try again."
@@ -137,16 +138,16 @@ class MainActivity : Activity() {
         if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
 
-    private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO, line = firstLine(
-        refused = asked && !allowed(Manifest.permission.BLUETOOTH_CONNECT), pick = sentForCar && !nova.cars.any(),
-        failed = nova.driveRefused))
+    private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO, under = firstLine(
+        refused = asked && !allowed(Manifest.permission.BLUETOOTH_CONNECT), off = false, pick = sentForCar && !nova.cars.any(),
+        failed = nova.driveRefused)?.let(Under::Line))
 
     private fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     /** Goes on with a drive as far as it can, which with nothing missing is its start. */
     private fun startDriving(answered: Boolean) {
         val next = nextFor(allowed(Manifest.permission.RECORD_AUDIO), allowed(Manifest.permission.BLUETOOTH_CONNECT),
-            allowed(Manifest.permission.POST_NOTIFICATIONS), nova.cars.any(), asked, answered)
+            allowed(Manifest.permission.POST_NOTIFICATIONS), nova.cars.any(), true, asked, answered)
         when (next) {
             Next.ASK -> askForAll(FOR_DRIVE)
             Next.REFUSED -> {
@@ -154,6 +155,7 @@ class MainActivity : Activity() {
                 draw()
             }
             Next.ALLOW -> openPermissions()
+            Next.TURN_ON -> {}
             Next.PICK_CAR -> {
                 sentForCar = true
                 draw()

@@ -15,14 +15,14 @@ class StageTest {
     @Test fun `all is where the picture has it, in a window of the picture's size`() {
         // The large button is 72 dp tall and stands 20 above the system's bar.
         val places = placesFor(412f, 860f, bar = 24f + 92f, words = 30f)
-        assertEquals(370f, places.middle, 0.1f)
-        assertEquals(593f, places.words, 0.1f)
+        assertEquals(361f, places.middle, 0.1f)
+        assertEquals(575f, places.words, 0.1f)
         assertEquals(1f, places.scale)
     }
 
     @Test fun `a taller phone has it as far down, and no larger`() {
         val places = placesFor(480f, 1040f, bar = 48f, words = 30f)
-        assertEquals(0.43f, places.middle / 1040, 0.001f)
+        assertEquals(0.42f, places.middle / 1040, 0.001f)
         assertEquals(1f, places.scale)
     }
 
@@ -46,8 +46,8 @@ class StageTest {
     @Test fun `word of a newer app moves nothing upright, and on its side the words stand above it`() {
         // It takes 64 dp on top of the large button.
         val upright = placesFor(412f, 860f, bar = 24f + 92f + 64f, words = 30f)
-        assertEquals(370f, upright.middle, 0.1f)
-        assertEquals(593f, upright.words, 0.1f)
+        assertEquals(361f, upright.middle, 0.1f)
+        assertEquals(575f, upright.words, 0.1f)
         assertEquals(1f, upright.scale)
         val side = sidePlacesFor(915f, 412f, bar = 44f, right = 8f, words = 30f, buttons = 72f + 64f)
         assertTrue("${side.words}", side.words + 30 <= side.buttons - 23.99f)
@@ -72,8 +72,8 @@ class StageTest {
         assertEquals(1f, places.scale)
         assertEquals(630f, places.column, 0.1f)
         assertEquals(380f, places.widest, 0.1f)
-        assertEquals(133f, places.words, 0.1f)
-        assertEquals(240f, places.buttons, 0.1f)
+        assertEquals(99f, places.words, 0.1f)
+        assertEquals(256f, places.buttons, 0.1f)
     }
 
     @Test fun `on its side the orb, the words and the buttons never meet, and stay in the window`() {

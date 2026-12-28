@@ -195,7 +195,7 @@ class DriveTest {
         assertEquals(Phase.CAR, drive.phase)
     }
 
-    /** He taps Start driving with the car still off, and is asked for his finger, and then the ignition comes on. */
+    /** He taps Hands-free mode with the car still off, and is asked for his finger, and then the ignition comes on. */
     private fun ignition(after: Long, link: Long = 0, before: () -> Unit) {
         sent.clear()
         start(carHere = false)
@@ -471,6 +471,43 @@ class DriveTest {
         car(false)
         sent.clear()
         drive.unlock()
+        pass()
+        assertEquals(emptyList<Any>(), sentNow())
+    }
+
+    @Test fun `turned off by him big things are locked at once, and stay so on the next connection`() {
+        unlocked()
+        drive.relock()
+        pass()
+        assertFalse(drive.big)
+        assertEquals(listOf(resume(big = false)), sentNow())
+        assertEquals(1, challenges.size)
+        say("drive", "on" to true, "big" to false)
+        assertFalse(drive.big)
+        lose()
+        connect()
+        assertEquals(listOf(resume(big = false)), sentNow())
+        // It takes his fingerprint to have them back.
+        drive.unlock()
+        pass()
+        assertEquals(listOf(ask), sentNow())
+    }
+
+    @Test fun `turned off with no link they are locked here, and through a stop or with no drive nothing is said`() {
+        unlocked()
+        lose()
+        drive.relock()
+        pass()
+        assertFalse(drive.big)
+        connect()
+        assertEquals(listOf(resume(big = false)), sentNow())
+        car(false)
+        sent.clear()
+        drive.relock()
+        pass()
+        end()
+        sent.clear()
+        drive.relock()
         pass()
         assertEquals(emptyList<Any>(), sentNow())
     }

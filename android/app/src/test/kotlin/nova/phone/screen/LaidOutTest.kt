@@ -1,6 +1,9 @@
 package nova.phone.screen
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Insets
 import android.graphics.Rect
 import android.view.View
@@ -8,6 +11,7 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.Switch
 import android.widget.TextView
 import nova.phone.Look
 import nova.phone.Waiting
@@ -25,6 +29,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * What only shows once Android itself lays a screen out, on a phone the size of a Galaxy S25 Ultra. The ring's
@@ -81,7 +88,7 @@ class LaidOutTest {
         val laid = text.layout
         for (line in 0 until laid.lineCount) {
             // But for the space it ends with, of which nothing is seen.
-            assertTrue("$of: line $line of $words fits", laid.getLineMax(line) <= text.width - text.paddingLeft - text.paddingRight + 1)
+            assertTrue("$of: line $line of $words fits", laid.getLineMax(line) <= text.width - text.compoundPaddingLeft - text.compoundPaddingRight + 1)
             val end = laid.getLineEnd(line)
             assertTrue("$of: $words is cut at $end", end == words.length || words[end - 1] == ' ')
         }
@@ -113,33 +120,33 @@ class LaidOutTest {
         for (one in boxes) assertFalse("$of: ${(one as? TextView)?.text} at ${one.box()} is on the orb at $orb", Rect.intersects(orb, one.box()))
     }
 
-    @Test fun `Start driving is easy to hit on the first screen, whatever else it says`() = each { width, height, of ->
+    @Test fun `Hands-free mode is easy to hit on the first screen, whatever else it says`() = each { width, height, of ->
         for (words in listOf("Tap to talk", "Listening", "Can't reach Nova", "Nova isn't allowed to use the microphone.",
             "Nova doesn't know this phone. Add it again in settings.")) {
-            check(laid(width, height, driving = false) { show(Look(Face.IDLE, words)) }, "$of, $words", "Start driving", words)
+            check(laid(width, height, driving = false) { show(Look(Face.IDLE, words)) }, "$of, $words", "Hands-free mode", words)
         }
         for (words in listOf("Tap to talk", "Can't reach Nova")) {
-            for (line in listOf("Pick your car in Settings first", "Allow nearby devices so Nova knows your car", "Couldn't start. Try again.")) {
-                val stage = laid(width, height, driving = false) { show(Look(Face.IDLE, words, newer = "https://github.com/"), line = line) }
-                check(stage, "$of, $line", "Start driving", words, line)
+            for (line in listOf("Turn on Bluetooth", "Pick your car in Settings first", "Allow nearby devices so Nova knows your car", "Couldn't start. Try again.")) {
+                val stage = laid(width, height, driving = false) { show(Look(Face.IDLE, words, newer = "https://github.com/"), under = Under.Line(line)) }
+                check(stage, "$of, $line", "Hands-free mode", words, line)
             }
         }
     }
 
-    @Test fun `word of a newer app is above Start driving, clear of Nova's words`() = each { width, height, of ->
+    @Test fun `word of a newer app is above Hands-free mode, clear of Nova's words`() = each { width, height, of ->
         val stage = laid(width, height, driving = false) { show(Look(Face.IDLE, "Tap to talk", newer = "https://github.com/")) }
-        check(stage, of, "Start driving", "Tap to talk", "New version")
+        check(stage, of, "Hands-free mode", "Tap to talk", "New version")
         whole(stage.newer, of)
         assertTrue("$of: ${stage.newer.bottom} is above ${stage.big.top}", stage.newer.bottom <= stage.big.top - 8 * density)
         assertEquals("$of: in the middle", stage.big.box().exactCenterX(), stage.newer.box().exactCenterX(), 2f)
     }
 
-    @Test fun `End driving is easy to hit whatever the drive waits for, with every word whole`() = each { width, height, of ->
+    @Test fun `End hands-free is easy to hit whatever the drive waits for, with every word whole`() = each { width, height, of ->
         val words = Waiting.entries.map { it.words } + listOf("Tap to talk", "Tap to stop", "Listening", "You're on a call", "Can't reach Nova", "",
             "Nova doesn't know this phone. Add it again in settings.")
         for (each in words) {
             val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, each)) }
-            check(stage, "$of, $each", "End driving", *listOf(each).filter { it.isNotEmpty() }.toTypedArray())
+            check(stage, "$of, $each", "End hands-free", *listOf(each).filter { it.isNotEmpty() }.toTypedArray())
             // There is no way out of a drive's screen but its end.
             assertEquals(View.GONE, stage.gear.visibility)
         }
@@ -147,20 +154,115 @@ class LaidOutTest {
 
     @Test fun `word of a newer app is left for after the drive`() = each { width, height, of ->
         val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, "Say Hey Nova", newer = "https://github.com/")) }
-        check(stage, of, "End driving", "Say Hey Nova")
+        check(stage, of, "End hands-free", "Say Hey Nova")
         assertEquals(of, View.GONE, stage.newer.visibility)
     }
 
-    @Test fun `Unlock is easy to hit, and what he has to do for the key is there to be read`() = each { width, height, of ->
-        for (words in listOf("Say Hey Nova", "Not hearing anything", "Listening", "You're on a call")) {
-            val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, words), line = "Big things are locked", unlock = true) }
-            check(stage, "$of, $words", "End driving", words, "Big things are locked", "Unlock")
-            whole(stage.unlock, of)
-            assertTrue("$of: Unlock is ${stage.unlock.height} high", stage.unlock.height >= 64 * density)
-            for (line in listOf("Approve this phone's fingerprint in the notification", "Set a screen lock to unlock big things",
-                "Your car isn't connected yet")) {
-                check(laid(width, height, driving = true) { show(Look(Face.IDLE, words), line = line) }, "$of, $words", "End driving", words, line)
+    @Test fun `the one place on a drive has the switch, or what he has to do first, whole and clear of all else`() = each { width, height, of ->
+        for (words in listOf("Say Hey Nova", "Not hearing anything", "Listening", "You're on a call", "")) {
+            val said = listOf(words).filter { it.isNotEmpty() }
+            for (on in listOf(true, false)) {
+                val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, words), under = Under.Access(on)) }
+                check(stage, "$of, $words", "End hands-free", *(said + "Full access").toTypedArray())
+                val access = stage.access
+                assertEquals("$of: Full access is on one line", 1, access.layout.lineCount)
+                assertTrue("$of: Full access is ${access.height} high", access.height >= 48 * density - 1)
+                assertEquals("$of: in the middle", stage.big.box().exactCenterX(), access.box().exactCenterX(), 2f)
+                // All of the row, with the switch at its end.
+                assertTrue("$of: Full access is ${access.width} wide", access.width >= access.layout.getLineWidth(0) + 58 * density - 1)
             }
+            for (line in listOf("Approve this phone's fingerprint in the notification", "Set a screen lock to use full access",
+                "Your car isn't connected yet", "Bluetooth is off")) {
+                val stage = laid(width, height, driving = true) { show(Look(Face.IDLE, words), under = Under.Line(line)) }
+                check(stage, "$of, $words", "End hands-free", *(said + line).toTypedArray())
+            }
+        }
+    }
+
+    @Test fun `what shows whether there is full access is a switch to TalkBack too, and only shows it`() {
+        val stage = Stage(context, driving = true)
+        var taps = 0
+        stage.access.setOnClickListener { taps++ }
+        for (on in listOf(false, true, false)) {
+            stage.show(Look(Face.IDLE, "Say Hey Nova"), under = Under.Access(on))
+            val info = stage.access.createAccessibilityNodeInfo()
+            assertEquals(Switch::class.java.name, info.className)
+            assertEquals("Full access", info.text.toString())
+            assertTrue(info.isCheckable && info.isClickable)
+            assertEquals(on, info.isChecked)
+            assertEquals(if (on) "on" else "off", info.stateDescription)
+            // A tap is only passed on. What it leads to is for the brain to say.
+            stage.access.performClick()
+            assertEquals(on, stage.access.on)
+        }
+        assertEquals(3, taps)
+    }
+
+    @Test fun `all is where the picture has it, on a phone of the picture's size`() {
+        fun at(view: View) = view.box().run { listOf(left, top, right, bottom).map { it / density } }
+        fun near(expected: List<Float>, view: View) {
+            val there = at(view)
+            for ((one, other) in expected.zip(there)) assertEquals("$expected and $there", one, other, 1.5f)
+        }
+        val upright = laid((412 * density).toInt(), (860 * density).toInt(), driving = true) {
+            show(Look(Face.IDLE, "Say Hey Nova"), under = Under.Access(true))
+        }
+        near(listOf(24f, 744f, 388f, 816f), upright.big)
+        assertEquals(650f, at(upright.access)[1], 1.5f)
+        assertEquals(698f, at(upright.access)[3], 1.5f)
+        val side = laid((860 * density).toInt(), (412 * density).toInt(), driving = true) {
+            show(Look(Face.IDLE, "Say Hey Nova"), under = Under.Access(true))
+        }
+        near(listOf(460f, 256f, 800f, 328f), side.big)
+        assertEquals(158f, at(side.access)[1], 1.5f)
+        assertEquals(206f, at(side.access)[3], 1.5f)
+    }
+
+    /** What is drawn of something [width] by [height], by how much of the black behind each pixel lets through. */
+    private fun drawn(width: Int, height: Int, what: (Canvas) -> Unit): (Int, Int) -> Int {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        what(Canvas(bitmap))
+        return { x, y -> Color.alpha(bitmap.getPixel(x, y)) }
+    }
+
+    @Test fun `the large button's edge is one even hairline, a little lighter at the top, with ends which are half circles`() {
+        val (width, height, hairline) = listOf(900, 216, 3)
+        val alpha = drawn(width, height) { canvas ->
+            SoftPill(hairline).apply { setBounds(0, 0, width, height) }.draw(canvas)
+        }
+        val half = height / 2
+        for (x in half..width - half step 40) {
+            // Each over the button's own 3.5% of white: 17% of it, and 10% more at the very top.
+            for (row in 0 until hairline) {
+                assertEquals("the top at $x, $row", 71f, alpha(x, row).toFloat(), 3f)
+                assertEquals("the bottom at $x, $row", 51f, alpha(x, height - 1 - row).toFloat(), 2f)
+            }
+            for (row in listOf(hairline, half, height - 1 - hairline)) assertEquals("inside at $x, $row", 9f, alpha(x, row).toFloat(), 1f)
+        }
+        // Round either end, a degree at a time: nothing beyond the half circle, and the edge along all of it.
+        for (degree in 90..270) for (left in listOf(true, false)) {
+            fun at(radius: Double): Int {
+                val across = -cos(degree * PI / 180) * radius
+                val x = if (left) half - across else width - half + across
+                return alpha(x.toInt().coerceIn(0, width - 1), (half - sin(degree * PI / 180) * radius).toInt().coerceIn(0, height - 1))
+            }
+            assertEquals("outside at $degree", 0, at(half + 2.0))
+            assertTrue("the edge at $degree: ${at(half - 1.5)}", at(half - 1.5) in 42..75)
+            assertTrue("inside at $degree: ${at(half - 6.0)}", at(half - 6.0) in 8..10)
+        }
+    }
+
+    @Test fun `the switch's knob is to the right with it on, and to the left with it off`() {
+        val access = AccessSwitch(context)
+        access.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
+        access.layout(0, 0, access.measuredWidth, access.measuredHeight)
+        for (on in listOf(true, false)) {
+            access.on = on
+            val alpha = drawn(access.width, access.height) { access.draw(it) }
+            val from = access.width - access.paddingRight - (44 * density).toInt()
+            fun at(across: Float) = alpha(from + (across * density).toInt(), access.height / 2)
+            assertEquals("the knob with it $on", 255, at(if (on) 31f else 13f))
+            assertTrue("the rest with it $on", at(if (on) 13f else 31f) in 20..200)
         }
     }
 
@@ -174,11 +276,11 @@ class LaidOutTest {
     }
 
     @Test fun `until the phone has been added there is nothing to start`() = each { width, height, _ ->
-        val stage = laid(width, height, driving = false) { show(Look(Face.IDLE, "Tap to talk"), first = true, line = "Pick your car in Settings first") }
+        val stage = laid(width, height, driving = false) { show(Look(Face.IDLE, "Tap to talk"), first = true, under = Under.Line("Pick your car in Settings first")) }
         assertEquals(listOf(stage.orb, stage.welcome), stage.all().filter { it.visibility == View.VISIBLE })
     }
 
-    // What the driving screen says of the lock
+    // What the one place on a drive's screen has
 
     private class Asked(val drive: Drive, val say: (String?) -> Unit)
 
@@ -192,20 +294,27 @@ class LaidOutTest {
         }
     }
 
-    private fun line(drive: Drive, linked: Boolean = true, secure: Boolean = true) = driveLine(drive, linked, secure)
+    private fun under(drive: Drive, linked: Boolean = true, secure: Boolean = true, car: Boolean = true, bluetooth: Boolean = true) =
+        underOnDrive(drive, linked, secure, car, bluetooth)
 
-    @Test fun `it says that big things are locked while they are, on a drive with a link`() {
+    @Test fun `it has the switch for full access as the brain says it stands, on a drive with a link`() {
         val inCar = drive()
-        val walk = drive(carHere = false)
-        for (on in listOf(inCar, walk)) assertEquals("Big things are locked", line(on.drive))
-        assertNull(line(inCar.drive, linked = false))
-        inCar.say(null)
-        assertNull(line(inCar.drive))
+        val walk = drive(carHere = false).also { it.drive.headset(true) }
+        for (on in listOf(inCar, walk)) {
+            assertEquals(Under.Access(false), under(on.drive))
+            assertNull(under(on.drive, linked = false))
+            on.say(null)
+            assertEquals(Under.Access(true), under(on.drive))
+            assertNull(under(on.drive, linked = false))
+            // The question he is asked, and cancels, leaves it off.
+            on.drive.unlock()
+            assertEquals(Under.Access(false), under(on.drive))
+        }
         val stopped = drive().drive
         stopped.car(false)
-        assertNull(line(stopped))
+        assertNull(under(stopped))
         stopped.end()
-        assertNull(line(stopped))
+        assertNull(under(stopped))
     }
 
     @Test fun `until he has approved the phone's key it says where to`() {
@@ -213,31 +322,37 @@ class LaidOutTest {
         on.say("no_key")
         on.drive.key(byteArrayOf(1))
         // Which comes before all else there is to say.
-        for (secure in listOf(true, false)) assertEquals("Approve this phone's fingerprint in the notification", line(on.drive, secure = secure))
+        for (secure in listOf(true, false)) {
+            assertEquals(Under.Line("Approve this phone's fingerprint in the notification"), under(on.drive, secure = secure))
+        }
         on.say("no_key")
-        assertEquals("Big things are locked", line(on.drive))
+        assertEquals(Under.Access(false), under(on.drive))
     }
 
-    @Test fun `with no screen lock on the phone it says to set one, as nothing else can unlock them`() {
+    @Test fun `with no screen lock on the phone it says to set one, as nothing else can turn full access on`() {
         for (carHere in listOf(true, false)) {
             val on = drive(carHere)
-            assertEquals("Set a screen lock to unlock big things", line(on.drive, secure = false))
-            assertFalse(line(on.drive, linked = false, secure = false) == "Set a screen lock to unlock big things")
+            assertEquals(Under.Line("Set a screen lock to use full access"), under(on.drive, secure = false))
+            assertNull(under(on.drive, linked = false, secure = false))
         }
     }
 
-    @Test fun `on a walk nobody meant it says that the car isn't there, until it is or there are headphones`() {
+    @Test fun `on a walk nobody meant it says that the car isn't there, or why, until it is or there are headphones`() {
         val on = drive(carHere = false)
-        assertEquals("Your car isn't connected yet", line(on.drive, linked = false))
-        // Big things come first.
-        assertEquals("Big things are locked", line(on.drive))
-        on.say(null)
-        assertEquals("Your car isn't connected yet", line(on.drive))
+        for (big in listOf(false, true)) {
+            if (big) on.say(null)
+            assertEquals(Under.Line("Your car isn't connected yet"), under(on.drive))
+            assertEquals(Under.Line("Bluetooth is off"), under(on.drive, bluetooth = false))
+            // With no link there is nothing.
+            assertNull(under(on.drive, linked = false))
+            // Nor is there a car to wait for before he has picked one.
+            assertEquals(Under.Access(big), under(on.drive, car = false, bluetooth = false))
+        }
         on.drive.headset(true)
-        assertNull(line(on.drive))
+        assertEquals(Under.Access(true), under(on.drive))
         val joined = drive(carHere = false).drive
         joined.car(true)
-        assertNull(line(joined, linked = false))
+        assertEquals(Under.Access(false), under(joined, bluetooth = false))
     }
 
     private fun ViewGroup.all(): List<View> = (0 until childCount).map(::getChildAt)

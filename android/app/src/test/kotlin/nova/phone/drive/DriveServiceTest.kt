@@ -26,7 +26,7 @@ class DriveServiceTest {
         assertEquals("Listening for Hey Nova", noticeFor(Phase.CAR, Waiting.FOR_WORD))
         assertEquals("Waiting for the car", noticeFor(Phase.STOPPED, Waiting.FOR_CAR))
         assertEquals("Walking: tap to talk", noticeFor(Phase.WALK, null))
-        assertEquals("Driving mode off", noticeFor(Phase.OFF, null))
+        assertEquals("Hands-free is off", noticeFor(Phase.OFF, null))
     }
 
     @Test fun `it doesn't say that it listens where it can't`() {

@@ -19,6 +19,9 @@ private const val LOCKED = "Big things are locked"
  * locked, or that his car isn't there, so that nothing is listened for. With no link none of the first three is said, as
  * nothing could be done about it. A walk he meant has headphones.
  */
+fun underOnDrive(drive: Drive, linked: Boolean, secure: Boolean, car: Boolean, bluetooth: Boolean): Under? =
+    driveLine(drive, linked, secure)?.let(Under::Line)
+
 fun driveLine(drive: Drive, linked: Boolean, secure: Boolean): String? {
     val locked = drive.phase.how != null && !drive.big && linked
     return when {
@@ -48,7 +51,7 @@ class DriveActivity : Activity() {
         // The microphone was allowed before the drive began, and Android ends an app it is taken from.
         stage.orb.setOnClickListener { switchboard.tap {} }
         stage.big.setOnClickListener { switchboard.drive.end() }
-        stage.unlock.setOnClickListener { switchboard.drive.unlock() }
+        stage.access.setOnClickListener { switchboard.drive.unlock() }
         setContentView(stage)
         // Out of the app, as there is no other screen to go back to while the drive is on.
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { moveTaskToBack(true) }
@@ -79,7 +82,7 @@ class DriveActivity : Activity() {
         }
         stage.keepScreenOn = drive.phase.how != null
         val line = driveLine(drive, switchboard.linked, getSystemService(KeyguardManager::class.java).isDeviceSecure)
-        stage.show(switchboard.look, line = line, unlock = line == LOCKED)
+        stage.show(switchboard.look, under = line?.let(Under::Line))
     }
 }
 
