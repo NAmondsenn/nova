@@ -82,7 +82,7 @@ class NamedTest {
 
     @Test fun `a name is looked for round about and everywhere, and opened at the point under its own name`() {
         placing.place(asked) { opened += it }
-        assertEquals(listOf(Box(54.5, 2.0, 56.5, 5.0), null), looks.map { it.first })
+        assertEquals(listOf(boxAround(HERE.latitude, HERE.longitude), null), looks.map { it.first })
         looks[0].second(emptyList())
         pass()
         assertEquals(0, opened.size)
