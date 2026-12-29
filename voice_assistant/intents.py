@@ -82,7 +82,7 @@ JOURNEY_HOW = {"on foot": "walking", "by foot": "walking", "by bike": "cycling",
                "by car": "driving", "by bus": "transit", "by train": "transit", "by public transport": "transit",
                "on public transport": "transit"}
 # "For" only comes after an app, as "directions for making bread" are no journey.
-TAKE_ME = (r"(?:(?:take (?:me|us)|(?P<drive>drive) (?:me|us)|(?:start |begin )?navigat(?:e|ing|ion)|"
+TAKE_ME = (r"(?:(?:take (?:me|us)|(?P<drive>drive) (?:me|us)|(?:start |begin )?navigat(?:e|ing|ion)(?: me| us)?|"
            r"(?:(?:get|give) me )?directions) (?:to |(?=home\b))|"
            r"open (?:up )?(?:google )?(?P<app>maps|waze) (?:to |for |(?=home\b)))")
 # "Take me to the settings" is no journey, nor is a place's last word how he travels: Claude's to work out.

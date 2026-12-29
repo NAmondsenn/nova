@@ -2090,6 +2090,7 @@ def _at_phone(text, can=True, **kwargs):
 @pytest.mark.parametrize("text, place, mode, app", [
     ("Take me to work.", "work", "driving", "best"), ("Take me home.", "home", "driving", "best"),
     ("Please take me to my gran's.", "my gran's", "driving", "best"),
+    ("Navigate me to the closest petrol station.", "the closest petrol station", "driving", "best"),
     ("Navigate to the Harbour Market.", "the harbour market", "driving", "best"),
     ("Navigate home.", "home", "driving", "best"), ("Start navigation to uni.", "uni", "driving", "best"),
     ("Directions to the train station.", "the train station", "driving", "best"),
