@@ -68,8 +68,8 @@ from voice_assistant.config import CHOICES, limit_problem
 from voice_assistant.google_calendar import READ_FAILURES, SignInNeeded, _as_said, _sign_in_said
 from voice_assistant.google_places import WIDEST, Found
 from voice_assistant.home_assistant import ANY_ENTITY, HomeAssistant, NoJourneys, NotAllowed, journey_place
-from voice_assistant.place_names import (TELLS_NOTHING, Meant, asked_for, has_the_name, is_asked_for, is_the_station, same_name,
-                                         shop, with_his_word)
+from voice_assistant.place_names import (TELLS_NOTHING, Meant, asked_for, has_the_name, is_asked_for, is_long_for, kind_types,
+                                         same_name, shop, station_type, with_his_word)
 from voice_assistant.protocol import JOURNEY_APPS
 
 # Logger setup
@@ -114,6 +114,11 @@ MOST_CLOSE = 20
 # for him to be asked: less than half as far, and by at least so many metres.
 BIG_WITHIN = 15000
 NEARER_BY = 800
+# And how much sooner he is there, as the way there may be no shorter: in less than two thirds of the time, and by at least
+# so many seconds.
+SOONER_THAN, SOONER_BY = 2 / 3, 180
+# What a station is looked for by where none has the name Claude has for it, by Google's type.
+ANY_STATION = {"train_station": "railway station", "bus_station": "bus station"}
 # How many places are looked through for the one a name was meant as.
 MOST_FOUND = 5
 # How long, in seconds, a journey's time stands for a yes to "Is that the one?", before it is worked out again.
@@ -161,6 +166,13 @@ STREET_ENDS = {*STREETS.values(), "Way", "Row", "Hill", "Parade", "Terrace"}
 # A whole address: a number, a street and what comes after it, which is its town.
 ADDRESS = re.compile(rf"[0-9]+[a-z]?,? .+ (?:{'|'.join([*STREET_ENDS, *STREETS])})\b,? (?!.*\b(?:{'|'.join([*STREET_ENDS, *STREETS])})$)(?P<town>[a-z].*)",
                      re.IGNORECASE)
+# What says which unit or floor of a building a shop is in, and not where that is: "Unit 3-4", "Shop 2B", "Lower Ground".
+UNIT = re.compile(r"\b(?:unit|shop|suite|kiosk|stall|store|level|floor|flat|block|no\.?)s?(?: ?\d+[a-z]?| [a-z])\b"
+                  r"(?: ?[-\u2013/&] ?(?:\d+[a-z]?|[a-z])\b)*", re.IGNORECASE)
+FLOOR = re.compile(r"\b(?:(?:lower|upper) ground(?: floor)?|(?:lower |upper )?(?:ground|first|second|third|top|\d(?:st|nd|rd|th)) floor)\b",
+                   re.IGNORECASE)
+# Words of a shop's name which an address may have after the building's.
+SHOP_WORDS = {"local", "express", "metro", "superstore"}
 # The soonest a moved reminder may ring, from the look which moved it.
 MOVE_AT_LEAST = 60
 # How long the user must still be away, after the first reading which had him gone, before he is taken to have left:
@@ -381,7 +393,9 @@ class _End:
     def with_town(self) -> str:
         """What it is called, with its town if that isn't in it already: he is asked whether it is the one."""
         words = set(re.findall(r"\w+", self.said.casefold()))
-        return f"{self.said}, {self.town}" if set(re.findall(r"\w+", self.town.casefold())) - words else self.said
+        its_own = not set(re.findall(r"\w+", self.town.casefold())) - words or (
+            self.said.endswith(" station") and _names_town(self.said, self.town))
+        return self.said if its_own else f"{self.said}, {self.town}"
 
     @property
     def asked(self) -> str:
@@ -495,7 +509,9 @@ def _is_guess(words: str, place: Meant) -> bool:
     """Whether a name is one the quick answer made of other words than his, a town he said with them aside."""
     by = IN_TOWN.search(words) or ADDRESS.fullmatch(words)
     name = re.sub(r"(?:\s+in|,)\s*$", "", words[:by.start("town")], flags=re.IGNORECASE) if by else words
-    return place.quick and not any(same_name(each, place.name) for each in (words, name))
+    # "Pharmacy" is what he said with "chemist".
+    same_kind = place.what == "kind" and kind_types(name) and kind_types(name) == kind_types(place.name)
+    return place.quick and not same_kind and not any(same_name(each, place.name) for each in (words, name))
 
 
 def _is_sure(words: str, place: _End, by_road: Optional[float], agreed: bool = False) -> bool:
@@ -574,9 +590,53 @@ def _parts(address: str) -> List[str]:
     return parts
 
 
-def _where(address: str) -> Tuple[str, str, str]:
+def _in_small_letters(part: str) -> str:
+    """A part of an address with what is all in capitals as it's written elsewhere: "MARKET PLACE". "BP" stays as it is."""
+    loud = [word for word in part.split() if word.isupper() and word.isalpha()]
+    if not any(len(word) > 3 for word in loud):
+        return part
+    return " ".join(word if word not in loud else word.lower() if word.lower() in SMALL_WORDS
+                    else word if len(word) < 3 and word not in ("ST", "RD") else word.capitalize() for word in part.split())
+
+
+def _street(part: str, name: str) -> str:
+    """
+    A street or a building of a shop's address as somebody would say it: with no number, unit or floor, and without the
+    shop's name, which Google may have in it once more, in capitals.
+
+    Args:
+        part: The part of the address: "Unit 3 North Rd", "TESCO METRO MARKET PLACE".
+        name: The shop's name.
+
+    Returns:
+        "North Road", "Market Place", or "" if nothing worth saying is left.
+    """
+    words = FLOOR.sub(" ", UNIT.sub(" ", part)).split()
+    its_name = set(re.findall(r"[\w']+", name.casefold())) | SHOP_WORDS
+    loud = [word for word in words if word.isupper() and word.isalpha() and len(word) > 1]
+    calm = [word for word in words if word not in loud]
+    if loud and calm and {word.casefold() for word in loud} <= {word.casefold() for word in calm} | its_name:
+        # It says again what is there already.
+        words = calm
+    while words and words[0] in loud and words[0].casefold() in its_name:
+        words = words[1:]
+    while len(words) > 1 and words[-1].casefold() in SHOP_WORDS:
+        words.pop()
+    street = _in_full(_in_small_letters(re.sub(r"^\d+\w?(?:\s?[-\u2013/]\s?\d+\w?)?(?:\s+|$)", "", " ".join(words))))
+    street = street.strip(" -&/")
+    if not re.search(r"[^\W\d_]", street):
+        return ""
+    again = {word.casefold() for word in street.split()} <= its_name and street.split()[-1] not in STREET_ENDS
+    return "" if again else street
+
+
+def _where(address: str, name: str = "") -> Tuple[str, str, str]:
     """
     Which of a chain's branches one is, from its address as Google writes it: "2 Example Rd, Leeds LS1 1AA, UK".
+
+    Args:
+        address: The address.
+        name: The shop's name, which isn't said again as a part of where it is.
 
     Returns:
         How that is said, " on Example Road", " at Example Retail Park" or " in Leeds", or "" if it can't be told. And
@@ -585,11 +645,18 @@ def _where(address: str) -> Tuple[str, str, str]:
     parts = _parts(address)
     if not parts:
         return "", "", ""
-    town = parts[-1]
+    town = _in_small_letters(parts[-1])
     if len(parts) == 1:
         return f" in {town}", "", town
-    street = _in_full(re.sub(r"^\d+\w?(?:\s?[-\u2013/]\s?\d+\w?)?\s+", "", parts[-2]))
+    street = next(filter(None, (_street(part, name) for part in reversed(parts[:-1]))), "")
+    if not street:
+        return "", "", town
     return f" {'on' if street.split()[-1] in STREET_ENDS else 'at'} {street}", street, town
+
+
+def _station_name(name: str) -> str:
+    """A station's name with the word, where Google has it by its town's alone: "Newcastle station"."""
+    return name if re.search(r"\b(?:station|interchange)\b", name, re.IGNORECASE) else f"{name} station"
 
 
 def _minutes(seconds: int) -> int:
@@ -1293,8 +1360,11 @@ class Journeys:
         parts = _closest_of(name)
         name = parts[0] if parts and parts[0] else name
         town = in_town["town"].strip() if in_town else place.town if place is not None and _names_town(said, place.town) else ""
-        # Not known for a chain or a kind it is taken for a chain, so what is found with another name is asked about.
+        # Not known for a chain or a kind it is taken for a chain, so what is found with another name is asked about. But
+        # his own word for a kind says that it is one.
         what = "chain" if place is None or place.one_place else place.what
+        if kind_types(words) and what == "chain":
+            name, what = ARTICLES.sub("", words), "kind"
         if what == "chain":
             name = with_his_word(name, words)
         return Meant(_capitals(name) if what == "chain" else name, _capitals(town), "", what)
@@ -1338,26 +1408,36 @@ class Journeys:
                       is_town=place.what == "town", guessed=_is_guess(end.activity, place))
         if ANY_ENTITY.fullmatch(end.kept.lower()):
             return replace(end, kept=end.activity, said=end.activity)
-        railway = is_the_station(place.name, place.town)
+        station = station_type(place.name, place.town)
+        # Whether his own words say station and nothing else, but for a town.
+        any_station = bool(station) and station_type(end.activity, said_town) == station
 
         def fits(each: Found) -> bool:
             # It has the name. "The station" is a railway one, which may be called by its town alone. And a town is a
             # town, and not what is called after it.
-            return ((not railway or "train_station" in each.types) and (each.is_town or not end.is_town)
-                    and (has_the_name(place.name, each.name, place.town) or railway and _same_town(each.name, place.town)))
+            return ((not station or station in each.types) and (each.is_town or not end.is_town)
+                    and (has_the_name(place.name, each.name, place.town) or station and _same_town(each.name, place.town)))
 
         # By its name alone first, round where he is, as Google passes that over for a town in the words. Only where there
         # is none near is Claude's town asked for, or where he said one, or is nowhere that is known.
         alone = near is not None and not its_own and not said_town and name != whole
-        fitting, looked = [], False
-        for text in ([name] if alone else []) + [whole or end.kept]:
+        fitting, stations, looked = [], [], False
+        texts = ([name] if alone else []) + [whole or end.kept]
+        if any_station and near is not None and not said_town:
+            texts.append(ANY_STATION[station])
+        for text in texts:
+            by_type = text in ANY_STATION.values()
             try:
-                found = self._search(text, near, WIDEST, MOST_FOUND) if self.find_places is not None else None
+                found = self._search(text, near, CLOSE if by_type else WIDEST, MOST_FOUND,
+                                     closest=by_type) if self.find_places is not None else None
             except _Refused:
                 # Google Maps takes the name as well.
                 found = None
             looked = looked or found is not None
-            fitting += [each for each in (each._replace(name=_in_full(each.name)) for each in found or ()) if fits(each)]
+            found = [each._replace(name=_in_full(each.name)) for each in found or ()]
+            stations += [each for each in found if station in each.types]
+            # Where none has the name, "the station" is the nearest there is.
+            fitting += stations if by_type else [each for each in found if fits(each)]
             if any(_apart(near, each.spot) <= NEAR for each in fitting if near is not None):
                 break
 
@@ -1366,19 +1446,29 @@ class Journeys:
             return (any(_names_town(said, part) for part in its), same_name(place.name, each.name),
                     start is not None and _apart(start, each.spot) <= NEAR, any(_same_town(part, place.town) for part in its))
 
+        # Of two which fit as well, "the station" is the nearer one.
+        if any_station and start is not None:
+            fitting.sort(key=lambda each: _apart(start, each.spot))
         one = max(fitting, key=fit, default=None)
+        if one is not None and any_station and (said_town or start is not None and _apart(start, one.spot) <= min(
+                _apart(start, each.spot) for each in stations)):
+            # The nearest station is what "the station" says, whichever name Claude has for it.
+            end = replace(end, guessed=False)
         if one is not None:
+            its_name = _station_name(one.name) if station else one.name
+            its_name = place.name if is_long_for(one.name, place.name) else its_name
             there = _clean(_where(one.address)[2]) or end.town
             if there and not end.is_town and not (end.kept == whole and _same_town(there, place.town)):
                 # It goes by the town it is in, whichever Claude took that to be.
                 end = replace(end, kept=_clean(f"{place.name}, {there}"))
-            end = replace(end, said=_capitals(_clean(one.name)) or end.said, town=there, parts=tuple(_parts(one.address)),
+            end = replace(end, said=_capitals(_clean(its_name)) or end.said, town=there, parts=tuple(_parts(one.address)),
                           point=one.spot,
                           is_town=end.is_town or one.is_town and same_name(place.name, one.name),
                           away=_apart(start, one.spot) if start else None)
         end = replace(end, found=one is not None if looked else None)
         # A town goes by its name, and a place in the town he is in without that.
-        if end.town and not end.is_town and not _same_town(end.town, town) and not same_name(end.town, end.said):
+        if (end.town and not end.is_town and not _same_town(end.town, town) and not same_name(end.town, end.said)
+                and not (station and _names_town(end.said, end.town))):
             end = replace(end, said=f"{end.said}, {end.town}")
         return end
 
@@ -1408,7 +1498,10 @@ class Journeys:
         elif near is not None:
             found = [each for each in found if _apart(near, each.spot) <= NEAR]
         if not found:
-            what = _clean(place.name) if place.what == "chain" else f"any {_clean(place.name)}"
+            what = _clean(place.name)
+            if place.what == "kind":
+                some = "any" if not kind_types(what) or what.endswith("s") else "an" if what[0].lower() in "aeiou" else "a"
+                what = f"{some} {what}"
             where = f"in {_clean(place.town)}" if place.town else f"near {by.said}" if by else "near you"
             raise _Refused(f"I couldn't find {what} {where}.")
 
@@ -1435,8 +1528,11 @@ class Journeys:
                 small = None
 
         def as_end(each: Found) -> _End:
-            name, (where, street, part) = _clean(each.name) or _clean(place.name), _where(each.address)
+            name = _clean(each.name) or _clean(place.name)
+            where, street, part = _where(each.address, name)
             said = f"{'' if name.lower().startswith('the ') else 'the '}{name}"
+            if place.what == "kind" and "train_station" in kind_types(place.name):
+                said = _station_name(name)
             if by is not None:
                 said, where = f"{said} nearest to {by.said}", f",{where}" if where else ""
             said += where
@@ -1455,7 +1551,8 @@ class Journeys:
     def _all_close(self, place: Meant, name: str, there: str, near: Optional[Tuple[float, float]]) -> List[Found]:
         """
         Those of a chain or a kind which are about. For a chain Google is asked in two ways at once: for the closest,
-        which may all be cash machines and small shops, and for those which fit the words best, which are the big ones.
+        which may all be cash machines and small shops, and for those which fit the words best, which are the big ones. For
+        a kind Google has a type for only those of the type count, and the second is asked where the first has none.
 
         Args:
             place: What is wanted.
@@ -1466,7 +1563,9 @@ class Journeys:
         Raises:
             _Refused: If no search could be made.
         """
-        ways = [(name, True), (place.name, False)] if place.what == "chain" and near is not None else [(name, True)]
+        both = [(name, True), (place.name, False)] if near is not None else [(name, True)]
+        ways = both if place.what == "chain" else both[:1]
+        types = set(kind_types(place.name)) if place.what == "kind" else set()
 
         def one_way(way: Tuple[str, bool]) -> Union[List[Found], _Refused]:
             try:
@@ -1476,6 +1575,17 @@ class Journeys:
 
         with ThreadPoolExecutor(len(ways), thread_name_prefix="places") as pool:
             answers = list(pool.map(one_way, ways))
+        if types and isinstance(answers[0], list):
+            def of_type(some: List[Found]) -> List[Found]:
+                return [each for each in some if types & set(each.types)]
+
+            some = of_type(answers[0])
+            if some or len(both) == 1:
+                return some
+            second = one_way(both[1])
+            if isinstance(second, _Refused):
+                raise second
+            return of_type(second)
         lists = [answer for answer in answers if isinstance(answer, list)]
         if not lists:
             raise answers[0]
@@ -1578,15 +1688,19 @@ class Journeys:
         if not unsure and not long and trip.to.smaller is None:
             return
         if trip.to.smaller is not None and trip.to.found and not set(unsure) - {trip.to}:
-            raise self._which_one(trip, mode, found)
+            asked = self._which_one(trip, mode, found)
+            if asked is not None:
+                raise asked
+            if not unsure and not long:
+                return
         ends = unsure or named[:1]
         asks = ends[0].with_town + (f", from {ends[1].with_town}" if len(ends) > 1 else "")
-        far = "" if found is None else (f", {self._distance(found['metres'])}, {format_duration(_minutes(found['seconds']) * 60)}"
+        far = "" if found is None else (f"{self._distance(found['metres'])}, {format_duration(_minutes(found['seconds']) * 60)}"
                                         f"{BY.get(mode, ' by car')}")
         known = trip if found is None else replace(trip, found=found, found_at=clock_time.monotonic())
         raise _Asks(f"The nearest I found is {asks}{far}.{IS_THAT_IT}", success=True, ask_first=self._to_say_yes_to(known))
 
-    def _which_one(self, trip: _Trip, mode: str, found: Optional[Dict]) -> _Asks:
+    def _which_one(self, trip: _Trip, mode: str, found: Optional[Dict]) -> Optional[_Asks]:
         """
         The question which of a chain's shops he means: the closest big one, or a small one which is a lot nearer.
 
@@ -1596,7 +1710,7 @@ class Journeys:
             found: How long that is, or None if it can't be had.
 
         Returns:
-            The question to raise, with what each answer to it does.
+            The question to raise, with what each answer to it does. None if he is at the small one hardly sooner.
         """
         big, small = replace(trip.to, smaller=None), trip.to.smaller
         by_small = None
@@ -1605,9 +1719,12 @@ class Journeys:
                 by_small = self.look(trip.start.asked, small.asked, mode)
             except (OverCap, NoJourneys, NotAllowed, ValueError, requests.RequestException) as e:
                 self._failure(e)
+        if by_small is not None and not (by_small["seconds"] < found["seconds"] * SOONER_THAN
+                                         and found["seconds"] - by_small["seconds"] >= SOONER_BY):
+            return None
         times = [format_duration(_minutes(each["seconds"]) * 60) if each else "" for each in (found, by_small)]
         # Each as it is said, " on Example Road", and its street alone, or its town where there is none.
-        places = [_where(", ".join(end.parts)) for end in (big, small)]
+        places = [_where(", ".join(end.parts), end.kept.partition(",")[0]) for end in (big, small)]
         where = [said for said, _, _ in places]
         there = big.said.partition(" nearest to ")[2].partition(",")[0]
         message = f"The closest big {big.short}{f' to {there}' if there else ''} is"
@@ -1636,20 +1753,25 @@ class Journeys:
         return _Asks(message, success=True, ask_first=WhichOne(answers, again))
 
     def _distance(self, metres: int) -> str:
-        """A distance as it's said: to a tenth under 10, else whole, in the unit chosen."""
+        """
+        A distance as it's said after a comma, ", 6.4 miles": to a tenth under 10, else whole, in the unit chosen. Nothing
+        for one under a tenth, as "0 miles" is no distance.
+        """
         singular, plural, size = UNITS[self._setting("distance_unit")]
         far = metres / size
+        if far < 0.1:
+            return ""
         far = round(far) if far >= 10 else round(far, 1)
         # Nine point nine five is ten, and six point oh isn't something to say.
         number = f"{far:.0f}" if far == int(far) else f"{far:.1f}"
-        return f"{number} {singular if far == 1 else plural}"
+        return f", {number} {singular if far == 1 else plural}"
 
     def _time_words(self, found: Dict, mode: str, way: str) -> str:
         """A journey's time, its distance, and if the traffic's heavy, which it was said as it is now."""
         duration = format_duration(_minutes(found["seconds"]) * 60)
         if mode == "transit":
             return f"Public transport {way} takes {duration}."
-        return f"The {NOUNS[mode]} {way} is {duration}, {self._distance(found['metres'])}." \
+        return f"The {NOUNS[mode]} {way} is {duration}{self._distance(found['metres'])}." \
             + self._heavy(found, mode)
 
     def _heavy(self, found: Dict, mode: str) -> str:

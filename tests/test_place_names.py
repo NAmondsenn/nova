@@ -283,3 +283,24 @@ def test_a_kind_of_shop_which_is_asked_for_is_that_alone(wanted, those):
 @pytest.mark.parametrize("chain", ["Asda", "Marks & Spencer", "Greggs", "Express", "petrol station", "cash machine", "Premier Inn", ""])
 def test_a_chain_alone_asks_for_no_kind(chain):
     assert place_names.asked_for(chain) is None
+
+
+@pytest.mark.parametrize("words, types", [
+    ("petrol station", ("gas_station",)), ("Petrol stations", ("gas_station",)), ("the petrol station", ("gas_station",)),
+    ("cash machine", ("atm", "bank")), ("cashpoint", ("atm", "bank")), ("supermarket", ("supermarket",)), ("chemist", ("pharmacy",)),
+    ("pharmacy", ("pharmacy",)), ("hospital", ("hospital",)), ("train station", ("train_station",)), ("station", ("train_station",)),
+    ("bus stop", ("bus_stop", "bus_station")), ("bus station", ("bus_station",)), ("post office", ("post_office",)),
+    ("pub", ("pub", "bar")), ("public toilet", ("public_bathroom",)), ("toilets", ("public_bathroom",)), ("gym", ("gym", "fitness_center")),
+    ("park", ("park",)), ("free car park", ("parking", "parking_lot", "parking_garage")), ("caf\u00e9", ("cafe", "coffee_shop")),
+    ("electric car charger", ("electric_vehicle_charging_station",)),
+    # What only ends in one of them is something else, or a kind Google may have no type for.
+    ("theme park", ()), ("police station", ()), ("launderette", ()), ("Asda petrol station", ()), ("", ())])
+def test_the_types_google_has_for_a_kind(words, types):
+    assert place_names.kind_types(words) == types
+
+
+@pytest.mark.parametrize("name, town, type_", [
+    ("the station", "", "train_station"), ("Leeds railway station", "Leeds", "train_station"), ("Leeds Station", "", ""),
+    ("the bus station", "", "bus_station"), ("Leeds Bus Station", "Leeds", "bus_station"), ("Leeds Police Station", "Leeds", "")])
+def test_which_station_a_name_says_and_nothing_else(name, town, type_):
+    assert place_names.station_type(name, town) == type_

@@ -217,6 +217,30 @@ SMALL = ("simply food", "food to go", "on the go", "go local", "express", "local
 # What he may call them by their size, and other names of the big ones.
 BIG_SIZES, SMALL_SIZES = {"big", "bigger", "large", "larger", "proper"}, {"small", "smaller", "little", "mini"}
 BIG_NAMES = {"superstore", "supermarket", "supercentre", "hypermarket"}
+# Google's types of each kind of place, by the words he or Claude has for it. The closest of a kind is one of these types: the
+# closest which fits the words may be a cafe beside a petrol station. A kind which isn't here is whatever Google finds for it.
+KINDS: Dict[str, Tuple[str, ...]] = {word: types for words, types in (
+    (("petrol station", "filling station", "gas station", "service station"), ("gas_station",)),
+    (("cash machine", "cashpoint", "cash point", "atm"), ("atm", "bank")),
+    (("bank",), ("bank",)),
+    (("supermarket",), ("supermarket",)),
+    (("pharmacy", "chemist"), ("pharmacy",)),
+    (("hospital",), ("hospital",)),
+    (("station", "train station", "railway station"), ("train_station",)),
+    (("bus stop",), ("bus_stop", "bus_station")),
+    (("bus station",), ("bus_station",)),
+    (("car park", "parking", "parking space", "place to park"), ("parking", "parking_lot", "parking_garage")),
+    (("post office",), ("post_office",)),
+    (("cafe", "coffee shop"), ("cafe", "coffee_shop")),
+    (("restaurant",), ("restaurant",)),
+    (("pub", "bar"), ("pub", "bar")),
+    (("gym",), ("gym", "fitness_center")),
+    (("park",), ("park",)),
+    (("toilet", "loo", "bathroom"), ("public_bathroom",)),
+    (("charging station", "charging point", "charge point", "charger", "car charger"), ("electric_vehicle_charging_station",)),
+) for word in words}
+# Words before a kind's which leave it the same kind.
+SAME_KIND = {"the", "a", "an", "public", "local", "free", "cheap", "good", "nice", "electric", "ev"}
 # Words of a place's name which are often left out of it, or said of it as well.
 LEFT_OUT = {"the", "of", "and", "at", "in", "on", "central", "railway", "train", "bus"}
 
@@ -256,9 +280,33 @@ def has_the_name(meant_as: str, found: str, town: str) -> bool:
     return any(needed and (set(needed) <= theirs or "".join(needed) in theirs) for needed in _needed(meant_as, town))
 
 
-def is_the_station(name: str, town: str) -> bool:
-    """Whether a name says station and nothing else, "Leeds Station": a railway one, and not "Leeds Police Station"."""
-    return ["station"] in _needed(name, town)
+def station_type(name: str, town: str) -> str:
+    """
+    Google's type of the station a name says and nothing else: "train_station" for "Leeds Station" and "bus_station" for
+    "Leeds Bus Station", with Leeds the town, but "" for "Leeds Police Station".
+    """
+    if ["station"] not in _needed(name, town):
+        return ""
+    return "bus_station" if "bus" in _spellings(name)[0] else "train_station"
+
+
+def kind_types(name: str) -> Tuple[str, ...]:
+    """Google's types of a kind of place: "petrol station", "a public toilet", "cash machines". None for any other name."""
+    words = _spellings(name)[0]
+    while words and words[0] in SAME_KIND:
+        words = words[1:]
+    one = " ".join(words)
+    return KINDS.get(one) or KINDS.get(re.sub(r"s$", "", one), ())
+
+
+def is_long_for(name: str, his: str) -> bool:
+    """
+    Whether a name is a whole sentence which begins with the one he uses: "Jarrow Hall Anglo-Saxon Farm, Village, and Bede
+    Museum" is for "Jarrow Hall", but not "Jarrow Hall Cafe", which is another place.
+    """
+    long = len(name.split()) > 5 or re.search(r"[,|:;(\u2013\u2014]| - ", name) is not None
+    one, other = ([word for word in _spellings(each)[0] if word != "the"] for each in (name, his))
+    return long and bool(other) and len(one) > len(other) and one[:len(other)] == other
 
 
 def _needed(name: str, town: str) -> List[List[str]]:

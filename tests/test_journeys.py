@@ -2360,7 +2360,8 @@ def test_the_closest_of_a_chain_is_the_one_with_the_shortest_line_to_it_and_its_
 
 def test_the_closest_of_a_kind_may_be_called_anything(store):
     kind = Meant("supermarket", "", "", "kind")
-    journey = at_phone(store, places_meant=Claude({"the nearest supermarket": kind}), find_places=Search(SHOPS))
+    shops = [each._replace(types=("supermarket",)) for each in SHOPS]
+    journey = at_phone(store, places_meant=Claude({"the nearest supermarket": kind}), find_places=Search(shops))
     assert "to the Tesco Express on Next Road is" in ask_out(journey, "the nearest supermarket")["message"]
 
 
@@ -2953,7 +2954,7 @@ def test_a_town_claude_gives_counts_for_the_closest_only_where_his_own_words_hav
         search = Search([far])
         journey = at_phone(store, places_meant=Claude({"the closest az dar": claude}), find_places=search)
         for answer in _every_way(journey, "the closest az dar"):
-            assert answer["message"] in ("I couldn't find The Hazard near you.", "I couldn't find any pub near you.")
+            assert answer["message"] in ("I couldn't find The Hazard near you.", "I couldn't find a pub near you.")
         assert all("Exeter" not in text for text, *_ in search.asked)
 
 
@@ -3007,7 +3008,9 @@ def test_the_nearest_to_a_place_by_name_goes_by_that_place_if_it_is_surely_the_o
 def test_what_is_done_there_is_no_place_to_look_round(store, said, wanted):
     search = Search([shop("Example", 1)])
     ask_out(at_phone(store, places_meant=Claude(None), find_places=search), said)
-    assert search.asked[0][:2] == (journeys._capitals(wanted), (55.5, 3.25))
+    # A kind is asked for as he said it, and anything else as the chain it may be.
+    kind = wanted in ("place to park", "petrol station")
+    assert search.asked[0][:2] == (wanted if kind else journeys._capitals(wanted), (55.5, 3.25))
 
 
 def test_a_place_of_his_own_which_is_no_zone_is_still_refused(store):
@@ -3075,7 +3078,7 @@ def test_the_station_is_a_railway_one(store, claude):
     assert "to Leeds Station is" in ask_out(journey, "the station")["message"] and home.asked[0][1] == "55.52000,3.25000"
     if claude:
         search.answers = [police, railway._replace(name="Leeds")]
-        assert "to Leeds is" in ask_out(journey, "the station")["message"] and home.asked[-1][1] == "55.52000,3.25000"
+        assert "to Leeds station is" in ask_out(journey, "the station")["message"] and home.asked[-1][1] == "55.52000,3.25000"
     search.answers = [police]
     assert "Is that the one?" in ask_out(journey, "the station")["message"] and "Police" not in ask_out(journey, "the station")["message"]
     # Nor is a railway station one for any other name.
@@ -3224,7 +3227,7 @@ def test_the_big_one_is_meant_and_a_small_one_a_lot_nearer_is_said_too(store):
 
 
 @pytest.mark.parametrize("small, big, asks", [
-    (1, 3, True), (1.4, 3, True), (1.6, 3, False), (0.7, 1.45, False), (0.7, 1.55, True), (0.1, 0.85, False), (6.9, 14.9, True), (3, 1, False)])
+    (1, 3, True), (1.4, 3, True), (1.6, 3, False), (0.7, 1.45, False), (0.7, 1.55, False), (0.8, 1.75, False), (0.8, 1.85, True), (0.1, 0.85, False), (6.9, 14.9, True), (3, 1, False)])
 def test_both_are_said_only_where_the_small_one_is_a_lot_nearer(store, small, big, asks):
     journey = asda(store, SMALL._replace(latitude=55.5 + small / 111.195), BIG._replace(latitude=55.5 + big / 111.195))
     message = ask_out(journey, "the closest asda")["message"]
@@ -3442,3 +3445,121 @@ def test_where_home_assistant_has_him_is_in_no_log_and_no_file(store, tmp_path, 
             assert "54.9" not in str(answer["message"])
     kept = "".join(file.read_text() for file in tmp_path.rglob("*") if file.is_file())
     assert "54.9" not in caplog.text + kept and "-1.5" not in caplog.text + kept
+
+
+# What grated in the live answers (29 Dec).
+
+def about(store, words, claude, *found, **settings):
+    """Journeys at the phone in Leeds, where those places are what Google finds and Claude takes his words for that."""
+    return at_phone(store, places_meant=Claude(claude and {words: claude}), find_places=Search(list(found)), **settings)
+
+
+PETROL = Meant("petrol station", "", "", "kind")
+
+
+def test_only_what_is_of_its_type_is_the_closest_of_a_kind(store):
+    cafe, petrol = shop("The Example Cafe", 1, types=("cafe",)), shop("Example Fuels", 4, "2 Far Rd, Leeds LS1 1AA, UK", ("gas_station",))
+    journey = about(store, "the closest petrol station", PETROL, cafe, petrol)
+    assert "to the Example Fuels on Far Road is" in ask_out(journey, "the closest petrol station")["message"]
+    # With none, and none in the search by how well they fit either, she says so.
+    journey.find_places.answers = [cafe]
+    assert ask_out(journey, "the closest petrol station")["message"] == "I couldn't find a petrol station near you."
+    assert journey.find_places.closest[-2:] == [True, False]
+    # That search is made only where the first had none.
+    journey.find_places = lambda text, near, radius, count, closest: [cafe] if closest else [petrol]
+    assert "to the Example Fuels" in ask_out(journey, "the closest petrol station")["message"]
+
+
+@pytest.mark.parametrize("words, claude, asked", [
+    ("the closest petrol station", None, "petrol station"), ("the closest petrol station", Meant("Example Fuels", "", "", "chain"), "petrol station"),
+    ("the closest chemist", Meant("pharmacy", "", "", "kind", quick=True), "pharmacy"),
+    ("the nearest loo", Meant("public toilet", "", "", "kind", quick=True), "public toilet")])
+def test_a_kind_is_one_by_his_own_word_whatever_claude_makes_of_it(store, words, claude, asked):
+    types = ("gas_station", "pharmacy", "public_bathroom")
+    journey = about(store, words, claude, shop("Example", 1, types=types))
+    assert "to the Example on Example Road is" in ask_out(journey, words)["message"]
+    assert journey.find_places.asked[0][0] == asked
+
+
+def test_a_kind_google_has_no_type_for_is_the_nearest_of_what_it_finds(store):
+    journey = about(store, "the nearest launderette", Meant("launderette", "", "", "kind"), shop("Example Wash", 1, types=("laundry",)))
+    assert "to the Example Wash on" in ask_out(journey, "the nearest launderette")["message"]
+
+
+RAILWAY = Found("Leeds", "New Station St, Leeds LS1 1AA, UK", 55.52, 3.25, ("train_station", "transit_station"))
+
+
+@pytest.mark.parametrize("words", ["the station", "the train station", "the railway station", "the station in Leeds"])
+@pytest.mark.parametrize("claude", [
+    Meant("Leeds railway station", "Leeds", "", "place", quick=True), Meant("railway station", "", "", "kind", quick=True)])
+def test_the_nearest_railway_station_is_sure_for_the_station_and_is_said_to_be_one(store, words, claude):
+    answer = ask_out(about(store, words, claude, RAILWAY), words, mode="walking")
+    assert "to Leeds station" in answer["message"] and "Is that the one?" not in answer["message"]
+
+
+def test_the_station_is_looked_for_as_one_where_none_is_found_by_its_name(store):
+    claude = Meant("Leeds railway station", "Leeds", "", "place")
+    journey = about(store, "the station", claude)
+    journey.find_places = lambda text, *args: [RAILWAY._replace(name="Example Halt")] if text == "railway station" else []
+    assert "to Example Halt station is" in ask_out(journey, "the station")["message"]
+
+
+def test_a_station_further_off_than_another_is_asked_about_where_its_name_is_a_guess(store):
+    claude = Meant("Leeds railway station", "Leeds", "", "place", quick=True)
+    nearer = RAILWAY._replace(name="Example Halt", latitude=55.51)
+    assert ask_out(about(store, "the station", claude, nearer, RAILWAY), "the station")["message"].endswith("Is that the one?")
+
+
+def test_the_bus_station_is_no_railway_one(store):
+    bus = RAILWAY._replace(name="Leeds City Bus Station", latitude=55.53, types=("bus_station",))
+    journey = about(store, "the bus station", Meant("Leeds Bus Station", "Leeds", "", "place"), RAILWAY, bus)
+    assert "to Leeds City Bus Station is" in ask_out(journey, "the bus station")["message"]
+
+
+def test_the_small_one_is_only_said_where_it_takes_a_lot_less_time(store):
+    class Roundabout(ByRoad):
+        """The small one is nearer by the line, and no nearer by road."""
+        def journey(self, origin, destination, mode="driving", departure=None):
+            found = super().journey(origin, destination, mode, departure)
+            return {**found, "seconds": 780} if destination.startswith(f"{SMALL.latitude:.5f}") else found
+
+    journey = asda(store, SMALL, BIG, home=Roundabout(NO_DRIVE))
+    answer = ask_out(journey, "the closest asda")
+    assert answer["message"] == "The drive to the Asda Example Superstore on Example Road is 9 minutes, 1.9 miles."
+    assert "opens" in ask_out(journey, "the closest asda", open_in="best")
+
+
+@pytest.mark.parametrize("name, part, said", [
+    ("Example Local", "Leeds Monument Metro Station Local LOWER GROUND MONUMENT METRO STATION", " at Leeds Monument Metro Station"),
+    ("Tesco Express", "TESCO METRO MARKET PLACE", " on Market Place"), ("Tesco", "Unit 3 North Road", " on North Road"),
+    ("Tesco", "Units 3-4 & 5 North Rd", " on North Road"), ("Tesco", "Shop 2B, 14 North Rd", " on North Road"),
+    ("Tesco", "Ground Floor, Example House", " at Example House"), ("Tesco", "First Floor", ""), ("Tesco", "North Rd, Unit 7", " on North Road"),
+    ("Tesco", "TESCO", ""), ("Tesco", "14", ""), ("Tesco", "ST GILES CLOSE", " on St Giles Close"), ("Tesco", "NORTH RD", " on North Road"),
+    ("Tesco", "BP Example Garage", " at BP Example Garage"), ("Asda Mill Lane", "Mill Lane", " on Mill Lane"),
+    ("Tesco", "Store Street", " on Store Street"), ("Tesco", "Unity Way", " on Unity Way")])
+def test_an_address_is_said_as_somebody_would_say_it(name, part, said):
+    assert journeys._where(f"{part}, LEEDS LS1 1AA, UK", name) == (said, said[4:], "Leeds")
+
+
+def test_with_no_address_worth_saying_none_is_said(store):
+    journey = about(store, "azda", ASDA, shop("Asda", 1, "ASDA, Unit 3, Leeds LS1 1AA, UK"))
+    assert ask_out(journey, "azda")["message"].startswith("The drive to the Asda is")
+
+
+@pytest.mark.parametrize("metres, said", [(80, "1 minute."), (160, "1 minute."), (161, "1 minute, 0.1 miles.")])
+def test_a_distance_of_next_to_nothing_isnt_said(store, metres, said):
+    near = {"seconds": 60, "clear_seconds": None, "metres": metres}
+    assert ask(make(store, FakeHome(near)), "work", "walking")["message"].endswith(f" is {said}")
+    question = ask(make(store, FakeHome(near)), "the Metrocentre", "walking")["message"]
+    assert question == f"The nearest I found is the Metrocentre, {said.split(', ')[-1][:-1] + ', 1 minute' if ',' in said else '1 minute'} on foot. Is that the one?"
+
+
+@pytest.mark.parametrize("claude, name, said", [
+    ("Darl Hall", "Darl Hall Anglo-Saxon Farm, Village, and Example Museum", "Darl Hall"),
+    ("The Darl Hall", "Darl Hall Farm, Village and Museum", "The Darl Hall"), ("Darl Hall", "Darl Hall | Weddings", "Darl Hall"),
+    # A short one is another place in it, which he is to hear.
+    ("Darl Hall", "Darl Hall Visitor Centre", "Darl Hall Visitor Centre"),
+    ("Darl Hall", "The Old and Very Long Name of Darl Hall", "The Old and Very Long Name of Darl Hall")])
+def test_a_name_which_is_a_sentence_is_said_by_his_own_word_for_it(store, claude, name, said):
+    journey = about(store, "jarl hall", Meant(claude, "Leeds", "", "place"), found(name, latitude=55.52))
+    assert f"to {said} is" in ask_out(journey, "jarl hall")["message"]
