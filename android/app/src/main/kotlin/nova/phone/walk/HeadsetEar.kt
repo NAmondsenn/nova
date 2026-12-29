@@ -134,7 +134,9 @@ internal class HeadsetEar(
     override fun fetch() {
         released = false
         when {
-            without || taken -> {}
+            // Nor while the phone's own microphone has a recording, as with headphones put in half way through a
+            // conversation: the next one is theirs.
+            without || taken || insteadOpen -> {}
             // Taken now, its going could be mistaken for the next one's.
             state == State.GOING -> again = true
             headset.there -> take()
