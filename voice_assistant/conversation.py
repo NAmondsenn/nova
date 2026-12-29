@@ -29,7 +29,6 @@ from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
 from voice_assistant.intents import told_to_end, told_to_pause, told_to_snooze, told_to_stop, wants_a_plan
 from voice_assistant.journeys import LEAVE_REMINDER_SET
-from voice_assistant.journeys import told_claude as journey_told_claude
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.timeline import Timeline
 
@@ -454,10 +453,10 @@ class Conversation:
                 # usually takes a few minutes..." - as the API refuses an exchange with no reply.
                 # A private one's stand-in in its place, as for any turn - see _stand_ins.
                 stand_ins = _stand_ins([chosen], [result]) if result is not None else {}
-                told = stand_ins.get(0)
-                if asks and told is not None:
+                told = stand_ins.get(0, said)
+                if asks:
                     told = f"{told} {result.question}".strip()
-                self.llm.remember(text, said if told is None else told)
+                self.llm.remember(text, told)
                 if result is None:
                     return Reply(say=said, listen_again=bool(which))
                 if result.ok and result.confirm == "later":
@@ -1219,10 +1218,9 @@ def _only_question(reply: str, results: List[ActionResult]) -> Union[Action, Cho
 def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, str]:
     """
     What Claude's history has in place of each private answer, by its action's place in the
-    turn - e.g. {0: "I said where your phone is."}, or for a journey worked out from where the
-    user is, that it was said and the question it asked, or that it couldn't be (see
-    journeys.told_claude), and for the reminder to leave for one, only that it was set - or
-    the stand-in the answer gave itself, as a list of timers does.
+    turn - e.g. {0: "I said where your phone is."}, for the reminder to leave for a journey from
+    where the user is, only that it was set - or the stand-in the answer gave itself, as a list of
+    timers does.
 
     Args:
         actions: The actions the turn ran.
@@ -1231,8 +1229,6 @@ def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, 
     def stand_in(action: Action, result: ActionResult) -> str:
         if result.told_claude is not None:
             return result.told_claude
-        if action.tool in ("journey", "journey_there"):
-            return journey_told_claude(result.say, result.ok)
         if action.tool == "set_leave_reminder":
             return LEAVE_REMINDER_SET
         return told_claude(str(action.params.get("device") or "phone"))

@@ -350,17 +350,14 @@ def test_where_a_device_is_never_reaches_claude_even_when_claude_asked():
     assert "Example Road" not in str((llm.recorded, llm.tool_answers, llm.remembered))
 
 
-def test_a_journey_from_where_the_user_is_never_reaches_claude_but_its_question_does():
-    # How far the user is from a place says where they are. Claude is told it was said, and the question
-    # asked, so it can carry the answer to "When do you need to be there?".
+def test_what_was_said_of_a_journey_is_what_claude_has_of_it():
+    # "How far away was that one you said?" got "I haven't given you a distance yet" (29 Dec).
     said = "The drive to Work is 24 minutes, 6.4 miles. When do you need to be there?"
     llm = FakeLLM(_answer("Okay.", Action("journey", {"place": "work"}, from_model=True)))
-    actions = FakeActions({"journey": ActionResult(True, said, private=True)})
+    actions = FakeActions({"journey": ActionResult(True, said)})
     reply = _conversation(llm=llm, actions=actions).handle("how long to get to work from here")
-    assert reply.say == said
-    told = "I said how long the journey takes from where you are. When do you need to be there?"
-    assert llm.recorded == [("how long to get to work from here", told)]
-    assert llm.tool_answers == [[told]]
+    assert reply.say == said and reply.told is None
+    assert llm.recorded == [("how long to get to work from here", said)] and llm.tool_answers == [[said]]
 
 
 def test_where_my_phone_is_still_found_locally_when_nova_was_listening_for_an_answer():
@@ -2142,16 +2139,6 @@ def test_a_private_reminders_time_said_on_cancelling_it_isnt_told_to_claude():
     assert "8:10" not in str((llm.recorded, llm.tool_answers))
 
 
-def test_a_journey_refused_from_where_the_user_is_isnt_told_to_claude_as_said():
-    # Claude's history had "I said how long the journey takes" for a journey that wasn't said.
-    refused = "I couldn't find a way to the Metrocentre."
-    llm = FakeLLM(_answer("Okay.", Action("journey", {"place": "the metrocentre"}, from_model=True)))
-    actions = FakeActions({"journey": ActionResult(False, refused, private=True)})
-    reply = _conversation(llm=llm, actions=actions).handle("how long to get to the metrocentre from here")
-    assert reply.say == refused
-    assert llm.tool_answers == [["I couldn't work that journey out."]]
-
-
 def test_a_no_to_want_a_reminder_leaves_it():
     conversation, journeys, llm = _journey_conversation()
     conversation.handle("when should I leave for work to be there for nine")
@@ -3897,7 +3884,7 @@ TIME = "The drive to Work is 24 minutes, 6.4 miles."
 
 def _offered(*replies, conversing=False, results=None, **settings):
     """A conversation in which a journey is asked about, whose answer offers to open it."""
-    offer = ActionResult(True, TIME, question="Shall I open it in Waze?", ask_first=OPENS, private=True)
+    offer = ActionResult(True, TIME, question="Shall I open it in Waze?", ask_first=OPENS)
     actions = FakeActions({"journey": offer, "open_journey": ActionResult(True, "Opening Waze."), **(results or {})})
     asked = _answer("Okay.", Action("journey", {"place": "work"}, from_model=True))
     llm = FakeLLM(*(replies or (asked,)))
@@ -3914,8 +3901,8 @@ def test_a_yes_or_open_it_opens_the_way_which_was_offered(conversing, yes):
     reply = conversation.handle(yes, follow_up=True)
     assert reply.say == "Opening Waze." and actions.run == ["journey", "open_journey"]
     assert actions.params[-1] == OPENS.params and len(llm.asked) == 1
-    # Claude has the question, and not how far he is from there.
-    assert llm.recorded[0][1] == "I said how long the journey takes from where you are. Shall I open it in Waze?"
+    # Claude has what was said and the question.
+    assert llm.recorded[0][1] == f"{TIME} Shall I open it in Waze?"
 
 
 def test_a_no_leaves_it_and_anything_else_is_a_fresh_request():
@@ -3966,8 +3953,8 @@ THERE = Action("journey_there", {"place": "whit bee", "mode": "walking"})
 
 def _far(*replies, there=None, conversing=False, asks=THERE, **settings):
     """A conversation in which a place a very long walk away is asked about."""
-    there = there or ActionResult(True, TIME, question="Shall I open it in Waze?", ask_first=OPENS, private=True)
-    actions = FakeActions({"journey": ActionResult(True, FAR, ask_first=asks, private=True), "journey_there": there,
+    there = there or ActionResult(True, TIME, question="Shall I open it in Waze?", ask_first=OPENS)
+    actions = FakeActions({"journey": ActionResult(True, FAR, ask_first=asks), "journey_there": there,
                            "open_journey": ActionResult(True, "Opening Waze.")})
     llm = FakeLLM(_answer("Okay.", Action("journey", {"place": "whit bee"}, from_model=True)), *replies)
     return _conversation(llm=llm, actions=actions, conversing=lambda: conversing, **settings), actions, llm
@@ -4038,9 +4025,8 @@ def test_which_shop_is_asked_and_the_one_he_says_is_opened(tmp_path, in_car):
     for each in reply.after_heard:
         each()
     assert phone.opened[0][1].endswith("on Mill Lane")
-    # Claude has neither the street nor the time.
-    told = str((llm.recorded, llm.remembered, llm.tool_answers))
-    assert "Mill Lane" not in told and "minutes" not in told
+    # Claude has both, so he can ask about them.
+    assert "There's an Asda Express on Mill Lane" in llm.recorded[0][1]
 
 
 def test_which_shop_then_offers_to_open_it_where_only_the_time_was_asked(tmp_path):
@@ -4094,15 +4080,14 @@ def test_a_yes_to_is_that_the_one_gives_the_time_whose_own_offer_can_be_said_yes
     assert conversation.handle("how long to walk to whit bee").say == FAR
     reply = conversation.handle("Yes.", follow_up=True)
     assert (reply.say, reply.listen_again) == (f"{TIME} Shall I open it in Waze?", True)
-    # How far it is stays his, as it was the first time.
-    assert llm.remembered[-1][1] == "I said how long the journey takes from where you are. Shall I open it in Waze?"
+    assert llm.remembered[-1][1] == f"{TIME} Shall I open it in Waze?"
     assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze."
     assert actions.run == ["journey", "journey_there", "open_journey"]
 
 
 def test_asked_to_be_taken_there_a_yes_opens_it_only_if_he_lets_the_time_be_said():
     opened = lambda: {"success": True}  # noqa: E731
-    conversation, actions, llm = _far(there=ActionResult(True, TIME, after_said=opened, if_heard=True, private=True))
+    conversation, actions, llm = _far(there=ActionResult(True, TIME, after_said=opened, if_heard=True))
     conversation.handle("walk me to whit bee")
     reply = conversation.handle("Yes.", follow_up=True)
     assert reply.after_heard == [opened] and reply.after == [] and not reply.listen_again
@@ -4241,8 +4226,7 @@ def test_taken_somewhere_with_no_wake_word_is_claudes_to_tell_from_talk_to_someb
 
 @pytest.mark.parametrize("tool, said, told", [
     ("where_am_i", "You're near Example Road, Sometown.", "I said where you are."),
-    ("find_device", "Your phone's near Example Road, Sometown.", "I said where your phone is."),
-    ("journey", "The drive to Work is 24 minutes, 6.4 miles.", "I said how long the journey takes from where you are.")])
+    ("find_device", "Your phone's near Example Road, Sometown.", "I said where your phone is.")])
 def test_what_is_his_alone_is_told_apart_on_the_reply_for_whatever_keeps_it(tool, said, told):
     stand_in = {"told_claude": told} if tool == "where_am_i" else {}
     timer = ActionResult(True, "Timer set for 10 minutes.")

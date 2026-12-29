@@ -73,11 +73,11 @@ A journey starts from home, or from where you are at a phone or a Mac ([Travels 
 - **Your own home** is the Home zone, whether you call it "home", "my house", "my place" or "our house".
 - **"Work" and "home" need a zone.** With a Work calendar and no Work zone, Nova does not guess: "I don't know where work is. Add it as a zone in Home Assistant." The same goes for anything said as "my ...", such as "my gran's".
 - **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
-- **Anything else you name**, such as a park, a town or an address, Nova first asks Claude about, as speech to text writes names as they sound and Google finds some place for nearly any. Claude is told the town you are in, never your street or where on the map you are, and picks the place there which sounds like it, or else one further off. Leeds is Leeds wherever you are. Nova says its proper name, with its town if that isn't yours. A postcode goes to Google as you said it.
+- **Anything else you name**, such as a park, a town or an address, Nova first asks Claude about, as speech to text writes names as they sound and Google finds some place for nearly any. Claude is told the town you are in, never your street or where on the map you are, and picks the place there which sounds like it, or else one further off. Leeds is Leeds wherever you are. Nova says its proper name, with its town if that isn't yours and you said it or Google found it there. A postcode goes to Google as you said it.
 - **"The closest Asda", "the nearest petrol station" or "the nearest Tesco to my gran's"** needs [a Google Places key](#a-google-places-key).
 - **The closest Asda is a big one.** Where a small one is a lot nearer Nova says both: "The closest big Asda is on Example Road, 9 minutes. There's an Asda Express on Mill Lane, 3 minutes away. Which one?" Say "the big one", "the Express", "the first" or the street, or "neither". Ask for "the closest Asda Express", "a Tesco cash machine" or "the closest Asda petrol station" and you get that. So it is with every chain.
-- **When Nova isn't sure of the place**, she names it with its town and asks: "The nearest I found is Hitch Park, Exeter. Is that the one?" Nothing is opened before you say yes, and your yes holds for the day. She is sure of a zone, a postcode, a whole address and a town, and of a place which Google found by its name in the town you said, or within 50 km of where you set off.
-- **On foot over two hours, or by bike over four**, Nova asks first: "The nearest I found is Whitby, 5 hours on foot. Is that the one?" Say yes for the rest, or say which one: "No, the one in York." She asks the same where the closest shop she found isn't of the chain you said.
+- **When Nova isn't sure of the place**, she names it with its town and asks: "The nearest I found is Hitch Park, Exeter, 170 miles, 3 hours by car. Is that the one?" Nothing is opened before you say yes, and your yes holds for the day. She is sure of a zone, a postcode, a whole address and a town, and of a place which Google found by its name in the town you said, or within 50 km of where you set off.
+- **On foot over two hours, or by bike over four**, Nova asks first: "The nearest I found is Whitby, 15 miles, 5 hours on foot. Is that the one?" Say yes for the rest, or say which one: "No, the one in York." She asks the same where the closest shop she found isn't of the chain you said.
 
 A phone knows the town it is in. For your satellites at home, put yours in "Your town", on the settings page under Journeys. Without it Claude is told your country alone, and is likelier to pick a place far away. With no Claude key, or no answer within eight seconds, Google is asked with your words as they are.
 
@@ -99,7 +99,7 @@ Nova takes the first person Home Assistant lists as you. That person's place dec
 On the settings page, under Satellites, "Travels with me" beside a satellite makes journeys asked from it start from where you are, not from home, unless you name a start. **It is on for a phone and a Mac until you switch it off**, and off for everything else until you switch it on.
 
 - **At a phone** Nova asks the phone where it is, if you allow the app location, and which town that is if you name a place. If the phone can't say, it is as at any other satellite, and Nova says so when that place is over 15 minutes old.
-- **Anywhere else** Home Assistant works out your position from your person there. Nova tells it only which person to start from.
+- **Anywhere else** Home Assistant works out your position from your person there. Nova tells it only which person to start from, and with [a Google Places key](#a-google-places-key) reads where that person is, to look for a place you name near you.
 
 Nova never keeps or logs where you are, but Home Assistant's own recorder keeps what the phone said for ten days, unless you tell it not to: see [Privacy](privacy.md#on-an-android-phone). If you had switched this on for a Mac and off again before version 1.0.0, switch it off once more: Nova used to keep only what was on.
 
@@ -107,7 +107,7 @@ Nova never keeps or logs where you are, but Home Assistant's own recorder keeps 
 
 At a phone Nova asks "Shall I open it in Waze?" after the time a drive takes, and "Shall I open it in Maps?" for a walk, a cycle or public transport. "Take me to work" opens it without asking. [Journeys on the phone](install/phone.md#journeys) has the rest. At other satellites nothing is opened.
 
-To tell which place you mean, Claude is told the town you are in when you name one. An answer worked out from where you are says how far you are from somewhere, so it is kept from Claude: Claude is told only that a journey time was said, or that one could not be worked out, and a leave reminder set this way is known to Claude by its name and not its time.
+To tell which place you mean, Claude is told the town you are in when you name one. What Nova says of a journey is in Claude's history word for word, so you can ask "how far was that one?". Where you are is not: Claude never has the street, the point or the answer to "where am I?", and a leave reminder set from where you are is known to it by its name and not its time.
 
 ## Good to know
 

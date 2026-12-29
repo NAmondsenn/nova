@@ -7,6 +7,7 @@ test_google_calendar.py.
 
 import inspect
 import json
+import logging
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -4670,3 +4671,18 @@ def test_when_someone_was_last_seen_is_when_their_tracker_last_reported(make_hom
         assert make_home(odd).person_seen("person.sam") is None
     tracker.update(last_updated="soon", last_reported=None)
     assert make_home(answers).person_seen("person.sam") is None
+
+
+def test_where_a_person_is_is_read_from_their_state_alone(make_home, caplog):
+    def answers(**attributes):
+        return {"/api/states/person.sam": {"entity_id": "person.sam", "state": "not_home", "attributes": attributes}}
+
+    with caplog.at_level(logging.DEBUG):
+        assert make_home(answers(latitude=55.5, longitude=3.25)).person_spot("person.sam") == (55.5, 3.25)
+    assert "55.5" not in caplog.text
+    for odd in ({}, {"latitude": 55.5}, {"latitude": "55.5", "longitude": 3.25}, {"latitude": float("nan"), "longitude": 3.25}):
+        assert make_home(answers(**odd)).person_spot("person.sam") is None
+    home = make_home({})
+    for entity in ("zone.work", "light.lamp", "person.sam/../x"):
+        assert home.person_spot(entity) is None
+    assert home._session.requests == []

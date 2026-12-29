@@ -2600,8 +2600,8 @@ class HomeAssistant:
 
     def zone_spot(self, entity_id: str, timeout: Optional[float] = None) -> Optional[Tuple[float, float]]:
         """
-        Where a zone is, for a map app on the user's phone to be opened at. The only position Nova reads
-        of Home Assistant, read as it's needed and never kept or logged.
+        Where a zone is, for a map app on the user's phone to be opened at, and to look for places round. Read as
+        it's needed and never kept or logged.
 
         Args:
             entity_id: The zone, e.g. "zone.work".
@@ -2614,8 +2614,18 @@ class HomeAssistant:
             requests.RequestException: If Home Assistant couldn't be asked, or has no such zone.
             ValueError: If it didn't answer with a state.
         """
-        if not JOURNEY_DESTINATION.fullmatch(entity_id):
-            return None
+        return self._position(entity_id, timeout) if JOURNEY_DESTINATION.fullmatch(entity_id) else None
+
+    def person_spot(self, entity_id: str, timeout: Optional[float] = None) -> Optional[Tuple[float, float]]:
+        """
+        Where Home Assistant has a person, for a place to be looked for near the user at a computer which is out with
+        him, and which can't say where it is itself. Args, what it gives and errors as zone_spot's, and never kept or
+        logged either.
+        """
+        return self._position(entity_id, timeout) if re.fullmatch(r"person\.[a-z0-9_]+", entity_id) else None
+
+    def _position(self, entity_id: str, timeout: Optional[float]) -> Optional[Tuple[float, float]]:
+        """The latitude and longitude of an entity's state, or None if it has none."""
         attributes = self.state(entity_id, timeout=timeout)["attributes"]
         spot = attributes.get("latitude"), attributes.get("longitude")
         return spot if all(type(each) in (int, float) and math.isfinite(each) for each in spot) else None
