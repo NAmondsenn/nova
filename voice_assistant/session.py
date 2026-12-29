@@ -2375,8 +2375,9 @@ class Session:
 
         Only music which began well into the conversation counts (see MUSIC_AGAIN_AFTER), so not any which plays on
         through it, nor any which came back by itself as it began. A turn which has words in it and began before the
-        music, however late speech-to-text has them, or in which he says Nova's name over it, is his: it is stopped after MUSIC_TURN_MOST at the latest and answered, and the wait
-        after it ends the conversation if the music still plays.
+        music, however late speech-to-text has them, or in which he says Nova's name over it, is his: it is stopped
+        after MUSIC_TURN_MOST at the latest and answered, and the wait after it ends the conversation if the music
+        still plays.
 
         Returns:
             True if that ended the conversation, or the turn.

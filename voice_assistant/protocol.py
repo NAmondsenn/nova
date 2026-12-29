@@ -119,9 +119,9 @@ After the handshake, what a satellite sends the brain:
         "town"?: ...}
         or {"id": ..., "problem": one of WHERE_PROBLEMS}  (a phone's answer to a where: where it is, how sure of
         that it is and how old that is - or why it can't say: off, location is off on the phone; refused, the user
-        hasn't allowed the app to read it; none, it couldn't be found in time, or Android won't tell the app now. place: "Example Road, Sometown",
-        and town: "Sometown" alone, each if it has one and only for a where which asked for its name. It is for the one answer it was asked for: the brain neither
-        keeps nor logs it)
+        hasn't allowed the app to read it; none, it couldn't be found in time, or Android won't tell the app now.
+        place: "Example Road, Sometown", and town: "Sometown" alone, each if it has one and only for a where which
+        asked for its name. It is for the one answer it was asked for: the brain neither keeps nor logs it)
     journey_opened  {"id": ..., "app": one of JOURNEY_APPS, "shown": one of JOURNEY_SHOWN, "on_top"?: false}  (the
         answer to an open_journey. app: which it was, as with no Waze on the phone it is Maps. shown: open, it is
         on the screen; notification, it waits in one to be tapped; none, neither could be done; dropped, the user began to
