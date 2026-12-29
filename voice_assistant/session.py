@@ -675,7 +675,7 @@ class Session:
                                       driving=brain.driving, tell_phone=satellite.send,
                                       # Where he is and the map apps, only of a phone whose app knows of them.
                                       phone=satellite if satellite.knows_journeys else None,
-                                      say_after=lambda message: self._say_first(message))
+                                      say_after=lambda message: self._say_first(message), usual_way=self.usual_way)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
@@ -697,7 +697,7 @@ class Session:
                                     article=brain.article, can_snooze=lambda: self.actions.can_snooze(),
                                     driving=lambda: brain.driving.on(satellite.name),
                                     at_phone=lambda: brain.rooms.machine(satellite.name) == "phone",
-                                    goes_places=lambda: satellite.knows_journeys)
+                                    goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way)
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
@@ -988,6 +988,13 @@ class Session:
             # Only the sentence is lost: the request itself goes on.
             logger.error(f"Couldn't say which device the user is speaking through: {e}")
             return None
+
+    def usual_way(self) -> str:
+        """
+        How a journey is made of which nobody says how, as the journey tool has it: on foot on a walk with headphones
+        on, else by car. A walk without any may be a drive whose car hasn't connected yet.
+        """
+        return "walking" if self.satellite.drive == "walk" and self.satellite.echo_unheard else "driving"
 
     def playing_here(self) -> List[str]:
         """
@@ -3098,7 +3105,8 @@ class Session:
 
     def _woken_within(self, seconds: float) -> bool:
         """
-        Whether he says the wake word or presses within a moment - left where it is, for the next request.
+        Whether he says the wake word or presses within a moment - left where it is, for the next request. In a
+        conversation which hears him already, a press comes as the end of what it hears.
 
         Args:
             seconds: How long to wait for one.

@@ -1305,6 +1305,14 @@ def test_only_a_phone_says_that_another_app_plays(pair, caplog):
     assert satellite.others_play_since is None
 
 
+def test_that_a_satellite_said_it_is_home_is_told_from_one_which_never_says(pair):
+    satellite, fake, serving = pair
+    assert satellite.away is False and satellite.said_home is False
+    for home in (True, False, True):
+        fake.say("at_home", home=home)
+        assert wait_for(lambda: satellite.said_home is home) and satellite.away is not home
+
+
 def test_at_home_that_isnt_a_bool_is_ignored(pair, caplog):
     satellite, fake, serving = pair
     fake.say("at_home", home=False)

@@ -20,7 +20,7 @@ import logging
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Optional, Set, Tuple
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -55,6 +55,8 @@ class _Drive:
     told: bool = False
     # Whether joins_car has said that its phone is in the car.
     in_car: bool = False
+    # The journeys whose way was opened or turned down on it: how he was travelling, and where to.
+    ways: Set[Tuple[str, str]] = field(default_factory=set)
 
 
 @dataclass
@@ -439,6 +441,27 @@ class Driving:
             drive = self._current(satellite)
             if drive is not None:
                 drive.told = False
+
+    def settle_way(self, satellite: str, how: Optional[str], destination: str) -> None:
+        """
+        Notes that the way to a place has been opened, or turned down, so that he isn't asked again.
+
+        Args:
+            satellite: The phone.
+            how: Its drive's kind, "car" or "walk", as a walk may turn into a drive - or None for neither, of which
+                nothing is kept.
+            destination: Where to, as Google is asked.
+        """
+        with self._lock:
+            drive = self._current(satellite)
+            if drive is not None and how is not None:
+                drive.ways.add((how, destination.casefold()))
+
+    def ways_settled(self, satellite: str, how: Optional[str]) -> Set[str]:
+        """The places settle_way was told of on the drive or walk a phone is on, in lower case."""
+        with self._lock:
+            drive = self._current(satellite)
+            return {place for each, place in drive.ways if each == how} if drive is not None else set()
 
     # What was read back.
 

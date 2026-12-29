@@ -15,6 +15,7 @@ import pytest
 import requests
 
 from tests.fake_approvals import FakeApprovals
+from tests.fake_phone_key import on_an_unlocked_drive
 from voice_assistant import actions as actions_module
 from voice_assistant import satellite_names, usage, volume as volume_module
 from voice_assistant.actions import NOT_A_COMMAND, ON_A_COMPUTER, RESTART, Action, ActionExecutor, ActionResult, confirm
@@ -5705,7 +5706,7 @@ WAY = {"place": "Work", "destination": "zone.work", "mode": "driving", "app": "w
 def _at_a_phone(here=None, aloud=True, **others):
     """Actions at a phone which can say where it is, for something said aloud there - with what is said after."""
     said = []
-    phone = SimpleNamespace(ask_where=lambda name=False: here if name else {"problem": "none"})
+    phone = SimpleNamespace(ask_where=lambda name=False: here if name else {"problem": "none"}, drive=None, said_home=False)
     executor = ActionExecutor(satellite="phone", phone=phone, say_after=said.append, **others)
     executor.asked_aloud_on = threading.get_ident() if aloud else None
     return executor, said
@@ -5757,6 +5758,60 @@ def test_a_yes_to_the_offer_opens_it_and_says_what_came_of_it_in_the_reply():
     # Never Claude's to do, which could open what nobody asked for.
     assert "open_journey" not in {tool["name"] for tool in executor.tool_schemas()}
     assert not executor.execute(Action("open_journey", WAY, from_model=True)).ok and len(journeys.opened) == 1
+
+
+@pytest.mark.parametrize("params, mode", [
+    ({}, "walking"), ({"open_in": "best"}, "walking"), ({"open_in": "maps"}, "walking"), ({"leave": True}, "walking"),
+    ({"mode": "driving"}, "driving"), ({"mode": "transit", "open_in": "best"}, "transit"), ({"open_in": "waze"}, "driving")])
+def test_a_journey_of_which_nobody_says_how_goes_the_usual_way(params, mode):
+    journeys = FakeJourneys()
+    ActionExecutor(journeys=journeys, satellite="phone", usual_way=lambda: "walking").execute(
+        Action("journey", {"place": "work", **params}, from_model=True))
+    ActionExecutor(journeys=journeys, satellite="phone").execute(Action("journey", {"place": "work"}, from_model=True))
+    assert [asked[1] for asked in journeys.asked] == [mode, "driving"]
+
+
+def test_claude_is_told_to_leave_out_how_he_travels_unless_he_says_it():
+    told = next(tool for tool in ActionExecutor(journeys=FakeJourneys()).tool_schemas() if tool["name"] == "journey")
+    assert "Leave mode out unless they say how they're travelling: it's by car then, and on foot on a walk" in told["description"]
+    # Left out for a drive as well, one asked for by car on a walk would be on foot.
+    assert "left out for driving" not in str(told)
+
+
+def test_a_way_opened_or_turned_down_on_a_drive_isnt_offered_again_on_it(tmp_path):
+    driving = on_an_unlocked_drive(tmp_path)
+    driving.end("phone")
+    journeys = PhoneJourneys()
+    executor, _ = _at_a_phone(journeys=journeys, driving=driving)
+
+    def settled(how="car"):
+        executor.phone.drive = how
+        executor.execute(Action("journey", {"place": "work"}))
+        return journeys.kwargs[-1].get("settled", set())
+
+    station = {**WAY, "place": "the Station", "destination": "the Station"}
+    # With no drive on it is offered each time, as it always was.
+    executor.execute(Action("open_journey", WAY))
+    executor.declined(Action("open_journey", station))
+    assert settled(None) == set()
+    driving.begin("phone")
+    assert settled() == set()
+    executor.execute(Action("open_journey", WAY))
+    assert settled() == {"zone.work"}
+    executor.declined(Action("open_journey", station))
+    executor.declined(Action("set_leave_reminder", {"destination": "zone.gym"}))
+    assert settled() == {"zone.work", "the station"}
+    # One which couldn't be opened, or was let go of as he spoke again, may be.
+    for came in ({"success": False, "message": "I couldn't open it on your phone."},
+                 {"success": True, "message": "Okay, I'll leave it.", "as_asked": True}):
+        journeys.result = came
+        executor.execute(Action("open_journey", {**WAY, "destination": "zone.uni"}))
+    assert "zone.uni" not in settled()
+    # A walk which joins the car is another way of going there, and so is the next drive.
+    assert settled("walk") == set() and settled("car") != set()
+    driving.end("phone")
+    driving.begin("phone")
+    assert settled() == set()
 
 
 def test_claude_is_told_of_opening_a_journey_at_a_phone_alone():

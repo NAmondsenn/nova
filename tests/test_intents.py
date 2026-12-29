@@ -2090,7 +2090,7 @@ def _at_phone(text, can=True, **kwargs):
 @pytest.mark.parametrize("text, place, mode, app", [
     ("Take me to work.", "work", "driving", "best"), ("Take me home.", "home", "driving", "best"),
     ("Please take me to my gran's.", "my gran's", "driving", "best"),
-    ("Navigate to the Metrocentre.", "the metrocentre", "driving", "best"),
+    ("Navigate to the Harbour Market.", "the harbour market", "driving", "best"),
     ("Navigate home.", "home", "driving", "best"), ("Start navigation to uni.", "uni", "driving", "best"),
     ("Directions to the train station.", "the train station", "driving", "best"),
     ("Get me directions to uni on foot.", "uni", "walking", "best"), ("Take me to uni by bike.", "uni", "cycling", "best"),
@@ -2098,6 +2098,8 @@ def _at_phone(text, can=True, **kwargs):
     ("Navigate to work on public transport.", "work", "transit", "best"),
     ("Open Maps to work.", "work", "driving", "maps"), ("Open Google Maps to the station.", "the station", "driving", "maps"),
     ("Open Waze to my gran's.", "my gran's", "driving", "waze"), ("Drive me home.", "home", "driving", "best"),
+    ("Open Waze for work.", "work", "driving", "waze"), ("Open Google Maps for the station.", "the station", "driving", "maps"),
+    ("Directions home.", "home", "driving", "best"), ("Open Maps home.", "home", "driving", "maps"),
 ])
 def test_being_taken_somewhere_is_heard_without_claude_at_a_phone(text, place, mode, app):
     assert _at_phone(text) == [Action("journey", {"place": place, "mode": mode, "leave": False, "open_in": app})]
@@ -2109,9 +2111,23 @@ def test_being_taken_somewhere_is_heard_without_claude_at_a_phone(text, place, m
 @pytest.mark.parametrize("text", [
     "Take me to the settings.", "Take me to the next song.", "Take me to my playlist.", "Take me there.", "Take me to it.",
     "Take me to work tomorrow.", "Take me to work for 9.", "Take me to work walking.", "Navigate.", "Open Maps.",
-    "Take me to work from my gran's.", "How long will it take me to get to work?", "Take the bins out."])
+    "Take me to work from my gran's.", "How long will it take me to get to work?", "Take the bins out.",
+    "Directions for making bread.", "Give me directions for the oven.", "Navigate for me.", "Take me for a walk."])
 def test_what_is_no_plain_journey_isnt_taken_for_one_at_a_phone(text):
     assert all(action.tool != "journey" for action in _at_phone(text) or [])
+
+
+@pytest.mark.parametrize("text, on_foot", [
+    ("Take me to work.", "walking"), ("Open Maps to work.", "walking"), ("When should I leave for work?", "walking"),
+    # What says how he goes, or has the app which only knows the way by car.
+    ("Drive me to work.", "driving"), ("Take me to work by car.", "driving"), ("Open Waze to work.", "driving"),
+    ("Take me to work by bike.", "cycling"), ("How long is the drive to work?", "driving"),
+    ("Open Waze to work on foot.", "walking")])
+def test_a_journey_nobody_says_how_to_make_goes_the_usual_way(text, on_foot):
+    [action] = _at_phone(text, usual_way=lambda: "walking")
+    assert (action.params["place"], action.params["mode"]) == ("work", on_foot)
+    [action] = _at_phone(text)
+    assert action.params["mode"] in ("driving", on_foot)
 
 
 @pytest.mark.parametrize("text", ["Where am I?", "Where are we right now?", "What's my location?", "What is my current location?"])

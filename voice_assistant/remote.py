@@ -749,6 +749,8 @@ class RemoteSatellite:
         # Whether it is away from home, as it last said - see whereabouts.py. False until it
         # says, so a Pi, the PC and each new connection are at home.
         self.away: bool = False
+        # Whether it has said on this connection that it is at home, as one which never says counts as not away.
+        self.said_home: bool = False
         # Set by the brain: called each time that changes.
         self.on_whereabouts: Optional[Callable[[], None]] = None
         # What it last said is wrong with its microphone, one of protocol.MIC_PROBLEMS - None
@@ -1670,7 +1672,7 @@ class RemoteSatellite:
             logger.warning(f"The {self.name} satellite sent at_home without true or false: {ascii(home)[:40]}")
             return
         changed = self.away == home
-        self.away = not home
+        self.away, self.said_home = not home, home
         if changed:
             logger.info(f"The {self.name} satellite is {'home again' if home else 'away from home'}")
             if self.on_whereabouts is not None:

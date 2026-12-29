@@ -107,6 +107,9 @@ UNAVAILABLE = {
     "phone_place": "I can only tell where you are when you ask me on your phone.",
 }
 
+# What's said of something Nova asked about first, once it's left at that.
+LEFT_IT = "Okay, I'll leave it."
+
 # What Claude is told of journey besides, at a phone which can open the way there and anywhere else.
 JOURNEY_OPENS = (" On this phone the way there can be opened in a map app too: set open_in for 'take me to work', "
                  "'navigate to the station' or 'open Maps to my gran's', and only then. Asked just how long it takes, "
@@ -709,7 +712,8 @@ class ActionExecutor:
                  updater: Optional[Callable[[], Dict]] = None, plans=None,
                  no_music: Optional[Callable[[], str]] = None, helper=None, article=None, settings=None,
                  driving=None, tell_phone: Callable[..., None] = lambda kind, **fields: None, phone=None,
-                 say_after: Callable[[str], None] = lambda message: None):
+                 say_after: Callable[[str], None] = lambda message: None,
+                 usual_way: Callable[[], str] = lambda: "driving"):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -824,6 +828,8 @@ class ActionExecutor:
             phone: The RemoteSatellite the user is at, if it's a phone whose app can say where it is and open a
                 journey in a map app (see RemoteSatellite.knows_journeys), or None.
             say_after: Says something here once the reply has been said: what came of opening a journey.
+            usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way. By car, by
+                default.
         """
         self.music = music
         self.clock = clock
@@ -901,6 +907,7 @@ class ActionExecutor:
         self.driving = driving
         self.tell_phone = tell_phone
         self.phone = phone
+        self.usual_way = usual_way
         self.say_after = say_after
         # The thread answering something the user said aloud here, while it is: not a routine's step, nor
         # what was typed. Set by the Conversation - see asked_aloud.
@@ -4010,7 +4017,8 @@ class ActionExecutor:
         "walk to the station?', 'what time do I leave for uni?', 'when should I set off to be at my gran's "
         "for 6?', 'how long's the drive from my gran's to work?'. Give each place as the user said it, never a "
         "guess at an address. It can start from any place: whenever they name one, always give it as start, as "
-        "without it the answer is for a different journey. Leave mode out for driving. "
+        "without it the answer is for a different journey. Leave mode out unless they say how they're travelling: "
+        "it's by car then, and on foot on a walk with their headphones on. "
         "Set leave when they ask when to leave or set off, and arrive_at only when they say a time to be there. "
         "What's found is said for you, so just reply 'Okay.' If it asks 'When do you need to be there?', call "
         "this again with leave and arrive_at, and the same start if there was one, once they've said.",
@@ -4020,7 +4028,7 @@ class ActionExecutor:
         start={"type": "string", "description": "Where from, as the user said it - 'my gran's', 'home', a postcode - "
                "whenever they name where it starts. Leave it out if they don't, or say 'from here'."},
         mode={"type": "string", "enum": ["driving", "walking", "cycling", "transit"],
-              "description": "How they're travelling; left out for driving."},
+              "description": "How they're travelling, 'by car' and 'drive' too; left out if they don't say."},
         leave={"type": "boolean", "description": "True when they ask when to leave or set off."},
         arrive_at={"type": "string", "description": "The time they need to be there, only when they said one: "
                    "local 24-hour 'HH:MM', or 'YYYY-MM-DD HH:MM' for another day."},
@@ -4031,8 +4039,15 @@ class ActionExecutor:
     )
     def journey(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None, open_in=None):
         phone = self._phone_asked_at()
-        at_phone = {"phone": phone, "open_in": open_in or None} if phone is not None else {}
-        answer = self.journeys.ask(place or "", mode or "driving", bool(leave), arrive_at or None,
+        at_phone = {}
+        if phone is not None:
+            at_phone = {"phone": phone, "open_in": open_in or None}
+            settled = self.driving.ways_settled(self.satellite, phone.drive) if self.driving is not None else ()
+            if settled:
+                at_phone["settled"] = settled
+        # Waze knows the way by car alone.
+        mode = mode or ("driving" if open_in == "waze" else self.usual_way())
+        answer = self.journeys.ask(place or "", mode, bool(leave), arrive_at or None,
                                    satellite=self.satellite, day=day or None, start=start or None, **at_phone)
         opens = answer.pop("opens", None)
         if opens is not None:
@@ -4054,9 +4069,21 @@ class ActionExecutor:
             Dict with 'success' and the 'message' to say.
         """
         reply = self.journeys.open_way(**way, phone=phone, satellite=self.satellite)
+        if reply["success"] and reply["message"] != LEFT_IT:
+            self._settle_way(way)
         if after and not reply.get("as_asked"):
             self.say_after(reply["message"])
         return reply
+
+    def _settle_way(self, way: Dict) -> None:
+        """Notes that the way to a place was opened or turned down, so it isn't offered again on this drive or walk."""
+        if self.driving is not None and self.phone is not None:
+            self.driving.settle_way(self.satellite, self.phone.drive, way["destination"])
+
+    def declined(self, asked: Action) -> None:
+        """Told as the user says no to something Nova asked first."""
+        if asked.tool == "open_journey":
+            self._settle_way(asked.params)
 
     # Only ever run by the conversation, on the user's yes to journey's "Shall I open it in Waze?" - so Claude,
     # which isn't offered it, opens nothing on the phone which wasn't asked for.

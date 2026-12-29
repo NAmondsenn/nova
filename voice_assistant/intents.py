@@ -81,8 +81,10 @@ JOURNEY_BY = r"(?:by (?:bus|train|public transport)|on public transport)"
 JOURNEY_HOW = {"on foot": "walking", "by foot": "walking", "by bike": "cycling", "by bicycle": "cycling",
                "by car": "driving", "by bus": "transit", "by train": "transit", "by public transport": "transit",
                "on public transport": "transit"}
-TAKE_ME = (r"(?:take (?:me|us)|drive (?:me|us)|(?:start |begin )?navigat(?:e|ing|ion)|(?:(?:get|give) me )?directions|"
-           r"open (?:up )?(?:google )?(?P<app>maps|waze))")
+# "For" only comes after an app, as "directions for making bread" are no journey.
+TAKE_ME = (r"(?:(?:take (?:me|us)|(?P<drive>drive) (?:me|us)|(?:start |begin )?navigat(?:e|ing|ion)|"
+           r"(?:(?:get|give) me )?directions) (?:to |(?=home\b))|"
+           r"open (?:up )?(?:google )?(?P<app>maps|waze) (?:to |for |(?=home\b)))")
 # "Take me to the settings" is no journey, nor is a place's last word how he travels: Claude's to work out.
 NOT_A_PLACE = {"setting", "settings", "page", "website", "app", "bed", "sleep", "walking", "cycling", "driving"}
 
@@ -526,7 +528,7 @@ class LocalIntents:
                  music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None,
                  article=None, can_snooze: Optional[Callable[[], bool]] = None,
                  driving: Optional[Callable[[], bool]] = None, at_phone: Optional[Callable[[], bool]] = None,
-                 goes_places: Optional[Callable[[], bool]] = None):
+                 goes_places: Optional[Callable[[], bool]] = None, usual_way: Callable[[], str] = lambda: "driving"):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -581,6 +583,7 @@ class LocalIntents:
                 elsewhere goes to Assist or Claude as anything else does. Without it, never.
             goes_places: Says whether the user is at a phone which can say where it is and open a map app - see
                 RemoteSatellite.knows_journeys - so "take me to work" and "where am I?" are only taken there.
+            usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way.
                 Without it, never.
         """
         self.clock = clock
@@ -604,6 +607,7 @@ class LocalIntents:
         self.driving = driving
         self.at_phone = at_phone
         self.goes_places = goes_places
+        self.usual_way = usual_way
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
         # When the day's article was last said here, by time.monotonic - see article_given. None once anything
@@ -733,14 +737,14 @@ class LocalIntents:
             # tell work from "how long to get to sleep?".
             (rf"(?:what time|when) (?:do i|should i|shall i|do i need to|do i have to) "
              rf"(?:leave|set off|head off)(?: for| to get to) {JOURNEY_PLACE}",
-             self._journey("driving", leave=True)),
+             self._journey(leave=True)),
             (rf"how long (?:is|will be) the (?P<verb>drive|walk|cycle) to {JOURNEY_PLACE}", self._journey()),
             (rf"how long (?:does it take |will it take )?to (?P<verb>drive|walk|cycle) to {JOURNEY_PLACE}",
              self._journey()),
             (rf"how long (?:does it take |will it take )?to get to {JOURNEY_PLACE} {JOURNEY_BY}",
              self._journey("transit")),
             # Being taken there, at a phone alone: anywhere else it is Claude's, or a computer's to open.
-            (rf"{TAKE_ME} (?:to |for |(?=home\b)){JOURNEY_PLACE}(?: (?P<how>{'|'.join(JOURNEY_HOW)}))?", self._take_me),
+            (rf"{TAKE_ME}{JOURNEY_PLACE}(?: (?P<how>{'|'.join(JOURNEY_HOW)}))?", self._take_me),
             (r"where (?:am i|are we)(?: right now| now| at the moment)?|what(?:'s| is) my (?:current )?location",
              self._where_am_i),
             # Work, uni and the like, from the calendar - "what time do I have work
@@ -1037,11 +1041,13 @@ class LocalIntents:
         The handler for a journey question.
 
         Args:
-            mode: How it's made, or None to take it from the rule's "verb" - drive, walk or cycle.
+            mode: How it's made, or None to take it from the rule's "verb" - drive, walk or cycle - and to have a
+                rule with none go by the usual way.
             leave: Whether it's when to leave that was asked, and not how long it takes.
         """
         def handle(found) -> Dict:
-            how = mode or JOURNEY_MODES[found["verb"]]
+            verb = found.groupdict().get("verb")
+            how = mode or (JOURNEY_MODES[verb] if verb else self.usual_way())
             # All three keys, always: the place as said, the zones being found by the journeys module.
             return self._result("Okay.", [Action("journey", {"place": found["place"], "mode": how, "leave": leave})])
         return handle
@@ -1051,9 +1057,11 @@ class LocalIntents:
         if (self.goes_places is None or not self.goes_places() or words[-1] in NOT_A_PLACE
                 or any(word in NOVAS_OWN for word in words)):
             return None
-        return self._result("Okay.", [Action("journey", {
-            "place": found["place"], "mode": JOURNEY_HOW.get(found["how"], "driving"), "leave": False,
-            "open_in": found["app"] or "best"})])
+        # "Drive me" says how, and so does Waze, which knows the way by car alone.
+        by_car = found["drive"] or found["app"] == "waze"
+        how = JOURNEY_HOW.get(found["how"]) or ("driving" if by_car else self.usual_way())
+        return self._result("Okay.", [Action("journey", {"place": found["place"], "mode": how, "leave": False,
+                                                         "open_in": found["app"] or "best"})])
 
     def _where_am_i(self, found) -> Optional[Dict]:
         # Such a phone says where it is. Anywhere else it's Claude's, as it always was.

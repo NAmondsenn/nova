@@ -1844,8 +1844,9 @@ class PhoneHome(FakeHome):
 class FakePhone:
     """The user's phone: where it says it is, and what comes of a journey opened on it."""
 
-    def __init__(self, here=SEA, opened=None):
+    def __init__(self, here=SEA, opened=None, said_home=False, drive=None):
         self.here = here
+        self.said_home, self.drive = said_home, drive
         self.result = {"app": "waze", "shown": "open", "on_top": True} if opened is None else opened
         self.asked, self.opened = 0, []
 
@@ -1954,6 +1955,53 @@ def test_the_way_there_isnt_offered_where_it_makes_no_sense(store):
         assert not {"question", "ask_first", "opens"} & set(ask(journey, "work", satellite=satellite))
 
 
+def test_a_way_he_has_had_opened_or_turned_down_isnt_offered_again(store):
+    journey, phone = at_phone(store, calendar=work_at(at(2026, 11, 18, 8, 20))), FakePhone()
+    for place, settled in (("work", {"zone.work"}), ("The Station", {"the station"})):
+        answer = ask(journey, place, satellite="phone", phone=phone, settled=settled)
+        # Only the time, and nothing is listened for.
+        assert "6.4 miles." in answer["message"] and not {"question", "ask_first"} & set(answer)
+        # Another place is, and he is taken to this one if he asks for that.
+        assert ask(journey, "uni", satellite="phone", phone=phone, settled=settled)["question"] == "Shall I open it in Waze?"
+        assert "opens" in ask(journey, place, satellite="phone", phone=phone, settled=settled, open_in="best")
+    answer = ask(journey, "work", leave=True, satellite="phone", phone=phone, settled={"zone.work"})
+    assert answer["message"].endswith("so you need to leave now.") and "question" not in answer
+
+
+@pytest.mark.parametrize("start", [None, "here"])
+def test_when_to_leave_asked_at_a_phone_at_home_is_from_home_and_watched_for_the_traffic(store, real_clock, monkeypatch, start):
+    monkeypatch.setattr(time, "time", lambda: EIGHT.timestamp())
+    home, phone = PhoneHome(NO_DRIVE), FakePhone(said_home=True)
+    journey = Journeys(home, work_at(at(2026, 11, 18, 9)), real_clock, store, lambda: SETTINGS, goes_out=lambda satellite: True)
+    answer = ask(journey, "work", leave=True, start=start, satellite="phone", phone=phone)
+    assert home.asked[-1][0] == "zone.home" and phone.asked == 0
+    # How far it is says nothing of where he is, as at any satellite in the house.
+    assert "private" not in answer
+    offered = answer["ask_first"].params
+    assert offered["origin"] == "zone.home" and offered["watch"] is True
+    journey.remind(**offered, satellite="phone", now=EIGHT)
+    assert [watch["origin"] for watch in store.get("watches").values()] == ["zone.home"]
+
+
+def test_a_phone_which_hasnt_said_it_is_home_leaves_from_where_it_is(store):
+    home, phone = PhoneHome(NO_DRIVE), FakePhone()
+    journey = at_phone(store, home, work_at(at(2026, 11, 18, 9)))
+    answer = ask(journey, "work", leave=True, satellite="phone", phone=phone)
+    assert home.asked[-1][0] == AT_SEA and answer["private"] is True and answer["ask_first"].params["watch"] is False
+    # At home, only the time to leave is: how long it takes is from where the phone is, and a start he names is that.
+    phone.said_home = True
+    ask(journey, "work", satellite="phone", phone=phone)
+    assert home.asked[-1][0] == AT_SEA
+    ask(journey, "work", leave=True, start="my gran's", satellite="phone", phone=phone)
+    assert home.asked[-1][0] not in (AT_SEA, "zone.home")
+
+
+def test_time_to_go_from_home_to_a_place_by_name_gives_the_phone_its_length_to_measure_by(store):
+    journey = at_phone(store)
+    answer = ask(journey, "the station", leave=True, arrive_at="08:20", satellite="phone", phone=FakePhone(said_home=True))
+    assert answer["ask_first"].params["metres"] == 10300
+
+
 def test_the_way_there_is_offered_when_it_is_time_to_go(store):
     journey = at_phone(store, calendar=work_at(at(2026, 11, 18, 8, 20)))
     answer = ask(journey, "work", leave=True, satellite="phone", phone=FakePhone())
@@ -1975,12 +2023,12 @@ def test_asked_to_be_taken_there_it_says_the_time_and_opens_it_without_a_questio
 
 def test_a_time_which_cant_be_had_doesnt_keep_him_from_being_taken_there(store):
     journey = at_phone(store, PhoneHome(requests.ConnectionError("down")))
-    answer = ask(journey, "the Metrocentre", satellite="phone", phone=FakePhone(), open_in="best")
+    answer = ask(journey, "the Harbour Market", satellite="phone", phone=FakePhone(), open_in="best")
     assert (answer["success"], answer["message"]) == (True, CANT_REACH)
-    assert answer["opens"].params["destination"] == "the Metrocentre"
+    assert answer["opens"].params["destination"] == "the Harbour Market"
     # A place which Google knows no way to, or Nova no place of, is opened nowhere.
     journey.home.answer = None
-    for place in ("the Metrocentre", "my aunt's"):
+    for place in ("the Harbour Market", "my aunt's"):
         answer = ask(journey, place, satellite="phone", phone=FakePhone(), open_in="best")
         assert not answer["success"] and "opens" not in answer
 

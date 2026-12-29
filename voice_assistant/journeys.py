@@ -23,7 +23,8 @@ with the answer.
 Nova never keeps or logs a position. A place is a zone's entity id and name, or the
 words the user said, and the user's own place is their person's entity id, which Home
 Assistant turns into a position itself. Where a phone says it is goes into the one question to Google and
-nowhere else: not into an Action, a reminder, a file or a log line. A journey's answer holds a time and a
+nowhere else of Nova's: not into an Action, a reminder, a file or a log line. Home Assistant, which asks that question,
+keeps it with the action for as long as its recorder keeps events. A journey's answer holds a time and a
 distance, so nothing here can leak one - though one from the user's own place says how far they are from
 somewhere, so it is private, kept from Claude as where their phone is. The place isn't put in a
 log line either: only the kind of error.
@@ -48,11 +49,11 @@ import re
 import threading
 import time as clock_time
 from datetime import date, datetime, time, timedelta
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, Optional, Tuple
 
 import requests
 
-from voice_assistant.actions import Action
+from voice_assistant.actions import LEFT_IT, Action
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock_words import format_duration, spoken_clock_time
@@ -131,7 +132,6 @@ SO_LEAVE_NOW = "so you need to leave now."
 APP_NAMES = {"waze": "Waze", "maps": "Maps"}
 COULDNT_OPEN = "I couldn't open it on your phone."
 OPENING_IT = "Okay, I'll open it."
-LEFT_IT = "Okay, I'll leave it."
 IN_NOTIFICATIONS = "It's in your notifications."
 # What the user could allow on his phone, each said once a day at most.
 ALLOW_LOCATION = "Allow location in the Nova app and I can work it out from where you are."
@@ -459,7 +459,8 @@ class Journeys:
 
     def ask(self, place: str, mode: str = "driving", leave: bool = False, arrive_at: Optional[str] = None,
             satellite: Optional[str] = None, now: Optional[datetime] = None, day: Optional[str] = None,
-            offer: bool = True, start: Optional[str] = None, phone=None, open_in: Optional[str] = None) -> Dict:
+            offer: bool = True, start: Optional[str] = None, phone=None, open_in: Optional[str] = None,
+            settled: Collection[str] = ()) -> Dict:
         """
         How long a journey takes, or when to leave for it - or, asked to be taken there, that and the way opened.
 
@@ -482,6 +483,8 @@ class Journeys:
                 and open the way there - or None for anything else, where neither is spoken of.
             open_in: With a phone, that the way there is to be opened: one of JOURNEY_APPS, or "best" for the
                 usual one for the mode. None if only the time was asked.
+            settled: The destinations, in lower case, whose way he has had opened or turned down on this drive or
+                walk, which isn't offered again.
 
         Returns:
             Dict with 'success' and the 'message' to say - never a time to leave unless it was
@@ -497,7 +500,10 @@ class Journeys:
                 raise _Refused("I can only work out journeys by car, on foot, by bike or by public transport.")
             destination, place_said, name = self._place(place or "")
             start_said = ""
-            if start is None or _zone_key(start) in HERE:
+            if leave and phone is not None and phone.said_home and (start is None or _zone_key(start) in HERE):
+                # It is home, so the reminder to leave is watched for the traffic, which one from the phone can't be.
+                origin, from_phone = "zone.home", True
+            elif start is None or _zone_key(start) in HERE:
                 origin, note = self._origin(satellite, phone)
                 from_user = origin != "zone.home"
                 # And by the phone itself, so that a distance from there is one it can measure against.
@@ -521,13 +527,13 @@ class Journeys:
                 words, metres = self._time_words(found, mode, way), found["metres"]
                 answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
                 if phone is not None and not start_said:
-                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None))
+                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None, settled))
             else:
                 answer = self._leave(origin, destination, place_said, name, mode, arrive_at, day, satellite, now,
                                      offer, start_said)
                 metres = answer.pop("metres", None)
                 if phone is not None and not start_said and SO_LEAVE_NOW in answer["message"]:
-                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None))
+                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None, settled))
             if answer["message"] != ALREADY_THERE:
                 answer["message"] = _with_note(answer["message"], note)
         except _Refused as refused:
@@ -552,8 +558,13 @@ class Journeys:
             params["metres"] = metres
         return Action("open_journey", params)
 
-    def _offer_way(self, destination: str, place: str, mode: str, metres: Optional[int]) -> Dict:
-        """The question whether to open the way there, for the end of an answer said at a phone."""
+    def _offer_way(self, destination: str, place: str, mode: str, metres: Optional[int], settled: Collection[str]) -> Dict:
+        """
+        The question whether to open the way there, for the end of an answer said at a phone. Nothing for one of the
+        settled, as he would be asked it each time he wants to know how long he still has to go.
+        """
+        if destination.casefold() in settled:
+            return {}
         opens = self._way_there(destination, place, mode, metres=metres)
         return {"question": f"Shall I open it in {APP_NAMES[opens.params['app']]}?", "ask_first": opens}
 
