@@ -409,6 +409,13 @@ def test_leaving_ignores_events_all_day_started_or_over():
     assert part.facts == [] and not part.failed and asked == []
 
 
+def test_leaving_says_nothing_of_a_place_nova_isnt_sure_of():
+    # Nobody is there to say whether it is the one.
+    asks = {"success": True, "message": "The nearest I found is Work, York. Is that the one?", "ask_first": "a yes"}
+    part = leaving_parts([timed(14)], answer=asks).leaving()
+    assert part.facts == [] and not part.failed
+
+
 def test_leaving_says_when_the_time_couldnt_be_worked_out():
     refused = {"success": False, "message": "I couldn't get a journey time."}
     part = leaving_parts([timed(11)], answer=refused).leaving()

@@ -365,6 +365,9 @@ class Parts:
             if not coming:
                 continue
             answer = self._journeys.ask(word.title(), mode="driving", leave=True, day=today.isoformat(), offer=False)
+            if answer.get("ask_first"):
+                # Whether the place is the one, which nobody is there to say. So the article says nothing of it.
+                continue
             if answer.get("success") and answer.get("message"):
                 facts.append(answer["message"])
             else:

@@ -16,7 +16,7 @@ import requests
 
 URL = "https://places.googleapis.com/v1/places:searchText"
 # What is asked for of each place. Google charges by what is asked, so nothing more is.
-FIELDS = "places.id,places.displayName,places.location,places.formattedAddress"
+FIELDS = "places.id,places.displayName,places.location,places.formattedAddress,places.types"
 # Seconds to connect and to answer in, as the user is waiting for how long the journey takes.
 TIMEOUT = (2, 3)
 # The widest circle Google searches round, in metres.
@@ -27,11 +27,21 @@ CLOSEST_RANK: Optional[str] = "DISTANCE"
 
 
 class Found(NamedTuple):
-    """A place which was found: its proper name, its address, or "" for none, and where it is."""
+    """A place which was found: its proper name, its address, or "" for none, where it is, and Google's types of it."""
     name: str
     address: str
     latitude: float
     longitude: float
+    types: Tuple[str, ...] = ()
+
+    @property
+    def spot(self) -> Tuple[float, float]:
+        return self.latitude, self.longitude
+
+    @property
+    def is_town(self) -> bool:
+        """Whether it is a town, a city or a village itself."""
+        return "locality" in self.types or "postal_town" in self.types
 
 
 def search(key: str, text: str, near: Optional[Tuple[float, float]], radius: int, count: int,
@@ -81,5 +91,6 @@ def _found(place) -> Optional[Found]:
         return None
     if not name or not all(type(each) in (int, float) and math.isfinite(each) for each in spot):
         return None
-    address = place.get("formattedAddress")
-    return Found(name, address if isinstance(address, str) else "", *spot)
+    address, types = place.get("formattedAddress"), place.get("types")
+    return Found(name, address if isinstance(address, str) else "", *spot,
+                 tuple(each for each in types if isinstance(each, str)) if isinstance(types, list) else ())

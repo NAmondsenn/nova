@@ -38,8 +38,8 @@ def google(monkeypatch):
     return post
 
 
-def _place(name="Kirkstall Abbey", address="Abbey Rd, Leeds, UK", latitude=55.6, longitude=3.3):
-    return {"id": "x", "displayName": {"text": name, "languageCode": "en"}, "formattedAddress": address,
+def _place(name="Kirkstall Abbey", address="Abbey Rd, Leeds, UK", latitude=55.6, longitude=3.3, **more):
+    return {**more, "id": "x", "displayName": {"text": name, "languageCode": "en"}, "formattedAddress": address,
             "location": {"latitude": latitude, "longitude": longitude}}
 
 
@@ -50,7 +50,7 @@ def test_a_search_sends_the_words_the_place_round_which_and_asks_for_four_fields
     ((url, sent),) = google.posted
     assert url == "https://places.googleapis.com/v1/places:searchText" and sent["timeout"] == google_places.TIMEOUT
     assert sent["headers"] == {"X-Goog-Api-Key": "made-up-key", "X-Goog-FieldMask": (
-        "places.id,places.displayName,places.location,places.formattedAddress")}
+        "places.id,places.displayName,places.location,places.formattedAddress,places.types")}
     assert sent["json"] == {"textQuery": "Kirkstall Abbey, Leeds", "pageSize": 2, "languageCode": "en", "regionCode": "GB",
                             "locationBias": {"circle": {"center": {"latitude": 55.5, "longitude": 3.25}, "radius": 50000}}}
 
@@ -62,6 +62,14 @@ def test_the_closest_are_asked_for_by_how_far_they_are(google):
     # Which is from somewhere, so with nowhere to look round it is as ever.
     google_places.search("made-up-key", "Asda, York", None, 5000, 20, "GB", closest=True)
     assert "rankPreference" not in google.posted[1][1]["json"]
+
+
+def test_a_place_says_whether_it_is_a_town(google):
+    google.answer = FakeResponse({"places": [
+        _place(types=["locality", "political"]), _place(types=["postal_town"]), _place(types=["park", 5]), _place(types="locality"), _place()]})
+    found = google_places.search("made-up-key", "Leeds", NEAR, 5000, 5, "GB")
+    assert [each.is_town for each in found] == [True, True, False, False, False]
+    assert found[2].types == ("park",) and found[0].spot == (55.6, 3.3)
 
 
 def test_with_nowhere_to_search_round_and_no_country_neither_is_sent(google):
