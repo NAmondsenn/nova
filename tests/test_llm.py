@@ -437,6 +437,46 @@ def test_a_failure_which_wont_mend_by_itself_says_what_to_do(llm, error, spoken)
     assert llm.process_query("what's the capital of France")["response"] == spoken
 
 
+def _over_the_limit(rest=" You will regain access on 2027-01-01 at 00:00 UTC."):
+    return _refused(anthropic.BadRequestError, 400, "invalid_request_error",
+                    f"You have reached your specified API usage limits.{rest}")
+
+
+@pytest.mark.parametrize("today, zone, back", [
+    (datetime(2026, 12, 29, 22, 36), "Europe/London", "on Friday"),
+    (datetime(2026, 12, 9, 9, 0), "Europe/London", "on Friday the 1st of January"),
+    (datetime(2026, 12, 31, 9, 0), "Europe/London", "tomorrow"),
+    # Midnight in UTC is still the evening before there.
+    (datetime(2026, 12, 29, 9, 0), "America/New_York", "on Thursday"),
+])
+def test_a_spending_limit_which_is_used_up_is_said_with_the_day_claude_is_back(llm, monkeypatch, today, zone, back):
+    # It was said as a request Claude wouldn't take, which sent the user to look for a fault there wasn't.
+    class Today(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return today if tz is None else today.astimezone(tz)
+
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    monkeypatch.setattr(llm_module, "datetime", Today)
+    llm.client = FakeClient(_over_the_limit())
+    try:
+        said = llm.process_query("what's the capital of France")["response"]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert said == (f"The spending limit on my Claude account is used up. Claude is back {back}, or as soon as you raise "
+                    "the limit at console.anthropic.com.")
+
+
+@pytest.mark.parametrize("rest", ["", " You will regain access soon.", " You will regain access on 2027-13-45 at 00:00 UTC."])
+def test_a_spending_limit_is_said_without_a_day_if_none_can_be_read(llm, rest):
+    llm.client = FakeClient(_over_the_limit(rest))
+    assert llm.process_query("what's the capital of France")["response"] == (
+        "The spending limit on my Claude account is used up. Claude is back once you raise the limit at "
+        "console.anthropic.com.")
+
+
 def test_a_request_claude_wouldnt_take_is_logged_where_recent_problems_shows_it(llm, caplog):
     # The sentence sends the user to Recent problems, which lists the log's warnings and errors: so it must be one.
     llm.client = FakeClient(_refused(anthropic.BadRequestError, 400, "invalid_request_error",

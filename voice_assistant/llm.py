@@ -23,7 +23,7 @@ import time
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 import anthropic
 from anthropic import Anthropic
@@ -31,6 +31,7 @@ from voice_assistant.actions import (CALL_ASKERS, LET_ME_CHECK, LET_ME_THINK, NO
                                      bare_acknowledgement, said_in)
 from voice_assistant.clock import spoken_clock_time
 from voice_assistant.downloads import OFFERS
+from voice_assistant.google_calendar import spoken_day
 from voice_assistant.intents import not_a_list, points_back
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.news import CANT_READ, MOST_TITLE, SAY_CANT_GET, News, plain
@@ -46,6 +47,9 @@ OFFLINE_MESSAGE = ("Sorry, I can't reach the internet right now. Timers and the 
 
 # Said when Anthropic won't take Claude's key - the settings page's Keys section holds it.
 KEY_NOT_WORKING = "Claude didn't accept my key. Check it on the settings page, under Keys."
+# How Anthropic says that the spending limit set for the account is used up, and until when.
+LIMIT_USED_UP = "api usage limits"
+BACK_ON = re.compile(r"regain access on (\d{4}-\d\d-\d\d at \d\d:\d\d) UTC", re.IGNORECASE)
 # Said when there's no key at all, which is Claude not set up. A key saved there is read as Nova
 # starts, which the page says as it's saved.
 NO_KEY = "That needs Claude, which isn't set up. Add its key on the settings page, under Keys."
@@ -452,6 +456,25 @@ class Turn:
     def search_was_off(self) -> bool:
         """Whether Claude called look_up with the web search switched off, and was told that it is."""
         return any(read["name"] == LOOK_UP["name"] for read in self.read_so_far)
+
+
+def _back_on(refusal: str) -> str:
+    """
+    When Claude can be asked again once the account's spending limit is used up, to go before "you raise the limit".
+
+    Args:
+        refusal: What Anthropic said, with the time in UTC.
+
+    Returns:
+        E.g. "tomorrow, or as soon as" or "on Friday, or as soon as", by the clock here - or "once" if it gave no time.
+    """
+    found = BACK_ON.search(refusal)
+    try:
+        back = datetime.strptime(found[1], "%Y-%m-%d at %H:%M").replace(tzinfo=timezone.utc).astimezone().date()
+    except (TypeError, ValueError):
+        return "once"
+    day = spoken_day(back, datetime.now().date())
+    return f"{day if day in ('today', 'tomorrow') else f'on {day}'}, or as soon as"
 
 
 class LLMHandler:
@@ -2175,6 +2198,10 @@ class LLMHandler:
             # An empty balance is a 400 like any other, told apart only by what it says.
             if status == 400 and "credit" in str(error).lower():
                 return "My Claude account is out of credit. Top it up at console.anthropic.com."
+            # And so is a spending limit which is used up, which mends by itself on a day it gives.
+            if status == 400 and LIMIT_USED_UP in str(error).lower():
+                return (f"The spending limit on my Claude account is used up. Claude is back {_back_on(str(error))} you "
+                        "raise the limit at console.anthropic.com.")
             if isinstance(status, int) and status < 500:
                 return ("Claude wouldn't take that request. Recent problems, on the settings page, under Status, "
                         "says why.")

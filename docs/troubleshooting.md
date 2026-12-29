@@ -436,6 +436,8 @@ On the brain, which watches the batteries in Home Assistant:
 
 Nova says why: the reply took too long, "Sorry, I can't reach the internet right now. Timers and the time still work, and alarms already set still ring.", "Sorry, Claude is asking me to slow down. Try again in a minute.", or "Claude didn't accept my key. Check it on the settings page, under Keys." If it says Claude wouldn't take the request, Recent problems says why.
 
+"The spending limit on my Claude account is used up." means the limit you set for the month at [console.anthropic.com](https://console.anthropic.com/), under Limits. Nova says which day Claude is back. Raise the limit there to go on sooner; nothing has to be restarted. Until then Nova's own commands work, such as the lights, timers and the time.
+
 With the internet down, timers and alarms that are already set still ring, and Nova still tells the time. An alarm or a reminder cannot be set, listed or cancelled by voice until it is back; on the settings page, under Timers and alarms, they can still be removed.
 
 ## The weather doesn't work
