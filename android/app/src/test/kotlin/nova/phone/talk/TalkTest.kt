@@ -1680,6 +1680,17 @@ class TalkTest {
         }
         reply("4", kind = "music")
         assertFalse(room.quiet)
+        finish("4")
+        // That hands-free is off is said once it is.
+        talk.lastWords(hush = false)
+        talk.driving(false)
+        says("5")
+        assertTrue(room.quiet)
+        finish("5")
+        assertFalse(room.quiet)
+        says("6")
+        quit()
+        assertFalse(room.quiet)
     }
 
     @Test fun `words which are no ring are silenced and stopped as any announcement`() {

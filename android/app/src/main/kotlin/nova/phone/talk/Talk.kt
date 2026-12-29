@@ -223,11 +223,17 @@ class Talk(
      * Whether a wake word is for Nova now. It isn't in a call, while what the user says is being recorded already,
      * while a tap or another waits for the brain, nor while the brain has said to leave them.
      */
-    fun hearsWake(): Boolean {
+    fun hearsWake() = takesWakes() && !beingHeard
+
+    /** Whether a wake word is only not for Nova because what the user says is being recorded already. */
+    fun heardAlready() = takesWakes() && beingHeard
+
+    /** Whether what the user says is being recorded, so that a tap ends it. Over a reply of a conversation one cuts in. */
+    val beingHeard get() = recording.let { it != null && !(it.open && sounds.replying()) }
+
+    private fun takesWakes(): Boolean {
         lookForCall()
-        val current = recording
-        return !inCall && !parting && !muted && quieted == null && waiting == null &&
-            (current == null || (current.open && sounds.replying()))
+        return !inCall && !parting && !muted && quieted == null && waiting == null
     }
 
     /**
@@ -700,9 +706,11 @@ class Talk(
     private fun settle() {
         // Between his words of a conversation the ear is still there, or he would wait a second for it each time.
         ear.keep(conversing && !inCall)
-        // In the car a ring has the volume of his music, so that waits for the brain's too, as for the phone's own. And
-        // music which came back as the headphones change over could come from the phone's own speaker.
-        val quiet = !inCall && (inTurn || (turning && quieting) || sounds.any { it.kind == "reply" || (driving && it.rings) })
+        // On a drive or a walk all Nova says has the volume of his music, or comes with it by the same headphones, so
+        // that waits for what she says by herself too, as for the phone's own rings, to the last word of a drive which is
+        // over. And music which came back as the headphones change over could come from the phone's own speaker.
+        val quiet = !inCall && (inTurn || (turning && quieting) ||
+            sounds.any { it.kind == "reply" || ((driving || parting) && it.kind == "announcement") })
         if (quiet && !quieting) quietOthers()
         if (!quiet && quieting) {
             quieting = false
