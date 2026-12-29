@@ -2620,6 +2620,25 @@ class HomeAssistant:
         spot = attributes.get("latitude"), attributes.get("longitude")
         return spot if all(type(each) in (int, float) and math.isfinite(each) for each in spot) else None
 
+    def country(self, timeout: Optional[float] = None) -> Optional[str]:
+        """
+        The country the home is in, by its code, e.g. "GB". Home Assistant gives it with the rest of its settings,
+        where the home is among them, and nothing else of them is looked at.
+
+        Args:
+            timeout: Seconds to wait for Home Assistant, or None for REQUEST_TIMEOUT.
+
+        Returns:
+            The code, or None if none is set.
+
+        Raises:
+            requests.RequestException: If Home Assistant couldn't be asked.
+            ValueError: If its answer can't be read.
+        """
+        settings = self._request("GET", "/api/config", timeout=timeout).json()
+        country = settings.get("country") if isinstance(settings, dict) else None
+        return country if isinstance(country, str) and re.fullmatch(r"[A-Z]{2}", country) else None
+
     def person_seen(self, entity_id: str, timeout: Optional[float] = None) -> Optional[float]:
         """
         When Home Assistant last heard where someone is.

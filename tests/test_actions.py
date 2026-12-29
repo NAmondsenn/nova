@@ -4011,6 +4011,9 @@ def test_the_journey_tool_is_described_for_claude():
                   "how long's the drive from my gran's to work?", "always give it as start",
                   "just reply 'Okay.'", "When do you need to be there?"):
         assert words in schema["description"]
+    # What Claude has was written down from speech, so a misspelt place is put right before Google is asked.
+    for name in ("place", "start"):
+        assert "written down from speech" in properties[name]["description"]
 
 
 def test_claude_is_never_offered_the_leave_reminder():

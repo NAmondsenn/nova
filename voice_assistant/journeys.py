@@ -20,6 +20,9 @@ satellite which travels with them: a phone and a Mac, unless that is switched of
 asked where it is, and else the user is where Home Assistant has them. A start which was named is said back
 with the answer.
 
+A place said by name which Google finds no way to may have been written down wrong by speech to text. Claude is asked
+which place was meant, and Google once more by that name, which the answer then goes by.
+
 Nova never keeps or logs a position. A place is a zone's entity id and name, or the
 words the user said, and the user's own place is their person's entity id, which Home
 Assistant turns into a position itself. Where a phone says it is goes into the one question to Google and
@@ -48,8 +51,9 @@ import math
 import re
 import threading
 import time as clock_time
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Any, Callable, Collection, Dict, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 
 import requests
 
@@ -147,6 +151,10 @@ LEAVE_REMINDER_SET = "I set the reminder to leave."
 
 class OverCap(Exception):
     """Nova has asked Google as many times as the month's setting allows."""
+
+
+# What look raises when a journey can't be had.
+LOOK_FAILURES = (OverCap, NoJourneys, NotAllowed, ValueError, requests.RequestException)
 
 
 class _Refused(Exception):
@@ -248,6 +256,27 @@ def _label(place: str, start: str = "") -> str:
 def _way(place: str, start: str = "") -> str:
     """Where a journey goes, as it's said: "to Work", or "from Uni to Work" if the start was named."""
     return f"from {start} to {place}" if start else f"to {place}"
+
+
+@dataclass
+class _Trip:
+    """
+    Where a journey goes, as Google is asked and as it's said, which a misheard name put right changes in both.
+
+    Attributes:
+        origin: Where from, as HomeAssistant.journey has it.
+        destination: Where to.
+        place: What the destination is called.
+        start: What the origin is called, if one was named, else empty.
+    """
+    origin: str
+    destination: str
+    place: str
+    start: str = ""
+
+    @property
+    def way(self) -> str:
+        return _way(self.place, self.start)
 
 
 def _minutes(seconds: int) -> int:
@@ -353,7 +382,8 @@ class Journeys:
     """
 
     def __init__(self, home, calendar, clock, store: ChoiceStore, settings: Callable[[], Dict],
-                 goes_out: Callable[[str], bool] = lambda satellite: False):
+                 goes_out: Callable[[str], bool] = lambda satellite: False,
+                 places_meant: Callable[[List[str]], Optional[List[str]]] = lambda heard: None):
         """
         Args:
             home: HomeAssistant.
@@ -364,6 +394,9 @@ class Journeys:
                 is used at the next ask.
             goes_out: Whether a satellite is one which goes out with the user, as a phone and a Mac do, so it
                 travels with them until that is switched off. None does, by default.
+            places_meant: Asks Claude which real place was most likely said for each name Google finds no way to,
+                as place_names.meant answers: "" for none, and None for them all if it couldn't say - as it never
+                can by default. It may take some seconds, so it is called with no lock held.
         """
         self.home = home
         self.calendar = calendar
@@ -371,6 +404,10 @@ class Journeys:
         self.store = store
         self.settings = settings
         self.goes_out = goes_out
+        self.places_meant = places_meant
+        # What each name Claude was asked about came to, by its _zone_key, for as long as the brain runs: the place's
+        # right name, or "" for one which goes by the name it was heard as. Never saved, and never logged.
+        self._came_to: Dict[str, str] = {}
 
     def _setting(self, name: str) -> Any:
         return setting(self.settings, name)
@@ -512,7 +549,7 @@ class Journeys:
                 from_phone = from_user and not ANY_ENTITY.fullmatch(origin)
             else:
                 origin, start_said, _ = self._place(start, WHERE_FROM, NOT_CAUGHT_FROM)
-            way = _way(place_said, start_said)
+            trip = _Trip(origin, destination, place_said, start_said)
             if start_said and destination.casefold() == origin.casefold():
                 answer = {"success": True, "message": SAME_PLACE}
             elif destination == origin and phone is not None and open_in and not start_said:
@@ -523,19 +560,18 @@ class Journeys:
                 # "How long to get home?" from home: there's nothing to ask Google.
                 answer = {"success": True, "message": ALREADY_THERE}
             elif phone is not None and open_in and not start_said:
-                answer = self._take_there(origin, destination, place_said, mode, open_in, from_phone)
+                answer = self._take_there(trip, mode, open_in, from_phone)
             elif not leave or mode == "transit":
-                found = self._google(origin, destination, mode, way)
-                words, metres = self._time_words(found, mode, way), found["metres"]
+                found = self._google(trip, mode)
+                words, metres = self._time_words(found, mode, trip.way), found["metres"]
                 answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
                 if phone is not None and not start_said:
-                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None, settled))
+                    answer.update(self._offer_way(trip, mode, metres if from_phone else None, settled))
             else:
-                answer = self._leave(origin, destination, place_said, name, mode, arrive_at, day, satellite, now,
-                                     offer, start_said)
+                answer = self._leave(trip, name, mode, arrive_at, day, satellite, now, offer)
                 metres = answer.pop("metres", None)
                 if phone is not None and not start_said and SO_LEAVE_NOW in answer["message"]:
-                    answer.update(self._offer_way(destination, place_said, mode, metres if from_phone else None, settled))
+                    answer.update(self._offer_way(trip, mode, metres if from_phone else None, settled))
             if answer["message"] != ALREADY_THERE:
                 answer["message"] = _with_note(answer["message"], note)
         except _Refused as refused:
@@ -560,34 +596,34 @@ class Journeys:
             params["metres"] = metres
         return Action("open_journey", params)
 
-    def _offer_way(self, destination: str, place: str, mode: str, metres: Optional[int], settled: Collection[str]) -> Dict:
+    def _offer_way(self, trip: _Trip, mode: str, metres: Optional[int], settled: Collection[str]) -> Dict:
         """
         The question whether to open the way there, for the end of an answer said at a phone. Nothing for one of the
         settled, as he would be asked it each time he wants to know how long he still has to go.
         """
-        if destination.casefold() in settled:
+        if trip.destination.casefold() in settled:
             return {}
-        opens = self._way_there(destination, place, mode, metres=metres)
+        opens = self._way_there(trip.destination, trip.place, mode, metres=metres)
         return {"question": f"Shall I open it in {APP_NAMES[opens.params['app']]}?", "ask_first": opens}
 
-    def _take_there(self, origin: str, destination: str, place: str, mode: str, app: str, from_phone: bool) -> Dict:
+    def _take_there(self, trip: _Trip, mode: str, app: str, from_phone: bool) -> Dict:
         """
         The answer to "take me to ...": the time in one short sentence, and the way opened once that is said. A
         time which can't be had doesn't keep it from being opened, as the map app works out its own - but a place
         Google finds no way to does. With from_phone the origin is where the phone says it is.
         """
-        way, metres = _way(place), None
+        metres = None
         try:
-            found = self._google(origin, destination, mode, way, none_is_refused=False)
+            found = self._google(trip, mode, none_is_refused=False)
         except _Refused as refused:
             said = refused.answer["message"]
         else:
             if found is None:
-                raise _Refused(f"I couldn't find a way {way}.")
+                raise _Refused(f"I couldn't find a way {trip.way}.")
             metres = found["metres"] if from_phone else None
             by = BY.get(mode, "")
-            said = f"It's {format_duration(_minutes(found['seconds']) * 60)} {way}{by}."
-        opens = self._way_there(destination, place, mode, app, metres)
+            said = f"It's {format_duration(_minutes(found['seconds']) * 60)} {trip.way}{by}."
+        opens = self._way_there(trip.destination, trip.place, mode, app, metres)
         return {"success": True, "message": said, "opens": opens,
                 "told_claude": f"I said how long it takes, and I'm opening it in {APP_NAMES[opens.params['app']]}."}
 
@@ -654,7 +690,7 @@ class Journeys:
         name with or without the "house" of someone's ("my gran's house" is Gran's), else as home by what the
         user calls their own ("my house"), else by the calendar's word for the activity it is named as ("shift" is
         Work). Else words for one of the calendar's activities, and words which begin "my ", are refused, and any
-        others go to Google as said.
+        others go to Google as said - or, for a name misheard before, by the name it came to.
 
         Args:
             words: The place, as it was said.
@@ -705,6 +741,7 @@ class Journeys:
             # An entity's id once what mustn't go to Google was cut from around it. Home Assistant's guard lets
             # a person's through as a start, for the user's own, so it is stopped here.
             raise _Refused(not_caught)
+        sent = self._came_to.get(_zone_key(sent)) or sent
         return sent, sent, sent
 
     def _activity_for_word(self, words: str) -> Optional[str]:
@@ -772,15 +809,68 @@ class Journeys:
         age = 0 if seen is None else clock_time.time() - seen
         return f"That's from where you were {format_duration(int(age // 60) * 60)} ago." if age > OLD_PLACE else ""
 
-    def _google(self, origin: str, destination: str, mode: str, way: str, departure: Optional[str] = None,
+    def _google(self, trip: _Trip, mode: str, departure: Optional[str] = None,
                 none_is_refused: bool = True) -> Optional[Dict]:
-        """A journey through look, its failures made into the answers which say so - way is _way's words for it."""
+        """
+        A journey through look, its failures made into the answers which say so. Where there is no way as the trip
+        has it, a misheard name in it is put right, so what is said is worked out from the trip after this. Not for a
+        departure, which is only ever asked once Google has found the way.
+        """
         try:
-            found = self.look(origin, destination, mode, departure)
-        except (OverCap, NoJourneys, NotAllowed, ValueError, requests.RequestException) as e:
+            found = self.look(trip.origin, trip.destination, mode, departure)
+        except LOOK_FAILURES as e:
             raise self._failure(e) from e
+        if found is None and departure is None:
+            found = self._put_right(trip, mode)
         if found is None and none_is_refused:
-            raise _Refused(f"I couldn't find a way {way}.")
+            raise _Refused(f"I couldn't find a way {trip.way}.")
+        return found
+
+    def _put_right(self, trip: _Trip, mode: str) -> Optional[Dict]:
+        """
+        Asks Claude which places were meant by the names in a trip Google finds no way for, and Google once more.
+
+        Only a place said by name is asked about: not a zone, nor where the user is, nor a name asked about before.
+
+        Args:
+            trip: The trip, which goes by the right names once a way is found, and is else left as it was.
+            mode: How they travel.
+
+        Returns:
+            The journey, or None if there is no other name for them, or no way by it either.
+        """
+        heard = [end for end in (trip.origin if trip.start else "", trip.destination)
+                 # One in numbers alone is a position, which Claude is never given.
+                 if any(char.isalpha() for char in end) and not ANY_ENTITY.fullmatch(end)
+                 and _zone_key(end) not in self._came_to]
+        meant = self.places_meant(heard) if heard else None
+        if meant is None:
+            return None
+        right = {}
+        for name, said in zip(heard, meant):
+            said = journey_place(said)
+            if said and not ANY_ENTITY.fullmatch(said.lower()) and _zone_key(said) != _zone_key(name):
+                right[name] = said
+        if not right:
+            self._came_to.update({_zone_key(name): "" for name in heard})
+            return None
+        origin, destination = (right.get(end, end) for end in (trip.origin, trip.destination))
+        if origin.casefold() == destination.casefold():
+            raise _Refused(SAME_PLACE, success=True)
+        try:
+            found = self.look(origin, destination, mode)
+        except LOOK_FAILURES as e:
+            logger.warning(f"Couldn't get a journey by the name put right: {type(e).__name__}")
+            return None
+        if found is None:
+            return None
+        logger.info("Google found the way by the name Claude put right")
+        # The right name is itself known now, so it isn't asked about when there's no way to it on foot, say.
+        self._came_to.update({_zone_key(name): "" for name in (*heard, *right.values())})
+        self._came_to.update({_zone_key(name): said for name, said in right.items()})
+        trip.place = right.get(trip.destination, trip.place)
+        trip.start = right.get(trip.origin, trip.start)
+        trip.origin, trip.destination = origin, destination
         return found
 
     def _distance(self, metres: int) -> str:
@@ -849,14 +939,11 @@ class Journeys:
                        else event["start"].astimezone().date() == day)]
         return word, calendar.get("name") or word.capitalize(), min(starts) if starts else None
 
-    def _leave(self, origin: str, destination: str, place: str, name: str, mode: str, arrive_at: Optional[str],
-               day: Optional[str], satellite: Optional[str], now: datetime, offer: bool = True,
-               start: str = "") -> Dict:
+    def _leave(self, trip: _Trip, name: str, mode: str, arrive_at: Optional[str], day: Optional[str],
+               satellite: Optional[str], now: datetime, offer: bool = True) -> Dict:
         """
-        When to leave: the arrival time less the journey and the buffer, and the offer of a reminder. The start is
-        what to say back of one which was named, and is empty for one which wasn't.
+        When to leave: the arrival time less the journey and the buffer, and the offer of a reminder.
         """
-        way = _way(place, start)
         before, after, activity, arrival = "", "", None, None
         if arrive_at:
             arrival = _arrival(arrive_at, now)
@@ -883,7 +970,8 @@ class Journeys:
                     before = f"You've no {found[0]} {'in the next day' if on is None else _day_said(on, now)}. "
                 else:
                     activity, arrival = found[1], found[2]
-        found = self._google(origin, destination, mode, way)
+        found = self._google(trip, mode)
+        place, start, way = trip.place, trip.start, trip.way
         if arrival is None:
             return {"success": True, "message": before + self._time_words(found, mode, way) + after}
         minutes, buffer = _minutes(found["seconds"]), timedelta(minutes=self._setting("buffer_minutes"))
@@ -893,7 +981,7 @@ class Journeys:
         about = ""
         if mode == "driving" and leave_by - now >= timedelta(minutes=self._setting("watch_minutes")):
             # Too far off for the traffic now to say much: how it's expected to be at the time of leaving.
-            forecast = self._google(origin, destination, mode, way, f"{leave_by:%H:%M}", none_is_refused=False)
+            forecast = self._google(trip, mode, f"{leave_by:%H:%M}", none_is_refused=False)
             if forecast is not None:
                 found, about = forecast, "about "
                 minutes = _minutes(found["seconds"])
@@ -915,17 +1003,17 @@ class Journeys:
         if later and offer and self.clock is not None:
             # One reminder for one arrival: asked again, it's told when the one already set rings, not offered
             # another. One which rings after this arrival is for a later one.
-            leaving = "" if origin == "zone.home" else start
+            leaving = "" if trip.origin == "zone.home" else start
             rings = self.clock.reminder_due(_label(place, leaving))
             if rings is not None and rings <= arrival.timestamp():
                 set_for = _when(datetime.fromtimestamp(rings).astimezone(), now)
                 answer["message"] += f" Your reminder's set for {set_for}."
                 return answer
             # The user's own position isn't kept for a reminder, which needs no more than that it was theirs.
-            params = {"place": place, "destination": destination,
-                      "origin": origin if ANY_ENTITY.fullmatch(origin) or start else FROM_THE_PHONE, "mode": mode,
+            params = {"place": place, "destination": trip.destination,
+                      "origin": trip.origin if ANY_ENTITY.fullmatch(trip.origin) or start else FROM_THE_PHONE, "mode": mode,
                       "arrive": arrival.timestamp(), "leave_by": leave_by.timestamp(),
-                      "watch": mode == "driving" and origin == "zone.home"}
+                      "watch": mode == "driving" and trip.origin == "zone.home"}
             if leaving:
                 params["start"] = leaving
             answer["message"] += OFFER

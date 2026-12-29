@@ -74,6 +74,7 @@ A journey starts from home, or from where you are at a phone or a Mac ([Travels 
 - **"Work" and "home" need a zone.** With a Work calendar and no Work zone, Nova does not guess: "I don't know where work is. Add it as a zone in Home Assistant." The same goes for anything said as "my ...", such as "my gran's".
 - **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
 - **Anything else**, such as a shop, an address or a postcode, goes to Google as you said it, and Nova says it back so a misheard one is caught by ear.
+- **A name written down wrong is put right.** When Google finds no way to a place you named, or from one, Nova asks Claude which place was most likely meant, asks Google once more, and answers by that name: "The drive to Leicester is ..." Both questions to Google count towards the month's.
 
 ### Who "you" are
 

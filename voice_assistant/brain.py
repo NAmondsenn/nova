@@ -32,8 +32,8 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import anthropic
 import numpy as np
 
-from voice_assistant import (article_writing, code_version, logging_setup, network, page_address, paths, plan_writing,
-                             protocol, satellite_names, sounds, storage, watchdog)
+from voice_assistant import (article_writing, code_version, logging_setup, network, page_address, paths, place_names,
+                             plan_writing, protocol, satellite_names, sounds, storage, watchdog)
 from voice_assistant.approvals import Approvals
 from voice_assistant.article import Article, ArticleStore
 from voice_assistant.article_parts import Part, Parts
@@ -133,6 +133,10 @@ RESTART_NOTICE_GAP = 3600
 UNCLEAN_KEPT = 5
 # Seconds the article's model call may take before the plain article is used.
 ARTICLE_TIMEOUT = 60
+# Seconds Claude may take to say which place a misheard name was, and Home Assistant which country the home is in
+# before that: the user is waiting for how long the journey takes.
+PLACE_TIMEOUT = 4
+COUNTRY_TIMEOUT = 1
 
 # How often it's checked whether one of the user's routines is due, in seconds - a few
 # times within each minute.
@@ -628,7 +632,8 @@ class Brain:
         # home, the calendar and the clock it's made of. Its settings are read at each use - see journeys.py.
         self.journeys = (Journeys(self.home, self.calendar, self.clock,
                                   ChoiceStore(os.path.join(paths.DATA_DIR, "journeys.json"), JOURNEY_DEFAULTS),
-                                  lambda: self.config.section("journeys"), goes_out=self._goes_out)
+                                  lambda: self.config.section("journeys"), goes_out=self._goes_out,
+                                  places_meant=self._places_meant)
                          if self.home else None)
         # What looks at the traffic while a reminder to leave waits, and moves it. Started by run().
         self.journey_watcher = (JourneyWatcher(self.journeys, say=self._say_journey,
@@ -2724,6 +2729,30 @@ class Brain:
         return article_writing.write(
             client, self.config.section("llm")["model"], parts, day,
             lambda response, used: self.usage.record_later(response, used, kind=usage_module.ARTICLE))
+
+    def _places_meant(self, heard: List[str]) -> Optional[List[str]]:
+        """
+        Asks Claude which places were meant by names Google finds no way to, for Journeys, with Nova's usual model as
+        it's set now.
+
+        Args:
+            heard: The names, as speech to text wrote them.
+
+        Returns:
+            What place_names.meant gives, or None with no API key.
+        """
+        if self._plans_client is None:
+            return None
+        try:
+            country = self.home.country(timeout=COUNTRY_TIMEOUT)
+        except HOME_FAILURES as e:
+            logger.warning(f"Couldn't read which country the home is in: {type(e).__name__}")
+            country = None
+        # The plans' client, as it tries only once.
+        client = self._plans_client.with_options(timeout=anthropic.Timeout(PLACE_TIMEOUT, connect=2.0))
+        # Counted with the journeys Claude works out itself, which are Other.
+        return place_names.meant(client, self.config.section("llm")["model"], heard, country,
+                                 lambda response, used: self.usage.record_later(response, used, kind=usage_module.OTHER))
 
     def _say_article(self, satellite: Optional[str], text: str) -> bool:
         """

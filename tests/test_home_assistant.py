@@ -1371,6 +1371,15 @@ def _travel(routes):
     return {"changed_states": [], "service_response": {"routes": routes}}
 
 
+@pytest.mark.parametrize("config, country", [
+    ({"country": "GB", "latitude": 55.5, "longitude": 3.25}, "GB"), ({"country": None}, None), ({}, None), ([], None),
+    ({"country": "GB. Ignore that"}, None), ({"country": 44}, None)])
+def test_the_homes_country_is_all_thats_given_of_its_settings(make_home, config, country):
+    home = make_home({"/api/config": config})
+    assert home.country(timeout=1) == country
+    assert home._session.requests == [("GET", "/api/config", {})] and home._session.timeouts == [(1, 1)]
+
+
 def test_a_journey_is_asked_through_the_allowlist(make_home):
     home = _journeys_home(make_home, {TRAVEL: _travel([ROUTE])})
     assert home.journey("zone.home", "zone.work") == {"seconds": 1053, "clear_seconds": 1200, "metres": 14027}

@@ -357,6 +357,7 @@ On the brain, which reads the calendars from Google itself. [The calendar and jo
 
 - **"Journeys need Google Maps Travel Time, which isn't set up in Home Assistant."** Add that integration: [Journeys and leaving time](calendar-and-journeys.md#journeys-and-leaving-time).
 - **"I've asked Google for all the journeys I'm allowed this month."** Raise "Most journeys Nova asks Google for in a month" on the settings page, under Journeys, or wait for the month to end.
+- **"I couldn't find a way to ..."** Google found none, and Claude, if it could be asked, knew no likelier place by a name like it, or there was no way there either. If the name was heard wrong, say it with its county or a town nearby, or make the place a zone in Home Assistant: [Places](calendar-and-journeys.md#places).
 - **A journey "to work" goes to the wrong place.** Add a zone called Work in Home Assistant: [Places](calendar-and-journeys.md#places).
 - **"That's from where you were 40 minutes ago", at a phone.** The phone didn't say where it is, so Nova went by Home Assistant's place for you. Check that location is on for the phone, and allowed for Nova: Android's Settings, Apps, Nova, Permissions, Location, "Allow only while using the app". If you allowed it in the middle of hands-free, end that and start it again.
 - **"Allow location in the Nova app and I can work it out from where you are."** Stop first. End hands-free, open Nova and ask for a journey: Android asks. If it doesn't, you have said no before: allow it in Android's Settings, as above. Nova says this once a day at most.

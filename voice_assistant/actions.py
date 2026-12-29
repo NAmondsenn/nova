@@ -4024,9 +4024,12 @@ class ActionExecutor:
         "this again with leave and arrive_at, and the same start if there was one, once they've said.",
         needs="journeys",
         required=["place"],
-        place={"type": "string", "description": "Where to, as the user said it - 'work', 'my gran's', 'the station'."},
+        place={"type": "string", "description": "Where to, as the user said it - 'work', 'my gran's', 'the station'. "
+               "Their words were written down from speech, so a town's or any known place's name may be misspelt: "
+               "give the real place they most likely said, spelt right."},
         start={"type": "string", "description": "Where from, as the user said it - 'my gran's', 'home', a postcode - "
-               "whenever they name where it starts. Leave it out if they don't, or say 'from here'."},
+               "whenever they name where it starts. Leave it out if they don't, or say 'from here'. "
+               "It was written down from speech too, so spell its name right, as place's."},
         mode={"type": "string", "enum": ["driving", "walking", "cycling", "transit"],
               "description": "How they're travelling, 'by car' and 'drive' too; left out if they don't say."},
         leave={"type": "boolean", "description": "True when they ask when to leave or set off."},

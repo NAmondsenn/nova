@@ -4168,6 +4168,44 @@ def test_the_brain_has_journeys_only_with_home_assistant_and_reads_their_setting
     assert make_brain().journeys is None
 
 
+def test_claude_is_asked_which_place_was_meant_with_the_usual_model_and_four_seconds(
+        make_brain, home_assistant_token, monkeypatch):
+    brain = make_brain(home_assistant=HOME_ASSISTANT, llm={"model": "the-usual-model"})
+    asked, recorded, countries = [], [], ["GB", requests.ConnectionError("down")]
+
+    def country(timeout):
+        answer = countries.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def meant(client, model, heard, country, record):
+        asked.append((client, model, heard, country))
+        record("the response", model)
+        return ["Leicester"]
+
+    class Timed:
+        def with_options(self, **options):
+            self.options = options
+            return "the bounded client"
+
+    monkeypatch.setattr(brain.home, "country", country)
+    monkeypatch.setattr(brain_module.place_names, "meant", meant)
+    monkeypatch.setattr(brain.usage, "record_later",
+                        lambda response, model, kind=None: recorded.append((response, model, kind)))
+    # With no key nothing is asked, of Home Assistant either.
+    brain._plans_client = None
+    assert brain.journeys.places_meant(["lesster"]) is None and len(countries) == 2
+    brain._plans_client = timed = Timed()
+    assert brain.journeys.places_meant(["lesster"]) == ["Leicester"]
+    assert timed.options["timeout"].read == 4
+    # Counted as a journey Claude calls the tool for is.
+    assert recorded == [("the response", "the-usual-model", usage_module.kind_of(["journey"], 0))]
+    # The country is a help, and no more.
+    assert brain.journeys.places_meant(["lesster"]) == ["Leicester"]
+    assert asked == [("the bounded client", "the-usual-model", ["lesster"], country) for country in ("GB", None)]
+
+
 def test_a_phone_and_a_mac_go_out_with_the_user_and_nothing_else_does(make_brain, home_assistant_token):
     brain = make_brain(home_assistant=HOME_ASSISTANT)
     for name, machine in (("mac", "mac"), ("mobile", "phone"), ("pc", "pc"), ("kitchen", "pi")):

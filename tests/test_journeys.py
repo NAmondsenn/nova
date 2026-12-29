@@ -118,10 +118,10 @@ class NoReminders:
         return None
 
 
-def make(store, home=None, calendar=None, clock=True, settings=None):
+def make(store, home=None, calendar=None, clock=True, settings=None, **kwargs):
     """Journeys over fakes; the clock is only ever asked whether a reminder to leave is waiting."""
     settings = dict(SETTINGS, **(settings or {}))
-    return Journeys(home or FakeHome(), calendar, NoReminders() if clock else None, store, lambda: settings)
+    return Journeys(home or FakeHome(), calendar, NoReminders() if clock else None, store, lambda: settings, **kwargs)
 
 
 def ask(journey, place, mode="driving", now=EIGHT, **kwargs):
@@ -2199,3 +2199,174 @@ def test_one_let_go_of_at_the_phone_as_he_spoke_again_is_nothing_to_say(store):
     phone = FakePhone(opened={"app": "waze", "shown": "dropped", "on_top": True})
     assert at_phone(store).open_way("the station", "the station", "driving", "waze", phone, "phone") == {
         "success": True, "message": "Okay, I'll leave it.", "as_asked": True}
+
+
+# A place's name which speech to text wrote down wrong. The places are well-known English towns.
+
+
+class Meant:
+    """Claude's answer to which places were meant: each name's right one, "" for one it has none for, or None as it fails."""
+
+    def __init__(self, right):
+        self.right, self.asked = right, []
+
+    def __call__(self, heard):
+        self.asked.append(list(heard))
+        return None if self.right is None else [self.right.get(name, name) for name in heard]
+
+
+class Atlas(PhoneHome):
+    """Home Assistant with a Google which knows a journey only between zones, positions and the places it's given."""
+
+    def __init__(self, *known, answer=NO_DRIVE, **kwargs):
+        super().__init__(answer, **kwargs)
+        self.known = known
+
+    def journey(self, origin, destination, mode="driving", departure=None):
+        found = super().journey(origin, destination, mode, departure)
+        knows = [end in self.known or end.startswith(("zone.", "person.")) or end == AT_SEA for end in (origin, destination)]
+        return found if all(knows) else None
+
+
+def test_a_misheard_place_is_put_right_and_said_by_its_right_name(store):
+    home, meant = Atlas("Leicester"), Meant({"lester shire town": "Leicester"})
+    answer = ask(make(store, home, places_meant=meant), "lester shire town")
+    assert answer == {"success": True, "message": "The drive to Leicester is 24 minutes, 6.4 miles."}
+    assert meant.asked == [["lester shire town"]]
+    assert [asked[1] for asked in home.asked] == ["lester shire town", "Leicester"]
+    # Each question to Google counts towards the month's limit.
+    assert store.get("requests") == 2
+
+
+def test_a_misheard_place_is_opened_on_the_phone_by_its_right_name(store):
+    for open_in in (None, "best"):
+        home, phone, meant = Atlas("Leicester"), FakePhone(), Meant({"lesster": "Leicester"})
+        journey = at_phone(store, home, places_meant=meant)
+        answer = ask(journey, "lesster", satellite="phone", phone=phone, open_in=open_in)
+        opens = answer["opens"] if open_in else answer["ask_first"]
+        assert "to Leicester" in answer["message"] and "lesster" not in str(answer)
+        assert opens.params == {"place": "Leicester", "destination": "Leicester", "mode": "driving", "app": "waze",
+                                "metres": 10300}
+        journey.open_way(**opens.params, phone=phone)
+        assert phone.opened == [("waze", "Leicester", "driving", None, 10300)]
+        # Where the phone is went to Google alone.
+        assert home.asked[-1][0] == AT_SEA and meant.asked == [["lesster"]]
+
+
+def test_the_reminder_to_leave_for_a_misheard_place_goes_by_its_right_name(store):
+    home, meant = Atlas("Leicester", "Slough"), Meant({"lesster": "Leicester", "slow": "Slough"})
+    answer = ask(make(store, home, places_meant=meant), "lesster", start="slow", leave=True, arrive_at="12:00")
+    assert answer["message"] == ("The drive from Slough to Leicester is about 24 minutes, so leave by 11:26 AM to be there "
+                                 "for noon. Want a reminder?")
+    params = answer["ask_first"].params
+    assert (params["place"], params["destination"]) == ("Leicester", "Leicester")
+    assert (params["origin"], params["start"]) == ("Slough", "Slough")
+    # Both were asked about at once, and the forecast is asked for by the right names.
+    assert meant.asked == [["slow", "lesster"]]
+    assert home.asked[-1] == ("Slough", "Leicester", "driving", "11:26")
+
+
+def test_a_misheard_start_is_put_right_and_the_zone_it_goes_to_isnt_asked_about(store):
+    home, meant = Atlas("Slough"), Meant({"slow": "Slough"})
+    answer = ask(make(store, home, places_meant=meant), "work", start="slow")
+    assert answer["message"] == "The drive from Slough to Work is 24 minutes, 6.4 miles."
+    assert meant.asked == [["slow"]] and home.asked[-1][:2] == ("Slough", "zone.work")
+
+
+def test_a_misheard_start_which_is_where_it_goes_says_so(store):
+    home = Atlas("Leicester")
+    answer = ask(make(store, home, places_meant=Meant({"lesster": "Leicester"})), "Leicester", start="lesster")
+    assert answer == {"success": True, "message": "That starts and ends at the same place."}
+    assert len(home.asked) == 1
+
+
+@pytest.mark.parametrize("right", [None, {"lesster": ""}, {"lesster": "Lesster"}, {"lesster": "the lesster"},
+                                   {"lesster": "?!"}, {"lesster": "person.sam"}])
+def test_with_no_other_name_for_it_its_said_as_it_was_and_google_isnt_asked_again(store, right):
+    # None is Claude failing, or too slow, or Nova without a key.
+    home, meant = Atlas("Leicester"), Meant(right)
+    answer = ask(make(store, home, places_meant=meant), "lesster")
+    assert answer == {"success": False, "message": "I couldn't find a way to lesster."}
+    assert len(home.asked) == 1 and len(meant.asked) == 1
+
+
+@pytest.mark.parametrize("second", [None, requests.ConnectionError("down"), NotAllowed("refused")])
+@pytest.mark.parametrize("open_in", [None, "best"])
+def test_a_name_which_google_finds_no_way_to_either_is_said_as_it_was_heard(store, second, open_in):
+    home, phone = PhoneHome([None, second]), FakePhone()
+    journey = at_phone(store, home, places_meant=Meant({"lesster": "Leicester"}))
+    answer = ask(journey, "lesster", satellite="phone", phone=phone, open_in=open_in)
+    assert answer == {"success": False, "message": "I couldn't find a way to lesster.", "private": True}
+
+
+def test_the_months_limit_stops_the_second_question(store):
+    home = Atlas("Leicester")
+    journey = make(store, home, settings={"monthly_requests": 1}, places_meant=Meant({"lesster": "Leicester"}))
+    assert ask(journey, "lesster")["message"] == "I couldn't find a way to lesster."
+    assert len(home.asked) == 1 and store.get("requests") == 1
+
+
+def test_only_a_place_said_by_name_is_asked_about(store):
+    home, meant = PhoneHome(None), Meant({})
+    journey = at_phone(store, home, FakeCalendar(), places_meant=meant)
+    for place, start in (("work", None), ("shift", "my gran's"), ("home", "uni")):
+        assert not ask(journey, place, start=start, satellite="kitchen")["success"]
+        assert not ask(journey, place, satellite="phone", phone=FakePhone())["success"]
+    # Nor one Google found, nor where a place is in numbers.
+    assert not ask(journey, "55.5, 3.25", start="55.25,3.5")["success"]
+    ask(make(store, Atlas("Leicester"), places_meant=meant), "Leicester")
+    assert meant.asked == []
+
+
+def test_a_forecast_with_no_route_isnt_a_misheard_name(store):
+    home, meant = FakeHome([DRIVE, None]), Meant({})
+    assert ask(make(store, home, places_meant=meant), "Leicester", leave=True, arrive_at="12:00")["success"]
+    assert len(home.asked) == 2 and meant.asked == []
+
+
+def test_what_a_misheard_name_came_to_is_remembered(store):
+    home, meant = Atlas("Leicester"), Meant({"lesster": "Leicester"})
+    journey = make(store, home, places_meant=meant)
+    first = ask(journey, "lesster")
+    home.asked.clear()
+    # Said in another case, and as a start as well.
+    assert ask(journey, "Lesster") == first
+    assert ask(journey, "work", start="lesster")["message"].startswith("The drive from Leicester to Work")
+    assert [asked[:2] for asked in home.asked] == [("zone.home", "Leicester"), ("Leicester", "zone.work")]
+    assert len(meant.asked) == 1
+
+
+def test_a_name_claude_has_no_other_for_isnt_asked_about_twice_but_a_failure_is(store):
+    meant = Meant({"lesster": ""})
+    journey = make(store, Atlas("Leicester"), places_meant=meant)
+    for _ in range(2):
+        assert ask(journey, "lesster")["message"] == "I couldn't find a way to lesster."
+    assert len(meant.asked) == 1
+
+    meant = Meant(None)
+    journey = make(store, Atlas("Leicester"), places_meant=meant)
+    ask(journey, "lesster")
+    meant.right = {"lesster": "Leicester"}
+    assert ask(journey, "lesster")["success"] and len(meant.asked) == 2
+
+
+def test_nobody_else_waits_while_claude_is_asked_which_place_was_meant(store):
+    others = []
+
+    def meant(heard):
+        other = threading.Thread(target=lambda: others.append(ask(journey, "work")["success"]), daemon=True)
+        other.start()
+        other.join(timeout=5)
+        others.append("Claude answered")
+        return ["Leicester"]
+
+    journey = make(store, Atlas("Leicester"), places_meant=meant)
+    assert ask(journey, "lesster")["success"]
+    assert others == [True, "Claude answered"]
+
+
+def test_a_misheard_name_is_never_logged(store, caplog):
+    with caplog.at_level(logging.DEBUG):
+        ask(make(store, Atlas("Leicester"), places_meant=Meant({"lesster": "Leicester"})), "lesster")
+        ask(make(store, PhoneHome([None, ValueError("Leicester")]), places_meant=Meant({"lesster": "Leicester"})), "lesster")
+    assert "lesster" not in caplog.text and "Leicester" not in caplog.text
