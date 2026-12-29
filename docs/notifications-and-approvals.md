@@ -109,7 +109,7 @@ When you refuse, Nova says "Okay, I won't." A page opened after the request ende
 
 In [hands-free](install/phone.md#hands-free) nobody can put a finger on the phone each time. So your fingerprint, or the phone's PIN, turns on full access there as you set off, and Nova reads each one back instead: "Remove 'Dentist', Tue 25 Nov 10:00. Shall I?"
 
-- **Only a plain yes does it**, such as "yes" or "go ahead", as the very next thing said and within a minute. Anything else is a no: silence, a cough, or a yes after Nova has said something else. Ask again if you meant it.
+- **Only a plain yes does it**, as the very next thing said and within a minute. In the car that is "yes", "yes please" or "yes, do it", with "Nova" or without: a passenger or the radio may say "yeah" or "go ahead". On a walk those do it too. Anything else is a no: silence, a cough, or a yes after Nova has said something else. Ask again if you meant it.
 - **It counts at that phone alone**, and only for what somebody says aloud there. What a routine asks for, or something typed in Home Assistant, still goes to your phone for a yes.
 - **It stops** when the phone loses the car's Bluetooth, and goes on again if the car is back in time. The end of hands-free turns it off, and so do a restart of the brain and half an hour with nothing heard from the phone. After those it takes your fingerprint again: tap "Full access" on the hands-free screen, once you have stopped.
 - **You can turn it off yourself**, by the same switch. Hands-free goes on without it.

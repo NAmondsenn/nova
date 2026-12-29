@@ -110,8 +110,10 @@ Next: [What it can do](../what-it-can-do.md).
 This needs [journeys](../calendar-and-journeys.md#journeys-and-leaving-time) set up in Home Assistant.
 
 - **"How long will it take me to get to the station?"** is worked out from where the phone is. The first time, Android asks whether Nova may use your location: "While using the app" is enough, exact or not. Without it Nova goes by where Home Assistant has you.
-- **"Shall I open it in Waze?"** comes after the time, and "Shall I open it in Maps?" for a walk, a cycle, a bus or a train. Say "yes" or "open it". In the car it has to be one of those two: "yeah" or "sure" opens nothing, as a passenger or the radio may have said it. Without Waze on the phone it is Google Maps.
-- **"Take me to work"**, "navigate to the station" and "open Maps to my gran's" open it without asking. Nova says how long it takes first. Say "Hey Nova, stop" over that, or straight after it, and nothing is opened. If the place could be more than one, or Nova couldn't work out how far it is, the map app shows what it finds, for you to pick.
+- **"Shall I open it in Waze?"** comes after the time, and "Shall I open it in Maps?" for a walk, a cycle, a bus or a train. Say "yes" or "open it". In the car it has to be a clear yes, or words which say what to do: "yes", "open it", "open it in Waze" or "open Maps". "Yeah" or "sure" alone opens nothing, as a passenger or the radio may have said it: Nova says "Say yes and I'll open it.", in a conversation once for each question. Without Waze on the phone it is Google Maps. A place whose way you have had opened, or said no to, isn't offered again on the same drive or walk. Ask to be taken there and it opens.
+- **"Take me to work"**, "navigate to the station" and "open Maps to my gran's" open it without asking. Nova says how long it takes first. Say "Hey Nova, stop" over that, or straight after it, and nothing is opened. A press on your headphones, or a tap on the orb, does the same. So it is while the phone still looks the place up. In a conversation with headphones on your voice alone stops it over the time, and just after it only "Hey Nova" or a press does. If the place could be more than one, or Nova couldn't work out how far it is, the map app shows what it finds, for you to pick.
+- **On a walk with headphones on, a journey is on foot** unless you say how you're going: "take me to the station by bus", "how long is the drive to work?" With no headphones it is by car, as you may only be on your way to it.
+- **"When do I leave for work?" asked at home** is worked out from your home, wherever the phone has you, and the reminder is moved with the traffic as one set on any other satellite is. Away from home it is from where the phone is, and stays as it was set.
 - **"Where am I?"** says the street and the town, or the town alone if the phone isn't sure enough of the street. With no town either it is "I only know roughly where you are."
 
 With another app in front, Android lets Nova open Waze only if she may appear on top. Until then "Open Waze: to Work" is among your notifications for ten minutes, to be tapped, and so it is with the phone locked. The next time you open Nova after that, away from your car, Android's page for it opens, once: pick Nova and switch it on.
@@ -170,7 +172,7 @@ If you don't approve it in time, tap "Full access" to be asked again. Until you 
 3. Say "Hey Nova" and what you want, in one breath or after the short sound.
 
 - **It listens on the phone's own microphone**, never the car's, so your music keeps its quality. Keep the phone where it can hear you.
-- **Music pauses while you talk**, and comes back after the answer.
+- **Music pauses while you talk**, and comes back after the answer. It pauses too for what Nova says by herself, such as an alert or the daily article, on a walk as well.
 - **"Hey Nova" stops an answer** and listens. Your voice alone doesn't.
 - **"Hey Nova, let's talk"** starts a conversation, with no "Hey Nova" between turns. What you say within 20 seconds of Nova's own words is answered, unless it is plainly for somebody else in the car.
 - **Your music ends a conversation.** Play some on the phone, and after three seconds you hear the falling sound and Nova stops listening for turns. Music that begins within the first ten seconds of a conversation doesn't end it: pause it and play it again, or say "that's all". "Hey Nova" goes on working over it. The car's own radio doesn't end one, as the phone can't tell that it plays: say "that's all".
@@ -194,7 +196,7 @@ It is there from start to end, on the lock screen too, with "End hands-free" on 
 
 ### Full access
 
-As you drive you can't put a finger on the phone for each big action. So your fingerprint at the start turns on full access, until you end hands-free. Asked for something big, Nova then says what it is about to do and asks "Shall I?" Only a plain yes, as the very next thing said, does it. [Notifications and approvals](../notifications-and-approvals.md#full-access-in-hands-free) has the rules.
+As you drive you can't put a finger on the phone for each big action. So your fingerprint at the start turns on full access, until you end hands-free. Asked for something big, Nova then says what it is about to do and asks "Shall I?" Only a plain yes, as the very next thing said, does it, and in the car "yeah" isn't one. [Notifications and approvals](../notifications-and-approvals.md#full-access-in-hands-free) has the rules.
 
 The switch "Full access" on the hands-free screen shows whether it is on. Tap it to turn it on, when you have stopped: it asks for your fingerprint. Tap it again to turn it off, which asks nothing. Everything that isn't big works either way.
 
@@ -243,6 +245,7 @@ You have to have picked your car once, even for a walk.
 - **Press once and wait for the short sound.** Android passes on a press at most every five seconds, and one before the sound can cost you the headphones' microphone for that request.
 - Outside a conversation, a press stops a timer or an alarm.
 - If the headphones' microphone hasn't come after five seconds, the phone uses its own. You hear the same short sound. In a conversation it doesn't, as the phone may be in your pocket: the conversation ends.
+- Put them in half way through a conversation, and they hear you from your next turn on.
 - A bad moment of Bluetooth in which the headphones drop out while they listen looks the same as a press.
 - During a phone call a press does nothing to do with Nova.
 - A tap on the orb does the same as a press.
@@ -319,7 +322,7 @@ The phone's row on the settings page, under Updates, says the same: "New app to 
 
 - **Hear "Hey Nova" anywhere but in the car.** At home you tap instead, and on a walk you press your headphones.
 - **Play music on the phone.** Asked to, Nova says "I can't play music on the phone yet."
-- **Open apps or save notes on the phone.** Those are for [a computer](../what-it-can-do.md#at-a-computer).
+- **Open apps or save notes on the phone.** Those are for [a computer](../what-it-can-do.md#at-a-computer). The one thing Nova opens is Waze or Google Maps, [for a journey](#journeys).
 
 ## Good to know
 

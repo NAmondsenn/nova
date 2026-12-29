@@ -86,7 +86,7 @@ On the settings page, under Satellites, "Travels with me" beside a satellite mak
 - **At a phone** Nova asks the phone where it is, if you allow the app location. If the phone can't say, it is as at any other satellite, and Nova says so when that place is over 15 minutes old.
 - **Anywhere else** Home Assistant works out your position from your person there. Nova tells it only which person to start from.
 
-Nova never keeps or logs where you are: see [Privacy](privacy.md#on-an-android-phone). If you had switched this on for a Mac and off again before version 1.0.0, switch it off once more: Nova used to keep only what was on.
+Nova never keeps or logs where you are, but Home Assistant's own recorder keeps what the phone said for ten days, unless you tell it not to: see [Privacy](privacy.md#on-an-android-phone). If you had switched this on for a Mac and off again before version 1.0.0, switch it off once more: Nova used to keep only what was on.
 
 ### Opening the way there
 
@@ -99,7 +99,7 @@ An answer worked out from where you are says how far you are from somewhere, so 
 - Distances are said in miles. "Distances said in", on the settings page under Journeys, changes that to kilometres. Other units are British for everyone: see [What it can do](what-it-can-do.md).
 - The leaving time has ten minutes to spare taken off, and the reminder rings five minutes before it. Both are settings under Journeys.
 - A reminder to leave somewhere other than home is called by its start, "Leave Gran's for Work", and is not moved when the traffic changes.
-- For a drive from home, Nova looks at the traffic through the 45 minutes before the time to leave, and if the time moves by five minutes or more it moves the reminder and tells you, on the satellite and on your phone.
+- For a drive from home, Nova looks at the traffic through the 45 minutes before the time to leave, and if the time moves by five minutes or more it moves the reminder and tells you, on the satellite and on your phone. So it does for one asked for at your phone while that is at home. One from where the phone is elsewhere stays as it was set, as Nova keeps no place to look from.
 - Public transport gets a journey time only. Google does not say which one to catch, so Nova gives no time to leave.
 - Nova cannot name an accident or roadworks: Google through Home Assistant gives only times.
 - Name a time to be there ("what time do I leave to be at Gran's for 6?") and that is used in place of the calendar.

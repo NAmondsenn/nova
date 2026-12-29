@@ -97,6 +97,10 @@ recorder:
 
 It applies to the whole house: the logbook no longer names the action behind an entry.
 
+### What Home Assistant keeps of your journeys
+
+A journey is an action inside Home Assistant as well, so its recorder keeps where each one started and went, for ten days unless you have changed that. For one asked for at your phone, the start is the latitude and longitude the phone gave. The same lines as above stop it.
+
 ### Tidying up
 
 - **Removing a satellite** on Nova's settings page takes its device out of Home Assistant too. If nothing of Nova's is connected to the broker at that moment, delete the device in Home Assistant yourself (Settings > Devices & services > MQTT, the device, Delete).
