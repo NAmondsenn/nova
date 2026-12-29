@@ -4132,6 +4132,13 @@ def test_save_note_description_says_a_note_isnt_also_a_memory():
     assert description.endswith("What happened is said for you, so just reply 'Okay.'")
 
 
+def test_remember_isnt_for_a_complaint_as_a_wish():
+    # "You always ask me that" was once kept as a wish to be asked it every time.
+    description = ActionExecutor.tools()["remember"].tool["description"]
+    assert ("A complaint about something you do ('you always ask me that') is never a wish for you to keep "
+            "doing it: don't remember it as one.") in description
+
+
 def test_save_note_asked_for_without_a_way_to_save_one_says_so():
     # It can be asked for by name, offered or not.
     result = ActionExecutor().execute(Action("save_note", {"title": "Bins", "text": "Green on Tuesday."}))
