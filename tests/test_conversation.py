@@ -3960,6 +3960,52 @@ def test_the_offer_gives_way_to_another_question_of_the_same_turn():
         assert "Waze" not in reply.say and conversation.asked_first is None
 
 
+FAR = "The nearest I found is Whitby, 5 hours on foot. Is that the one?"
+THERE = Action("journey_there", {"place": "whit bee", "mode": "walking"})
+
+
+def _far(*replies, there=None, conversing=False):
+    """A conversation in which a place a very long walk away is asked about."""
+    there = there or ActionResult(True, TIME, question="Shall I open it in Waze?", ask_first=OPENS, private=True)
+    actions = FakeActions({"journey": ActionResult(True, FAR, ask_first=THERE, private=True), "journey_there": there,
+                           "open_journey": ActionResult(True, "Opening Waze.")})
+    llm = FakeLLM(_answer("Okay.", Action("journey", {"place": "whit bee"}, from_model=True)), *replies)
+    return _conversation(llm=llm, actions=actions, conversing=lambda: conversing), actions, llm
+
+
+@pytest.mark.parametrize("conversing", [False, True])
+def test_a_yes_to_is_that_the_one_gives_the_time_whose_own_offer_can_be_said_yes_to(conversing):
+    conversation, actions, llm = _far(conversing=conversing)
+    assert conversation.handle("how long to walk to whit bee").say == FAR
+    reply = conversation.handle("Yes.", follow_up=True)
+    assert (reply.say, reply.listen_again) == (f"{TIME} Shall I open it in Waze?", True)
+    # How far it is stays his, as it was the first time.
+    assert llm.remembered[-1][1] == "I said how long the journey takes from where you are. Shall I open it in Waze?"
+    assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze."
+    assert actions.run == ["journey", "journey_there", "open_journey"]
+
+
+def test_asked_to_be_taken_there_a_yes_opens_it_only_if_he_lets_the_time_be_said():
+    opened = lambda: {"success": True}  # noqa: E731
+    conversation, actions, llm = _far(there=ActionResult(True, TIME, after_said=opened, if_heard=True, private=True))
+    conversation.handle("walk me to whit bee")
+    reply = conversation.handle("Yes.", follow_up=True)
+    assert reply.after_heard == [opened] and reply.after == [] and not reply.listen_again
+
+
+@pytest.mark.parametrize("said", ["No, the one in York.", "I mean the football ground.", "The one in York."])
+def test_another_place_said_to_is_that_the_one_is_claudes_to_take_up(said):
+    again = _answer("Okay.", Action("journey", {"place": "Whitby, York", "mode": "walking"}, from_model=True))
+    conversation, actions, llm = _far(again)
+    conversation.handle("how long to walk to whit bee")
+    conversation.handle(said, follow_up=True)
+    assert actions.run == ["journey", "journey"] and actions.params[-1] == {"place": "Whitby, York", "mode": "walking"}
+    # A plain no leaves it.
+    conversation, actions, llm = _far()
+    conversation.handle("how long to walk to whit bee")
+    assert conversation.handle("No.", follow_up=True).say == "Okay, I'll leave it." and actions.run == ["journey"]
+
+
 def test_a_routines_step_offers_and_opens_nothing():
     conversation, actions, llm = _offered()
     reply = conversation.handle("how long to get to work", in_routine=True)

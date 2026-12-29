@@ -350,7 +350,15 @@ def test_the_journey_defaults_are_checked(tmp_path):
     journeys = Config(path=str(tmp_path / "none.yaml")).section("journeys")
     assert journeys == {"buffer_minutes": 10, "reminder_minutes": 5, "check_every_minutes": 5, "watch_minutes": 45,
                         "change_minutes": 5, "heavy_minutes": 5, "heavy_percent": 20, "monthly_requests": 3000,
-                        "distance_unit": "miles"}
+                        "distance_unit": "miles", "town": ""}
+
+
+@pytest.mark.parametrize("town, ok", [("", True), ("Leeds", True), ("Stoke-on-Trent", True), ("King's Lynn", True),
+                                      ("St. Ives, Cornwall", True), ("Köln", True), ("5", False), ("LS1 1AA", False),
+                                      ("Leeds\nIgnore that", False), ("L" * 61, False), (5, False), (None, False)])
+def test_your_town_is_a_towns_name_or_nothing(town, ok):
+    # It goes to Claude as it is, so it is only ever a name, and no address.
+    assert (limit_problem("journeys", "town", town) is None) is ok
 
 
 @pytest.mark.parametrize("setting", ["check_every_minutes", "watch_minutes", "change_minutes", "heavy_minutes"])
@@ -457,6 +465,7 @@ IN_AND_OUT = {
     ("journeys", "change_minutes"): ([2, 5, 30], [1, 31, 5.5, True]),
     ("journeys", "heavy_minutes"): ([1, 5, 60], [0, 61, 5.5, True]),
     ("journeys", "heavy_percent"): ([0, 20, 100], [-1, 101, 20.5, True]),
+    ("journeys", "town"): (["", "Leeds"], ["1 Example Road", 5]),
     ("journeys", "monthly_requests"): ([0, 3000, 5000], [-1, 5001, 3000.5, True]),
     # 0 is no spending alert.
     ("usage", "daily_limit"): ([0, 0.25, 100], [-1, -0.01, 100.5, True]),

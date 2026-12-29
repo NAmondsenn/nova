@@ -261,7 +261,7 @@ NOT_A_COMMAND = "\u200b"
 NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_over", "job"), ("hand_over", "about"),
               ("hand_over", "background"), ("hand_over", "understood"), ("stop_job", "about"), ("helper_jobs", "about"),
               # How far the user is from somewhere.
-              ("open_journey", "metres")}
+              ("open_journey", "metres"), ("open_journey", "latitude"), ("open_journey", "longitude")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 
@@ -4021,15 +4021,17 @@ class ActionExecutor:
         "it's by car then, and on foot on a walk with their headphones on. "
         "Set leave when they ask when to leave or set off, and arrive_at only when they say a time to be there. "
         "What's found is said for you, so just reply 'Okay.' If it asks 'When do you need to be there?', call "
-        "this again with leave and arrive_at, and the same start if there was one, once they've said.",
+        "this again with leave and arrive_at, and the same start if there was one, once they've said. If they then say "
+        "which place they meant - 'no, the one in York', 'I mean the football ground' - call it again with that place, "
+        "the same mode they were travelling by, and the rest as it was.",
         needs="journeys",
         required=["place"],
-        place={"type": "string", "description": "Where to, as the user said it - 'work', 'my gran's', 'the station'. "
-               "Their words were written down from speech, so a town's or any known place's name may be misspelt: "
-               "give the real place they most likely said, spelt right."},
+        place={"type": "string", "description": "Where to, as the user said it - 'work', 'my gran's', 'the station', "
+               "'the nearest petrol station' - with its 'nearest' or 'closest'. Give a name just as it is, even if it "
+               "looks misspelt: it's put right for you by where they are. Only when they say which town it's in, give "
+               "both spelt right with a comma between: 'Clifford's Tower, York'."},
         start={"type": "string", "description": "Where from, as the user said it - 'my gran's', 'home', a postcode - "
-               "whenever they name where it starts. Leave it out if they don't, or say 'from here'. "
-               "It was written down from speech too, so spell its name right, as place's."},
+               "whenever they name where it starts. Leave it out if they don't, or say 'from here'. Given as place is."},
         mode={"type": "string", "enum": ["driving", "walking", "cycling", "transit"],
               "description": "How they're travelling, 'by car' and 'drive' too; left out if they don't say."},
         leave={"type": "boolean", "description": "True when they ask when to leave or set off."},
@@ -4041,6 +4043,10 @@ class ActionExecutor:
                  "description": "Only when they ask to be taken there: 'best', or the app if they name one."},
     )
     def journey(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None, open_in=None):
+        return self._journey_answer(place, mode, leave, arrive_at, day, start, open_in)
+
+    def _journey_answer(self, place, mode, leave, arrive_at, day, start, open_in, **sure) -> Dict:
+        """What a journey asked for here is answered with - sure is True once the user has said that it's the place."""
         phone = self._phone_asked_at()
         at_phone = {}
         if phone is not None:
@@ -4051,12 +4057,30 @@ class ActionExecutor:
         # Waze knows the way by car alone.
         mode = mode or ("driving" if open_in == "waze" else self.usual_way())
         answer = self.journeys.ask(place or "", mode, bool(leave), arrive_at or None,
-                                   satellite=self.satellite, day=day or None, start=start or None, **at_phone)
+                                   satellite=self.satellite, day=day or None, start=start or None, **at_phone, **sure)
         opens = answer.pop("opens", None)
         if opens is not None:
             # Once the time has been said, as the map app may well talk over it - and not if he talks over that.
             answer.update(after_said=lambda: self._open_way(phone, opens.params, after=True), if_heard=True)
         return answer
+
+    # Only ever run by the conversation, on the user's yes to "Is that the one?", asked of a place which is a very long
+    # walk away.
+    @tool(
+        "Say how long a journey takes to a place the user has said is the one.",
+        needs="journeys",
+        required=["place"],
+        for_model=False,
+        place={"type": "string", "description": "Where to, as journey was given it, and the rest as well."},
+        mode={"type": "string", "description": "How they're travelling."},
+        leave={"type": "boolean", "description": "Whether when to leave was asked."},
+        arrive_at={"type": "string", "description": "The time they need to be there."},
+        day={"type": "string", "description": "The day asked about."},
+        start={"type": "string", "description": "Where from."},
+        open_in={"type": "string", "description": "The map app to open it in, if they asked to be taken there."},
+    )
+    def journey_there(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None, open_in=None):
+        return self._journey_answer(place, mode, leave, arrive_at, day, start, open_in, sure=True)
 
     def _open_way(self, phone, way: Dict, after: bool = False) -> Dict:
         """
@@ -4101,13 +4125,16 @@ class ActionExecutor:
         mode={"type": "string", "description": "How they're travelling."},
         app={"type": "string", "enum": ["waze", "maps"], "description": "The map app."},
         metres={"type": "number", "description": "How long the journey is, if it's from where the phone is."},
+        latitude={"type": "number", "description": "Where the place is, if that is known."},
+        longitude={"type": "number", "description": "The same."},
     )
-    def open_journey(self, place=None, destination=None, mode=None, app=None, metres=None):
+    def open_journey(self, place=None, destination=None, mode=None, app=None, metres=None, latitude=None, longitude=None):
         phone = self._phone_asked_at()
         if phone is None:
             return {"success": False, "message": "I can only open that when you ask me on your phone."}
         return self._open_way(phone, {"place": place or "", "destination": destination or "",
-                                      "mode": mode or "driving", "app": app or "maps", "metres": metres})
+                                      "mode": mode or "driving", "app": app or "maps", "metres": metres,
+                                      "latitude": latitude, "longitude": longitude})
 
     # The user's own place, so what's said is private: Claude's history has only that it was said, as of where
     # their phone is.

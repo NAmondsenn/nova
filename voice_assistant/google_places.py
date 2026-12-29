@@ -1,0 +1,79 @@
+"""
+Google Places Module.
+
+Google's own search for a place by its name, which gives the point it is at: Google Maps' journeys, through Home
+Assistant, take words too, but find some place for nearly any, and can't tell which of a shop's branches is the closest.
+It only asks and reads the answer: when to, how often in a month, and what is done with a place are for journeys.py.
+
+It needs a key of its own, GOOGLE_PLACES_KEY. Neither the key, the words, where the search is round nor what is found
+is ever logged, nor put in an error's text.
+"""
+
+import math
+from typing import Dict, List, NamedTuple, Optional, Tuple
+
+import requests
+
+URL = "https://places.googleapis.com/v1/places:searchText"
+# What is asked for of each place. Google charges by what is asked, so nothing more is.
+FIELDS = "places.id,places.displayName,places.location,places.formattedAddress"
+# Seconds to connect and to answer in, as the user is waiting for how long the journey takes.
+TIMEOUT = (2, 3)
+# The widest circle Google searches round, in metres.
+WIDEST = 50000
+
+
+class Found(NamedTuple):
+    """A place which was found: its proper name, its address, or "" for none, and where it is."""
+    name: str
+    address: str
+    latitude: float
+    longitude: float
+
+
+def search(key: str, text: str, near: Optional[Tuple[float, float]], radius: int, count: int,
+           country: Optional[str]) -> List[Found]:
+    """
+    Searches for places by their name.
+
+    Args:
+        key: The Google Places key.
+        text: What to look for, e.g. "Kirkstall Abbey, Leeds" or "Asda".
+        near: The latitude and longitude to look round first, or None. Google goes by a town in the text instead.
+        radius: How far round that, in metres, at most WIDEST. Places outside it may be found as well.
+        count: The most places to give, up to 20.
+        country: The code of the country the home is in, or None.
+
+    Returns:
+        The places, the likeliest first. Any with no name or no point is left out.
+
+    Raises:
+        requests.RequestException: If Google couldn't be asked, or refused.
+        ValueError: If its answer can't be read.
+    """
+    asked: Dict = {"textQuery": text, "pageSize": count, "languageCode": "en"}
+    if country:
+        asked["regionCode"] = country
+    if near is not None:
+        asked["locationBias"] = {"circle": {"center": {"latitude": near[0], "longitude": near[1]},
+                                            "radius": min(radius, WIDEST)}}
+    response = requests.post(URL, json=asked, headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": FIELDS}, timeout=TIMEOUT)
+    response.raise_for_status()
+    answer = response.json()
+    places = answer.get("places", []) if isinstance(answer, dict) else None
+    if not isinstance(places, list):
+        raise ValueError("Google's answer isn't a list of places")
+    return [found for found in map(_found, places) if found is not None]
+
+
+def _found(place) -> Optional[Found]:
+    """One place of Google's answer, or None if it has no name or no point."""
+    try:
+        name = " ".join(place["displayName"]["text"].split())
+        spot = place["location"]["latitude"], place["location"]["longitude"]
+    except (KeyError, TypeError, AttributeError):
+        return None
+    if not name or not all(type(each) in (int, float) and math.isfinite(each) for each in spot):
+        return None
+    address = place.get("formattedAddress")
+    return Found(name, address if isinstance(address, str) else "", *spot)

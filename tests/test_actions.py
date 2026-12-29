@@ -4011,9 +4011,11 @@ def test_the_journey_tool_is_described_for_claude():
                   "how long's the drive from my gran's to work?", "always give it as start",
                   "just reply 'Okay.'", "When do you need to be there?"):
         assert words in schema["description"]
-    # What Claude has was written down from speech, so a misspelt place is put right before Google is asked.
-    for name in ("place", "start"):
-        assert "written down from speech" in properties[name]["description"]
+    # A name is put right by where the user is, which this Claude isn't told, so it mustn't do that itself - but where
+    # he says which town. And "no, the one in York" is the same journey to another place.
+    for words in ("even if it looks misspelt", "'Clifford's Tower, York'", "'the nearest petrol station'"):
+        assert words in properties["place"]["description"]
+    assert "the same mode" in schema["description"] and "'no, the one in York'" in schema["description"]
 
 
 def test_claude_is_never_offered_the_leave_reminder():
@@ -5691,15 +5693,17 @@ class PhoneJourneys(FakeJourneys):
         super().__init__()
         self.answer = answer or {"success": True, "message": "The drive to Work is 24 minutes."}
         self.result = opened or {"success": True, "message": "Opening Waze.", "as_asked": True}
-        self.kwargs, self.opened, self.metres = [], [], []
+        self.kwargs, self.opened, self.metres, self.points = [], [], [], []
 
     def ask(self, *args, **kwargs):
+        self.asked.append(args)
         self.kwargs.append(kwargs)
         return dict(self.answer)
 
-    def open_way(self, place, destination, mode, app, phone, satellite=None, metres=None):
+    def open_way(self, place, destination, mode, app, phone, satellite=None, metres=None, latitude=None, longitude=None):
         self.opened.append((place, destination, mode, app, phone, satellite))
         self.metres.append(metres)
+        self.points.append((latitude, longitude))
         return self.result
 
 
@@ -5761,6 +5765,28 @@ def test_a_yes_to_the_offer_opens_it_and_says_what_came_of_it_in_the_reply():
     # Never Claude's to do, which could open what nobody asked for.
     assert "open_journey" not in {tool["name"] for tool in executor.tool_schemas()}
     assert not executor.execute(Action("open_journey", WAY, from_model=True)).ok and len(journeys.opened) == 1
+
+
+def test_the_point_of_a_place_is_opened_and_is_in_no_log():
+    journeys = PhoneJourneys()
+    executor, _ = _at_a_phone(journeys=journeys)
+    way = Action("open_journey", {**WAY, "latitude": 55.6, "longitude": 3.3})
+    assert executor.execute(way).ok and journeys.points == [(55.6, 3.3)]
+    assert "55.6" not in str(way.for_log()) and "3.3" not in str(way.for_log())
+
+
+def test_a_yes_to_is_that_the_one_asks_for_the_same_journey_again_and_opens_it_if_that_was_asked():
+    answer = {"success": True, "message": "It's 5 hours to Whitby on foot.", "opens": Action("open_journey", WAY)}
+    journeys = PhoneJourneys(answer)
+    executor, _ = _at_a_phone(journeys=journeys)
+    result = executor.execute(Action("journey_there", {"place": "whit bee", "mode": "walking", "open_in": "best"}))
+    assert journeys.asked[-1][:2] == ("whit bee", "walking")
+    assert journeys.kwargs[-1]["sure"] is True and journeys.kwargs[-1]["open_in"] == "best"
+    assert result.if_heard and result.after_said()["success"] and len(journeys.opened) == 1
+    # A journey asked for in the first place is never sure, and Claude can't say that it is.
+    executor.execute(Action("journey", {"place": "whit bee", "sure": True}, from_model=True))
+    assert "sure" not in journeys.kwargs[-1]
+    assert not executor.execute(Action("journey_there", {"place": "whit bee"}, from_model=True)).ok
 
 
 @pytest.mark.parametrize("params, mode", [

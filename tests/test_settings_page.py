@@ -1732,11 +1732,14 @@ def test_the_page_takes_googles_keys(files, caplog):
     labels = {key["name"]: key["label"] for key in page.state()["keys"]}
     assert labels["GOOGLE_CLIENT_ID"] == "Google client ID"
     assert labels["GOOGLE_CLIENT_SECRET"] == "Google client secret"
+    assert labels["GOOGLE_PLACES_KEY"] == "Google Places key"
+    assert page.set_key("GOOGLE_PLACES_KEY", "made-up-places-key", LOGIN)["success"]
 
     assert page.set_key("GOOGLE_CLIENT_SECRET", "made-up-client-secret", LOGIN)["success"]
 
     assert 'GOOGLE_CLIENT_SECRET="made-up-client-secret"' in (files / ".env").read_text()
     assert stat.S_IMODE(os.stat(files / ".env").st_mode) == 0o600
+    assert "made-up-places-key" not in caplog.text and "made-up-places-key" not in json.dumps(page.state())
     assert "made-up-client-secret" not in caplog.text and "made-up-client-secret" not in json.dumps(page.state())
 
 
@@ -3229,14 +3232,18 @@ def test_every_journeys_setting_is_on_the_page_and_used_straight_away(files):
     for key, setting in shown.items():
         assert setting["used"] == NOW and setting["label"], key
         # Each is a number with its range, or the unit's choice - none is left to be typed freely.
-        assert setting["kind"] == ("text" if key == "journeys.distance_unit" else "number"), key
-        assert setting.get("choices") or setting["max"] > setting["min"] >= 0, key
+        # But the town, which is a name.
+        assert setting["kind"] == ("text" if key in ("journeys.distance_unit", "journeys.town") else "number"), key
+        assert key == "journeys.town" or setting.get("choices") or setting["max"] > setting["min"] >= 0, key
+    assert shown["journeys.town"]["label"] == "Your town" and shown["journeys.town"]["help"]
+    assert page.save_settings({"journeys.town": "Leeds"}, LOGIN)["success"] and running.section("journeys")["town"] == "Leeds"
+    assert page.save_settings({"journeys.town": ""}, LOGIN)["success"] and running.section("journeys")["town"] == ""
     assert shown["journeys.distance_unit"]["choices"] == ["miles", "km"]
     assert shown["journeys.buffer_minutes"]["label"] == "Minutes to spare when working out when to leave"
     assert page.save_settings({"journeys.buffer_minutes": "15", "journeys.distance_unit": "km"}, LOGIN)["success"]
     assert (running.section("journeys")["buffer_minutes"], running.section("journeys")["distance_unit"]) == (15, "km")
     for wrong in ({"journeys.buffer_minutes": "61"}, {"journeys.check_every_minutes": "1"},
-                  {"journeys.distance_unit": "furlongs"}, {"journeys.monthly_requests": "5001"}):
+                  {"journeys.distance_unit": "furlongs"}, {"journeys.monthly_requests": "5001"}, {"journeys.town": "1 Example Road"}):
         assert not page.save_settings(wrong, LOGIN)["success"], wrong
 
 
@@ -3281,6 +3288,7 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
                                            "Approvals and satellites too; only for one the internet can't reach"),
         "news.sites": ("Sites searched for a topic's news, separated by commas",
                        "Blank for any site; some, such as the BBC, don't allow it"),
+        "journeys.town": ("Your town", "Told to Claude, to tell which place you mean; your phone gives the town it's in itself"),
         "web_search.enabled": ("Search the web when it needs to", "About a penny a search"),
         "helper.url": ("The helper's address", "Blank for no helper"),
         "helper.code_pays": ("Who pays for code work",

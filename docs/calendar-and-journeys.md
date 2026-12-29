@@ -73,8 +73,20 @@ A journey starts from home, or from where you are at a phone or a Mac ([Travels 
 - **Your own home** is the Home zone, whether you call it "home", "my house", "my place" or "our house".
 - **"Work" and "home" need a zone.** With a Work calendar and no Work zone, Nova does not guess: "I don't know where work is. Add it as a zone in Home Assistant." The same goes for anything said as "my ...", such as "my gran's".
 - **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
-- **Anything else**, such as a shop, an address or a postcode, goes to Google as you said it, and Nova says it back so a misheard one is caught by ear.
-- **A name written down wrong is put right.** When Google finds no way to a place you named, or from one, Nova asks Claude which place was most likely meant, asks Google once more, and answers by that name: "The drive to Leicester is ..." Both questions to Google count towards the month's.
+- **Anything else you name**, such as a park, a town or an address, Nova first asks Claude about, as speech to text writes names as they sound and Google finds some place for nearly any. Claude is told the town you are in, never your street or where on the map you are, and picks the place there which sounds like it, or else one further off. Leeds is Leeds wherever you are. Nova says its proper name, with its town if that isn't yours. A postcode goes to Google as you said it.
+- **"The closest Asda" or "the nearest petrol station"** needs [a Google Places key](#a-google-places-key).
+- **On foot over two hours, or by bike over four**, Nova asks first: "The nearest I found is Whitby, 5 hours on foot. Is that the one?" Say yes for the rest, or say which one: "No, the one in York."
+
+A phone knows the town it is in. For your satellites at home, put yours in "Your town", on the settings page under Journeys. Without it Claude is told your country alone, and is likelier to pick a place far away. With no Claude key, or no answer within four seconds, Google is asked with your words as they are.
+
+### A Google Places key
+
+With a key for Google's place search, a place you name is found on the map before the journey is asked for, and the closest of a shop's branches or of a kind can be found at all. Without one Nova says "To find the closest one I need a Google Places key. It goes under Keys, in the settings."
+
+1. In [Google Cloud's console](https://console.cloud.google.com/), in a project with **billing switched on**, switch on the Places API (New) and make an API key. Limit the key to that API.
+2. On the settings page, under Keys, paste it at "Google Places key", save, and restart Nova.
+
+Google's free allowance was 5,000 searches a month at the time of writing. Nova counts her own and stops at 1,000: places you name still work then, and the closest one doesn't until the month ends. What a search finds is used for that one answer and isn't kept.
 
 ### Who "you" are
 
@@ -84,7 +96,7 @@ Nova takes the first person Home Assistant lists as you. That person's place dec
 
 On the settings page, under Satellites, "Travels with me" beside a satellite makes journeys asked from it start from where you are, not from home, unless you name a start. **It is on for a phone and a Mac until you switch it off**, and off for everything else until you switch it on.
 
-- **At a phone** Nova asks the phone where it is, if you allow the app location. If the phone can't say, it is as at any other satellite, and Nova says so when that place is over 15 minutes old.
+- **At a phone** Nova asks the phone where it is, if you allow the app location, and which town that is if you name a place. If the phone can't say, it is as at any other satellite, and Nova says so when that place is over 15 minutes old.
 - **Anywhere else** Home Assistant works out your position from your person there. Nova tells it only which person to start from.
 
 Nova never keeps or logs where you are, but Home Assistant's own recorder keeps what the phone said for ten days, unless you tell it not to: see [Privacy](privacy.md#on-an-android-phone). If you had switched this on for a Mac and off again before version 1.0.0, switch it off once more: Nova used to keep only what was on.
@@ -93,7 +105,7 @@ Nova never keeps or logs where you are, but Home Assistant's own recorder keeps 
 
 At a phone Nova asks "Shall I open it in Waze?" after the time a drive takes, and "Shall I open it in Maps?" for a walk, a cycle or public transport. "Take me to work" opens it without asking. [Journeys on the phone](install/phone.md#journeys) has the rest. At other satellites nothing is opened.
 
-An answer worked out from where you are says how far you are from somewhere, so it is kept from Claude: Claude is told only that a journey time was said, or that one could not be worked out, and a leave reminder set this way is known to Claude by its name and not its time.
+To tell which place you mean, Claude is told the town you are in when you name one. An answer worked out from where you are says how far you are from somewhere, so it is kept from Claude: Claude is told only that a journey time was said, or that one could not be worked out, and a leave reminder set this way is known to Claude by its name and not its time.
 
 ## Good to know
 

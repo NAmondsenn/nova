@@ -32,8 +32,8 @@ from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 import anthropic
 import numpy as np
 
-from voice_assistant import (article_writing, code_version, logging_setup, network, page_address, paths, place_names,
-                             plan_writing, protocol, satellite_names, sounds, storage, watchdog)
+from voice_assistant import (article_writing, code_version, google_places, logging_setup, network, page_address, paths,
+                             place_names, plan_writing, protocol, satellite_names, sounds, storage, watchdog)
 from voice_assistant.approvals import Approvals
 from voice_assistant.article import Article, ArticleStore
 from voice_assistant.article_parts import Part, Parts
@@ -133,7 +133,7 @@ RESTART_NOTICE_GAP = 3600
 UNCLEAN_KEPT = 5
 # Seconds the article's model call may take before the plain article is used.
 ARTICLE_TIMEOUT = 60
-# Seconds Claude may take to say which place a misheard name was, and Home Assistant which country the home is in
+# Seconds Claude may take to say which places were meant, and Home Assistant which country the home is in
 # before that: the user is waiting for how long the journey takes.
 PLACE_TIMEOUT = 4
 COUNTRY_TIMEOUT = 1
@@ -630,10 +630,15 @@ class Brain:
                            let_in=lambda satellite: not self._gone_from_file(satellite), config=config, start=False)
         # How long a journey takes and when to leave for it, which sets its reminder on the clock - after the
         # home, the calendar and the clock it's made of. Its settings are read at each use - see journeys.py.
+        self._places_key = (os.getenv("GOOGLE_PLACES_KEY") or "").strip()
+        # The country the home is in, once Home Assistant has said it - see _country.
+        self._home_country: Optional[str] = None
         self.journeys = (Journeys(self.home, self.calendar, self.clock,
                                   ChoiceStore(os.path.join(paths.DATA_DIR, "journeys.json"), JOURNEY_DEFAULTS),
                                   lambda: self.config.section("journeys"), goes_out=self._goes_out,
-                                  places_meant=self._places_meant)
+                                  places_meant=self._places_meant,
+                                  # The key is read as the brain starts, as the page says of every key.
+                                  find_places=self._find_places if self._places_key else None)
                          if self.home else None)
         # What looks at the traffic while a reminder to leave waits, and moves it. Started by run().
         self.journey_watcher = (JourneyWatcher(self.journeys, say=self._say_journey,
@@ -2730,29 +2735,39 @@ class Brain:
             client, self.config.section("llm")["model"], parts, day,
             lambda response, used: self.usage.record_later(response, used, kind=usage_module.ARTICLE))
 
-    def _places_meant(self, heard: List[str]) -> Optional[List[str]]:
+    def _country(self) -> Optional[str]:
+        """The code of the country the home is in, for telling places apart, or None if Home Assistant can't say."""
+        if self._home_country is None:
+            try:
+                self._home_country = self.home.country(timeout=COUNTRY_TIMEOUT)
+            except HOME_FAILURES as e:
+                logger.warning(f"Couldn't read which country the home is in: {type(e).__name__}")
+        return self._home_country
+
+    def _places_meant(self, heard: List[str], town: str) -> Optional[List[place_names.Meant]]:
         """
-        Asks Claude which places were meant by names Google finds no way to, for Journeys, with Nova's usual model as
-        it's set now.
+        Asks Claude which places were meant, for Journeys, with Nova's usual model as it's set now.
 
         Args:
             heard: The names, as speech to text wrote them.
+            town: The town the user is in, or "".
 
         Returns:
             What place_names.meant gives, or None with no API key.
         """
         if self._plans_client is None:
             return None
-        try:
-            country = self.home.country(timeout=COUNTRY_TIMEOUT)
-        except HOME_FAILURES as e:
-            logger.warning(f"Couldn't read which country the home is in: {type(e).__name__}")
-            country = None
+        country = self._country()
         # The plans' client, as it tries only once.
         client = self._plans_client.with_options(timeout=anthropic.Timeout(PLACE_TIMEOUT, connect=2.0))
         # Counted with the journeys Claude works out itself, which are Other.
-        return place_names.meant(client, self.config.section("llm")["model"], heard, country,
+        return place_names.meant(client, self.config.section("llm")["model"], heard, town, country,
                                  lambda response, used: self.usage.record_later(response, used, kind=usage_module.OTHER))
+
+    def _find_places(self, text: str, near: Optional[Tuple[float, float]], radius: int,
+                     count: int) -> List[google_places.Found]:
+        """Google's place search for Journeys, with Nova's key for it. Args and errors as google_places.search's."""
+        return google_places.search(self._places_key, text, near, radius, count, self._country())
 
     def _say_article(self, satellite: Optional[str], text: str) -> bool:
         """

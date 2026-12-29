@@ -624,6 +624,9 @@ journeys:
   monthly_requests: 3000
   # How a distance is said: "miles" or "km".
   distance_unit: miles
+  # The town you live in, e.g. "Leeds", by which Claude tells which place you mean when you ask for a
+  # journey at home. Your phone gives the town it is in itself. Empty tells Claude your country alone.
+  town: ""
 
 wrapped:
   # A Wrapped of your listening, made from SoulSync's stats and kept on the brain - see

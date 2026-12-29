@@ -420,6 +420,10 @@ class Conversation:
             if answer is not None:
                 timeline.note(outcome="asked_first_answer")
                 result = self._run([Action(chosen.tool, chosen.params)])[0] if answer else None
+                # The time he is told of once he is sure of the place has an offer of its own.
+                asks = result.ask_first if result is not None and result.ok and chosen.tool == "journey_there" else None
+                if asks and not self._may_ask():
+                    result, asks = replace(result, question="", ask_first=None), None
                 said = result.say if result is not None else LEFT_IT
                 logger.info(f"{chosen.tool} {'run' if answer else 'not run'} on the user's answer")
                 if not answer:
@@ -429,6 +433,8 @@ class Conversation:
                 # A private one's stand-in in its place, as for any turn - see _stand_ins.
                 stand_ins = _stand_ins([chosen], [result]) if result is not None else {}
                 told = stand_ins.get(0)
+                if asks and told is not None:
+                    told = f"{told} {result.question}".strip()
                 self.llm.remember(text, said if told is None else told)
                 if result is None:
                     return Reply(say=said)
@@ -438,7 +444,11 @@ class Conversation:
                 # As if asked for outright: the mic's own sound, rather than "Microphone muted.", and
                 # at the PC its shutdown pressed once the chime has played.
                 sounds, messages = confirm([result], self.chime_enabled)
-                after = [result.after_said] if result.ok and result.after_said else []
+                after = [result.after_said] if result.ok and result.after_said and not result.if_heard else []
+                after_heard = [result.after_said] if result.ok and result.after_said and result.if_heard else []
+                if asks:
+                    self.asked_first = asks
+                    return Reply(say=" ".join(messages), sounds=sounds, listen_again=True, told=told)
                 if result.ok and _big_aloud(result.ask_first) and self._may_ask():
                     # What the yes was to is big, so on a drive it's read back in turn: a third album,
                     # say, after "Want me to download it?".
@@ -447,7 +457,7 @@ class Conversation:
                 if self._article_said([chosen], [result]) and self._listen_for_more(typed=typed):
                     self.after_article = True
                     return Reply(say=" ".join(messages), sounds=sounds, after=after, listen_again=True)
-                return Reply(say=" ".join(messages), sounds=sounds, after=after, told=told)
+                return Reply(say=" ".join(messages), sounds=sounds, after=after, after_heard=after_heard, told=told)
             # Anything else is a fresh request, and nothing is done.
 
         # Answering the assistant's own "shall I turn that reminder off?". Checked
@@ -1183,7 +1193,7 @@ def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, 
     def stand_in(action: Action, result: ActionResult) -> str:
         if result.told_claude is not None:
             return result.told_claude
-        if action.tool == "journey":
+        if action.tool in ("journey", "journey_there"):
             return journey_told_claude(result.say, result.ok)
         if action.tool == "set_leave_reminder":
             return LEAVE_REMINDER_SET

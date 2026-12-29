@@ -4467,7 +4467,7 @@ function keyTile(key) {
   const opener = element("button", undefined, "button quiet");
   opener.type = "button";
   // Named for which key it's for, as "Add" alone wouldn't say.
-  const spoken = key.name === HELPER_KEY ? "your helper's key" : `the ${key.label} key`;
+  const spoken = key.name === HELPER_KEY ? "your helper's key" : `the ${key.label} key`.replace(/ key key$/, " key");
   const showOpen = (open) => {
     opener.textContent = open ? "Cancel" : key.set ? "Replace" : "Add";
     opener.setAttribute("aria-label", open ? `Cancel changing ${spoken}` : `${opener.textContent} ${spoken}`);

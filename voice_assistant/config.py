@@ -64,7 +64,7 @@ POSITIVE = {("batteries", "check_every"), ("batteries", "stale_after"),
 
 class Limit(NamedTuple):
     """What a setting may be: its form, and for a number, its range."""
-    form: str  # "number", "time", "day", "address", "topic", "topics", "playlist", "host", "path", "networks" or "sites".
+    form: str  # "number", "time", "day", "address", "topic", "topics", "playlist", "host", "path", "networks", "sites" or "town".
     low: Optional[float] = None
     high: Optional[float] = None
     whole: bool = False
@@ -187,6 +187,8 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("journeys", "heavy_percent"): Limit("number", 0, 100, True),
     # 0 asks Google nothing. Google's free month is 5,000, so more is a bill.
     ("journeys", "monthly_requests"): Limit("number", 0, 5000, True),
+    # It goes to Claude as it is, so it is a town's name and no more.
+    ("journeys", "town"): Limit("town"),
     ("mqtt", "host"): Limit("host"),
     ("mqtt", "port"): Limit("number", 1, 65535, True),
     # Not a port below 1024, which a user's own program can't listen on.
@@ -253,6 +255,9 @@ _TOPIC = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _HOST = re.compile(r"[A-Za-z0-9.:-]*")
 # A site to search the news on: plain host labels with at least one dot, as the search wants them.
 _SITE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")
+# A town's name: letters, with the marks and spaces some have in them - never a digit, as an address has.
+_TOWN = re.compile(r"[^\W\d_]+(?:[ .,'\u2019-]+[^\W\d_]+)*\.?")
+MOST_TOWN = 60
 # The most sites the news search is given; more only slows and dilutes it.
 MOST_SITES = 60
 
@@ -412,6 +417,9 @@ def _limit_problem(limit: Limit, value: Any) -> Optional[str]:
         ok = (isinstance(value, list) and len(value) <= MOST_SITES
               and all(isinstance(site, str) and _SITE.fullmatch(site) for site in value))
         return None if ok else "should be up to 60 site names such as bbc.co.uk, without http://"
+    if limit.form == "town":
+        ok = isinstance(value, str) and (value == "" or len(value) <= MOST_TOWN and _TOWN.fullmatch(value.strip()))
+        return None if ok else "should be a town's name, or blank"
     if limit.form == "networks":
         message = "should be networks such as 192.168.1.0/24, separated by commas, or blank"
         if not isinstance(value, str):

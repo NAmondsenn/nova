@@ -37,6 +37,17 @@ test("each key says whether it's set, with Replace for one that is and Add for o
   assert.equal(claude.tile.classes.has("open"), false);
 });
 
+test("a key whose label says that it is one is called one once", async () => {
+  const shown = await withKeys([{ name: "GOOGLE_PLACES_KEY", label: "Google Places key", set: false }]);
+  const places = tileOf(shown, "Google Places key");
+  assert.equal(places.opener.getAttribute("aria-label"), "Add the Google Places key");
+  await shown.click(places.opener);
+  shown.input(places.field, "made-up-places-key");
+  await shown.submit(places.tile);
+  assert.equal(shown.sentTo("/api/keys").map((one) => `${one.name}=${one.value}`).join("|"), "GOOGLE_PLACES_KEY=made-up-places-key");
+  assert.equal(shown.holds("made-up-places-key"), false);
+});
+
 test("a key added is sent once with its name, and its text is never left in the page", async () => {
   const shown = await withKeys();
   const tfl = tileOf(shown, "TfL");

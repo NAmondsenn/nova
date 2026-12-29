@@ -1,0 +1,77 @@
+"""Tests for Google's place search: what is sent, how its answer is read, and that a failure says nothing secret."""
+
+import pytest
+import requests
+
+from voice_assistant import google_places
+from voice_assistant.google_places import Found
+
+# In the North Sea.
+NEAR = (55.5, 3.25)
+
+
+class FakeResponse:
+    def __init__(self, body, status=200):
+        self.body, self.status_code = body, status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError("refused", response=self)
+
+    def json(self):
+        if isinstance(self.body, Exception):
+            raise self.body
+        return self.body
+
+
+@pytest.fixture
+def google(monkeypatch):
+    """Google's answer, and what was posted to it."""
+    posted = []
+
+    def post(url, **kwargs):
+        posted.append((url, kwargs))
+        return post.answer
+
+    monkeypatch.setattr(google_places.requests, "post", post)
+    post.posted = posted
+    return post
+
+
+def _place(name="Kirkstall Abbey", address="Abbey Rd, Leeds, UK", latitude=55.6, longitude=3.3):
+    return {"id": "x", "displayName": {"text": name, "languageCode": "en"}, "formattedAddress": address,
+            "location": {"latitude": latitude, "longitude": longitude}}
+
+
+def test_a_search_sends_the_words_the_place_round_which_and_asks_for_four_fields(google):
+    google.answer = FakeResponse({"places": [_place(), _place("Another")]})
+    assert google_places.search("made-up-key", "Kirkstall Abbey, Leeds", NEAR, 50000, 2, "GB") == [
+        Found("Kirkstall Abbey", "Abbey Rd, Leeds, UK", 55.6, 3.3), Found("Another", "Abbey Rd, Leeds, UK", 55.6, 3.3)]
+    ((url, sent),) = google.posted
+    assert url == "https://places.googleapis.com/v1/places:searchText" and sent["timeout"] == google_places.TIMEOUT
+    assert sent["headers"] == {"X-Goog-Api-Key": "made-up-key", "X-Goog-FieldMask": (
+        "places.id,places.displayName,places.location,places.formattedAddress")}
+    assert sent["json"] == {"textQuery": "Kirkstall Abbey, Leeds", "pageSize": 2, "languageCode": "en", "regionCode": "GB",
+                            "locationBias": {"circle": {"center": {"latitude": 55.5, "longitude": 3.25}, "radius": 50000}}}
+
+
+def test_with_nowhere_to_search_round_and_no_country_neither_is_sent(google):
+    google.answer = FakeResponse({})
+    assert google_places.search("made-up-key", "Leeds", None, 50000, 1, None) == []
+    assert google.posted[0][1]["json"] == {"textQuery": "Leeds", "pageSize": 1, "languageCode": "en"}
+
+
+def test_a_place_with_no_name_or_point_is_passed_over(google):
+    google.answer = FakeResponse({"places": [{"id": "x"}, _place(latitude=None), _place(latitude=float("nan")), _place("  "),
+                                             _place(address=None)]})
+    assert google_places.search("made-up-key", "Leeds", NEAR, 5000, 20, "GB") == [Found("Kirkstall Abbey", "", 55.6, 3.3)]
+
+
+@pytest.mark.parametrize("answer, error", [
+    (FakeResponse({"error": {}}, 403), requests.HTTPError), (FakeResponse(ValueError("not JSON")), ValueError),
+    (FakeResponse([]), ValueError), (FakeResponse({"places": "none"}), ValueError)])
+def test_a_refusal_or_an_odd_answer_is_raised_without_the_key_or_the_place(google, answer, error):
+    google.answer = answer
+    with pytest.raises(error) as caught:
+        google_places.search("made-up-key", "Leeds", NEAR, 5000, 20, "GB")
+    assert "made-up-key" not in str(caught.value) and "55.5" not in str(caught.value) and "Leeds" not in str(caught.value)

@@ -270,6 +270,7 @@ EDITABLE = [
     ("journeys", "heavy_percent", "Percent over a clear road that make traffic heavy", "now"),
     ("journeys", "monthly_requests", "Most journeys Nova asks Google for in a month", "now"),
     ("journeys", "distance_unit", "Distances said in", "now"),
+    ("journeys", "town", "Your town", "now"),
     # Read at each "search for" on a computer.
     ("computer", "search_site", "Search site for 'search for' on a computer", "now"),
     # Sent with each "mute the mic" at a computer.
@@ -376,6 +377,7 @@ EDITABLE = [
 HELP = {
     ("clean_check", "enabled"): "Sends each song's artist and title to Deezer and LRCLIB",
     ("computer", "home_network"): "Blank for the brain's own",
+    ("journeys", "town"): "Told to Claude, to tell which place you mean; your phone gives the town it's in itself",
     ("news", "sites"): "Blank for any site; some, such as the BBC, don't allow it",
     ("helper", "url"): "Blank for no helper",
     ("helper", "code_pays"): ("Your Claude plan costs nothing extra but can run out for a few hours. Your key is paid "
@@ -423,6 +425,7 @@ KEYS = [("ANTHROPIC_API_KEY", "Claude"), ("HA_TOKEN", "Home Assistant (an admini
         # set up by hand could only be given it by editing that file.
         ("SPOTIFY_REDIRECT_URI", "Spotify redirect address"),
         ("GOOGLE_CLIENT_ID", "Google client ID"), ("GOOGLE_CLIENT_SECRET", "Google client secret"),
+        ("GOOGLE_PLACES_KEY", "Google Places key"),
         ("HELPER_KEY", "Your helper's key")]
 OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
 # The keys which are addresses: where Spotify sends a sign-in back to. Through NPM, where the page's
