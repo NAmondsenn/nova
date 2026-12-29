@@ -31,19 +31,19 @@ import numpy as np
 
 from voice_assistant import paths, sounds, storage
 from voice_assistant.code_version import release, short
+from voice_assistant.actions import LET_ME_THINK, UNAVAILABLE, ActionExecutor
 from voice_assistant.actions import TOO_LONG as TAKING_TOO_LONG
-from voice_assistant.actions import UNAVAILABLE, ActionExecutor
 from voice_assistant.app_menu import REASONS
 from voice_assistant.clock_ringing import heard_in
 from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
 from voice_assistant.config import CHOICES
-from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOT_CAUGHT, Conversation, Reply
+from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOT_CAUGHT, Conversation, Reply, Said
 from voice_assistant.cut_in import CutIn, after_own_words
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.ha_device import DeviceControls, NovaDevice
 from voice_assistant.home_assistant import HomeAssistant
 from voice_assistant.intents import LocalIntents
-from voice_assistant.llm import LLMHandler
+from voice_assistant.llm import LET_ME_CHECK, LLMHandler
 from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
@@ -112,6 +112,11 @@ UNASKED_ENDS = ("idle", "not for nova", "failed")
 # whole. And what a note saved in such a request ends with, as its file is read long after that was said.
 CUT_SHORT = "That was as long as I can listen for, so I only caught the start."
 NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
+# Said when a request went wrong.
+WENT_WRONG = "Sorry, something went wrong there. Try again."
+# What tells the user nothing: said before an answer, or for want of one. So "say that again" is about what was said
+# before any of these - else, misheard once, it would only ever say "I didn't catch that." again.
+ONLY_IN_PASSING = (LET_ME_CHECK, LET_ME_THINK, NOT_CAUGHT, WENT_WRONG, TAKING_TOO_LONG)
 # Asked after the first reply of the day, and a yes to it reads the article.
 ARTICLE_OFFER = "Do you want to hear your daily article?"
 # What a satellite can ask Nova to say for it, by the kind it sends (protocol's say, or a wake's
@@ -466,6 +471,11 @@ class Session:
         # conversation's turn being heard - see _just_after_nova.
         self._spoke_at: Optional[float] = None
         self._begun_at = 0.0
+        # The last words said here, for "say that again" - see _said_last.
+        self._last_said: Optional[Said] = None
+        # What Claude was last noted of each change of the helper's told of here, by the job's id, for the brain to
+        # let go of once there is news of it - see Brain._forget_told_change.
+        self.change_notes: Dict[str, str] = {}
         # Whether he had begun to say something else as the last reply ended - see _cut_in_over.
         self._spoke_into_end = False
         # When the conversation here began, and the wait for the turn being heard, and that turn's words so far, as
@@ -741,7 +751,7 @@ class Session:
                                          playing=self.playing_here, progress=self._moved,
                                          room=self.actions.stop_reaches, here=self._here,
                                          conversing=self._conversation_here, say_first=self._say_first,
-                                         in_car=lambda: satellite.drive == "car")
+                                         in_car=lambda: satellite.drive == "car", said_last=self._said_last)
 
     @property
     def thresholds(self) -> Dict:
@@ -3243,6 +3253,7 @@ class Session:
         feed = self._open_listen() if listen and self._voice_may_cut_in() else None
         playback = self.speaker.play_stream(tts.stream(message, on_start=started), tts.sample_rate,
                                             volume=self.volume.get("general"))
+        self._note_said(message)
         if not listen:
             self._wait_for(playback)
             heard_over = None
@@ -3269,6 +3280,32 @@ class Session:
             if talked_over:
                 timeline.note(talked_over=True)
         return heard_over
+
+    def _note_said(self, words: str, by_itself: bool = False) -> None:
+        """
+        Notes words as the last said here, as they begin, so those he talks over are said again whole. Every reply,
+        announcement and routine comes here, whoever's words they are, and only the settings page's "Hear it" doesn't.
+
+        Args:
+            words: All of them.
+            by_itself: As Said has it.
+        """
+        if words in ONLY_IN_PASSING and self._said_last() is not None:
+            return
+        self._last_said = Said(words, time.monotonic(), by_itself)
+
+    def _said_last(self) -> Optional[Said]:
+        """
+        The last words said here, for the conversation to say again - or None if there are none, or they ended so
+        long ago that Claude would have forgotten them too (see LLMHandler.forget_stale_history). Nothing is too long
+        ago in an open conversation, as there.
+        """
+        last = self._last_said
+        if last is None:
+            return None
+        ended = max(last.at, self._spoke_at or 0.0)
+        over = time.monotonic() - ended > self.llm.history_max_age and not self._conversation_here()
+        return None if over else last
 
     def _say_first(self, message: str) -> None:
         """
@@ -3630,7 +3667,7 @@ class Session:
     def _apologise(self):
         """Says something went wrong, without letting that fail in turn."""
         try:
-            self._say("Sorry, something went wrong there. Try again.")
+            self._say(WENT_WRONG)
         except Exception as e:
             logger.error(f"Couldn't even say so: {e}")
 
@@ -3777,6 +3814,8 @@ class Session:
             tts = self.brain.tts
             words = self.speaker.play_stream(tts.stream(message), tts.sample_rate, volume=volume,
                                              kind="announcement", ring=ring)
+            if not over_a_conversation:
+                self._note_said(message, by_itself=True)
             said = self._play_announcement(words, still_wanted)
             if self._idle.is_set():
                 self.activity = "idle"
@@ -3787,6 +3826,8 @@ class Session:
                 logger.warning("An announcement was refused as it went ahead over a long conversation, "
                                "so it wasn't said")
                 return False
+            if over_a_conversation:
+                self._note_said(message, by_itself=True)
             self._spoke_at = time.monotonic()
             # A satellite which went part way through ends its playbacks too, so they
             # look finished - it isn't said unless it's still there at the end.
@@ -3957,9 +3998,11 @@ class Session:
                         self._show(f"{self.assistant_name}: {reply.say}")
                         self.activity = "speaking"
                         tts = self.brain.tts
-                        self._play_announcement(self.speaker.play_stream(
+                        words = self.speaker.play_stream(
                             tts.stream(reply.say), tts.sample_rate, volume=self.volume.get("general"),
-                            kind="announcement", ring=False))
+                            kind="announcement", ring=False)
+                        self._note_said(reply.say, by_itself=True)
+                        self._play_announcement(words)
                         self._spoke_at = time.monotonic()
                     # Once it's said, or when nothing was - as for a reply to the user.
                     self._run_after(reply.after)

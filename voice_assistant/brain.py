@@ -3017,6 +3017,8 @@ class Brain:
             return wanted() and not (self.ntfy or self._night).quiet()
 
         what = "A message of a change"
+        if message:
+            self._forget_told_change(satellite, id)
         if not wanted():
             return False
         # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
@@ -3039,9 +3041,11 @@ class Brain:
         if notice:
             if phone and not on_phone:
                 self.helper.said_aloud()
+            note = (f'You have just told them of a change your helper is making, and {theirs}: '
+                    f'"{quoted}" They read it and answer it on the Jobs page, never by voice.')
             try:
-                session.llm.note(f'You have just told them of a change your helper is making, and {theirs}: '
-                                 f'"{quoted}" They read it and answer it on the Jobs page, never by voice.')
+                session.llm.note(note)
+                session.change_notes[id] = note
             except Exception:
                 logger.exception("A helper message couldn't be noted for Claude")
             return on_phone or not phone
@@ -3049,6 +3053,19 @@ class Brain:
             told = f'You have just told them how a change of your helper\'s went, and {theirs}: "{quoted}". '
             self._note_answer(session, message, about, told)
         return True
+
+    def _forget_told_change(self, satellite: Optional[str], id: str) -> None:
+        """
+        Lets go of what Claude is still to be told of a change, as there is news of it: that it waits for his yes, say.
+        Held for his next message, that was what Claude went by once the change had been made. Never raises.
+        """
+        try:
+            session = None if satellite == PHONE else self.session_for(satellite)
+            note = session.change_notes.pop(id, None) if session is not None else None
+            if note:
+                session.llm.unnote(note)
+        except Exception:
+            logger.exception("What Claude was told of a change couldn't be let go of")
 
     def _send_change(self, phone: str, message: str, id: str, what: str, level: int) -> bool:
         """

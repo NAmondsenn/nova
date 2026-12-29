@@ -16,6 +16,7 @@ import socket
 import sys
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import MethodType, SimpleNamespace
@@ -9753,3 +9754,182 @@ def test_a_turn_which_comes_to_something_in_time_has_no_word_of_it(brain, connec
     session._reply_to("Do that.", follow_up=False, timeline=FakeTimeline())
     time.sleep(0.5)
     assert brain.tts.said == ["Okay."] and "worked out" not in caplog.text
+
+
+# Said again when he asks for it
+
+def _answered_by_claude(session, monkeypatch, reply="It sails at noon."):
+    """Has Claude answer everything a session asks it with one reply, and gives what it's asked as it is."""
+    asked = []
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(text) or {
+        "response": reply, "actions": [], "success": True})
+    return asked
+
+
+def _asks_in_turn(brain, session, pi, *texts):
+    """Has each thing said to a running session in turn after the wake word, and waits for the last to be over."""
+    brain.stt.texts = list(texts)
+    for _ in texts:
+        before = len(pi.messages("allow"))
+        pi.wake(said())
+        assert wait_for(lambda: len(pi.messages("allow")) > before and session._idle.is_set(), seconds=TURNS)
+
+
+def test_what_nova_said_by_itself_is_said_again_word_for_word(brain, connect, make_session, monkeypatch):
+    # Claude isn't told what Nova says by itself, only of it, so it answered with what it had been told before that.
+    satellite, pi = connect()
+    session = make_session(satellite)
+    asked = _answered_by_claude(session, monkeypatch, reply="The change for the music is ready.")
+    running(session)
+    session.llm.note("You have just told them of a change your helper is making.")
+    assert session.announce("The film server is running again.") is True
+
+    _asks_in_turn(brain, session, pi, "Can you repeat that?", "Say that again, please.")
+    assert brain.tts.said == ["The film server is running again."] * 3 and asked == []
+    # It may be somebody else's words, so Claude's history has only that they were said again.
+    assert [turn["user"] for turn in session.llm.history] == ["Can you repeat that?", "Say that again, please."]
+    assert not any("film server" in turn["assistant"] for turn in session.llm.history)
+
+
+def test_an_answer_is_said_again_whoever_gave_it(brain, connect, make_session, monkeypatch):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    asked = _answered_by_claude(session, monkeypatch)
+    running(session)
+    _asks_in_turn(brain, session, pi, "When does the ferry sail?", "Pardon?", "What time is it?", "What did you say?")
+    assert asked == ["When does the ferry sail?"]
+    assert brain.tts.said[:2] == ["It sails at noon."] * 2
+    assert brain.tts.said[2].startswith("It's ") and brain.tts.said[3] == brain.tts.said[2]
+
+
+def test_a_reply_talked_over_is_said_again_whole(brain, connect, make_session, monkeypatch):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    asked = _answered_by_claude(session, monkeypatch, reply="First the ferry, then the train.")
+    brain.stt.texts = ["How do I get there?", "Say that again."]
+    pi.held = {1}
+    running(session)
+    pi.wake(said())
+    assert wait_for(lambda: pi.messages("play_stream"))
+    pi.wake(said(), talked_over=True)
+    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
+    assert brain.tts.said == ["First the ferry, then the train."] * 2 and asked == ["How do I get there?"]
+
+
+def test_an_announcement_the_wake_word_stopped_is_said_again_whole(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    running(session)
+    pi.held = {1}
+    announcing = threading.Thread(target=session.announce, args=("Your phone's battery is down to 15%.",), daemon=True)
+    announcing.start()
+    assert wait_for(lambda: pi.messages("play_stream"))
+    brain.stt.texts = ["What was that?"]
+    pi.wake(said())
+    # The satellite silences it as it hears the wake word.
+    pi.say("played", id=pi.messages("play_stream")[0]["id"], stopped=True, position=500)
+    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
+    assert brain.tts.said == ["Your phone's battery is down to 15%."] * 2
+
+
+def test_what_a_routine_said_by_itself_is_said_again(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    running(session)
+    session.run_routine({"name": "Morning", "steps": ["what time is it"]})
+    _asks_in_turn(brain, session, pi, "Sorry, what?")
+    assert len(brain.tts.said) == 2 and brain.tts.said[0] == brain.tts.said[1]
+
+
+def test_with_nothing_said_lately_nova_says_so(brain, connect, make_session, monkeypatch):
+    nothing = "I haven't said anything for a while."
+    satellite, pi = connect()
+    session = make_session(satellite)
+    asked = _answered_by_claude(session, monkeypatch)
+    running(session)
+    _asks_in_turn(brain, session, pi, "Repeat that.")
+    assert brain.tts.said == [nothing]
+    # As long ago as Claude forgets what was said, it's over.
+    session.announce("The washing's done.")
+    session._spoke_at -= 301
+    session._last_said = replace(session._last_said, at=session._last_said.at - 301)
+    _asks_in_turn(brain, session, pi, "Repeat that.")
+    assert brain.tts.said == [nothing, "The washing's done.", nothing] and asked == []
+
+
+def test_what_is_said_again_is_what_was_said_here(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    make_session(connect("kitchen", "kitchen-pi.local")[0]).announce("The oven's hot.")
+    running(session)
+    session.announce("The washing's done.")
+    _asks_in_turn(brain, session, pi, "What did you say?")
+    assert brain.tts.said == ["The oven's hot.", "The washing's done.", "The washing's done."]
+
+
+def test_not_having_caught_something_isnt_what_is_said_again(brain, connect, make_session, monkeypatch):
+    # "Repeat that" heard as nothing, then said once more, would otherwise only ever repeat "I didn't catch that."
+    satellite, pi = connect()
+    session = make_session(satellite)
+    running(session)
+    session.announce("The washing's done.")
+    _asks_in_turn(brain, session, pi, "", "Repeat that.")
+    assert brain.tts.said == ["The washing's done.", NOT_CAUGHT, "The washing's done."]
+    # Nor what's only said before an answer, unless that is all there was.
+    session._say_first("Let me check.")
+    assert session._said_last().words == "The washing's done."
+    session._last_said = None
+    session._say_first("Let me check.")
+    assert session._said_last().words == "Let me check."
+
+
+def test_an_announcement_the_satellite_refused_isnt_what_was_said_last(connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.announce("The washing's done.")
+    session._idle = _OutlastedWait()
+    pi.refusing = True
+    assert session.announce("Your phone's battery is down to 5%.") is False
+    assert session._said_last().words == "The washing's done."
+    pi.refusing = False
+    assert session.announce("Your phone's battery is down to 5%.") is True
+    assert session._said_last().words == "Your phone's battery is down to 5%."
+
+
+def test_a_question_said_again_is_still_the_question(brain, connect, make_session, monkeypatch):
+    brain.article = FakeArticle()
+    satellite, pi = connect()
+    session = make_session(satellite)
+    asked = _answered_by_claude(session, monkeypatch)
+    # And after the article he says nothing more.
+    brain.stt.texts = ["What time is it?", "Pardon?", "Yes.", ""]
+    pi.answers = [said(), said(), said()]
+    running(session)
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.stt.made) == 4 and session._idle.is_set(), seconds=TURNS)
+    assert brain.tts.said[1:] == [ARTICLE_OFFER, ARTICLE_OFFER, FakeArticle.SPOKEN]
+    assert asked == [] and brain.article.read == 1
+
+
+def test_what_is_asked_in_the_quiet_of_a_conversation_is_said_again_there(brain, connect, make_session, monkeypatch):
+    session, pi = _a_session_with_conversations(brain, connect, make_session)
+    asked = _answered_by_claude(session, monkeypatch, reply="Which ferry?")
+    brain.stt.texts = ["Let's talk.", "When does it sail?", "Sorry, say that again?", "The noon one."]
+    pi.answers = [said(before=0, after=2) for _ in range(3)]
+    running(session)
+    pi.wake(said())
+    assert wait_for(lambda: len(asked) == 2, seconds=TURNS)
+    assert brain.tts.said[:3] == ["Go ahead.", "Which ferry?", "Which ferry?"]
+    assert asked == ["When does it sail?", "The noon one."]
+    _ended(session)
+
+
+def test_typed_it_is_said_again_as_any_answer_is(brain, connect, make_session, monkeypatch):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    asked = _answered_by_claude(session, monkeypatch)
+    running(session)
+    session.announce("The washing's done.")
+    session.ask("What did you say?")
+    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
+    assert brain.tts.said == ["The washing's done."] * 2 and asked == [] and pi.messages("listen") == []

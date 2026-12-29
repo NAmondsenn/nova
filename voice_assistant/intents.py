@@ -165,7 +165,18 @@ END_COMMAND_SAID = (r"\W*\b(?:end\W+(?:the\W+)?conversation(?:\W+mode)?|stop\W+t
 _STOP = r"(?:stop(?: it| talking| speaking)?|be quiet|shut up)"
 STOP_CONVERSATION = rf"(?:(?:okay|ok|alright|no|just|nova) )*{_STOP}(?: (?:{_STOP}|now|man|mate|nova))*"
 # Asking for more of what was just said: an alert, the day's article, or else whatever Claude was talking about.
-TELL_MORE = r"tell me more|what was that(?: about)?"
+TELL_MORE = r"tell me more|what was that about"
+# Asking for the last words to be said again, as they were - see told_to_repeat. "Sorry" and "hang on" may come before
+# it. Only what can't be about anything else: "repeat this", "repeat it" and "play that again" may be the music's, a
+# lone "what?" or "sorry" is Claude's to tell, and "I missed that" may be a remark.
+REPEAT_THAT = (r"(?:(?:sorry|pardon|wait|hang on|okay|ok|oh|um|uh|hey|nova) )*"
+               r"(?:(?:can|could|would|will) you |please |just )*"
+               r"(?:repeat (?:that|yourself|what you (?:just )?said)|"
+               r"(?:say|read|tell me) (?:that|it) (?:again|once more|one more time)|say again|come again|"
+               r"what did you (?:just )?say|what was that(?: you (?:just )?said)?|(?:i )?(?:beg your )?pardon|(?<=sorry )what|"
+               r"i (?:didn't|didn t|did not|couldn't|couldn t|could not) (?:quite )?(?:catch|hear) "
+               r"(?:that|you|what you (?:just )?said))"
+               r"(?: (?:again|for me|please|sorry|nova))*")
 # The music paused or stopped, as each is heard - see the rule which takes it.
 PAUSE_MUSIC = r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spotify)?"
 # Snoozing what rings, or was just stopped, and how long for - see clock_snooze.py. A length with no unit is in
@@ -456,6 +467,19 @@ def told_to_snooze(text: str) -> bool:
     """
     request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
     return re.fullmatch(f"{SNOOZE}|{CANCEL_SNOOZE}", request) is not None
+
+
+def told_to_repeat(text: str) -> bool:
+    """
+    Args:
+        text: What the user said.
+
+    Returns:
+        Whether it is only being asked to say the last words again - REPEAT_THAT, as the rules see it - and not
+        a part of them, or in another way, which are Claude's.
+    """
+    request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
+    return re.fullmatch(REPEAT_THAT, request) is not None
 
 
 # Ending a drive with the phone app, which has to work with no answer from Claude. By its name, whoever says it:

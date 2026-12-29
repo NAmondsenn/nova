@@ -22,6 +22,8 @@ All three survive a restart, and a satellite keeps a copy, so they ring even whe
 
 When Nova asks you something, just answer: there is no need to say "Hey Nova" again.
 
+Missed something? "Say that again", "what did you say?" or "pardon?" has the last thing Nova said at that satellite said again, word for word and from its start: an answer, a timer, a notification or anything else. Nova does that herself, without asking Claude. After about five minutes with nothing said, she says that she hasn't said anything for a while.
+
 ## Volume and muting
 
 "Turn it up", "set the volume to 40", "turn the PC down". Nova's voice, its timers and alarms, and the music each keep a volume of their own.

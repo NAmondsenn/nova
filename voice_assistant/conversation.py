@@ -27,7 +27,8 @@ from voice_assistant.actions import (CONVERSATION_ENDED, LEFT_IT, LET_ME_THINK, 
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
-from voice_assistant.intents import told_to_end, told_to_pause, told_to_snooze, told_to_stop, wants_a_plan
+from voice_assistant.intents import (told_to_end, told_to_pause, told_to_repeat, told_to_snooze, told_to_stop,
+                                     wants_a_plan)
 from voice_assistant.journeys import LEAVE_REMINDER_SET
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.timeline import Timeline
@@ -52,6 +53,12 @@ LIGHTS_TIMEOUT = 1.5
 # Said when Claude takes what it heard for speech from what's playing, while it was told
 # nothing plays - as when nothing was caught at all.
 NOT_CAUGHT = "I didn't catch that."
+
+# Said when the last words are asked for again, and nothing was said lately.
+NOTHING_SAID = "I haven't said anything for a while."
+# What Claude's history has once they've been said again. They may be somebody else's - a notification's, the helper's -
+# or the user's alone, such as where he is, so never the words themselves: see Conversation._say_again.
+SAID_AGAIN = "I said the last thing again, word for word."
 
 # Said for a routine's step which would shut down or restart a computer - one rule, however the step is worded
 # and whether or not it would have asked first, as a routine may run by itself with nobody there.
@@ -122,6 +129,22 @@ CONVERSATION_TOOLS = ["end_conversation", "use_bigger_model", "use_quick_model",
 SNOOZE_TOOLS = ["snooze", "cancel_snooze"]
 
 
+@dataclass(frozen=True)
+class Said:
+    """
+    The last words said aloud at a satellite - see Session._said_last.
+
+    Attributes:
+        words: All of them, however far they got.
+        at: When they began, by time.monotonic().
+        by_itself: Whether Nova said them by itself - a timer's, a notification's, the helper's - and not as
+            its reply to the user.
+    """
+    words: str
+    at: float
+    by_itself: bool = False
+
+
 @dataclass
 class Reply:
     """
@@ -138,7 +161,8 @@ class Reply:
             "message"} - the PC's sleep, so it isn't put to sleep mid-sentence.
         after_heard: The same, but let go of if the user talks over the reply - opening a map app.
         told: What's kept of the reply where Claude reads it later, in place of say, when any of that is the
-            user's alone - "I said where you are." - or None when it's say itself.
+            user's alone - "I said where you are." - or may be somebody else's words, said again. None when it's
+            say itself.
         claude_answered: Whether Claude answered it, rather than Nova's own rules -
             for which model an open conversation notes answered it.
         not_for_me: Whether Claude took what was heard for speech from what's playing, so
@@ -167,7 +191,8 @@ class Conversation:
                  playing: Optional[Callable[[], List[str]]] = None, progress: Optional[Callable[[], None]] = None,
                  room: Optional[Callable[[], List[str]]] = None, here: Optional[Callable[[], str]] = None,
                  conversing: Optional[Callable[[], bool]] = None,
-                 say_first: Optional[Callable[[str], None]] = None, in_car: Callable[[], bool] = lambda: False):
+                 say_first: Optional[Callable[[str], None]] = None, in_car: Callable[[], bool] = lambda: False,
+                 said_last: Callable[[], Optional[Said]] = lambda: None):
         """
         Args:
             clock: The Clock, for what's ringing and for dismissing it.
@@ -206,6 +231,8 @@ class Conversation:
                 for "Let me think about that." before the slow request to the bigger model.
             in_car: Says whether the user is at a phone in the car, hands-free, where others are heard as well as
                 him - so only a clear yes opens a journey. Never, by default.
+            said_last: Gives the last words said at the user's satellite, for "say that again" - or None once
+                they're too long ago, or if there are none. None by default.
         """
         self.clock = clock
         self.intents = intents
@@ -223,6 +250,7 @@ class Conversation:
         self.conversing = conversing or (lambda: False)
         self.say_first = say_first
         self.at_phone_in_car = in_car
+        self.said_last = said_last
         # The question which was last answered with SAY_YES, which a conversation says once of each.
         self._told_how: Optional[Action] = None
         self.start()
@@ -306,13 +334,13 @@ class Conversation:
         """
         Whether the turn wants nothing added after its reply, as the day's article is (see Session._reply_to):
         it was said over a reply, or as a timer or alarm went off, or it only stops something - the music
-        among them. Asked before handle, which quietens what was ringing.
+        among them - or asks for the last words again. Asked before handle, which quietens what was ringing.
 
         Args:
             text: What the user said.
         """
         return (self.talked_over or bool(self.ringing.get("insistent")) or self.clock.looks_like_dismissal(text)
-                or told_to_stop(text) or told_to_pause(text) or told_to_snooze(text))
+                or told_to_stop(text) or told_to_pause(text) or told_to_snooze(text) or told_to_repeat(text))
 
     @contextmanager
     def aside(self):
@@ -489,8 +517,8 @@ class Conversation:
         if self.reminder_answer_pending:
             self.reminder_answer_pending = False
             timeline.note(outcome="reminder_answer")
-            # "No, snooze it" is neither, so it falls through too.
-            answer = None if told_to_snooze(text) else self.clock.answer_to_offer(text)
+            # "No, snooze it" is neither, nor is "I did not hear that", so they fall through too.
+            answer = None if told_to_snooze(text) or told_to_repeat(text) else self.clock.answer_to_offer(text)
             if answer is False:
                 logger.info("Reminder left running at the user's request")
                 return Reply(say=LEFT_IT)
@@ -543,6 +571,16 @@ class Conversation:
         # announcements wait for a request to end, and in an open conversation for
         # its next gap.
         heard_ringing = self.ringing.get("insistent_entries", [])
+
+        # The last words asked for again, in the middle of a question or not. Nova has them, and Claude may not: what
+        # Nova says by itself is never in its history, so asked, it said something else again.
+        if told_to_repeat(text):
+            timeline.note(outcome="said_again")
+            if heard_ringing:
+                self.clock.silence_insistent(heard_ringing)
+            waited = follow_up or asked_first is not None or reminder_asked
+            return self._say_again(text, waited, (asked_first, reminder_asked), (after_news, after_article),
+                                   in_routine=in_routine, typed=typed)
 
         # The everyday commands which don't need a language model are handled straight
         # away without going to Claude, so they still work offline. Not the answer to
@@ -763,6 +801,49 @@ class Conversation:
                 self.asked_first = _only_question(response_text, action_results)
         return Reply(say=response_text, sounds=sounds, listen_again=listen_again, after=after, after_heard=after_heard,
                      told=None if recorded == response_text else recorded, claude_answered=claude_answered)
+
+    def _say_again(self, text: str, waited: bool, question: Tuple[Union[Action, Choice, None], bool],
+                   more: Tuple[bool, bool], in_routine: bool, typed: bool) -> Reply:
+        """
+        Says the last words said here again, whole, whoever's they were. Nothing new is said, so all is left as it
+        was: a question is still asked, and what was listened after is listened after again. What "send that to my phone"
+        sends is the same too.
+
+        Args:
+            text: What the user said.
+            waited: Whether the answer to a question was being listened for.
+            question: What a yes to it does - see asked_first - and whether it's about the reminder still going.
+            more: Whether the news, and whether the day's article, was being listened after.
+            in_routine: True for a step of a routine, which nothing is listened after.
+            typed: True when it was typed.
+
+        Returns:
+            The Reply.
+        """
+        last = self.said_last()
+        if last is None:
+            self.llm.remember(text, NOTHING_SAID)
+            return Reply(say=NOTHING_SAID)
+        logger.info("Saying the last words again")
+        self.llm.remember(text, SAID_AGAIN)
+        after_news, after_article = more
+        if last.words.endswith(TELL_ME_MORE):
+            after_article = True
+            self.intents.article_given()
+        if in_routine:
+            listen = False
+        elif waited or last.words.rstrip().endswith("?"):
+            listen = self._may_ask()
+        else:
+            listen = (after_news or after_article) and self._listen_for_more(typed=typed)
+        if listen:
+            self.after_news, self.after_article = after_news, after_article
+            asked_first, reminder_asked = question
+            # A yes is to what was said last, which something Nova has said by itself since the question, such as a
+            # timer's words, is not - unless it asked by itself, as it does whether to go on walking.
+            if not last.by_itself or isinstance(asked_first, Action) and asked_first.tool == "walk_longer":
+                self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
+        return Reply(say=last.words, listen_again=listen, told=SAID_AGAIN)
 
     def _without_offer(self, results: List[ActionResult], answered: bool) -> List[ActionResult]:
         """

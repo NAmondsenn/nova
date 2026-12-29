@@ -14,7 +14,7 @@ from voice_assistant import intents as intents_module
 from voice_assistant.actions import Action
 from voice_assistant.clock_words import ClockWords
 from voice_assistant.computers import ComputerHooks, Computers
-from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_snooze, told_to_stop, wants_a_plan
+from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_repeat, told_to_snooze, told_to_stop, wants_a_plan
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.satellite_names import matching
 
@@ -2158,3 +2158,32 @@ def test_a_journey_nobody_says_how_to_make_goes_the_usual_way(text, on_foot):
 def test_where_am_i_is_the_phones_to_answer(text):
     assert _at_phone(text) == [Action("where_am_i")]
     assert _at_phone(text, can=False) is None and _actions(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Repeat that.", "Can you repeat that?", "Could you please repeat that for me?", "Repeat what you said.",
+    "Repeat what you just said.", "Can you repeat yourself?", "Say that again.", "Say it again, please.", "Say again?",
+    "Say that one more time.", "What did you say?", "What did you just say?", "Nova, what did you say?", "What did you say, Nova?",
+    "What was that?", "What was that, sorry?", "What was that you said?", "Pardon?", "I beg your pardon?", "Sorry, what?",
+    "Sorry, what was that?", "Sorry, can you say that again?", "Come again?", "Tell me that again.", "Read that again.",
+    "I didn't catch that.", "Sorry, I didn’t hear you.", "I did not hear what you said.", "Hang on, what did you say?"])
+def test_being_asked_to_say_it_again(text):
+    assert told_to_repeat(text)
+
+
+@pytest.mark.parametrize("text", [
+    # The music's.
+    "Repeat this song.", "Repeat this.", "Repeat the song.", "Repeat.", "Repeat it.", "Put it on repeat.", "Repeat that song.",
+    "Play that again.", "Again.", "One more time.", "What was that song?", "What song was that?",
+    # The clock's.
+    "Repeat the alarm.", "Repeat that every day.", "Repeat that alarm tomorrow.",
+    # About it, or more than it.
+    "What was that about?", "What did you say about the ferry?", "What did you say the time was?", "Say that again in French.",
+    "Say that again but slower.", "Repeat that and set a timer for ten minutes.", "Repeat after me.", "What did he say?",
+    "Tell me more.", "Sorry.", "What?", "I missed that.", "Pardon me.", "Don't repeat that.", "What do you say?", ""])
+def test_what_isnt_being_asked_to_say_it_again(text):
+    assert not told_to_repeat(text)
+
+
+def test_what_was_that_is_no_longer_more_of_an_alert():
+    assert LocalIntents(ntfy=FakeNtfy(just_said=True)).match("What was that?") is None
