@@ -101,6 +101,13 @@ CLEAR_OPEN = (r"(?:hey nova )?(?:(?:yes|yeah) )*(?:please )?open (?:it(?: in (?:
 # What's said to any other yes to a journey there.
 SAY_YES = "Say yes and I'll open it."
 
+# What says yes and no to "Is that the one?" besides a plain yes and no, and what a no is answered with.
+THE_ONE = (r"(?:(?:hey nova|yes|yeah|yep|yup|ok|okay) )*(?:(?:that's|thats|that is) (?:it|right|correct|(?:the )?one)|that one|"
+           r"(?:it|that) is|correct|the one)(?: yes| yeah)?(?: nova)?")
+NOT_THE_ONE = (r"(?:no|nope|nah)|(?:(?:no|nope|nah) )*(?:it isn't|it's not|it is not|that isn't (?:it|right|the one)|"
+               r"(?:that's|that is) not (?:it|right|the one)|(?:that's|that is) wrong|not that one|(?:that's |it's )?(?:the )?wrong one)")
+WHICH_ONE = "Okay. Which one did you mean?"
+
 # What says yes to "Shall I open it in Waze?" besides a plain yes - AGREED - by the app which was offered.
 OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?: up)?(?: in (?:google )?{app})?|open (?:google )?{app}|"
            r"take me there)")
@@ -425,6 +432,11 @@ class Conversation:
                 if asks and not self._may_ask():
                     result, asks = replace(result, question="", ask_first=None), None
                 said = result.say if result is not None else LEFT_IT
+                # Another place was meant, most likely. "Never mind" leaves it.
+                which = (chosen.tool == "journey_there" and not answer and re.fullmatch(NOT_THE_ONE, _plain_answer(text))
+                         and self._may_ask())
+                if which:
+                    said = WHICH_ONE
                 logger.info(f"{chosen.tool} {'run' if answer else 'not run'} on the user's answer")
                 if not answer:
                     self.actions.declined(chosen)
@@ -437,7 +449,7 @@ class Conversation:
                     told = f"{told} {result.question}".strip()
                 self.llm.remember(text, said if told is None else told)
                 if result is None:
-                    return Reply(say=said)
+                    return Reply(say=said, listen_again=bool(which))
                 if result.ok and result.confirm == "later":
                     # "Gooba requested." comes once SoulSync has it.
                     return Reply()
@@ -1118,6 +1130,12 @@ def _answer_to(asked: Union[Action, Choice], text: str, in_car: bool = False) ->
     if in_car and _big_aloud(asked):
         # What can't be undone isn't left standing for a clearer yes, so any other is a no.
         answer = clear or (None if answer is None else False)
+    elif asked.tool == "journey_there":
+        # With the app to open it in, a yes opens a map.
+        if re.fullmatch(NOT_THE_ONE, said):
+            answer = False
+        elif answer is not False:
+            answer = (clear if in_car and asked.params.get("open_in") else answer) or bool(re.fullmatch(THE_ONE, said)) or None
     elif asked.tool == "open_journey" and answer is not False:
         if in_car:
             opens = re.fullmatch(CLEAR_OPEN, said)
