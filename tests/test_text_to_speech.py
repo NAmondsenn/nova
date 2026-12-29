@@ -129,6 +129,13 @@ def test_two_sessions_can_speak_at_once(tts):
     assert heard == {"bedroom": 300, "kitchen": 500}
 
 
+def test_something_said_again_soon_is_in_the_log_as_well(tts, caplog):
+    with caplog.at_level("INFO"):
+        for _ in range(2):
+            list(tts.stream("Your timer is done"))
+    assert "Synthesising: 'Your timer is done" in caplog.text and "Saying again: 'Your timer is done" in caplog.text
+
+
 def test_something_said_again_soon_comes_from_memory(tts):
     # A timer says the same thing every round until it's dismissed.
     list(tts.stream("Your timer is done"))

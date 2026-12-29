@@ -243,6 +243,8 @@ class TextToSpeech:
             if recent is not None:
                 self._recent.move_to_end(text)
         if recent is not None:
+            # Said, or a reply in the very words of one before leaves no trace in the log.
+            logger.info(f"Saying again: '{text[:50]}...'", extra=TRANSCRIPT)
             if on_start:
                 on_start()
             yield recent

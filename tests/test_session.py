@@ -9655,3 +9655,101 @@ def test_on_a_walk_with_headphones_on_a_journey_is_on_foot_unless_he_says_otherw
         session.actions.execute(Action("journey", {"place": "work"}, from_model=True))
         session._reply_to("Take me to work by car.", follow_up=False, timeline=FakeTimeline())
         assert asked == [way, way, "driving"]
+
+
+# A chain of questions at the Mac, whose last one nobody listened after (29 Dec)
+
+PARK = "The nearest I found is Example Park, 16 miles, 5 hours and 20 minutes on foot. Is that the one?"
+
+
+def _at_the_mac(brain, connect, make_session, monkeypatch, *heard, journey=None):
+    """
+    A press at a Mac which travels, with the real conversation and actions, and a Claude which asks for the walk to the
+    park, asks a question of its own, and asks for the walk again. Gives the session, the Mac and its thread.
+    """
+    walk = Action("journey", {"place": "Example Park", "mode": "walking"}, from_model=True)
+    there = Action("journey_there", {"place": "Example Park", "mode": "walking"})
+    satellite, mac = connect("macbook", machine="mac", push_to_talk=True)
+    session = make_session(satellite)
+    session.actions.journeys = SimpleNamespace(ask=journey or (lambda *args, **kwargs: (
+        {"success": True, "message": "The walk to Example Park is 5 hours and 20 minutes, 16 miles."} if "known" in kwargs
+        else {"success": True, "message": PARK, "ask_first": there})))
+    replies = [_claude("Okay.", walk), _claude("I haven't given you a distance yet. Do you want me to check the walk?"),
+               *[_claude("Okay.", walk) for _ in range(9)]]
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: replies.pop(0))
+    brain.stt.texts = ["How long of a walk to Example Park", *heard]
+    mac.answers = [said() for _ in heard]
+    thread = running(session)
+    mac.wake(said(), pressed=True)
+    return session, mac, thread
+
+
+def _claude(response, *actions):
+    return {"response": response, "actions": list(actions), "success": True}
+
+
+def test_a_question_of_novas_own_at_the_end_of_a_chain_is_still_listened_after(brain, connect, make_session, monkeypatch, caplog):
+    # She asked "Is that the one?" once more and closed the microphone: he heard it cut off, and the log had nothing.
+    with caplog.at_level(logging.INFO):
+        session, mac, thread = _at_the_mac(brain, connect, make_session, monkeypatch, "No.", "Wait how far away was that one you said",
+                                           "Yeah", "Yes.")
+        assert wait_for(lambda: mac.messages("allow"), seconds=TURNS)
+    assert brain.tts.said == [PARK, "Okay. Which one did you mean?", "I haven't given you a distance yet. Do you want me to check the walk?",
+                              PARK, "The walk to Example Park is 5 hours and 20 minutes, 16 miles."]
+    assert len(mac.messages("listen")) == 4
+
+
+def test_the_microphone_isnt_kept_open_for_ever_by_her_own_questions(brain, connect, make_session, monkeypatch, caplog):
+    # As a television which answers each would.
+    with caplog.at_level(logging.INFO):
+        session, mac, thread = _at_the_mac(brain, connect, make_session, monkeypatch, *["And another thing."] * 12)
+        assert wait_for(lambda: mac.messages("allow"), seconds=2 * TURNS)
+    assert len(mac.messages("listen")) == 6
+    assert "Asked something, but enough has been asked in a row, so nothing is listened for" in caplog.text
+
+
+def test_the_log_says_what_came_of_each_reply(brain, connect, make_session, caplog):
+    satellite, mac = connect("macbook", machine="mac", push_to_talk=True)
+    session = make_session(satellite)
+    session.conversation = ScriptedConversation(Reply(say="Okay."), Reply(ignored=True), Reply(say="Okay."))
+    with caplog.at_level(logging.INFO):
+        session._reply_to("Do that.", follow_up=False, timeline=FakeTimeline())
+        assert "Said a reply of 5 characters on the macbook satellite" in caplog.text
+        session._reply_to("Um.", follow_up=False, timeline=FakeTimeline())
+        assert "The turn ended with nothing said: ignored" in caplog.text
+        satellite.close()
+        assert wait_for(lambda: not satellite.connected)
+        session._reply_to("Do that.", follow_up=False, timeline=FakeTimeline())
+    assert "A reply of 5 characters didn't reach the macbook satellite" in caplog.text
+
+
+def test_a_turn_which_is_stuck_says_so_and_where_it_is(brain, connect, make_session, monkeypatch, caplog):
+    monkeypatch.setattr(session_module, "LONGEST_TURN_WORK", 0.05)
+    satellite, mac = connect("macbook", machine="mac", push_to_talk=True)
+    session, go = make_session(satellite), threading.Event()
+
+    class Stuck(ScriptedConversation):
+        def handle(self, text, **kwargs):
+            go.wait(TURNS)
+            return super().handle(text, **kwargs)
+
+    session.conversation = Stuck(Reply(say="Okay."))
+    turn = threading.Thread(target=session._reply_to, args=("Do that.", False, FakeTimeline()), daemon=True)
+    with caplog.at_level(logging.INFO):
+        turn.start()
+        assert wait_for(lambda: brain.tts.said)
+    assert brain.tts.said == ["That's taking too long. Try again in a moment."]
+    assert "still being worked out" in caplog.text and "go.wait(TURNS)" in caplog.text
+    # Nor is what it comes to in the end said over whatever he is at by then.
+    go.set()
+    turn.join(TURNS)
+    assert brain.tts.said == ["That's taking too long. Try again in a moment."] and "came too late" in caplog.text
+
+
+def test_a_turn_which_comes_to_something_in_time_has_no_word_of_it(brain, connect, make_session, monkeypatch, caplog):
+    monkeypatch.setattr(session_module, "LONGEST_TURN_WORK", 0.3)
+    session = make_session(connect("macbook", machine="mac", push_to_talk=True)[0])
+    session.conversation = ScriptedConversation(Reply(say="Okay."))
+    session._reply_to("Do that.", follow_up=False, timeline=FakeTimeline())
+    time.sleep(0.5)
+    assert brain.tts.said == ["Okay."] and "worked out" not in caplog.text

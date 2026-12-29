@@ -434,7 +434,8 @@ thresholds:
   # The same after Nova has asked something, for the answer, or read out the news, for more.
   follow_up_timeout: 6.0
   # How many times in a row Nova listens without the wake word, for the answer to a question or
-  # for more of the news. A conversation listens after every reply, however many.
+  # for more of the news. A question about a journey, such as "Is that the one?", may be up to twice as far on.
+  # A conversation listens after every reply, however many.
   max_follow_ups: 3
   # The longest one request may last, in seconds, from the wake word to the end of what
   # you say. Each satellite is told it, but never records for more than 30 seconds

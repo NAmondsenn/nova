@@ -20,8 +20,10 @@ import math
 import os
 import queue
 import re
+import sys
 import threading
 import time
+import traceback
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -29,12 +31,13 @@ import numpy as np
 
 from voice_assistant import paths, sounds, storage
 from voice_assistant.code_version import release, short
+from voice_assistant.actions import TOO_LONG as TAKING_TOO_LONG
 from voice_assistant.actions import UNAVAILABLE, ActionExecutor
 from voice_assistant.app_menu import REASONS
 from voice_assistant.clock_ringing import heard_in
 from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
 from voice_assistant.config import CHOICES
-from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOT_CAUGHT, Conversation
+from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOT_CAUGHT, Conversation, Reply
 from voice_assistant.cut_in import CutIn, after_own_words
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.ha_device import DeviceControls, NovaDevice
@@ -187,6 +190,10 @@ LEFT_ALONE = 0.5
 # 34 seconds, and Piper gives up on a sentence after 10 (see text_to_speech.py), so
 # one which goes on a minute past the last of its audio has been lost track of.
 PLAYBACK_SLACK = 60.0
+# The longest a turn's reply may be worked out with nothing moving, in seconds, before the user is told that it takes too
+# long - under the watchdog's allowance, which restarts the brain - and how many lines of where it is stuck are logged.
+LONGEST_TURN_WORK = 90.0
+WHERE_STUCK = 12
 
 # How often waiting for a sound checks whether it's been lost track of, in seconds.
 PLAYBACK_CHECK = 0.1
@@ -2954,10 +2961,14 @@ class Session:
             # quietens what was ringing.
             quiet = self.conversation.wants_quiet(text)
             try:
-                reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline, typed=self._typing)
+                reply = self._worked_out(text, follow_up, timeline)
             finally:
                 self._cut_short = False
                 self.actions.turn_conversation = None
+        if reply is None:
+            # He has been told that it took too long.
+            self._asked = False
+            return None, False
 
         if reply.listen_again:
             # Known to be a question, or the news, before it's said, so an answer typed back
@@ -2976,6 +2987,9 @@ class Session:
         self._spoke_into_end = False
         if say:
             heard_over = self._say(say, timeline=timeline, listen=True)
+        elif not reply.sounds and not reply.shown:
+            why = "ignored" if reply.ignored else "not for Nova" if reply.not_for_me else "it did what was asked"
+            logger.info(f"The turn ended with nothing said: {why}")
         # Once it's said, talked over or not - or when there was nothing to say.
         self._run_after(reply.after)
         if reply.after_heard and heard_over is None and not self._spoke_into_end and not self._woken_within(LEFT_ALONE):
@@ -3006,6 +3020,46 @@ class Session:
             if added is not None:
                 return added
         return None, bool(reply.listen_again)
+
+    def _worked_out(self, text: str, follow_up: bool, timeline: Timeline) -> Optional[Reply]:
+        """
+        The conversation's reply to what was said, watched so that he is never left with nothing. If nothing has moved for
+        LONGEST_TURN_WORK it is said to take too long, and the log has where it is stuck.
+
+        Args:
+            text, follow_up, timeline: As _reply_to has them.
+
+        Returns:
+            The reply, or None for one which came after that was said, which is let go of.
+        """
+        began, answering = time.monotonic(), threading.get_ident()
+        over, lock, late = threading.Event(), threading.Lock(), []
+
+        def watch():
+            # A routine of many steps, or Claude reading one thing after another, moves with each.
+            while (left := LONGEST_TURN_WORK - (time.monotonic() - max(began, self.moved_at))) > 0:
+                if over.wait(left):
+                    return
+            with lock:
+                if over.is_set():
+                    return
+                late.append(True)
+            stack = traceback.format_stack(sys._current_frames()[answering])
+            logger.error(f"A turn on the {self.satellite.name} satellite is still being worked out after "
+                         f"{time.monotonic() - began:.0f}s, at:\n{''.join(stack[-WHERE_STUCK:])}")
+            tts = self.brain.tts
+            self.speaker.play_stream(tts.stream(TAKING_TOO_LONG), tts.sample_rate, volume=self.volume.get("general"))
+
+        threading.Thread(target=watch, daemon=True, name="turn-watch").start()
+        try:
+            reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline, typed=self._typing)
+        finally:
+            with lock:
+                over.set()
+        if late:
+            logger.warning(f"The reply came too late, after {time.monotonic() - began:.0f}s, so it isn't said")
+            return None
+        return reply
 
     def _add_article(self) -> Optional[Tuple[Optional[Dict], bool]]:
         """
@@ -3204,6 +3258,11 @@ class Session:
             logger.info("Talked over, so stopped part way" if talked_over
                         else "Woken again as the reply started, so it's stopped")
             playback.stop()
+        # Or a satellite which went just then leaves no trace of a reply nobody heard.
+        if getattr(playback, "lost", False):
+            logger.warning(f"A reply of {len(message)} characters didn't reach the {self.satellite.name} satellite")
+        else:
+            logger.info(f"Said a reply of {len(message)} characters on the {self.satellite.name} satellite")
         self._spoke_at = time.monotonic()
         if timeline:
             timeline.mark("playback_done")

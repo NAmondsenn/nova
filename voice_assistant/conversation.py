@@ -429,7 +429,7 @@ class Conversation:
                 if self.conversing() and self._told_how is asked_first:
                     return Reply(ignored=True)
                 self._told_how = asked_first
-                if self._may_ask():
+                if self._may_ask(own=isinstance(asked_first, WhichOne)):
                     return Reply(say=unclear, listen_again=True)
                 # Nobody would hear a clear one any more.
                 self.asked_first = None
@@ -439,12 +439,12 @@ class Conversation:
                 result = self._run([Action(chosen.tool, chosen.params)])[0] if answer else None
                 # The time he is told of once he is sure of the place has an offer of its own.
                 asks = result.ask_first if result is not None and result.ok and chosen.tool == "journey_there" else None
-                if asks and not self._may_ask():
+                if asks and not self._may_ask(own=True):
                     result, asks = replace(result, question="", ask_first=None), None
                 said = result.say if result is not None else LEFT_IT
                 # Another place was meant, most likely. "Never mind" leaves it.
                 which = (chosen.tool == "journey_there" and not answer and re.fullmatch(NOT_THE_ONE, _plain_answer(text))
-                         and self._may_ask())
+                         and self._may_ask(own=True))
                 if which:
                     said = WHICH_ONE
                 logger.info(f"{chosen.tool} {'run' if answer else 'not run'} on the user's answer")
@@ -736,7 +736,10 @@ class Conversation:
         # If the assistant asked something, it listens straight away for the answer -
         # but only so many times in a row, unless in an open conversation, which listens
         # after every reply anyway.
-        listen_again = asking and self._may_ask(count=False)
+        own = any(_of_a_journey(result.ask_first) for result in action_results)
+        listen_again = asking and self._may_ask(count=False, own=own)
+        if asking and not listen_again and not in_routine and not typed:
+            logger.info("Asked something, but enough has been asked in a row, so nothing is listened for")
         if result.get("news") or result.get("helper_read"):
             # Listened after or not, "tell me more" is about it now.
             self.intents.news_given()
@@ -790,14 +793,16 @@ class Conversation:
             self.intents.article_given()
         return said
 
-    def _may_ask(self, count: bool = True) -> bool:
+    def _may_ask(self, count: bool = True, own: bool = False) -> bool:
         """
         Whether one more question may be listened after: only so many in a row, unless in an open conversation.
 
         Args:
             count: Whether to count it as asked.
+            own: Whether it is one of Nova's own of a journey: "Is that the one?". Those come one after another, and one
+                which nobody listens after is heard as Nova cut off, so twice as many may have been asked then.
         """
-        if self.follow_ups >= self.max_follow_ups and not self.conversing():
+        if self.follow_ups >= self.max_follow_ups * (2 if own else 1) and not self.conversing():
             return False
         self.follow_ups += count
         return True
@@ -1060,6 +1065,11 @@ def _may_stand(asked: Union[Action, Choice, None]) -> bool:
         asked: What a yes to the question would do, or its set answers - or None for none which asks first.
     """
     return not (isinstance(asked, Action) and (_power(asked) or asked.tool == "forget_everything" or _big_aloud(asked)))
+
+
+def _of_a_journey(asked: Union[Action, Choice, None]) -> bool:
+    """Whether a question is which place a journey is to, or whether to open the way there."""
+    return isinstance(asked, WhichOne) or isinstance(asked, Action) and asked.tool in ("journey_there", "open_journey")
 
 
 def _big_aloud(asked: Union[Action, Choice, None]) -> bool:
