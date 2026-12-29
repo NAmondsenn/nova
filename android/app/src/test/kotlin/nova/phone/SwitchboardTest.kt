@@ -2092,6 +2092,7 @@ class SwitchboardTest {
         say("listen", "recording" to "listen-1", "open" to true)
         assertTrue(headset.taken)
         assertTrue("${ringer.state}", ringer.ringing)
+        val spoke = spoken()
         line.sent.clear()
         headset.here = false
         headset.onChanged()
@@ -2099,6 +2100,7 @@ class SwitchboardTest {
         assertFalse(ringer.ringing)
         assertFalse("audio_end" in line.types())
         assertTrue(headset.taken)
+        assertEquals(emptyList<Boolean>(), spoke)
     }
 
     @Test fun `a press in a call on a walk does nothing`() {
@@ -2240,19 +2242,70 @@ class SwitchboardTest {
         assertEquals(1, line.types().count { it == "here" })
     }
 
+    /** Each time he was said to speak to Nova, and whether he only began to. */
+    private fun spoken() = mutableListOf<Boolean>().also { heard -> switchboard.onSpeaks = { heard += it } }
+
     @Test fun `a tap and a wake word say that he begins to speak to Nova, and what isn't for her doesn't`() {
         begin()
-        var spoke = 0
-        switchboard.onSpeaks = { spoke++ }
+        val spoke = spoken()
         say("quiet", "on" to true)
         say("quiet", "on" to false)
-        assertEquals(0, spoke)
+        assertEquals(emptyList<Boolean>(), spoke)
         tap()
-        assertEquals(1, spoke)
+        assertEquals(listOf(true), spoke)
+        // That is the end of what he says, which may be a yes to what the brain does next.
+        tap()
+        assertEquals(listOf(true, false), spoke)
         quit()
         drive()
-        spoke = 0
+        spoke.clear()
         wake()
-        assertEquals(1, spoke)
+        assertEquals(listOf(true), spoke)
+    }
+
+    @Test fun `a tap or a press which only stops a ring isn't him speaking`() {
+        begin()
+        val spoke = spoken()
+        brainRings()
+        tap()
+        assertEquals(RingState.TELLING, ringer.state)
+        assertEquals(emptyList<Boolean>(), spoke)
+    }
+
+    @Test fun `a press while the headphones are taken says it as well`() {
+        walk()
+        val spoke = spoken()
+        fun hangsUp() {
+            headset.here = false
+            headset.onChanged()
+            pass(1000)
+        }
+        say("conversation", "on" to true)
+        say("listen", "recording" to "listen-1", "open" to true)
+        say("play_stream", "id" to "1", "rate" to 22050, "kind" to "reply")
+        // Over a reply it is the start of what he says, and in his own turn the end of it.
+        hangsUp()
+        assertEquals(listOf(true), spoke)
+        say("stop", "kinds" to listOf("reply"))
+        assertTrue(headset.taken)
+        hangsUp()
+        assertEquals(listOf(true, false), spoke)
+    }
+
+    @Test fun `the wake word says it though a conversation hears him already, and not while it is to be left alone`() {
+        drive()
+        say("conversation", "on" to true)
+        say("listen", "recording" to "listen-1", "open" to true)
+        val spoke = spoken()
+        wake()
+        assertEquals(listOf(true), spoke)
+        assertEquals(0, wakes())
+        say("quiet", "on" to true)
+        wake()
+        say("quiet", "on" to false)
+        pass(1000)
+        say("state", "muted" to true)
+        wake()
+        assertEquals(listOf(true), spoke)
     }
 }

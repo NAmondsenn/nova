@@ -232,7 +232,7 @@ class NovaApp : Application() {
         val opener = Opener(PhoneDesk(this) { seen }, wantsTop = { wantsTop = true })
         // It was looked for a moment ago, for the journey's time, so there is a fresh one.
         val placing = Placing(PhoneNames(this), journeys, near = { if (finder.allowed && finder.now) finder.fresh() else null })
-        switchboard.onSpeaks = { journeys(0, placing::callOff) }
+        switchboard.onSpeaks = { begins -> journeys(0) { placing.callOff(begins) } }
         switchboard.onJourney = { message, answer ->
             val id = message.fields.text("id")
             if (id != null) journeys(0) {

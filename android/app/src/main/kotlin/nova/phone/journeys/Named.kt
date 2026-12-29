@@ -118,7 +118,7 @@ class Placing(private val names: Names, private val later: (Long, () -> Unit) ->
     }
 
     /** The user has begun to say something else to Nova, so nothing is opened any more. */
-    fun callOff() = drop()
+    fun callOff(begins: Boolean = false) = drop()
 }
 
 /** Android's own, which asks Google on nearly every phone. */

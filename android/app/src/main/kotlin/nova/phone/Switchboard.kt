@@ -246,7 +246,7 @@ class Switchboard(
     @Volatile var onJourney: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
 
     /** Called as the user begins to speak to Nova, by a tap, a press or the wake word, on Talk's thread. It mustn't wait. */
-    @Volatile var onSpeaks: () -> Unit = {}
+    @Volatile var onSpeaks: (Boolean) -> Unit = {}
 
     /** Called when [look] has changed, on Talk's thread. */
     @Volatile var onLook: () -> Unit = {}
@@ -320,7 +320,7 @@ class Switchboard(
             !talk.hearsWake() -> {}
             ringer.ringing -> ringer.dismiss()
             else -> {
-                onSpeaks()
+                onSpeaks(true)
                 wake()
                 if (!linked) event { hurry() }
             }
@@ -408,7 +408,7 @@ class Switchboard(
     fun tap(ask: (Boolean) -> Unit) = onTalk { tapped(ask) }
 
     private fun tapped(ask: (Boolean) -> Unit) {
-        onSpeaks()
+        onSpeaks(true)
         // What he says now is for the next link, which needn't wait for the last words on this one.
         if (lastWords) quitTalk()
         if (drive.parting != Parting.NONE) event { drive.leave() }

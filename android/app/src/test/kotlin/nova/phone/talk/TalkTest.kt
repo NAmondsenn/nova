@@ -1651,6 +1651,37 @@ class TalkTest {
         assertTrue(mouth.sounds.values.all { it.volume == 0.8f })
     }
 
+    @Test fun `on a drive other apps are quiet for whatever Nova says by herself, and carry on after it`() {
+        connectInCar()
+        fun says(id: String, ring: Boolean = false) =
+            take("play_stream", "id" to id, "rate" to 22050, "kind" to "announcement", "ring" to ring)
+        for (ring in listOf(false, true)) {
+            says("1-$ring", ring)
+            assertTrue(room.quiet)
+            finish("1-$ring")
+            assertFalse(room.quiet)
+        }
+        // The map has the sound for a moment in the middle of it.
+        says("2")
+        map(true)
+        assertTrue(mouth.sounds.getValue("2").paused)
+        map(false)
+        finish("2")
+        assertFalse(room.quiet)
+        // Its end may never come.
+        for (ends in listOf({ linked(false) }, { call(true) }, { quit() })) {
+            says("3")
+            assertTrue(room.quiet)
+            ends()
+            pass()
+            assertFalse(room.quiet)
+            call(false)
+            linked(true)
+        }
+        reply("4", kind = "music")
+        assertFalse(room.quiet)
+    }
+
     @Test fun `words which are no ring are silenced and stopped as any announcement`() {
         connect()
         fun article(id: String) = take("play_stream", "id" to id, "rate" to 22050, "kind" to "announcement", "ring" to false)

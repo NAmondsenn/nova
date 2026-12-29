@@ -10,7 +10,7 @@ import org.junit.Test
 private val HERE = Spot(55.4, 3.25, 10.0, 5.0)
 private const val JOURNEY = 15_000.0
 private val CITY = Candidate(55.5, 3.25, "Sometown", "Sometown", "Sometown, UK")
-private val STATION = Candidate(55.5, 3.26, "Monument Metro Station", "Sometown", "Monument Metro Station, Sometown, UK")
+private val STATION = Candidate(55.5, 3.26, "Harbour Lane Station", "Sometown", "Harbour Lane Station, Sometown, UK")
 private val PUB = Candidate(53.1, 3.2, "The Station", "Faraway", "The Station, Faraway, UK")
 
 private fun pick(said: String, vararg found: Candidate, metres: Double = JOURNEY) = pick(said, metres, HERE, found.toList())
@@ -39,7 +39,7 @@ class NamedTest {
     }
 
     @Test fun `two which could both be it are left to him, unless they are one place`() {
-        val other = STATION.copy(latitude = 55.48, name = "Central Station")
+        val other = STATION.copy(latitude = 55.48, name = "Market Lane Station")
         assertNull(pick("the station", STATION, other))
         assertSame(STATION, pick("the station", STATION, STATION.copy(latitude = 55.505)))
     }
@@ -132,6 +132,24 @@ class NamedTest {
         for (look in looks) look.second(listOf(CITY))
         pass()
         assertEquals(55.5, opened.last()?.latitude)
+    }
+
+    @Test fun `one which was on its way as he began to speak isn't opened either, and one he asks for then is`() {
+        val work = Way("Work", "driving", 55.25, 3.5)
+        placing.callOff(begins = true)
+        for (way in listOf(asked, work)) placing.place(way) { opened += it }
+        assertEquals(listOf(null, null), opened)
+        assertEquals(0, looks.size)
+        // What he says takes longer than that, with the pause after it.
+        assertTrue(due.single().first <= 1000)
+        pass(late = true)
+        placing.place(work) { opened += it }
+        assertSame(work, opened.last())
+        // What he has just finished saying may be the yes to it.
+        placing.callOff()
+        placing.place(work) { opened += it }
+        assertSame(work, opened.last())
+        assertEquals(4, opened.size)
     }
 
     @Test fun `a place whose point the brain gave isn't looked for`() {

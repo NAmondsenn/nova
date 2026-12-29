@@ -670,6 +670,30 @@ class PressTest {
         assertFalse("phone's microphone opens" in log)
     }
 
+    @Test fun `headphones put in half way through a conversation hear him from the next turn on, and never beside the phone`() {
+        headset.there = false
+        walk()
+        take("conversation", "on" to true)
+        listen("listen-1", open = true)
+        assertEquals(listOf("phone's microphone opens"), log)
+        headset.there = true
+        reply("1")
+        press()
+        assertEquals(1, said.count { it.type == "cut_in" })
+        pass(COMES)
+        headset.comes()
+        assertEquals(0, headset.takes)
+        // What he cuts in with is in the recording which goes on.
+        hear(own)
+        assertArrayEquals(PIECE, pieces().last())
+        take("stop_listening", "recording" to "listen-1")
+        listen("listen-2", open = true)
+        headset.comes()
+        assertEquals(listOf("phone's microphone closes", "headset taken", "headset's microphone opens"), log.takeLast(3))
+        hear(headsets)
+        assertArrayEquals(PIECE, pieces().last())
+    }
+
     @Test fun `a press while a conversation waits says so to the brain, which ends it`() {
         converse()
         press()
