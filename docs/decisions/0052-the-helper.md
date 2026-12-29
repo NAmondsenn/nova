@@ -34,4 +34,4 @@
 
 **Hardware.** None shapes this: the model is Anthropic's, and the helper runs on a machine of its own.
 
-**Since.** 26 December 2026: a helper may make changes as well, by [0055](0055-the-helper-makes-changes.md). What is above still holds for a job which only looks.
+**Since.** 26 December 2026: a helper may make changes as well, by [0055](0055-the-helper-makes-changes.md). What is above still holds for a job which only looks. 29 December 2026: Nova never says that something is passed on, added, booked, sent or the like with nothing called which does it. In the car Claude had said "I'll pass that on as a feature request" and handed nothing over. Now it is told of that once and either calls the tool or answers without the claim, and if it claims it again Nova says that it hasn't been done.

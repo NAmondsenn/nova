@@ -194,7 +194,48 @@ HELPER_PROMPT = ("When something the user wants needs looking into and none of y
 HELPER_CHANGES_PROMPT = (
     "When the user wants something looked into, fixed, made or changed, and none of your tools does it, call hand_over "
     "rather than saying you can't. That goes for you as well: for what you got wrong, or can't do and they say you "
-    "should.")
+    "should, or something new you should do or have: a wish of theirs reaches nobody any other way.")
+
+# What Claude's words may not say with nothing called which does it: "I'll pass that on as a feature request", said in the
+# car, passed nothing on. Each verb's forms are the one after "I'll", the one after "I'm" and the one after "I've".
+_IT = r"(?:it|that|this|them|these|those|your|the|my|an?)(?: [\w'-]+){0,6}?"
+_KEPT = r"(?: down\b| as an? | (?:in|on|to) (?:your|the|my)\b)"
+_DOES = (("pass", "passing", "passed", rf" (?:{_IT} (?:on|along)\b|(?:on|along)(?: (?:your|to)\b|$|[.,!]))"),
+         ("hand", "handing", "handed", rf" (?:{_IT} )?(?:over|on)\b"),
+         ("note", "noting", "noted", rf"(?: {_IT})?{_KEPT}"),
+         ("add", "adding", "added", r" (?!that (?!to |as |in |on |for |now)\w|up\b|one thing\b)"),
+         ("add that", "adding that", "added that", r"(?=$|[.,!])"),
+         *((verb, verb.rstrip("e") + "ing", done, r"\b") for verb, done in (
+             ("book", "booked"), ("send", "sent"), ("report", "reported"), ("log", "logged"), ("submit", "submitted"),
+             ("forward", "forwarded"))))
+_SO = r"(?:(?:now|just|also|then|gladly|happily|go ahead and) )*"
+
+
+def _any_of(form: int) -> str:
+    return "|".join(f"{each[form]}{each[3]}" for each in _DOES)
+
+
+WILL_BE_DONE = re.compile(rf"\b(?:(?:i'll|i will|i shall|let me|(?:i'm|i am) (?:going to|gonna)) {_SO}(?:{_any_of(0)})"
+                          rf"|(?:i'm|i am) {_SO}(?:{_any_of(1)}))")
+IS_DONE = re.compile(rf"\b(?:i've|i have|i) {_SO}(?:{_any_of(2)})")
+# With nobody named as doing it: "Added to your list.", "That's been passed on." So may a parcel be, by what Claude has read.
+JUST_DONE = re.compile(
+    r"(?:^|\b(?:that's|it's|that is|it is|that has|it has|that'll|it'll|that will|it will) (?:(?:now|just|all|been|be) )*)"
+    r"(?:passed (?:on|along)|handed over|noted down|added|booked|sent|reported|logged|submitted|forwarded)"
+    r"(?=$|[.,!]| (?:to|on|in) (?:your|the|my)\b| as an? )")
+# What makes a sentence with those no claim: it was done before, or waits on something the user is to say.
+DONE_BEFORE = re.compile(r"\b(?:already|earlier|before|yesterday|last (?:night|week|time))\b")
+WAITS_BEFORE = re.compile(r"\b(?:if|once|when|unless|until|after|tell me|give me|let me know|say (?:yes|so|when))\b")
+WAITS_AFTER = re.compile(r"\b(?:if you(?:'d| would)? (?:like|want|tell|give|say)|once you|when you|as soon as you|unless)\b")
+OPENS_WITH = re.compile(r"^(?:(?:okay|ok|sure|right|great|yes|done|understood|got it|of course|no problem),? )+")
+
+# What Claude is told of its answer then, once. The square brackets are what Nova adds itself - see _situation.
+NOTHING_CALLED = (
+    "[Nova's own check, not the user: you said that something is done or will be, and called no tool, so it isn't and won't "
+    "be. If one of your tools does it, call it now. If none does, answer the user again without saying so, and say that you "
+    "can't. If it was done in an earlier turn, say that it already was. Don't mention this check.]")
+# And what is said if it says so again.
+NOT_DONE = "Sorry, I can't do that myself, so it hasn't been done."
 
 # What look_up is answered with, once the search is attached.
 SEARCH_NOW = "You can search the web now. Search for it, then answer."
@@ -278,6 +319,35 @@ PLAN_BEING_WRITTEN = (
 )
 
 
+def claims_done(words: str, knows: bool = False) -> bool:
+    """
+    Whether Claude's words say that something was passed on, handed over, noted down, added, booked, sent or reported, or
+    will be. For an answer with which it called nothing that does it.
+
+    Args:
+        words: The answer.
+        knows: Whether Claude has read something this turn, which may be what says that a thing was sent or booked.
+
+    Returns:
+        True for "I'll pass that on." False for an offer, a question, what waits on the user's answer, what was done
+        before, and talk: "I've noted that you like jazz."
+    """
+    plain = re.sub(r"[\"\u201c][^\"\u201d]*[\"\u201d]", "", words.replace("\u2019", "'")).casefold()
+    sentences = [sentence.strip() for sentence in re.split(r"(?<=[.!?])\s+", plain) if sentence.strip()]
+    # "I'll add it to your calendar. What time does it start?" is still to be done. "Anything else?" asks for nothing.
+    asks = bool(sentences) and sentences[-1].endswith("?") and "else" not in sentences[-1]
+    for sentence in sentences:
+        if sentence.endswith("?") or DONE_BEFORE.search(sentence):
+            continue
+        said = OPENS_WITH.sub("", sentence)
+        will = WILL_BE_DONE.search(said)
+        claim = will or IS_DONE.search(said) or not knows and JUST_DONE.search(said)
+        if (claim and not (will and asks) and not WAITS_BEFORE.search(said[:claim.start()])
+                and not WAITS_AFTER.search(said[claim.end():])):
+            return True
+    return False
+
+
 class NoSites(Exception):
     """
     The news can't be searched for on the sites chosen for it, and its text is why, as it's logged. It's never
@@ -314,6 +384,7 @@ class Turn:
             that carries on.
         pages: The pages its searches found - see LLMHandler._pages.
         found: What it said of them before it went on to read something else.
+        checked: Whether it was told that it had claimed something with nothing called - see NOTHING_CALLED.
     """
     moved: Callable[[], None]
     began: float
@@ -334,6 +405,7 @@ class Turn:
     searched: bool = False
     pages: List[str] = field(default_factory=list)
     found: List[str] = field(default_factory=list)
+    checked: bool = False
 
     @property
     def knows(self) -> bool:
@@ -852,7 +924,9 @@ class LLMHandler:
             f"You are {self.assistant_name}, a voice assistant for the home, with smart home and utility features. "
             "You can play and control music, so don't claim you're unable to. "
             "IMPORTANT: commands only actually happen if you call the matching tool. Saying "
-            "you have done something does not do it. So whenever the user asks for something your tools "
+            "you have done something does not do it. Never say that something is passed on, handed over, noted down, added, "
+            "booked, sent or reported, or will be, unless you call the tool which does it in the same answer: with no such "
+            "tool, say that you can't. So whenever the user asks for something your tools "
             "do, call the tool - including for shuffle, repeat, skipping, restarting a track, and pausing. Your own text "
             "reply for those commands should just be a short acknowledgement like 'Okay.', since the tool's "
             "result is what gets spoken to the user. "
@@ -1210,6 +1284,11 @@ class LLMHandler:
                                               unwoken=unwoken)
                 elif whole and self._to_be_answered(turn, response, called, read):
                     request = self._answered(turn, request, response, uses, read, quiet)
+                elif self._only_claims(turn, response, uses):
+                    if turn.checked:
+                        break
+                    logger.warning("Claude said that something is or will be done and called nothing, so it's asked again")
+                    request = self._told_nothing_called(turn, request, response)
                 else:
                     break
                 request, response = self._ask_next(turn, request)
@@ -1270,6 +1349,9 @@ class LLMHandler:
                 response_text = self._without_an_answer(turn, response, called, words, acts=bool(called_last), whole=whole)
                 if not words and response_text != "Okay.":
                     logger.warning(f"Claude gave no reply (stop_reason={stop_reason})")
+            elif self._only_claims(turn, response, uses):
+                logger.warning("Claude still said that something is or will be done and called nothing, so it isn't said")
+                response_text = NOT_DONE
             elif stop_reason == "max_tokens":
                 logger.warning("Claude's reply was cut off by max_tokens, so it may end mid-sentence")
 
@@ -1323,7 +1405,8 @@ class LLMHandler:
             # Once Claude has read or looked up something, the request was a question, not a command
             # for the keyword parser - which would take "are the lights on?" for one. What it asked for
             # beside that is still done, as it was asked for before anything went wrong.
-            if turn.knows or playing:
+            # So had one whose answer was only being asked about once more.
+            if turn.knows or turn.checked or playing:
                 actions = self._only_as_asked(text, turn.held, turn.heard_from_outside)
             else:
                 actions = self._fallback_actions(text)
@@ -1346,6 +1429,19 @@ class LLMHandler:
         return (LOOK_UP["name"] in called and not turn.can_look_up or self._gets_the_search(turn, called)
                 or read is not None and bool(called & set(self.read_tools))
                 or bool(called and self._waiting_search(response)))
+
+    def _only_claims(self, turn: Turn, response, uses: Sequence) -> bool:
+        """Whether a response says that something is or will be done, with nothing called this turn which could do it."""
+        return (not uses and not turn.held and getattr(response, "stop_reason", None) == "end_turn"
+                and claims_done(self._words(response), turn.knows))
+
+    def _told_nothing_called(self, turn: Turn, request: Dict, response) -> Dict:
+        """The request to make next for one which only claims: the same, with its answer and what's wrong with that."""
+        turn.checked = turn.may_call = True
+        request = {name: value for name, value in request.items() if name != "tool_choice"}
+        request["messages"] = request["messages"] + [{"role": "assistant", "content": response.content},
+                                                     {"role": "user", "content": NOTHING_CALLED}]
+        return self._as_it_stands(turn, request)
 
     @staticmethod
     def _gets_the_search(turn: Turn, called: Set[str]) -> bool:

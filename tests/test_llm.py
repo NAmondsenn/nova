@@ -3222,7 +3222,7 @@ def test_claude_is_told_of_changes_only_while_the_helper_makes_them():
     assert told[len(only_looks) - len(HAND_OVER_LINE):] == (
         "When the user wants something looked into, fixed, made or changed, and none of your tools does it, call "
         "hand_over rather than saying you can't. That goes for you as well: for what you got wrong, or can't do and "
-        "they say you should.")
+        "they say you should, or something new you should do or have: a wish of theirs reaches nobody any other way.")
     on["set_up"] = False
     assert llm._system_prompt().endswith(LOOK_UP_LINES)
 
@@ -3280,3 +3280,101 @@ def test_a_journey_is_only_opened_when_the_users_own_words_ask_for_it(llm, said,
     llm.client = FakeClient(_reply("Okay.", _tool("journey", place="work", open_in="best")))
     [action] = llm.process_query(said)["actions"]
     assert action.tool == "journey" and action.params == {"place": "work", **({"open_in": "best"} if opens else {})}
+
+
+# What Claude says is done, or will be, with nothing called which does it. In the car on 29 December it said "I'll pass
+# that on as a feature request", and nothing was.
+
+@pytest.mark.parametrize("words", [
+    "Understood, I'll pass that on as a feature request.", "I've passed that on.", "I'll pass your idea along to the team.",
+    "I'm passing this on now.", "Passed on.", "Okay, that's been passed on.", "I'll hand that over to your helper.",
+    "I've handed it over.", "Got it, I've noted that down as a bug.", "I'll note it down.", "I've added milk to your shopping list.",
+    "I'll add that to the list.", "I'm going to add it to your calendar.", "Added to your list.", "Sure, added.", "I've booked it for seven.",
+    "I will book a table.", "I'll send that to your phone.", "I\u2019ve sent it.", "Sent.", "It's been sent to your phone.",
+    "I'll report that.", "I've just reported it.", "Let me add that.", "I've logged that as a request.",
+    "I've added it, and let me know if you need anything else.", "I'll pass that on. Anything else?",
+    "Good point. I'll add that to the list, thanks.", "As you say, I'll pass that on."])
+def test_what_says_that_something_is_or_will_be_done(words):
+    assert llm_module.claims_done(words)
+
+
+@pytest.mark.parametrize("words", [
+    "I've noted.", "Noted.", "I've noted that you like jazz.", "I'll keep that in mind.", "I'll remember that.", "Good to know.",
+    # Offers, questions and what isn't done.
+    "Shall I add that to your list?", "Do you want me to pass that on?", "I can add it to your calendar if you like.",
+    "I'll add it if you tell me the day.", "Tell me the time and I'll add it.", "Say yes and I'll send it.", "If you give me a day, I'll book it.",
+    "I'll add it to your calendar. What time does it start?", "I can't pass that on.", "I haven't sent anything.",
+    "I'm not able to book tables.", "I couldn't add that.", "I won't send it.", "I could send that to your phone.",
+    # Done in an earlier turn.
+    "I've already added that.", "I sent it to your phone earlier.",
+    # Talk.
+    "I'll pass on that one.", "I'd add a pinch of salt.", "I'll add that Leeds won it in 1992.", "They've added a new lane to the bridge.",
+    "It's been reported that he will leave.", "She reported it to the police.", "The parcel was sent on Monday.",
+    "You could say \"I'll send it tomorrow\".", "Added sugar is the main cause.", "The book is by Orwell.", "I'm Nova, and I add up well.",
+    "Okay.", ""])
+def test_talk_offers_and_questions_say_nothing_is_done(words):
+    assert not llm_module.claims_done(words)
+
+
+HAND_OVER = {"name": "hand_over", "description": "Hand a job over.", "input_schema": {"type": "object"}}
+FROM_THE_CAR = "you should be able to do that for anything, this should be a feature that is to be added"
+CLAIM = "Understood, I'll pass that on as a feature request so it can be added."
+
+
+def test_a_claim_with_nothing_called_is_asked_about_once_and_then_done(llm):
+    llm.tools = [HAND_OVER]
+    llm.client = FakeClient([_reply(CLAIM), _reply("Okay.", _tool("hand_over", job="Do that for anything", kind="change"))])
+    result = llm.process_query(FROM_THE_CAR)
+    assert [action.tool for action in result["actions"]] == ["hand_over"] and result["response"] == "Okay."
+    first, second = llm.client.requests
+    # The same request but for its answer and what Claude is told of it, so the cache holds.
+    assert second["system"] == first["system"] and second["tools"] == first["tools"] and "tool_choice" not in second
+    assert [message["role"] for message in second["messages"][-3:]] == ["user", "assistant", "user"]
+    assert second["messages"][-1]["content"] == llm_module.NOTHING_CALLED
+    # What was claimed isn't kept.
+    assert "feature request" not in str(llm.history)
+
+
+def test_or_it_is_answered_without_the_claim(llm):
+    llm.client = FakeClient([_reply(CLAIM), _reply("I can't pass that on from here.")])
+    assert llm.process_query(FROM_THE_CAR)["response"] == "I can't pass that on from here."
+
+
+def test_a_claim_made_twice_is_never_said(llm):
+    llm.client = FakeClient([_reply(CLAIM), _reply(CLAIM)])
+    result = llm.process_query(FROM_THE_CAR)
+    assert result["response"] == llm_module.NOT_DONE and result["actions"] == [] and len(llm.client.requests) == 2
+    assert llm.history[-1]["assistant"] == llm_module.NOT_DONE
+
+
+def test_a_claim_beside_what_does_it_is_let_be(llm):
+    llm.client = FakeClient([_reply("I've added milk to your list.", _tool("add_to_list", item="milk"))])
+    assert llm.process_query("put milk on the list")["response"] == "I've added milk to your list."
+    assert len(llm.client.requests) == 1
+
+
+def test_a_claim_after_only_reading_is_asked_about_and_what_was_read_is_no_claim():
+    llm = _reader()
+    llm.client = FakeClient([_reply("", _tool("home_status")), _reply("I've added that to your list."), _reply("I can't add that.")])
+    assert llm.process_query("is it on, and add it", read=lambda action: "It's on.")["response"] == "I can't add that."
+    llm.client = FakeClient([_reply("", _tool("home_status")), _reply("It's been sent to your phone.")])
+    assert llm.process_query("where's my parcel", read=lambda action: "Sent.")["response"] == "It's been sent to your phone."
+
+
+def test_a_failure_as_it_is_asked_about_runs_nothing_by_keywords(llm):
+    class Down(FakeClient):
+        def create(self, **request):
+            if self.requests:
+                raise _error(anthropic.APITimeoutError)
+            return super().create(**request)
+
+    llm.client = Down([_reply(CLAIM)])
+    result = llm.process_query("pause the music")
+    assert result["actions"] == [] and result["success"] is False
+
+
+def test_the_words_say_that_nothing_is_done_without_its_tool(llm):
+    prompt = llm._system_prompt()
+    assert "Never say that something is passed on, handed over, noted down, added, booked, sent or reported" in prompt
+    helped = LLMHandler(api_key=None, helper_set_up=lambda: True, helper_changes=lambda: True)._system_prompt()
+    assert "something new you should do or have" in helped
