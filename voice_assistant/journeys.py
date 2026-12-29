@@ -85,7 +85,7 @@ JOURNEY_DEFAULTS: Dict[str, Any] = {"month": "", "requests": 0, "watches": {}, "
 SETTING_DEFAULTS: Dict[str, Any] = {
     "buffer_minutes": 10, "reminder_minutes": 5, "check_every_minutes": 5, "watch_minutes": 45,
     "change_minutes": 5, "heavy_minutes": 5, "heavy_percent": 20, "monthly_requests": 3000,
-    "distance_unit": "miles", "town": ""}
+    "distance_unit": "miles", "town": "", "place_model": "claude-opus-5-5"}
 
 # Each way of travelling Nova says, and Home Assistant's word for it.
 HOME_MODES = {"driving": "driving", "walking": "walking", "cycling": "bicycling", "transit": "transit"}
@@ -338,6 +338,7 @@ class _End:
         parts: The address of what was found, by its parts, from the street or the like to the town.
         meant_in: The town Claude has it in, or "".
         is_town: Whether it is a town itself, by Claude or by Google.
+        guessed: Whether its name is one the quick answer made of other words, which is wrong too often to be sure of.
         found: Whether Google's place search found one with the name which was meant, or None if that couldn't be asked.
         away: How far it is, in metres by the straight line, from where the journey starts, or a start by name from
             where he is. None if that isn't known.
@@ -354,6 +355,7 @@ class _End:
     parts: Tuple[str, ...] = ()
     meant_in: str = ""
     is_town: bool = False
+    guessed: bool = False
     found: Optional[bool] = None
     away: Optional[float] = None
 
@@ -476,6 +478,13 @@ def _town_said(words: str, meant_in: str) -> str:
     return meant_in if _names_town(words, meant_in) else ""
 
 
+def _is_guess(words: str, place: Meant) -> bool:
+    """Whether a name is one the quick answer made of other words than his, a town he said with them aside."""
+    by = IN_TOWN.search(words) or ADDRESS.fullmatch(words)
+    name = re.sub(r"(?:\s+in|,)\s*$", "", words[:by.start("town")], flags=re.IGNORECASE) if by else words
+    return place.quick and not any(same_name(each, place.name) for each in (words, name))
+
+
 def _is_sure(words: str, place: _End, by_road: Optional[float], agreed: bool = False) -> bool:
     """
     Whether Nova is sure that a place is the one he meant. Only then is a journey to it, or from it, told as certain, and
@@ -493,8 +502,8 @@ def _is_sure(words: str, place: _End, by_road: Optional[float], agreed: bool = F
     near = away is not None and away <= NEAR
     said = _town_said(words, place.meant_in)
     there = any(_names_town(said, part) for part in place.parts)
-    if place.found and said and not there and not agreed and not place.is_town:
-        # It is in another town than he said, near him or not.
+    if not agreed and (place.guessed or place.found and said and not there and not place.is_town):
+        # Its name is a guess, or it is in another town than he said, near him or not.
         return False
     return bool(
         # Settled without a guess.
@@ -1222,11 +1231,13 @@ class Journeys:
             place, by = meant[asked[end.kept]], None
             if end.kept in closest:
                 what, by = closest[end.kept]
+                guess = place is not None and _is_guess(what, place)
                 place = self._as_closest(what, place, end.kept)
             elif place is None or place.one_place:
                 return self._find(end, place, town, start, near)
             else:
                 # Claude takes it for a chain or a kind, which his words don't say.
+                guess = _is_guess(ARTICLES.sub("", end.kept), place)
                 place, close = self._as_closest(place.name, place, end.kept), CLOSE_TO.search(end.kept)
                 by = self._place(close["round"]) if close else None
             if self.find_places is None:
@@ -1239,7 +1250,7 @@ class Journeys:
             if by is not None and by.point is None and not place.town:
                 # One close to where he is now would be said as if it were the one he asked for.
                 raise _Refused(f"I couldn't find {by.said} to look round.")
-            return self._closest(end, place, town, start, near if by is None else by.point, None if by is begin else by)
+            return self._closest(replace(end, guessed=guess), place, town, start, near if by is None else by.point, None if by is begin else by)
 
         if begin.named:
             begin = found(begin, near, near)
@@ -1315,7 +1326,8 @@ class Journeys:
         area = place.county if place.what == "town" or same_name(place.name, place.town) else place.town or place.county
         text = _clean(", ".join(filter(None, (place.name, area))))
         end = replace(end, kept=text or end.kept, said=_capitals(_in_full(_clean(place.name))) or end.said, known=known,
-                      town=_clean(place.town), meant_in=place.town, is_town=place.what == "town")
+                      town=_clean(place.town), meant_in=place.town, is_town=place.what == "town",
+                      guessed=_is_guess(end.activity, place))
         if ANY_ENTITY.fullmatch(end.kept.lower()):
             return replace(end, kept=end.activity, said=end.activity)
         try:

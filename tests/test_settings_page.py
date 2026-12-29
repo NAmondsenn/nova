@@ -3228,7 +3228,8 @@ def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
 def test_every_journeys_setting_is_on_the_page_and_used_straight_away(files):
     page, running = _running(files)
     shown = {s["key"]: s for s in page.state()["settings"] if s["key"].startswith("journeys.")}
-    assert set(shown) == {f"journeys.{name}" for name in running.section("journeys")}
+    # But the model which tells places apart, which was measured and is no matter of taste.
+    assert set(shown) == {f"journeys.{name}" for name in running.section("journeys")} - {"journeys.place_model"}
     for key, setting in shown.items():
         assert setting["used"] == NOW and setting["label"], key
         # Each is a number with its range, or the unit's choice - none is left to be typed freely.

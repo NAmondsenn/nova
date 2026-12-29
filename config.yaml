@@ -627,6 +627,9 @@ journeys:
   # The town you live in, e.g. "Leeds", by which Claude tells which place you mean when you ask for a
   # journey at home. Your phone gives the town it is in itself. Empty tells Claude your country alone.
   town: ""
+  # The model which tells which place you mean: right 28 times in 28 on badly heard names, where llm.model
+  # was right about half the time on the worst of them. A fraction of a penny each. Empty is llm.model.
+  place_model: claude-opus-5-5
 
 wrapped:
   # A Wrapped of your listening, made from SoulSync's stats and kept on the brain - see

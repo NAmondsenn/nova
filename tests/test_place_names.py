@@ -94,7 +94,7 @@ def test_a_cost_which_cant_be_recorded_doesnt_lose_the_answer():
 
 # Both at once.
 
-CAREFUL, QUICK = Meant("Whitby", "", "North Yorkshire", "place"), Meant("Whit Street", "Leeds", "", "place")
+CAREFUL, QUICK = Meant("Whitby", "", "North Yorkshire", "place"), Meant("Whit Street", "Leeds", "", "place", quick=True)
 
 
 class Two:
@@ -105,19 +105,23 @@ class Two:
         self.may = {"careful": threading.Event(), "quick": threading.Event()}
         self.messages = SimpleNamespace(create=self._create)
         self.recorded, self.remembered, self.learnt = [], [], threading.Event()
+        # What the key may not use, by the model, and the error for it.
+        self.refused = {}
 
     def _create(self, **kwargs):
         which = "quick" if "thinking" in kwargs else "careful"
+        if kwargs["model"] in self.refused:
+            raise self.refused[kwargs["model"]]
         assert self.may[which].wait(5)
         if self.places[which] is None:
             raise RuntimeError("no")
-        return _answer(self.places[which]._asdict())
+        return _answer(_place(*self.places[which][:4]))
 
     def meant(self, *ready):
         """Asks, with those already there which are named."""
         for which in ready:
             self.may[which].set()
-        return place_names.meant(self, "model-x", ["whit bee"], "Leeds", "GB",
+        return place_names.meant(self, "usual", "careful-one", ["whit bee"], "Leeds", "GB",
                                  lambda response, model: self.recorded.append(model), self._remember)
 
     def _remember(self, places):
@@ -142,7 +146,22 @@ def test_the_careful_answer_is_waited_for_with_the_quick_one_there(clock):
     waiting.start()
     assert claude.meant("quick") == [CAREFUL]
     waiting.join()
-    assert claude.remembered == [[CAREFUL]] and claude.recorded == ["model-x"] * 2
+    # Each is asked of its own model, and its cost put down to that.
+    assert claude.remembered == [[CAREFUL]] and claude.recorded == ["usual", "careful-one"]
+
+
+@pytest.mark.parametrize("error, status", [(anthropic.NotFoundError, 404), (anthropic.PermissionDeniedError, 403)])
+def test_a_model_the_key_may_not_use_leaves_the_careful_question_to_the_usual_one(clock, error, status):
+    clock(60, 60)
+    response = httpx.Response(status, request=httpx.Request("POST", "https://example.com"))
+    claude = Two(quick=None)
+    claude.refused["careful-one"] = error("no", response=response, body=None)
+    assert claude.meant("careful", "quick") == [CAREFUL] and claude.remembered == [[CAREFUL]]
+    assert claude.recorded == ["usual"]
+    # Where it is that one which is refused, there is no other.
+    claude = Two()
+    claude.refused = {model: error("no", response=response, body=None) for model in ("usual", "careful-one")}
+    assert claude.meant("careful", "quick") is None
 
 
 def test_a_late_careful_answer_leaves_it_to_the_quick_one_and_is_remembered_when_it_comes(clock):
@@ -152,12 +171,12 @@ def test_a_late_careful_answer_leaves_it_to_the_quick_one_and_is_remembered_when
     # Nothing is learnt from the quick one.
     assert claude.remembered == []
     claude.may["careful"].set()
-    assert claude.learnt.wait(5) and claude.remembered == [[CAREFUL]] and claude.recorded == ["model-x"] * 2
+    assert claude.learnt.wait(5) and claude.remembered == [[CAREFUL]] and claude.recorded == ["usual", "careful-one"]
 
 
 def test_the_quick_answer_says_what_kind_it_is_too(clock):
     clock(0.05)
-    asda = Meant("Asda", "", "", "chain")
+    asda = Meant("Asda", "", "", "chain", quick=True)
     claude = Two(quick=asda)
     assert claude.meant("quick") == [asda]
     claude.may["careful"].set()

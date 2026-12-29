@@ -60,6 +60,7 @@ from voice_assistant.google_calendar import READ_FAILURES, GoogleCalendar
 from voice_assistant.ha_registry import REGISTRY_TIMEOUT, HomeRegistry, HomeSocket
 from voice_assistant.home_assistant import HomeAssistant
 from voice_assistant.journeys import JOURNEY_DEFAULTS, JourneyWatcher, Journeys
+from voice_assistant.journeys import setting as journey_setting
 from voice_assistant.listener import Listener
 from voice_assistant.listening import Listening
 from voice_assistant.lists import Lists
@@ -2747,7 +2748,7 @@ class Brain:
     def _places_meant(self, heard: List[str], town: str,
                       remember: Callable[[List[place_names.Meant]], None]) -> Optional[List[place_names.Meant]]:
         """
-        Asks Claude which places were meant, for Journeys, with Nova's usual model as it's set now.
+        Asks Claude which places were meant, for Journeys, with the model set for that and Nova's usual one.
 
         Args:
             heard: The names, as speech to text wrote them.
@@ -2763,7 +2764,9 @@ class Brain:
         # The plans' client, as it tries only once.
         client = self._plans_client.with_options(timeout=anthropic.Timeout(PLACE_TIMEOUT, connect=2.0))
         # Counted with the journeys Claude works out itself, which are Other.
-        return place_names.meant(client, self.config.section("llm")["model"], heard, town, country,
+        usual = self.config.section("llm")["model"]
+        careful = journey_setting(lambda: self.config.section("journeys"), "place_model") or usual
+        return place_names.meant(client, usual, careful, heard, town, country,
                                  lambda response, used: self.usage.record_later(response, used, kind=usage_module.OTHER),
                                  remember)
 

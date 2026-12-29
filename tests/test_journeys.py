@@ -33,7 +33,7 @@ ZONES = [{"id": "zone.home", "name": "Home"}, {"id": "zone.work", "name": "Work"
 DRIVE = {"seconds": 1440, "clear_seconds": 1200, "metres": 10300}
 SETTINGS = {"buffer_minutes": 10, "reminder_minutes": 5, "check_every_minutes": 5, "watch_minutes": 45,
             "change_minutes": 5, "heavy_minutes": 5, "heavy_percent": 20, "monthly_requests": 3000,
-            "distance_unit": "miles", "town": ""}
+            "distance_unit": "miles", "town": "", "place_model": "claude-opus-5-5"}
 
 
 def at(year, month, day, hour, minute=0, second=0):
@@ -2745,10 +2745,9 @@ def test_closest_with_nothing_said_of_what_asks_where_to(store):
 
 
 def test_the_quick_answers_kind_is_used_as_its_name_is(store):
-    # Which is never remembered.
     search = Search(SHOPS)
-    journey = at_phone(store, places_meant=lambda heard, town, remember: [ASDA], find_places=search)
-    assert "to the ASDA on Example Road is" in ask_out(journey, "az dar")["message"]
+    journey = at_phone(store, places_meant=lambda heard, town, remember: [ASDA._replace(quick=True)], find_places=search)
+    assert "to the ASDA on Example Road is" in ask_out(journey, "asda")["message"]
 
 
 MILE = 1609.344
@@ -2840,6 +2839,11 @@ FAR, CLOSE_BY = 300 * KM, 3 * KM
     ("the red lion in york", place(found=True, away=FAR, town="York", parts=("1 Example Rd", "Haxby", "York")), FAR, False, True),
     ("the red lion in haxby", place(found=True, away=CLOSE_BY, town="York", parts=("Haxby Rd", "York")), CLOSE_BY, False, False),
     ("the asda in leeds city centre", place(found=True, away=CLOSE_BY, town="Leeds"), CLOSE_BY, False, True),
+    # A name the quick answer changed is a guess, for which none of the reasons will do but a yes.
+    ("jarl hall", place(guessed=True, found=True, away=CLOSE_BY), CLOSE_BY, False, False),
+    ("jarl hall in exeter", place(guessed=True, found=True, away=CLOSE_BY), CLOSE_BY, False, False),
+    ("leads", place(guessed=True, is_town=True), CLOSE_BY, False, False), ("jarl hall", place(guessed=True), CLOSE_BY, False, False),
+    ("jarl hall", place(guessed=True, found=True, away=CLOSE_BY), CLOSE_BY, True, True),
     # A street isn't a town, nor is a word of the name.
     ("the walk in centre", place(found=True, away=CLOSE_BY), CLOSE_BY, False, True),
     ("the asda in example road", place(found=True, away=CLOSE_BY), CLOSE_BY, False, True),
@@ -3138,3 +3142,44 @@ def test_for_a_town_only_a_town_is_taken(store):
         journey.find_places.answers = results
         assert ask_out(journey, "whit bee", open_in="best")["message"] == "It's 24 minutes to Whitby."
         assert home.asked[-1][1] == asked
+
+
+HALL = Meant("Darl Hall", "Bradford", "", "place", quick=True)
+
+
+def test_a_name_which_the_quick_answer_changed_is_asked_about_however_near_it_is(store):
+    near = Found("Darl Hall", "1 Example Rd, Bradford BD1 1AA, UK", 55.51, 3.25)
+    journey = at_phone(store, places_meant=lambda heard, town, remember: [HALL], find_places=Search([near]))
+    for answer in _every_way(journey, "jarl hall"):
+        assert answer["message"] == "The nearest I found is Darl Hall, Bradford. Is that the one?" and "opens" not in answer
+    # His yes holds for the day, as any.
+    ask_out(journey, **answer["ask_first"].params)
+    assert "opens" in ask_out(journey, "jarl hall", open_in="best")
+    # The careful answer's word is as good as ever, and is what the next one goes by.
+    journey.places_meant = Claude({"jarl hall": HALL._replace(quick=False)})
+    journey._agreed.clear()
+    assert "opens" in ask_out(journey, "jarl hall", open_in="best")
+
+
+@pytest.mark.parametrize("said, quick", [
+    ("darl hall", HALL), ("The Darl Hall", HALL), ("darl hall in bradford", HALL), ("Saint Example's Hall", HALL._replace(name="St Example's Hall")),
+    ("10 darl street bradford", HALL._replace(name="10 Darl Street"))])
+def test_a_name_the_quick_answer_left_as_it_was_goes_by_the_five_reasons(store, said, quick):
+    near = Found(quick.name, "1 Example Rd, Bradford BD1 1AA, UK", 55.51, 3.25)
+    journey = at_phone(store, places_meant=lambda heard, town, remember: [quick], find_places=Search([near]))
+    assert "opens" in ask_out(journey, said, open_in="best")
+
+
+def test_the_quick_answers_guess_at_a_chain_is_asked_about_and_its_own_name_isnt(store):
+    quick = ASDA._replace(quick=True)
+    journey = at_phone(store, places_meant=lambda heard, town, remember: [quick for _ in heard], find_places=Search([shop("Asda", 1)]))
+    for said, asks in (("the closest az dar", True), ("the closest asda", False), ("an asda near me", False), ("the nearest asda in leeds", False),
+                       ("az dar", True), ("asda", False), ("the nearest asda to my gran's", False)):
+        assert ("Is that the one?" in ask_out(journey, said)["message"]) is asks, said
+
+
+def test_the_closest_to_a_place_which_is_a_guess_is_asked_about(store):
+    search = Search({"Asda": [shop("Asda", 1)], "Darl Hall, Bradford": [found("Darl Hall")]})
+    answers = {"the closest asda": ASDA, "jarl hall": HALL}
+    journey = at_phone(store, places_meant=lambda heard, town, remember: [answers[each] for each in heard], find_places=search)
+    assert "Is that the one?" in ask_out(journey, "the nearest asda to jarl hall")["message"]

@@ -6,8 +6,9 @@ as they sound, and Google finds some place for nearly anything. It only asks and
 what is done with a name, are for journeys.py. Whether a place Google found is the one which was meant is told here as
 well, by the words of both names.
 
-It is asked in two small requests at once, as the user is waiting. The careful one thinks first and is right more often,
-but now and then takes over 4 seconds. The quick one doesn't think, and is there for when that happens.
+It is asked in two small requests at once, as the user is waiting. The careful one goes to a model of its own, which was
+right every time it was tried, but may be late or fail. The quick one goes to Nova's usual model, without thinking, and
+is there for when that happens. A name it changed is only a guess, and journeys.py asks him about it.
 
 Claude is given the names, the town the user is in and the country, and nothing more of where he is. Neither a name,
 the town nor the model's text is ever logged: only the kind of outcome.
@@ -21,6 +22,8 @@ import threading
 import time
 import unicodedata
 from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+
+import anthropic
 
 logger = logging.getLogger(__name__)
 
@@ -67,11 +70,13 @@ class Meant(NamedTuple):
         town: The town it is in, or "" for a town itself, or where none was said for a chain or a kind.
         county: Its county, or "".
         what: "town" for a town itself, "place" for any other one place, or "chain" or "kind" for the closest of them.
+        quick: Whether it is the quick answer's, which is only a guess where it changed the name.
     """
     name: str
     town: str
     county: str
     what: str
+    quick: bool = False
 
     @property
     def one_place(self) -> bool:
@@ -79,26 +84,31 @@ class Meant(NamedTuple):
         return self.what in ("place", "town")
 
 
-def meant(client, model: str, heard: List[str], town: str, country: Optional[str],
+def meant(client, model: str, careful_model: str, heard: List[str], town: str, country: Optional[str],
           record: Callable[[object, str], None], remember: Callable[[List[Meant]], None]) -> Optional[List[Meant]]:
     """
-    Asks the model which places were meant, with thought and without at once, and gives the better answer there is in
-    time: the careful one if it comes within CAREFUL_WAIT, else the quick one, else whichever comes first.
+    Asks which places were meant, carefully and quickly at once, and gives the better answer there is in time: the
+    careful one if it comes within CAREFUL_WAIT, else the quick one, else whichever comes first.
 
     Args:
-        client, model, heard, town, country, record: As ask has them. Both requests are recorded, each on its thread.
+        client, heard, town, country, record: As ask has them. Both requests are recorded, each on its thread.
+        model: The model for the quick answer, Nova's usual one, and for the careful one if the key may not use its own.
+        careful_model: The model for the careful answer.
         remember: Called with the careful answer once it comes, on another thread and perhaps after this has given the
             quick one, so that the next time is right. Never with the quick one.
 
     Returns:
-        What each name was meant as, in their order, or None if both failed or neither came within MOST_WAIT.
+        What each name was meant as, in their order, each marked quick in the quick answer. Or None if both failed or
+        neither came within MOST_WAIT.
     """
     answers: queue.SimpleQueue = queue.SimpleQueue()
 
     def one(careful: bool) -> None:
-        places = ask(client, model, heard, town, country, record, careful)
-        if careful and places is not None:
+        places = ask(client, careful_model if careful else model, heard, town, country, record, careful, instead=model)
+        if places is not None and careful:
             remember(places)
+        elif places is not None:
+            places = [place._replace(quick=True) for place in places]
         answers.put((careful, places))
 
     began = time.monotonic()
@@ -123,7 +133,7 @@ def meant(client, model: str, heard: List[str], town: str, country: Optional[str
 
 
 def ask(client, model: str, heard: List[str], town: str, country: Optional[str],
-        record: Callable[[object, str], None], careful: bool) -> Optional[List[Meant]]:
+        record: Callable[[object, str], None], careful: bool, instead: str = "") -> Optional[List[Meant]]:
     """
     Asks the model which places were meant, in one request. Never raises.
 
@@ -135,6 +145,7 @@ def ask(client, model: str, heard: List[str], town: str, country: Optional[str],
         country: The code of the country the home is in, e.g. "GB", or None if it isn't known.
         record: Called with the response and the model, so the usage is logged.
         careful: Whether it may think first.
+        instead: The model to ask where the key may not use the first, or "" for none.
 
     Returns:
         What each name was meant as, in their order - or None if the request failed, took too long, was refused or cut
@@ -152,6 +163,8 @@ def ask(client, model: str, heard: List[str], town: str, country: Optional[str],
             messages=[{"role": "user", "content": "\n".join(lines)}], **how)
     except Exception as e:  # APIError and anything else: the journey is answered without it
         logger.warning(f"Asking which place was meant failed: {type(e).__name__}")
+        if instead not in ("", model) and isinstance(e, (anthropic.NotFoundError, anthropic.PermissionDeniedError)):
+            return ask(client, instead, heard, town, country, record, careful)
         return None
     try:
         record(response, model)
@@ -162,7 +175,7 @@ def ask(client, model: str, heard: List[str], town: str, country: Optional[str],
         return None
     try:
         answer = json.loads("".join(block.text for block in response.content if block.type == "text"))["places"]
-        places = [Meant(*(place[part].strip() for part in Meant._fields)) for place in answer]
+        places = [Meant(*(place[part].strip() for part in ("name", "town", "county", "what"))) for place in answer]
     except Exception as e:
         logger.warning(f"The answer to which place was meant could not be read: {type(e).__name__}")
         return None

@@ -19,6 +19,7 @@ import pytest
 
 from voice_assistant import football_watch
 from voice_assistant.config import LIMITS, Config, ConfigError, check, clashes, limit_problem, removed
+from voice_assistant.usage import PLANNING_PRICES
 
 DEFAULTS = """
 navidrome:
@@ -350,7 +351,14 @@ def test_the_journey_defaults_are_checked(tmp_path):
     journeys = Config(path=str(tmp_path / "none.yaml")).section("journeys")
     assert journeys == {"buffer_minutes": 10, "reminder_minutes": 5, "check_every_minutes": 5, "watch_minutes": 45,
                         "change_minutes": 5, "heavy_minutes": 5, "heavy_percent": 20, "monthly_requests": 3000,
-                        "distance_unit": "miles", "town": ""}
+                        "distance_unit": "miles", "town": "", "place_model": "claude-opus-5-5"}
+
+
+def test_the_model_asked_which_place_was_meant_has_a_price_of_its_own(tmp_path):
+    # It isn't the usual one, so without it each would be costed as the model for planning which is chosen.
+    config = Config(path=str(tmp_path / "none.yaml"))
+    assert config.section("journeys")["place_model"] in PLANNING_PRICES
+    assert config.section("journeys")["place_model"] != config.section("llm")["model"]
 
 
 @pytest.mark.parametrize("town, ok", [("", True), ("Leeds", True), ("Stoke-on-Trent", True), ("King's Lynn", True),

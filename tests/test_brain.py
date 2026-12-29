@@ -4168,9 +4168,9 @@ def test_the_brain_has_journeys_only_with_home_assistant_and_reads_their_setting
     assert make_brain().journeys is None
 
 
-def test_claude_is_asked_which_place_was_meant_with_the_usual_model_and_eight_seconds(
+def test_claude_is_asked_which_place_was_meant_with_the_its_own_model_and_the_usual_one_and_eight_seconds(
         make_brain, home_assistant_token, monkeypatch):
-    brain = make_brain(home_assistant=HOME_ASSISTANT, llm={"model": "the-usual-model"})
+    brain = make_brain(home_assistant=HOME_ASSISTANT, llm={"model": "the-usual-model"}, journeys={"place_model": "the-place-model"})
     asked, recorded, countries = [], [], [requests.ConnectionError("down"), "GB"]
 
     def country(timeout):
@@ -4179,8 +4179,8 @@ def test_claude_is_asked_which_place_was_meant_with_the_usual_model_and_eight_se
             raise answer
         return answer
 
-    def meant(client, model, heard, town, country, record, remember):
-        asked.append((client, model, heard, town, country))
+    def meant(client, model, careful_model, heard, town, country, record, remember):
+        asked.append((client, model, careful_model, heard, town, country))
         record("the response", model)
         remember(["the careful place"])
         return ["the place"]
@@ -4207,6 +4207,11 @@ def test_claude_is_asked_which_place_was_meant_with_the_usual_model_and_eight_se
     for _ in range(2):
         assert brain.journeys.places_meant(["whit bee"], "", learnt.append) == ["the place"]
     assert [(town, country) for *_, town, country in asked] == [("Leeds", None), ("", "GB"), ("", "GB")] and countries == []
+    assert asked[0][1:3] == ("the-usual-model", "the-place-model")
+    # As it is set now, and the usual one with none set.
+    brain.config.data["journeys"]["place_model"] = ""
+    brain.journeys.places_meant(["whit bee"], "", learnt.append)
+    assert asked[-1][1:3] == ("the-usual-model", "the-usual-model")
 
 
 def test_places_are_searched_for_only_with_a_key_of_their_own(make_brain, home_assistant_token, monkeypatch):
