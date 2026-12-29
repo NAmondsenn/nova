@@ -68,7 +68,7 @@ from voice_assistant.config import CHOICES, limit_problem
 from voice_assistant.google_calendar import READ_FAILURES, SignInNeeded, _as_said, _sign_in_said
 from voice_assistant.google_places import WIDEST, Found
 from voice_assistant.home_assistant import ANY_ENTITY, HomeAssistant, NoJourneys, NotAllowed, journey_place
-from voice_assistant.place_names import (TELLS_NOTHING, Meant, asked_for, has_the_name, is_asked_for, is_long_for, kind_types,
+from voice_assistant.place_names import (TELLS_NOTHING, Meant, asked_for, has_the_name, is_asked_for, is_long_for, is_of, kind_types,
                                          same_name, shop, station_type, with_his_word)
 from voice_assistant.protocol import JOURNEY_APPS
 
@@ -1577,7 +1577,7 @@ class Journeys:
             answers = list(pool.map(one_way, ways))
         if types and isinstance(answers[0], list):
             def of_type(some: List[Found]) -> List[Found]:
-                return [each for each in some if types & set(each.types)]
+                return [each for each in some if is_of(types, each)]
 
             some = of_type(answers[0])
             if some or len(both) == 1:

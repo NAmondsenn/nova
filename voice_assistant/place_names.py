@@ -25,6 +25,8 @@ from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequen
 
 import anthropic
 
+from voice_assistant.google_places import Found
+
 logger = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Someone said the names of places aloud to their voice assistant, asking about a journey. Speech-to-text wrote them down, often wrongly: a name is spelt as it sounds, or another word which sounds like it is written. Say which real place each one is.
@@ -239,6 +241,10 @@ KINDS: Dict[str, Tuple[str, ...]] = {word: types for words, types in (
     (("toilet", "loo", "bathroom"), ("public_bathroom",)),
     (("charging station", "charging point", "charge point", "charger", "car charger"), ("electric_vehicle_charging_station",)),
 ) for word in words}
+# A hospital has to be called one as well: Google gives a health centre or a clinic the same type, and someone asking for the
+# closest hospital may need one.
+HOSPITAL = re.compile(r"\b(?:hospital|infirmary)\b", re.IGNORECASE)
+ANIMALS = re.compile(r"\b(?:animals?|vets?|veterinary)\b", re.IGNORECASE)
 # Words before a kind's which leave it the same kind.
 SAME_KIND = {"the", "a", "an", "public", "local", "free", "cheap", "good", "nice", "electric", "ev"}
 # Words of a place's name which are often left out of it, or said of it as well.
@@ -297,6 +303,13 @@ def kind_types(name: str) -> Tuple[str, ...]:
         words = words[1:]
     one = " ".join(words)
     return KINDS.get(one) or KINDS.get(re.sub(r"s$", "", one), ())
+
+
+def is_of(types: Set[str], found: Found) -> bool:
+    """Whether what Google found is a place of a kind with those types, as kind_types gives them."""
+    if types == {"hospital"} and (not HOSPITAL.search(found.name) or ANIMALS.search(found.name)):
+        return False
+    return bool(types & set(found.types))
 
 
 def is_long_for(name: str, his: str) -> bool:

@@ -3470,6 +3470,16 @@ def test_only_what_is_of_its_type_is_the_closest_of_a_kind(store):
     assert "to the Example Fuels" in ask_out(journey, "the closest petrol station")["message"]
 
 
+@pytest.mark.parametrize("nearer", ["Example University Health Centre", "Example Clinic", "Example Animal Hospital"])
+def test_the_closest_hospital_is_one_which_is_called_so(store, nearer):
+    # Google gives all of these the type of a hospital.
+    other, right = shop(nearer, 1, types=("hospital",)), shop("Example Royal Infirmary", 4, "2 Far Rd, Leeds LS1 1AA, UK", ("hospital",))
+    journey = about(store, "the closest hospital", Meant("hospital", "", "", "kind"), other, right)
+    assert "to the Example Royal Infirmary on Far Road is" in ask_out(journey, "the closest hospital")["message"]
+    journey.find_places.answers = [other]
+    assert ask_out(journey, "the closest hospital")["message"] == "I couldn't find a hospital near you."
+
+
 @pytest.mark.parametrize("words, claude, asked", [
     ("the closest petrol station", None, "petrol station"), ("the closest petrol station", Meant("Example Fuels", "", "", "chain"), "petrol station"),
     ("the closest chemist", Meant("pharmacy", "", "", "kind", quick=True), "pharmacy"),
