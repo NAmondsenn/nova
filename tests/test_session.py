@@ -2516,16 +2516,31 @@ def test_a_question_back_in_the_car_doesnt_open_another_twenty_seconds(brain, co
 
 def test_nonsense_in_the_car_isnt_answered_for_ever(brain, connect, make_session, monkeypatch):
     # A radio which isn't the phone's own: each "say that again?" used to have the next line taken as said to Nova.
-    # The turns here take no time but Nova's own to go by, so a second stands in for the twenty.
-    monkeypatch.setattr(session_module, "JUST_SPOKE", 1)
+    # The turns here take no time of their own, so the session's clock goes on by three seconds with each: a machine's
+    # own speed then makes no difference to when the twenty are over.
+    turned = [0]
+
+    class Clock:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        def monotonic(self):
+            return time.monotonic() + 3 * turned[0]
+
+    monkeypatch.setattr(session_module, "time", Clock())
     session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, *["And back to the studio."] * 60)
-    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(kwargs.get("in_car", False)) or (
-        {"response": "Could you say that again?", "actions": [], "success": True} if asked[-1]
-        else {"response": "", "actions": [], "success": True, "not_for_me": True}))
+
+    def process_query(text, **kwargs):
+        asked.append(kwargs.get("in_car", False))
+        turned[0] += 1
+        return ({"response": "Could you say that again?", "actions": [], "success": True} if asked[-1]
+                else {"response": "", "actions": [], "success": True, "not_for_me": True})
+
+    monkeypatch.setattr(session.llm, "process_query", process_query)
     far.answers = [said(before=0, after=2) for _ in range(60)]
     assert wait_for(lambda: session._idle.is_set() and far.messages("allow"), seconds=2 * TURNS)
     # Asked again while it may have been him, and then let go of as anywhere.
-    assert asked[0] is True and asked[-3:] == [False] * 3 and len(asked) < 60
+    assert asked[0] is True and asked[-3:] == [False] * 3 and asked.count(True) <= session_module.JUST_SPOKE / 3 + 1
     assert brain.tts.said[-1] == "I'll leave it there."
 
 
