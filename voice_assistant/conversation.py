@@ -22,8 +22,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
-from voice_assistant.actions import (CONVERSATION_ENDED, LET_ME_THINK, Action, ActionExecutor, ActionResult, Choice,
-                                     confirm)
+from voice_assistant.actions import (CONVERSATION_ENDED, LEFT_IT, LET_ME_THINK, Action, ActionExecutor, ActionResult,
+                                     Choice, confirm)
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
@@ -92,12 +92,14 @@ PLAN_ASKED_NOTE = ("The user is asking for a plan, and from now on this conversa
 ARTICLE_OFFER_NOTE = ('Nova has just asked the user: "Do you want to hear your daily article?" Nova reads it when it '
                       "is asked for: the read_article tool.")
 
-# The whole of what says yes to it at a phone in the car, where a passenger or the radio says "yeah" and "go on" too.
-CLEAR_YES = r"(?:hey nova )?(?:yes|(?:yes )?open it)"
-# What's said to any other yes there.
+# The whole of what says yes at a phone in the car, where a passenger or the radio says "yeah" and "go on" too: to a
+# journey to open, and to something big which was read back.
+CLEAR_YES = r"(?:hey nova )?yes(?: yes)*(?: please)?(?: do it)?(?: nova)?"
+# What does to a journey besides, as it names what is to be done. Speech-to-text may hear Waze as "ways".
+CLEAR_OPEN = (r"(?:hey nova )?(?:(?:yes|yeah) )*(?:please )?open (?:it(?: in (?:google )?(?P<within>maps|waze|ways))?|"
+              r"(?:google )?(?P<app>maps|waze|ways))(?: nova)?")
+# What's said to any other yes to a journey there.
 SAY_YES = "Say yes and I'll open it."
-# What's said to a no, there and anywhere.
-LEFT_IT = "Okay, I'll leave it."
 
 # What says yes to "Shall I open it in Waze?" besides a plain yes - AGREED - by the app which was offered.
 OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?: up)?(?: in (?:google )?{app})?|open (?:google )?{app}|"
@@ -213,6 +215,8 @@ class Conversation:
         self.conversing = conversing or (lambda: False)
         self.say_first = say_first
         self.at_phone_in_car = in_car
+        # The question which was last answered with SAY_YES, which a conversation says once of each.
+        self._told_how: Optional[Action] = None
         self.start()
 
     def _heard_here(self) -> Where:
@@ -401,12 +405,13 @@ class Conversation:
             in_car = self.at_phone_in_car()
             chosen, answer = _answer_to(asked_first, text, in_car) if answers else (None, None)
             if answers and answer is None and in_car and _answer_to(asked_first, text)[1]:
-                # As good as a yes anywhere else, so the question stands for a clear one. In a conversation nothing is
-                # said to it, or a radio's "yeah" would be answered over and over.
+                # As good as a yes anywhere else, so the question stands for a clear one. In a conversation he is only
+                # told so once, or a radio's "yeah" would be answered over and over.
                 self.asked_first = asked_first
                 timeline.note(outcome="unclear_yes")
-                if self.conversing():
+                if self.conversing() and self._told_how is asked_first:
                     return Reply(ignored=True)
+                self._told_how = asked_first
                 if self._may_ask():
                     return Reply(say=SAY_YES, listen_again=True)
                 # Nobody would hear a clear one any more.
@@ -417,6 +422,8 @@ class Conversation:
                 result = self._run([Action(chosen.tool, chosen.params)])[0] if answer else None
                 said = result.say if result is not None else LEFT_IT
                 logger.info(f"{chosen.tool} {'run' if answer else 'not run'} on the user's answer")
+                if not answer:
+                    self.actions.declined(chosen)
                 # Kept for Claude even when nothing's said now - "Asked SoulSync for Gooba. It
                 # usually takes a few minutes..." - as the API refuses an exchange with no reply.
                 # A private one's stand-in in its place, as for any turn - see _stand_ins.
@@ -455,7 +462,7 @@ class Conversation:
             answer = None if told_to_snooze(text) else self.clock.answer_to_offer(text)
             if answer is False:
                 logger.info("Reminder left running at the user's request")
-                return Reply(say="Okay, I'll leave it.")
+                return Reply(say=LEFT_IT)
             if answer:
                 self.clock.dismiss(satellite=self._heard_here())
                 logger.info("Reminder dismissed after being offered")
@@ -1086,7 +1093,8 @@ def _answer_to(asked: Union[Action, Choice], text: str, in_car: bool = False) ->
     Args:
         asked: The Action a yes runs, or a Choice of answers.
         text: What the user said back.
-        in_car: Whether it was heard at a phone in the car, where only a clear yes opens a journey.
+        in_car: Whether it was heard at a phone in the car, where only a clear yes opens a journey, or does
+            something big which was read back.
 
     Returns:
         (the Action to run or not, True to run it, False for a no) - or (None, None) when it isn't
@@ -1095,11 +1103,19 @@ def _answer_to(asked: Union[Action, Choice], text: str, in_car: bool = False) ->
     if isinstance(asked, Choice):
         chosen = asked.chosen(_plain_answer(text))
         return (chosen, True) if chosen is not None else (None, None)
-    answer = agreed(text)
-    if asked.tool == "open_journey" and answer is not False:
-        said = _plain_answer(text)
+    answer, said = agreed(text), _plain_answer(text)
+    clear = in_car and bool(re.fullmatch(CLEAR_YES, said))
+    if in_car and _big_aloud(asked):
+        # What can't be undone isn't left standing for a clearer yes, so any other is a no.
+        answer = clear or (None if answer is None else False)
+    elif asked.tool == "open_journey" and answer is not False:
         if in_car:
-            answer = True if re.fullmatch(CLEAR_YES, said) else None
+            opens = re.fullmatch(CLEAR_OPEN, said)
+            app = opens and (opens["within"] or opens["app"])
+            if app:
+                # He may name the other of the two.
+                asked = Action(asked.tool, {**asked.params, "app": "maps" if app == "maps" else "waze"})
+            answer = True if clear or opens else None
         else:
             answer = answer or bool(re.fullmatch(OPEN_IT.format(app=asked.params["app"]), said)) or None
     return (asked, answer) if answer is not None else (None, None)

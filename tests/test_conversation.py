@@ -6,6 +6,7 @@ actions, so each rule can be checked on its own.
 """
 
 import logging
+from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -21,7 +22,7 @@ from voice_assistant.article import GIVE_ME_A_MINUTE, ON_ITS_WAY as ARTICLE_ON_I
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
 from voice_assistant.conversation import (CONVERSATION_TOOLS, LIGHTS_TIMEOUT, NOTHING_RINGING, PLAN_ASKED_NOTE,
-                                          TALKED_OVER_NOTE, ARTICLE_OFFER_NOTE, Conversation, Reply)
+                                          TALKED_OVER_NOTE, ARTICLE_OFFER_NOTE, Conversation, Reply, agreed)
 from voice_assistant.downloads import NOT_SET_UP, ON_ITS_WAY, Downloads
 from voice_assistant.google_calendar import Removal
 from voice_assistant.ha_registry import Entry, Snapshot
@@ -165,9 +166,13 @@ class FakeActions:
         self.home = home
         self.run = []
         self.params = []
+        self.turned_down = []
 
     def new_turn(self):
         pass
+
+    def declined(self, asked):
+        self.turned_down.append(asked)
 
     def execute(self, action):
         self.run.append(action.tool)
@@ -3657,6 +3662,45 @@ def test_a_big_action_on_a_drive_is_read_back_and_a_yes_does_it(on_a_drive, conv
     assert drive.actions.execute(Action("undo_last_change")).say == "Put back."
 
 
+@pytest.mark.parametrize("conversing", [False, True])
+@pytest.mark.parametrize("yes", ["yes", "Yes.", "Yes, please.", "Yes. Do it.", "Yes, do it, please.", "Hey Nova, yes.",
+                                 "Nova, yes please.", "Hey, Nova. Yes, do it.", "Yes, Nova.", "Yes, yes.", "Yes please, do it."])
+def test_in_the_car_a_clear_yes_does_what_was_read_back(on_a_drive, conversing, yes):
+    drive = on_a_drive(conversing=lambda: conversing, in_car=lambda: True)
+    drive.say("cancel the dentist")
+    assert drive.say(yes, follow_up=True).say == "Removed Dentist, Tuesday at 10 AM."
+    assert drive.calendar.removed == ["dentist"]
+
+
+@pytest.mark.parametrize("conversing", [False, True])
+@pytest.mark.parametrize("said", ["Yeah.", "Yep.", "Sure.", "Go on.", "Go ahead.", "Do it.", "Okay, do it.", "Yeah, do it.",
+                                  "Open it.", "Yeah, yes.", "Nova, yeah."])
+def test_in_the_car_any_other_yes_leaves_what_was_read_back_undone(on_a_drive, conversing, said):
+    # A passenger or the radio says those, and it can't be undone as a map can.
+    drive = on_a_drive(_answer("Okay.", REMOVE), _answer("Sorry?"), _answer("Sorry?"), conversing=lambda: conversing,
+                       in_car=lambda: True)
+    drive.say("cancel the dentist")
+    reply = drive.say(said, follow_up=True)
+    # He may have meant it, so he hears that it wasn't done.
+    if agreed(said):
+        assert reply.say == "Okay, I'll leave it." and len(drive.llm.asked) == 1
+    drive.say("yes", follow_up=True)
+    assert drive.calendar.removed == []
+
+
+def test_in_the_car_a_yes_to_her_own_offer_is_as_ever_and_only_the_read_back_wants_a_clear_one(on_a_drive, download_settings):
+    downloads = AskedDownloads(download_settings)
+    for _ in range(2):
+        downloads._album_starts.append(downloads._now())
+    drive = on_a_drive(_answer("Okay.", Action("play_music", {"query": "Rumours by Fleetwood Mac",
+                                                              "search_type": "album"}, from_model=True)),
+                       downloads=downloads, in_car=lambda: True)
+    downloads._approvals = drive.approvals
+    drive.say("play Rumours by Fleetwood Mac")
+    assert drive.say("yeah", follow_up=True).say.endswith("Shall I?")
+    assert drive.say("yeah", follow_up=True).say == "Okay, I'll leave it." and downloads.started == []
+
+
 @pytest.mark.parametrize("said", ["no", "", "hang on", "yes but tomorrow", "what's the time", "yes, and play music",
                                   "okay", "oh yes", "yes it is", "yes or no"])
 def test_anything_but_a_plain_yes_is_a_no(on_a_drive, said):
@@ -3878,6 +3922,8 @@ def test_a_no_leaves_it_and_anything_else_is_a_fresh_request():
     conversation, actions, llm = _offered()
     conversation.handle("how long to get to work")
     assert conversation.handle("No thanks.", follow_up=True).say == "Okay, I'll leave it." and actions.run == ["journey"]
+    # Which isn't to be offered again on the way there.
+    assert actions.turned_down == [OPENS]
     for said in ("Open it in Maps.", "Open Discord.", "What's the weather?"):
         asked = _answer("Okay.", Action("journey", {"place": "work"}, from_model=True))
         conversation, actions, llm = _offered(asked, _answer("Sunny."))
@@ -3956,14 +4002,26 @@ def test_where_the_phone_is_is_in_nothing_a_whole_turn_logs_or_tells_claude(tmp_
 
 @pytest.mark.parametrize("conversing", [False, True])
 @pytest.mark.parametrize("yes", ["Yes.", "Yes please.", "Open it.", "Yes, open it.", "Nova, yes.", "Hey Nova, yes.",
-                                 "Open it, please."])
+                                 "Open it, please.", "Yes, yes.", "Yes. Do it.", "Yeah, open it.", "Open it in Waze.",
+                                 "Yes, open it in Waze, please.", "Yeah. Open it in Waze.", "Open Waze.", "Yes. Open Waze.",
+                                 "Yeah, open Waze please.", "Hey Nova, open it in Waze.", "Yes please, open it.",
+                                 "Open it in ways."])
 def test_in_the_car_a_clear_yes_opens_the_way(conversing, yes):
     conversation, actions, llm = _offered(conversing=conversing, in_car=lambda: True)
     conversation.handle("how long to get to work")
     assert conversation.handle(yes, follow_up=True).say == "Opening Waze." and actions.run == ["journey", "open_journey"]
+    assert actions.params[-1] == OPENS.params
 
 
-@pytest.mark.parametrize("said", ["Yeah.", "Sure.", "Go on.", "Do it.", "Okay, do it.", "Yep.", "Go ahead.", "Yeah, open it.",
+@pytest.mark.parametrize("said", ["Open Maps.", "Yes, open Maps.", "Yeah, open it in Google Maps, please."])
+def test_in_the_car_the_other_app_opens_it_if_he_names_that(said):
+    conversation, actions, llm = _offered(conversing=True, in_car=lambda: True)
+    conversation.handle("how long to get to work")
+    conversation.handle(said, follow_up=True)
+    assert actions.run == ["journey", "open_journey"] and actions.params[-1] == {**OPENS.params, "app": "maps"}
+
+
+@pytest.mark.parametrize("said", ["Yeah.", "Sure.", "Go on.", "Do it.", "Okay, do it.", "Yep.", "Go ahead.",
                                   "Take me there."])
 def test_in_the_car_no_other_yes_does_as_a_passenger_or_the_radio_may_have_said_it(said):
     conversation, actions, llm = _offered(in_car=lambda: True)
@@ -3975,15 +4033,22 @@ def test_in_the_car_no_other_yes_does_as_a_passenger_or_the_radio_may_have_said_
     assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze."
 
 
-def test_in_a_conversation_in_the_car_a_radios_yeah_is_passed_over_and_the_question_stands():
-    conversation, actions, llm = _offered(conversing=True, in_car=lambda: True)
-    conversation.handle("how long to get to work")
-    for _ in range(5):
-        assert conversation.question_may_stand()
+def test_in_a_conversation_in_the_car_he_is_told_once_how_to_say_it_and_a_radios_yeah_is_then_passed_over():
+    asked = _answer("Okay.", Action("journey", {"place": "work"}, from_model=True))
+    conversation, actions, llm = _offered(asked, asked, conversing=True, in_car=lambda: True)
+    # Once for each question, though he is asked the same.
+    for times in (1, 2):
+        actions.results["journey"] = replace(actions.results["journey"], ask_first=Action(OPENS.tool, dict(OPENS.params)))
+        conversation.handle("how long to get to work")
         reply = conversation.handle("Yeah.", follow_up=True)
-        assert reply.ignored and not reply.say
-    assert actions.run == ["journey"] and len(llm.asked) == 1
-    assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze."
+        assert (reply.say, reply.listen_again, reply.ignored) == ("Say yes and I'll open it.", True, False)
+        for _ in range(5):
+            assert conversation.question_may_stand()
+            reply = conversation.handle("Sure.", follow_up=True)
+            assert reply.ignored and not reply.say
+        assert len(llm.asked) == times
+        assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze."
+    assert actions.run == ["journey", "open_journey"] * 2
 
 
 def test_in_the_car_no_is_no_and_any_other_question_is_answered_as_ever():
