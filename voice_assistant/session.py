@@ -2745,7 +2745,7 @@ class Session:
             self._note_if_long(report, timeline, text, stt_error="error" in (transcription or {}))
         if not text.strip():
             timeline.note(outcome="nothing_transcribed")
-            if conversing and self._pressed_for_the_end(feed):
+            if conversing and "error" not in (transcription or {}) and self._pressed_for_the_end(feed):
                 self.end_conversation("pressed")
             elif open_turn:
                 # Between a conversation's turns, sound heard as nothing - a cough, a door, words

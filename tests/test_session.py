@@ -2598,6 +2598,21 @@ def test_a_press_on_a_walk_after_his_words_has_them_answered_and_the_conversatio
     _ended(session)
 
 
+def test_a_press_on_a_walk_whose_words_couldnt_be_heard_is_apologised_for_and_ends_nothing(
+        brain, connect, make_session, monkeypatch):
+    # He did speak, so it isn't his way to end the conversation: speech-to-text failed.
+    failed = FakeTranscription()
+    failed.finish = lambda audio, **how: {"text": "", "error": "Failed to decode"}
+    session, far, asked = _talking_on_a_drive(brain, connect, make_session, monkeypatch, failed, how="walk")
+    assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
+    far.send_audio(said(before=0, after=0))
+    far.say("audio_end", reason="pressed")
+    assert wait_for(lambda: len(far.messages("listen")) >= 2, seconds=TURNS)
+    assert brain.tts.said == ["Go ahead.", "Sorry, something went wrong there. Try again."] and asked == []
+    assert brain.open_conversation.on_at("phone")
+    _ended(session)
+
+
 def test_a_tap_in_the_car_only_ends_the_turn(brain, connect, make_session, monkeypatch):
     session, far, _ = _talking_on_a_drive(brain, connect, make_session, monkeypatch)
     assert wait_for(lambda: far.messages("listen"), seconds=TURNS)
