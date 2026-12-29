@@ -81,6 +81,8 @@ SETTING_DEFAULTS: Dict[str, Any] = {
 HOME_MODES = {"driving": "driving", "walking": "walking", "cycling": "bicycling", "transit": "transit"}
 # What each is called in "The drive to Work is...".
 NOUNS = {"driving": "drive", "walking": "walk", "cycling": "cycle"}
+# How a time is said to be worked out, where it isn't a drive - on a walk nobody need have said so.
+BY = {"walking": " on foot", "cycling": " by bike", "transit": " by public transport"}
 # What a unit is called, in the singular and the plural, and how many metres it is.
 UNITS = {"miles": ("mile", "miles", 1609.344), "km": ("km", "km", 1000)}
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -583,7 +585,7 @@ class Journeys:
             if found is None:
                 raise _Refused(f"I couldn't find a way {way}.")
             metres = found["metres"] if from_phone else None
-            by = " by public transport" if mode == "transit" else ""
+            by = BY.get(mode, "")
             said = f"It's {format_duration(_minutes(found['seconds']) * 60)} {way}{by}."
         opens = self._way_there(destination, place, mode, app, metres)
         return {"success": True, "message": said, "opens": opens,

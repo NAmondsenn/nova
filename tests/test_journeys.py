@@ -2010,7 +2010,9 @@ def test_the_way_there_is_offered_when_it_is_time_to_go(store):
 
 @pytest.mark.parametrize("mode, open_in, app, said", [
     ("driving", "best", "waze", "It's 24 minutes to Work."), ("driving", "maps", "maps", "It's 24 minutes to Work."),
-    ("walking", "best", "maps", "It's 24 minutes to Work."), ("walking", "waze", "waze", "It's 24 minutes to Work."),
+    ("walking", "best", "maps", "It's 24 minutes to Work on foot."),
+    ("walking", "waze", "waze", "It's 24 minutes to Work on foot."),
+    ("cycling", "best", "maps", "It's 24 minutes to Work by bike."),
     ("transit", "best", "maps", "It's 24 minutes to Work by public transport."),
     ("driving", "bing", "waze", "It's 24 minutes to Work.")])
 def test_asked_to_be_taken_there_it_says_the_time_and_opens_it_without_a_question(store, mode, open_in, app, said):

@@ -4644,7 +4644,7 @@ def test_where_a_zone_is_is_read_for_a_map_app(make_home, attributes, spot):
 
 def test_only_a_zones_place_is_ever_read(make_home):
     home = make_home({})
-    for entity in ("person.sam", "device_tracker.phone", "the Metrocentre", "zone.work/../../config"):
+    for entity in ("person.sam", "device_tracker.phone", "the shops", "zone.work/../../config"):
         assert home.zone_spot(entity) is None
     assert home._session.requests == []
 

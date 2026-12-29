@@ -583,8 +583,8 @@ class LocalIntents:
                 elsewhere goes to Assist or Claude as anything else does. Without it, never.
             goes_places: Says whether the user is at a phone which can say where it is and open a map app - see
                 RemoteSatellite.knows_journeys - so "take me to work" and "where am I?" are only taken there.
-            usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way.
                 Without it, never.
+            usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way.
         """
         self.clock = clock
         self.ntfy = ntfy
