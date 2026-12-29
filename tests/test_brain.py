@@ -7176,6 +7176,40 @@ def test_a_drives_messages_on_a_connection_with_none_do_nothing(phone):
     assert phone.link.messages("drive_challenge") == []
 
 
+@pytest.mark.parametrize("fails", ["resume", "on"])
+def test_what_couldnt_be_done_is_answered_all_the_same_and_once(phone, monkeypatch, fails):
+    # The phone counts what it has asked, and would take the next answer it gets for this one's.
+    phone.on("car")
+    phone.fingerprint()
+    driving = phone.brain.driving
+    real, failing = getattr(driving, fails), [True]
+
+    def broken(*args):
+        if failing and threading.current_thread().name.startswith("drive"):
+            raise OSError("no")
+        return real(*args)
+    monkeypatch.setattr(driving, fails, broken)
+    before = len(phone.link.messages("drive"))
+    answer = phone.said("drive_resume", big=True)
+    # Where even how it stands can't be told, it is locked.
+    assert answer == (OPEN if fails == "resume" else SHUT)
+    failing.clear()
+    assert phone.said("drive_resume", big=True) == OPEN
+    assert len(phone.link.messages("drive")) == before + 2
+
+
+def test_what_was_answered_isnt_again_if_the_rest_of_it_fails(phone, monkeypatch):
+    phone.on("car")
+    before = len(phone.link.messages("drive"))
+    monkeypatch.setattr(phone.brain.driving, "may_say_locked", lambda name: 1 / 0)
+    assert phone.said("drive_resume", big=False) == SHUT
+    # What needs no answer has none either.
+    monkeypatch.setattr(phone.brain.driving, "ask_for_key", lambda name: 1 / 0)
+    phone.link.say("drive_key", key=base64.b64encode(phone.key.spki).decode())
+    phone.said("drive_resume", big=False)
+    assert len(phone.link.messages("drive")) == before + 2
+
+
 def test_only_a_phone_has_a_drive(phone, connect):
     pi = connect(phone.brain, "bedroom", BEDROOM, machine="pi")
     session = connected(phone.brain)

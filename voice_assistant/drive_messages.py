@@ -13,7 +13,7 @@ import base64
 import logging
 import queue
 import threading
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from voice_assistant.actions import DRIVE_OVER
 from voice_assistant.driving import read_key
@@ -33,6 +33,9 @@ ONLY_ON_A_DRIVE = ("drive_ask", "drive_start", "drive_resume", "drive_ending")
 # What only locks big things, so is done though the phone has gone since saying it: dropped, it would leave them
 # unlocked for the phone's next connection.
 ONLY_LOCKS = ("drive_pause", "drive_end")
+
+# What a phone waits to be told how its drive stands after. It counts those, to know an answer from news.
+ANSWERED = ("drive_ask", "drive_start", "drive_resume", "drive_pause", "drive_end")
 
 
 class DriveMessages:
@@ -79,11 +82,14 @@ class DriveMessages:
         while satellite.connected:
             # Before the look, so one said in between wakes it again.
             satellite.drive_said.clear()
+            unanswered: List[str] = []
             try:
-                if self._take_one(session):
+                if self._take_one(session, unanswered):
                     continue
             except Exception:
                 logger.exception(f"Couldn't do what the {satellite.name} satellite said of its drive")
+                if unanswered:
+                    self._tell_after_all(satellite)
                 continue
             satellite.drive_said.wait(CHECK)
 
@@ -135,18 +141,30 @@ class DriveMessages:
         else:
             self.brain.driving.end(name)
 
-    def _take_one(self, session) -> bool:
+    def _tell_after_all(self, satellite) -> None:
+        """Answers a phone whose message couldn't be done, or it would take the next answer it gets for that one's."""
+        try:
+            self._tell(satellite)
+        except Exception:
+            # Whatever is wrong with the drive is wrong with this too. Locked is what costs nothing if it's untrue.
+            logger.exception(f"Couldn't say how the {satellite.name} satellite's drive stands")
+            satellite.send("drive", on=satellite.drive is not None, big=False)
+
+    def _take_one(self, session, unanswered: Optional[List[str]] = None) -> bool:
         """
         Does the next thing a phone said of its drive, and answers it.
 
         Args:
             session: The phone's session.
+            unanswered: An empty list, which has what it said in it for as long as the phone waits for its answer -
+                or None if nobody asks.
 
         Returns:
             Whether there was one.
         """
         satellite = session.satellite
         name, driving = satellite.name, self.brain.driving
+        unanswered = [] if unanswered is None else unanswered
         challenge = why = None
         joins = started = astray = False
         # Taken and done in one hold of the lock, so none is ever out of the queue and not yet done as a newer
@@ -158,6 +176,8 @@ class DriveMessages:
             except queue.Empty:
                 return False
             kind = message["type"]
+            if kind in ANSWERED:
+                unanswered.append(kind)
             if kind in ONLY_LOCKS:
                 if not self._not_replaced(session):
                     return True
@@ -221,6 +241,7 @@ class DriveMessages:
             satellite.send("drive_challenge", challenge=base64.b64encode(challenge).decode())
         else:
             self._tell(satellite, why)
+            unanswered.clear()
             if kind == "drive_resume":
                 self._say_locked(session, LOCKED_AGAIN if why else LOCKED)
         return True
