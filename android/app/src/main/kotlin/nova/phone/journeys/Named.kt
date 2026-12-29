@@ -65,7 +65,7 @@ private fun apart(latitude: Double, longitude: Double, place: Candidate): Double
  */
 fun pick(said: String, metres: Double, from: Spot, found: List<Candidate>): Candidate? {
     val words = wordsOf(said).ifEmpty { return null }
-    val places = found.filter { has(words, it) }
+    val places = found.filter { has(words, it) && apart(from.latitude, from.longitude, it) in metres / 10..metres }
     return places.firstOrNull()?.takeIf { first -> places.all { apart(first.latitude, first.longitude, it) <= SAME_PLACE } }
 }
 
@@ -92,7 +92,7 @@ class Placing(private val names: Names, private val later: (Long, () -> Unit) ->
      */
     fun place(way: Way, then: (Way?) -> Unit) {
         val from = near()
-        if (way.latitude != null || from == null) return then(way)
+        if (way.latitude != null || way.metres == null || from == null) return then(way)
         val found = mutableListOf<Candidate>()
         val boxes = listOf(boxAround(from.latitude, from.longitude), null)
         var left = boxes.size
@@ -110,7 +110,7 @@ class Placing(private val names: Names, private val later: (Long, () -> Unit) ->
             later(0) {
                 found += some
                 if (--left == 0) {
-                    val place = pick(way.name, way.metres ?: 0.0, from, found)
+                    val place = pick(way.name, way.metres, from, found)
                     end(if (place == null) way else Way(way.name, way.mode, place.latitude, place.longitude))
                 }
             }
@@ -118,7 +118,7 @@ class Placing(private val names: Names, private val later: (Long, () -> Unit) ->
     }
 
     /** The user has begun to say something else to Nova, so nothing is opened any more. */
-    fun callOff() {}
+    fun callOff() = drop()
 }
 
 /** Android's own, which asks Google on nearly every phone. */

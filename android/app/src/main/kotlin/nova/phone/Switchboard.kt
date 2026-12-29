@@ -320,6 +320,7 @@ class Switchboard(
             !talk.hearsWake() -> {}
             ringer.ringing -> ringer.dismiss()
             else -> {
+                onSpeaks()
                 wake()
                 if (!linked) event { hurry() }
             }
@@ -407,6 +408,7 @@ class Switchboard(
     fun tap(ask: (Boolean) -> Unit) = onTalk { tapped(ask) }
 
     private fun tapped(ask: (Boolean) -> Unit) {
+        onSpeaks()
         // What he says now is for the next link, which needn't wait for the last words on this one.
         if (lastWords) quitTalk()
         if (drive.parting != Parting.NONE) event { drive.leave() }

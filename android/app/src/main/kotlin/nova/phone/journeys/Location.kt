@@ -122,7 +122,8 @@ class Locating(
 
     private fun can(question: Question, spot: Spot, name: PlaceName?) = say(question, mapOf("latitude" to spot.latitude,
         "longitude" to spot.longitude, "accuracy" to spot.accuracy, "age" to spot.age) +
-        (if (name != null) mapOf("place" to name.whole) else emptyMap()))
+        (if (name != null) mapOf("place" to name.whole) else emptyMap()) +
+        (if (name?.town != null) mapOf("town" to name.town) else emptyMap()))
 
     private fun cannot(question: Question, problem: String) = say(question, mapOf("problem" to problem))
 
@@ -137,7 +138,7 @@ class Locating(
 /** What a place is called, by its [street] and [town], or by the first of its whole [address] where it has neither. */
 fun placeName(street: String?, town: String?, address: String?): PlaceName? {
     val parts = listOf(street, town).filterNot { it.isNullOrBlank() }.ifEmpty { address.orEmpty().split(",").take(2) }
-    return tidy(parts)?.let { PlaceName(it, null) }
+    return tidy(parts)?.let { PlaceName(it, tidy(listOf(town))) }
 }
 
 private fun tidy(parts: List<String?>): String? =

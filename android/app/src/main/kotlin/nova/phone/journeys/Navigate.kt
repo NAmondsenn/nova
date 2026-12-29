@@ -43,7 +43,8 @@ fun wayIn(fields: JSONObject): Pair<MapApp, Way>? {
     val name = fields.text("name")?.takeIf { it.isNotBlank() } ?: return null
     val latitude = fields.number("latitude")
     val longitude = fields.number("longitude")
-    return app to Way(name, fields.text("mode") ?: "driving", latitude.takeIf { longitude != null }, longitude.takeIf { latitude != null })
+    return app to Way(name, fields.text("mode") ?: "driving", latitude.takeIf { longitude != null }, longitude.takeIf { latitude != null },
+        fields.number("metres")?.takeIf { it > 0 })
 }
 
 /**
