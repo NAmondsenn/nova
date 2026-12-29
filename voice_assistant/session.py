@@ -3104,11 +3104,17 @@ class Session:
             seconds: How long to wait for one.
         """
         until = time.monotonic() + seconds
-        while self.satellite.wakes.empty():
+        while self.satellite.wakes.empty() and not self._open_feed_pressed():
             if time.monotonic() >= until or not self.satellite.connected:
                 return False
             time.sleep(TALKED_OVER_CHECK)
         return True
+
+    def _open_feed_pressed(self) -> bool:
+        """Whether the user has pressed since the listen began which is open for his next turn of a conversation."""
+        with self._open_lock:
+            feed = self._open_feed
+        return feed is not None and (feed.pressed or feed.cut_in.is_set())
 
     @staticmethod
     def _run_after(after: List[Callable[[], Dict]]) -> None:

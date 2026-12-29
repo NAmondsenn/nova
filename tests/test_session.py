@@ -9608,3 +9608,35 @@ def test_hey_nova_or_a_press_straight_after_the_time_keeps_the_way_from_being_op
     else:
         # It is still there, to be his next request.
         assert done == [] and satellite.wakes.get_nowait() is wake
+
+
+@pytest.mark.parametrize("press", ["ends the turn", "cuts in"])
+def test_a_press_while_a_conversation_hears_him_already_keeps_the_way_from_being_opened(
+        connect, make_session, monkeypatch, press):
+    # The listen for his next turn is open as the reply ends, with headphones on, so no wake is sent for it.
+    satellite, _ = connect(name="phone", machine="phone", push_to_talk=True, app=7, drive="walk")
+    session, feed, done = make_session(satellite), AudioFeed(), []
+    monkeypatch.setattr(session, "_say", lambda message, timeline=None, listen=False: None)
+    session._open_feed = feed
+    session.conversation = ScriptedConversation(Reply(
+        say="It's 24 minutes to Work.", after_heard=[lambda: done.append(True) or {"success": True}]))
+    threading.Timer(0.2, lambda: feed.end(pressed=True) if press == "ends the turn" else feed.cut_in.set()).start()
+    session._reply_to("Take me to work.", follow_up=False, timeline=FakeTimeline())
+    assert done == [] and session._open_feed is feed
+
+
+def test_on_a_walk_with_headphones_on_a_journey_is_on_foot_unless_he_says_otherwise(connect, make_session):
+    for drive, headphones, way in (("walk", True, "walking"), ("walk", False, "driving"), ("car", True, "driving"),
+                                   (None, True, "driving")):
+        satellite, _ = connect(name=f"phone-{drive}-{headphones}", machine="phone", push_to_talk=drive != "car", app=7,
+                               drive=drive)
+        session = make_session(satellite)
+        asked = []
+        session.actions.journeys = SimpleNamespace(ask=lambda place, mode, *args, **kwargs: asked.append(mode) or {
+            "success": True, "message": "The time."})
+        # They may come off, or go on, in the middle of it.
+        satellite.echo_unheard = headphones
+        session._reply_to("Take me to work.", follow_up=False, timeline=FakeTimeline())
+        session.actions.execute(Action("journey", {"place": "work"}, from_model=True))
+        session._reply_to("Take me to work by car.", follow_up=False, timeline=FakeTimeline())
+        assert asked == [way, way, "driving"]
