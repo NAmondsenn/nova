@@ -3653,8 +3653,9 @@ class ActionExecutor:
         "that, even in passing and without being asked ('I've started a new job at Tesco', "
         "'my sister's called Amy'), as well as when they say 'remember that...' - "
         "alongside answering them, not instead. Not for what you already know, one-off "
-        "requests, or passwords, codes or bank details, ever. 'I'll remember that' is "
-        "said for you, after your reply.",
+        "requests, or passwords, codes or bank details, ever. A complaint about something "
+        "you do ('you always ask me that') is never a wish for you to keep doing it: don't "
+        "remember it as one. 'I'll remember that' is said for you, after your reply.",
         needs="memory",
         required=["fact"],
         fact={

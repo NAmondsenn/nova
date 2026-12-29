@@ -182,6 +182,29 @@ def test_the_lights_go_straight_to_home_assistant(text, command, on, words, brig
                                                       "brightness": brightness})]
 
 
+@pytest.mark.parametrize("heard, said", [
+    ("Light song", "Lights on"), ("Light song.", "Lights on."), ("Light song, please.", "Lights on, please."),
+    ("The light song.", "The lights on."), ("Turn the light song.", "Turn the lights on."),
+    ("Switch the light song.", "Switch the lights on."), ("Turn light song.", "Turn lights on."),
+])
+def test_light_song_is_lights_on_misheard(heard, said):
+    # Claude asked each time whether a song or the lights were meant.
+    assert _actions(said)[0].params["on"] is True
+    assert _actions(heard) == _actions(said)
+
+
+@pytest.mark.parametrize("text", ["Play light song.", "Play the light song.", "Play light songs.", "Light songs.",
+                                  "What's the light song?", "Turn off the light song.", "Light song by Band."])
+def test_a_light_song_asked_for_as_music_isnt_the_lights(text):
+    lights = [action for action in _actions(text) or [] if action.tool == "control_home" and action.params.get("on")]
+    assert lights == []
+
+
+def test_light_song_in_answer_to_a_question_is_left_to_claude():
+    # As Conversation asks for it then: it may be the song Nova asked the name of.
+    assert LocalIntents(home=HOME).match("Light song.", only=["find_device"]) is None
+
+
 @pytest.mark.parametrize("text, direction, words", [
     ("Dim the lights.", "down", "the lights"),
     ("Brighten the lamp.", "up", "the lamp"),
