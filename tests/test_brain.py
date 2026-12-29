@@ -4216,8 +4216,8 @@ def test_places_are_searched_for_only_with_a_key_of_their_own(make_brain, home_a
     brain = make_brain(home_assistant=HOME_ASSISTANT)
     monkeypatch.setattr(brain.home, "country", lambda timeout: "GB")
     monkeypatch.setattr(brain_module.google_places, "search", lambda *args: args)
-    assert brain.journeys.find_places("Asda", (55.5, 3.25), 5000, 20) == (
-        "made-up-places-key", "Asda", (55.5, 3.25), 5000, 20, "GB")
+    assert brain.journeys.find_places("Asda", (55.5, 3.25), 5000, 20, True) == (
+        "made-up-places-key", "Asda", (55.5, 3.25), 5000, 20, "GB", True)
 
 
 def test_a_phone_and_a_mac_go_out_with_the_user_and_nothing_else_does(make_brain, home_assistant_token):

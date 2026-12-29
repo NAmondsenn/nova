@@ -75,7 +75,7 @@ A journey starts from home, or from where you are at a phone or a Mac ([Travels 
 - **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
 - **Anything else you name**, such as a park, a town or an address, Nova first asks Claude about, as speech to text writes names as they sound and Google finds some place for nearly any. Claude is told the town you are in, never your street or where on the map you are, and picks the place there which sounds like it, or else one further off. Leeds is Leeds wherever you are. Nova says its proper name, with its town if that isn't yours. A postcode goes to Google as you said it.
 - **"The closest Asda" or "the nearest petrol station"** needs [a Google Places key](#a-google-places-key).
-- **On foot over two hours, or by bike over four**, Nova asks first: "The nearest I found is Whitby, 5 hours on foot. Is that the one?" Say yes for the rest, or say which one: "No, the one in York."
+- **On foot over two hours, or by bike over four**, Nova asks first: "The nearest I found is Whitby, 5 hours on foot. Is that the one?" Say yes for the rest, or say which one: "No, the one in York." She asks the same where the closest shop she found isn't of the chain you said.
 
 A phone knows the town it is in. For your satellites at home, put yours in "Your town", on the settings page under Journeys. Without it Claude is told your country alone, and is likelier to pick a place far away. With no Claude key, or no answer within eight seconds, Google is asked with your words as they are.
 

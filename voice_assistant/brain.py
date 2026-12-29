@@ -2768,9 +2768,9 @@ class Brain:
                                  remember)
 
     def _find_places(self, text: str, near: Optional[Tuple[float, float]], radius: int,
-                     count: int) -> List[google_places.Found]:
+                     count: int, closest: bool) -> List[google_places.Found]:
         """Google's place search for Journeys, with Nova's key for it. Args and errors as google_places.search's."""
-        return google_places.search(self._places_key, text, near, radius, count, self._country())
+        return google_places.search(self._places_key, text, near, radius, count, self._country(), closest)
 
     def _say_article(self, satellite: Optional[str], text: str) -> bool:
         """

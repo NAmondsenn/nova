@@ -3,7 +3,8 @@ Place Names Module.
 
 Asks Claude which real place each name in a journey is, before Google is asked the way: speech to text writes names down
 as they sound, and Google finds some place for nearly anything. It only asks and reads the answer: when to ask, and
-what is done with a name, are for journeys.py.
+what is done with a name, are for journeys.py. Whether a place Google found is the one which was meant is told here as
+well, by the words of both names.
 
 It is asked in two small requests at once, as the user is waiting. The careful one thinks first and is right more often,
 but now and then takes over 4 seconds. The quick one doesn't think, and is there for when that happens.
@@ -15,9 +16,11 @@ the town nor the model's text is ever logged: only the kind of outcome.
 import json
 import logging
 import queue
+import re
 import threading
 import time
-from typing import Callable, Dict, List, NamedTuple, Optional
+import unicodedata
+from typing import Callable, Dict, List, NamedTuple, Optional, Set
 
 logger = logging.getLogger(__name__)
 
@@ -162,3 +165,84 @@ def ask(client, model: str, heard: List[str], town: str, country: Optional[str],
         logger.warning("The answer to which place was meant had not one for each name")
         return None
     return places
+
+
+# Words so many places' names have that sharing one says nothing.
+TELLS_NOTHING = {"the", "of", "and", "at", "in", "on", "st", "saint", "park", "street", "road", "lane", "hall", "station",
+                 "abbey", "church", "castle", "school", "hospital", "hotel", "museum", "stadium", "centre", "center",
+                 "shopping", "market", "square", "house", "university", "college", "airport", "library", "beach", "town",
+                 "city", "village", "central", "football", "ground", "railway", "train", "bus", "cinema", "theatre"}
+# Words a shop's name has beside its chain's and is still the shop: not "Pharmacy", "Opticians" or "Petrol".
+OF_A_SHOP = {"the", "and", "at", "in", "superstore", "supermarket", "hypermarket", "express", "local", "extra", "foodhall",
+             "store", "stores", "shop", "food", "metro", "simply", "coffee", "cafe", "restaurant"}
+
+
+def _spellings(name: str) -> List[List[str]]:
+    """A name's words, in small letters without accents: with the s of "Sainsbury's" or "St James's" and without it."""
+    plain = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char)).casefold()
+    plain = plain.replace("\u2019", "'").replace("&", " and ").replace("+", " and ")
+    ways = [re.findall(r"\w+", way.replace("'", "")) for way in (plain, re.sub(r"'s\b", "", plain))]
+    return ways[:1] if ways[0] == ways[1] else ways
+
+
+def _runs(words: List[str]) -> Set[str]:
+    """Each one to three words of a name which follow each other as one, as "Metro Centre" is "Metrocentre" too."""
+    return {"".join(words[first:last]) for first in range(len(words)) for last in range(first + 1, min(first + 3, len(words)) + 1)}
+
+
+def is_the_place(meant_as: str, found: str, town: str, in_town: bool) -> bool:
+    """
+    Whether a place which was found is the one which was meant, as far as their names tell.
+
+    Args:
+        meant_as: The proper name of the place meant.
+        found: The name of the one found.
+        town: The town the place is meant to be in, or "".
+        in_town: Whether the one found is in it.
+
+    Returns:
+        True if they share a word which tells, which is none of TELLS_NOTHING, the town's own or a number. A name with
+        no such word, "Town Hall", is another's whose name has all of it, or any of it in the right town.
+    """
+    towns = {word for way in _spellings(town) for word in way}
+    nothing = TELLS_NOTHING | towns
+    theirs = set().union(*map(_runs, _spellings(found)))
+    ways = _spellings(meant_as)
+    telling = {word for way in ways for word in way if word not in nothing and not word.isdigit()}
+    if telling:
+        # A name written as one word which the other has as two, or the other way about, is the same.
+        joined = {run for way in ways for run in _runs(way) if any(word in run for word in telling)}
+        return bool((telling | joined) & theirs)
+    own = set(ways[0])
+    return bool(own) and (own <= theirs or in_town and bool((own - towns - {"the", "of", "and", "at", "in", "on"}) & theirs))
+
+
+def of_the_chain(chain: str, found: str, address: str) -> Optional[bool]:
+    """
+    Whether a shop which was found is one of a chain's.
+
+    Args:
+        chain: The chain's name, "Marks & Spencer" or "M&S".
+        found: The shop's name.
+        address: Its address, whose words may be in the name too: "Asda Example Road".
+
+    Returns:
+        True for the chain's own shop, False for something else with its name in it - "Asda Pharmacy", "Boots Opticians"
+        - and None for one which isn't the chain's at all.
+    """
+    where = {word for way in _spellings(address) for word in way}
+    answers = [not [word for word in rest if word not in OF_A_SHOP and word not in where]
+               for wanted in _spellings(chain) for words in _spellings(found) for rest in _besides(wanted, words)]
+    return any(answers) if answers else None
+
+
+def _besides(chain: List[str], words: List[str]) -> List[List[str]]:
+    """The words of a shop's name besides the chain's, for each place in it the chain's name is at."""
+    def initials(name: List[str]) -> List[str]:
+        return [word if word == "and" else word[0] for word in name]
+
+    # "M&S" is Marks & Spencer, either way about. Without an "and" initials are too often something else.
+    short = "and" in chain
+    return [words[:first] + words[last:] for first in range(len(words)) for last in range(first + 1, len(words) + 1)
+            if "".join(words[first:last]) == "".join(chain)
+            or short and (words[first:last] == initials(chain) or initials(words[first:last]) == chain)]

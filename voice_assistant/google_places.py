@@ -21,6 +21,9 @@ FIELDS = "places.id,places.displayName,places.location,places.formattedAddress"
 TIMEOUT = (2, 3)
 # The widest circle Google searches round, in metres.
 WIDEST = 50000
+# How Google is to order the closest of a chain or a kind: by how far off each is. By None it gives the 20 which fit the
+# word best, and the closest may not be among them.
+CLOSEST_RANK: Optional[str] = "DISTANCE"
 
 
 class Found(NamedTuple):
@@ -32,7 +35,7 @@ class Found(NamedTuple):
 
 
 def search(key: str, text: str, near: Optional[Tuple[float, float]], radius: int, count: int,
-           country: Optional[str]) -> List[Found]:
+           country: Optional[str], closest: bool = False) -> List[Found]:
     """
     Searches for places by their name.
 
@@ -43,9 +46,10 @@ def search(key: str, text: str, near: Optional[Tuple[float, float]], radius: int
         radius: How far round that, in metres, at most WIDEST. Places outside it may be found as well.
         count: The most places to give, up to 20.
         country: The code of the country the home is in, or None.
+        closest: Whether it is the closest which are wanted, and not the likeliest.
 
     Returns:
-        The places, the likeliest first. Any with no name or no point is left out.
+        The places, the likeliest or the closest first. Any with no name or no point is left out.
 
     Raises:
         requests.RequestException: If Google couldn't be asked, or refused.
@@ -57,6 +61,8 @@ def search(key: str, text: str, near: Optional[Tuple[float, float]], radius: int
     if near is not None:
         asked["locationBias"] = {"circle": {"center": {"latitude": near[0], "longitude": near[1]},
                                             "radius": min(radius, WIDEST)}}
+        if closest and CLOSEST_RANK:
+            asked["rankPreference"] = CLOSEST_RANK
     response = requests.post(URL, json=asked, headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": FIELDS}, timeout=TIMEOUT)
     response.raise_for_status()
     answer = response.json()

@@ -55,6 +55,15 @@ def test_a_search_sends_the_words_the_place_round_which_and_asks_for_four_fields
                             "locationBias": {"circle": {"center": {"latitude": 55.5, "longitude": 3.25}, "radius": 50000}}}
 
 
+def test_the_closest_are_asked_for_by_how_far_they_are(google):
+    google.answer = FakeResponse({})
+    google_places.search("made-up-key", "Asda", NEAR, 5000, 20, "GB", closest=True)
+    assert google.posted[0][1]["json"]["rankPreference"] == google_places.CLOSEST_RANK == "DISTANCE"
+    # Which is from somewhere, so with nowhere to look round it is as ever.
+    google_places.search("made-up-key", "Asda, York", None, 5000, 20, "GB", closest=True)
+    assert "rankPreference" not in google.posted[1][1]["json"]
+
+
 def test_with_nowhere_to_search_round_and_no_country_neither_is_sent(google):
     google.answer = FakeResponse({})
     assert google_places.search("made-up-key", "Leeds", None, 50000, 1, None) == []

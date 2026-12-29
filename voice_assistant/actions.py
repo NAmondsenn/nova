@@ -17,10 +17,10 @@ both a description and the code to run it.
 import inspect
 import logging
 import os
+import queue
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -199,6 +199,9 @@ LET_ME_THINK = "Let me think about that."
 # many already.
 LET_ME_CHECK = "Let me check."
 SLOW_JOURNEY = 2.5
+# The most seconds a journey is worked out for, as he has long given up by then.
+LONGEST_JOURNEY = 20
+TOO_LONG = "That's taking too long. Try again in a moment."
 
 # What's said when the new-music playlist isn't there - before Nova's first morning making it,
 # see new_music.py - or isn't set, and when Spotify, which has none of it, is the player.
@@ -266,7 +269,7 @@ NOT_A_COMMAND = "\u200b"
 NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_over", "job"), ("hand_over", "about"),
               ("hand_over", "background"), ("hand_over", "understood"), ("stop_job", "about"), ("helper_jobs", "about"),
               # How far the user is from somewhere.
-              ("open_journey", "metres"), ("open_journey", "latitude"), ("open_journey", "longitude")}
+              ("journey_there", "known"), ("open_journey", "metres"), ("open_journey", "latitude"), ("open_journey", "longitude")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 
@@ -4051,8 +4054,8 @@ class ActionExecutor:
     def journey(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None, open_in=None):
         return self._journey_answer(place, mode, leave, arrive_at, day, start, open_in)
 
-    def _journey_answer(self, place, mode, leave, arrive_at, day, start, open_in, **sure) -> Dict:
-        """What a journey asked for here is answered with - sure is True once the user has said that it's the place."""
+    def _journey_answer(self, place, mode, leave, arrive_at, day, start, open_in, **known) -> Dict:
+        """What a journey asked for here is answered with - known is the one the user has said yes to, if he has."""
         phone = self._phone_asked_at()
         at_phone = {}
         if phone is not None:
@@ -4064,7 +4067,7 @@ class ActionExecutor:
         mode = mode or ("driving" if open_in == "waze" else self.usual_way())
         answer = self._said_if_slow(lambda: self.journeys.ask(
             place or "", mode, bool(leave), arrive_at or None, satellite=self.satellite, day=day or None,
-            start=start or None, **at_phone, **sure))
+            start=start or None, **at_phone, **known))
         opens = answer.pop("opens", None)
         if opens is not None:
             # Once the time has been said, as the map app may well talk over it - and not if he talks over that.
@@ -4080,18 +4083,35 @@ class ActionExecutor:
             work_out: Works it out.
 
         Returns:
-            What that gave. What it raised is raised here.
+            What that gave, or that it takes too long after LONGEST_JOURNEY - what it comes to then is let go of. What
+            it raised is raised here.
         """
-        if not self.asked_aloud():
-            return work_out()
-        with ThreadPoolExecutor(1, thread_name_prefix="journey") as pool:
-            answer = pool.submit(work_out)
-            if not wait([answer], timeout=SLOW_JOURNEY).done:
+        came: queue.SimpleQueue = queue.SimpleQueue()
+
+        def work() -> None:
+            try:
+                came.put((work_out(), None))
+            except Exception as e:
+                came.put((None, e))
+
+        began = time.monotonic()
+        threading.Thread(target=work, daemon=True, name="journey").start()
+        try:
+            answer, error = came.get(timeout=SLOW_JOURNEY)
+        except queue.Empty:
+            if self.asked_aloud():
                 try:
                     self.say_after(LET_ME_CHECK)
                 except Exception as e:
                     logger.warning(f"Could not say a line first: {type(e).__name__}")
-            return answer.result()
+            try:
+                answer, error = came.get(timeout=max(0, began + LONGEST_JOURNEY - time.monotonic()))
+            except queue.Empty:
+                logger.warning("A journey took too long to work out, so it was given up on")
+                return {"success": False, "message": TOO_LONG}
+        if error is not None:
+            raise error
+        return answer
 
     # Only ever run by the conversation, on the user's yes to "Is that the one?", asked of a place which is a very long
     # walk away.
@@ -4107,9 +4127,11 @@ class ActionExecutor:
         day={"type": "string", "description": "The day asked about."},
         start={"type": "string", "description": "Where from."},
         open_in={"type": "string", "description": "The map app to open it in, if they asked to be taken there."},
+        known={"type": "object", "description": "The journey they were asked about, as Journeys keeps it."},
     )
-    def journey_there(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None, open_in=None):
-        return self._journey_answer(place, mode, leave, arrive_at, day, start, open_in, sure=True)
+    def journey_there(self, place=None, mode=None, leave=None, arrive_at=None, day=None, start=None, open_in=None,
+                      known=None):
+        return self._journey_answer(place, mode, leave, arrive_at, day, start, open_in, known=known)
 
     def _open_way(self, phone, way: Dict, after: bool = False) -> Dict:
         """
@@ -4206,9 +4228,10 @@ class ActionExecutor:
         leave_by={"type": "number", "description": "When they need to leave, in epoch seconds."},
         watch={"type": "boolean", "description": "Whether the traffic is watched until then."},
         start={"type": "string", "description": "What the place it starts from is called, if one was named."},
+        his_alone={"type": "boolean", "description": "Whether it is the user's alone though it is from home."},
     )
     def set_leave_reminder(self, place=None, destination=None, origin=None, mode=None, arrive=None, leave_by=None,
-                           watch=None, start=None):
+                           watch=None, start=None, his_alone=None):
         # A reminder like any other, so one set at a push-to-talk satellite rings, and the traffic's changes are
         # said, on the always-on one it's handed to.
         ring = self._ring_on_satellite()
@@ -4217,7 +4240,7 @@ class ActionExecutor:
         return self._say_where_it_rings(
             self.journeys.remind(place or "", destination or "", origin or "zone.home", mode or "driving",
                                  float(arrive or 0), float(leave_by or 0), bool(watch), satellite=ring,
-                                 start=start or ""), ring)
+                                 start=start or "", **({"his_alone": True} if his_alone else {})), ring)
 
     # Notifications
 

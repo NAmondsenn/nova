@@ -5763,6 +5763,18 @@ def test_a_journey_which_takes_a_while_says_so_once_and_only_to_somebody_who_ask
     assert executor.execute(Action("journey", {"place": "whit bee"})).ok and len(said) == 1
 
 
+@pytest.mark.parametrize("aloud", [True, False])
+def test_a_journey_which_takes_too_long_is_given_up_on(monkeypatch, aloud):
+    monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.02)
+    monkeypatch.setattr(actions_module, "LONGEST_JOURNEY", 0.1)
+    done = threading.Event()
+    executor, said = _at_a_phone(journeys=SimpleNamespace(ask=lambda *args, **kwargs: done.wait(5)), aloud=aloud)
+    result = executor.execute(Action("journey", {"place": "whit bee"}))
+    done.set()
+    assert (result.ok, result.say) == (False, "That's taking too long. Try again in a moment.")
+    assert said == (["Let me check."] if aloud else [])
+
+
 def test_a_journey_worked_out_at_once_says_nothing_first_and_a_fault_in_one_is_the_tools_own():
     executor, said = _at_a_phone(journeys=PhoneJourneys())
     assert executor.execute(Action("journey", {"place": "work"})).ok and said == []
@@ -5805,6 +5817,17 @@ def test_a_yes_to_the_offer_opens_it_and_says_what_came_of_it_in_the_reply():
     assert not executor.execute(Action("open_journey", WAY, from_model=True)).ok and len(journeys.opened) == 1
 
 
+def test_the_reminder_to_leave_for_the_closest_shop_is_told_that_it_is_private():
+    asked = []
+    journeys = SimpleNamespace(remind=lambda *args, **kwargs: asked.append(kwargs) or {"success": True, "message": "Okay."})
+    executor = ActionExecutor(journeys=journeys, satellite="kitchen")
+    params = {"place": "Asda", "destination": "Asda, Example Road, Leeds", "origin": "zone.home", "mode": "driving",
+              "arrive": 1000.5, "leave_by": 900.5}
+    executor.execute(Action("set_leave_reminder", {**params, "his_alone": True}))
+    executor.execute(Action("set_leave_reminder", params))
+    assert [kwargs.get("his_alone", False) for kwargs in asked] == [True, False]
+
+
 def test_the_point_of_a_place_is_opened_and_is_in_no_log():
     journeys = PhoneJourneys()
     executor, _ = _at_a_phone(journeys=journeys)
@@ -5817,13 +5840,15 @@ def test_a_yes_to_is_that_the_one_asks_for_the_same_journey_again_and_opens_it_i
     answer = {"success": True, "message": "It's 5 hours to Whitby on foot.", "opens": Action("open_journey", WAY)}
     journeys = PhoneJourneys(answer)
     executor, _ = _at_a_phone(journeys=journeys)
-    result = executor.execute(Action("journey_there", {"place": "whit bee", "mode": "walking", "open_in": "best"}))
+    there = Action("journey_there", {"place": "whit bee", "mode": "walking", "open_in": "best", "known": "the trip, 55.6"})
+    result = executor.execute(there)
+    assert "55.6" not in str(there.for_log())
     assert journeys.asked[-1][:2] == ("whit bee", "walking")
-    assert journeys.kwargs[-1]["sure"] is True and journeys.kwargs[-1]["open_in"] == "best"
+    assert journeys.kwargs[-1]["known"] == "the trip, 55.6" and journeys.kwargs[-1]["open_in"] == "best"
     assert result.if_heard and result.after_said()["success"] and len(journeys.opened) == 1
-    # A journey asked for in the first place is never sure, and Claude can't say that it is.
-    executor.execute(Action("journey", {"place": "whit bee", "sure": True}, from_model=True))
-    assert "sure" not in journeys.kwargs[-1]
+    # Claude can't say that a place is the one.
+    executor.execute(Action("journey", {"place": "whit bee", "known": "that"}, from_model=True))
+    assert "known" not in journeys.kwargs[-1]
     assert not executor.execute(Action("journey_there", {"place": "whit bee"}, from_model=True)).ok
 
 

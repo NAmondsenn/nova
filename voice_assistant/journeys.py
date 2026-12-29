@@ -54,7 +54,7 @@ import math
 import re
 import threading
 import time as clock_time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 
@@ -68,7 +68,7 @@ from voice_assistant.config import CHOICES, limit_problem
 from voice_assistant.google_calendar import READ_FAILURES, SignInNeeded, _as_said, _sign_in_said
 from voice_assistant.google_places import WIDEST, Found
 from voice_assistant.home_assistant import ANY_ENTITY, HomeAssistant, NoJourneys, NotAllowed, journey_place
-from voice_assistant.place_names import Meant
+from voice_assistant.place_names import Meant, is_the_place, of_the_chain
 from voice_assistant.protocol import JOURNEY_APPS
 
 # Logger setup
@@ -109,10 +109,18 @@ SEARCHES_A_MONTH = 1000
 # How far round the user, in metres, the closest of a chain or a kind is looked for first, and how many are looked at.
 CLOSE = 5000
 MOST_CLOSE = 20
+# How many places are looked through for the one a name was meant as.
+MOST_FOUND = 5
+# How long, in seconds, a journey's time stands for a yes to "Is that the one?", before it is worked out again.
+TIME_STANDS = 120
 # A journey longer than this, in seconds, to a place said by name is most likely to another place than was meant.
 TOO_LONG = {"walking": 2 * 3600, "cycling": 4 * 3600}
 # A postcode, which is nothing to put right.
 POSTCODE = re.compile(r"[a-z]{1,2}[0-9][a-z0-9]? ?[0-9][a-z]{2}|[0-9]{4,6}", re.IGNORECASE)
+# One at the end of an address's town, which for a town itself may be its first half alone: "Whitby YO21".
+AFTER_TOWN = re.compile(r"\s*\b(?:[a-z]{1,2}[0-9][a-z0-9]?(?: ?[0-9][a-z]{2})?|[0-9]{4,6})$", re.IGNORECASE)
+# What comes between a town's short name and the rest of it: "Stoke-on-Trent".
+AFTER_PARTS = ("upon", "on", "under", "in", "by", "le", "next")
 # Words which ask for the closest of several, wherever that is.
 CLOSEST = re.compile(r"\b(?:closest|nearest|nearby|near me)\b", re.IGNORECASE)
 # How Google shortens the last word of a street, and other words which one ends in: "on Example Road", but "at
@@ -294,6 +302,8 @@ class _End:
             which was searched for.
         named: Whether it was said by name and is no zone.
         closest: Whether it is the closest of a chain or a kind.
+        short: What a reminder calls it, for the closest one: the chain alone, as which shop it is says where he is.
+        doubtful: Whether he is asked if it is the one however near it is, as it is none of the chain he said.
     """
     kept: str
     said: str = ""
@@ -301,6 +311,13 @@ class _End:
     point: Optional[Tuple[float, float]] = None
     named: bool = False
     closest: bool = False
+    short: str = ""
+    doubtful: bool = False
+
+    @property
+    def called(self) -> str:
+        """What a reminder calls it."""
+        return self.short or self.said
 
     @property
     def asked(self) -> str:
@@ -310,10 +327,28 @@ class _End:
 
 @dataclass(frozen=True)
 class _Trip:
-    """A journey: where from and where to, and what asks for it again once the user is sure of the place, if he isn't."""
+    """
+    A journey whose ends are settled, which a yes to "Is that the one?" goes on from as it is.
+
+    Attributes:
+        start: Where from.
+        to: Where to.
+        asked: What was asked, as the params of journey_there.
+        sure: Whether he isn't to be asked if it is the one: he has said so, or nobody is there to say.
+        private: Whether what is said of it is his alone, as it is from where he is or says which shop is the closest.
+        measured: Whether it is from where the phone is, so that the phone can measure against its length.
+        note: What is to be said of where it is from.
+        found: The journey, if it has been worked out, and when, by time.monotonic().
+    """
     start: _End
     to: _End
-    again: Optional[Action] = None
+    asked: Dict = field(default_factory=dict)
+    sure: bool = False
+    private: bool = False
+    measured: bool = False
+    note: str = ""
+    found: Optional[Dict] = None
+    found_at: float = 0.0
 
     @property
     def way(self) -> str:
@@ -326,14 +361,21 @@ def _clean(words: str) -> str:
 
 
 def _same_town(one: str, other: str) -> bool:
-    """Whether two names are of one town: "Stoke" is "Stoke-on-Trent"."""
-    first, second = (set(re.findall(r"\w+", town.casefold())) for town in (one, other))
-    return bool(first and second) and (first <= second or second <= first)
+    """Whether two names are of one town: "Stoke" is "Stoke-on-Trent", but "Newport" isn't "Newport Pagnell"."""
+    def words(town: str) -> List[str]:
+        return re.findall(r"\w+", re.sub(r"^city of ", "", town.casefold()))
+
+    def short(town: List[str]) -> List[str]:
+        return next((town[:place] for place, word in enumerate(town) if place and word in AFTER_PARTS), town)
+
+    first, second = words(one), words(other)
+    return bool(first and second) and (first == second or first == short(second) or second == short(first))
 
 
-def _plain(name: str) -> str:
-    """A name's letters and digits alone, to look for a chain's in: "B&Q" is in "B & Q Leeds"."""
-    return re.sub(r"[\W_]", "", name).casefold()
+def _in_full(name: str) -> str:
+    """A name with its last word as it's said, where Google shortens a street's: "10 Example Rd"."""
+    first, _, last = name.rpartition(" ")
+    return f"{first} {STREETS.get(last, last)}" if first else name
 
 
 def _apart(one: Tuple[float, float], other: Tuple[float, float]) -> float:
@@ -354,15 +396,19 @@ def _where(address: str) -> Tuple[str, str, str]:
     parts = [_clean(part) for part in address.split(",")]
     if parts[-1] in ("UK", "United Kingdom"):
         parts.pop()
-    parts = [part for part in (re.sub(rf"\s*(?:{POSTCODE.pattern})$", "", part, flags=re.IGNORECASE) for part in parts) if part]
+    while parts:
+        # The postcode is after the town, or a part of its own.
+        parts[-1] = AFTER_TOWN.sub("", parts[-1])
+        if parts[-1]:
+            break
+        parts.pop()
+    parts = [part for part in parts if part]
     if not parts:
         return "", "", ""
     town = parts[-1]
     if len(parts) == 1:
         return f" in {town}", "", town
-    street = re.sub(r"^\d+\w?(?:\s?[-\u2013/]\s?\d+\w?)?\s+", "", parts[-2])
-    first, _, last = street.rpartition(" ")
-    street = f"{first} {STREETS.get(last, last)}".strip() if first else street
+    street = _in_full(re.sub(r"^\d+\w?(?:\s?[-\u2013/]\s?\d+\w?)?\s+", "", parts[-2]))
     return f" {'on' if street.split()[-1] in STREET_ENDS else 'at'} {street}", street, town
 
 
@@ -472,7 +518,8 @@ class Journeys:
                  goes_out: Callable[[str], bool] = lambda satellite: False,
                  places_meant: Callable[[List[str], str, Callable[[List[Meant]], None]],
                                         Optional[List[Meant]]] = lambda heard, town, remember: None,
-                 find_places: Optional[Callable[[str, Optional[Tuple[float, float]], int, int], List[Found]]] = None):
+                 find_places: Optional[Callable[[str, Optional[Tuple[float, float]], int, int, bool],
+                                                List[Found]]] = None):
         """
         Args:
             home: HomeAssistant.
@@ -588,12 +635,13 @@ class Journeys:
             self.store.keep(lambda new: new.update(month=month, requests=count + 1), "count of journeys asked")
         return self.home.journey(origin, destination, HOME_MODES.get(mode, mode), departure)
 
-    def _search(self, text: str, near: Optional[Tuple[float, float]], radius: int, count: int) -> List[Found]:
+    def _search(self, text: str, near: Optional[Tuple[float, float]], radius: int, count: int,
+                closest: bool = False) -> List[Found]:
         """
         Searches Google for places, and counts it.
 
         Args:
-            text, near, radius, count: As google_places.search has them.
+            text, near, radius, count, closest: As google_places.search has them.
 
         Raises:
             _Refused: If there is no key for it, this month's searches have reached SEARCHES_A_MONTH, or it failed.
@@ -609,7 +657,7 @@ class Journeys:
             # Counted before it's asked, as a journey is.
             self.store.keep(lambda new: new.update(search_month=month, searches=count_now + 1), "count of searches")
         try:
-            return self.find_places(text, near, radius, count)
+            return self.find_places(text, near, radius, count, closest)
         except (requests.RequestException, ValueError) as e:
             # The status says a key which Google won't take from it being down.
             status = getattr(getattr(e, "response", None), "status_code", "")
@@ -619,7 +667,7 @@ class Journeys:
     def ask(self, place: str, mode: str = "driving", leave: bool = False, arrive_at: Optional[str] = None,
             satellite: Optional[str] = None, now: Optional[datetime] = None, day: Optional[str] = None,
             offer: bool = True, start: Optional[str] = None, phone=None, open_in: Optional[str] = None,
-            settled: Collection[str] = (), sure: bool = False) -> Dict:
+            settled: Collection[str] = (), known: Optional[_Trip] = None) -> Dict:
         """
         How long a journey takes, or when to leave for it - or, asked to be taken there, that and the way opened.
 
@@ -644,7 +692,8 @@ class Journeys:
                 usual one for the mode. None if only the time was asked.
             settled: The destinations, in lower case, whose way he has had opened or turned down on this drive or
                 walk, which isn't offered again.
-            sure: Whether he has said yes to "Is that the one?", so the place isn't asked about again.
+            known: The journey he has said yes to "Is that the one?" of, as journey_there's params have it. Nothing of
+                where from and where to is then worked out again, nor how long it takes if that was a moment ago.
 
         Returns:
             Dict with 'success' and the 'message' to say - never a time to leave unless it was
@@ -655,68 +704,96 @@ class Journeys:
             long walk or cycle off it is "Is that the one?" instead, with the Action which gives all that on a yes.
         """
         now = (now or datetime.now()).astimezone()
-        # Whether it is from where the user is, whether from where the phone is, and whether which place it is is his alone.
-        from_user, from_phone, closest, note = False, False, False, ""
+        private = False
         try:
             if mode not in HOME_MODES:
                 raise _Refused("I can only work out journeys by car, on foot, by bike or by public transport.")
-            to = self._place(place or "")
-            begin = None if start is None or _zone_key(start) in HERE else self._place(start, WHERE_FROM, NOT_CAUGHT_FROM)
-            by_name = to.named or begin is not None and begin.named
-            # It is home, so the reminder to leave is watched for the traffic, which one from the phone can't be.
-            leaves_home = begin is None and leave and phone is not None and phone.said_home
-            here = None
-            if phone is not None and self.travels(satellite) and (
-                    begin is None and not leaves_home or by_name and not (leaves_home and self._setting("town"))):
-                # Its town is looked up only for a name to be put right by.
-                here = phone.ask_where(name=True) if by_name else phone.ask_where()
-            if leaves_home:
-                begin, from_phone = _End("zone.home"), True
-            elif begin is None:
-                begin, note = self._origin(satellite, phone, here)
-                from_user = begin.kept != "zone.home"
-                # And by the phone itself, so that a distance from there is one it can measure against.
-                from_phone = begin.point is not None
-            if by_name:
-                begin, to = self._put_right(begin, to, *self._round_here(satellite, phone, here))
-            closest = to.closest or begin.closest
-            # A yes to "Is that the one?" is to the place he was told of, and not to what its name comes to by then.
-            asked = {"place": to.kept if to.named and not to.closest else place, "mode": mode, "leave": leave,
-                     "arrive_at": arrive_at, "day": day,
-                     "start": begin.kept if begin.named and not begin.closest else start, "open_in": open_in}
-            trip = _Trip(begin, to, None if sure or not offer else Action(
-                "journey_there", {name: value for name, value in asked.items() if value}))
-            if to.kept.casefold() == begin.kept.casefold() and begin.said:
-                answer = {"success": True, "message": SAME_PLACE}
-            elif to.kept == begin.kept and phone is not None and open_in:
-                # A phone which doesn't travel starts from home as Google is asked, and he may be anywhere.
-                answer = {"success": True, "message": OPENING_IT, "opens": self._way_there(to, mode, open_in)}
-            elif to.kept == begin.kept:
-                # "How long to get home?" from home: there's nothing to ask Google.
-                answer = {"success": True, "message": ALREADY_THERE}
-            elif phone is not None and open_in and not begin.said:
-                answer = self._take_there(trip, mode, open_in, from_phone)
-            elif not leave or mode == "transit":
-                found = self._google(trip, mode)
-                words, metres = self._time_words(found, mode, trip.way), found["metres"]
-                answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
-                if phone is not None and not begin.said:
-                    answer.update(self._offer_way(to, mode, metres if from_phone else None, settled))
+            if known is not None:
+                trip = replace(known, sure=True)
             else:
-                answer = self._leave(trip, mode, arrive_at, day, satellite, now, offer)
-                metres = answer.pop("metres", None)
-                if phone is not None and not begin.said and SO_LEAVE_NOW in answer["message"]:
-                    answer.update(self._offer_way(to, mode, metres if from_phone else None, settled))
+                trip = self._settle(place or "", start, leave, satellite, phone)
+                asked = {"place": place, "mode": mode, "leave": leave, "arrive_at": arrive_at, "day": day, "start": start,
+                         "open_in": open_in}
+                trip = replace(trip, asked={name: value for name, value in asked.items() if value}, sure=not offer)
+            private = trip.private
+            answer = self._answer(trip, mode, leave, arrive_at, satellite, now, day, offer, phone, open_in, settled)
             if answer["message"] != ALREADY_THERE:
-                answer["message"] = _with_note(answer["message"], note)
+                answer["message"] = _with_note(answer["message"], trip.note)
         except _Refused as refused:
             answer = refused.answer
-        if from_user or closest:
-            # How far the user is from a place says where they are, which Claude's history - sent to Anthropic
-            # with every later request - is never told: the answer is the user's alone, as where their phone is.
-            # So does which shop is the closest.
-            answer = {**answer, "private": True}
+        # How far the user is from a place says where they are, which Claude's history - sent to Anthropic
+        # with every later request - is never told: the answer is the user's alone, as where their phone is.
+        # So does which shop is the closest.
+        return {**answer, "private": True} if private else answer
+
+    def _settle(self, place: str, start: Optional[str], leave: bool, satellite: Optional[str], phone) -> _Trip:
+        """
+        Where a journey is from and to, each place said by name put right and found. Args as ask's.
+
+        Raises:
+            _Refused: If either can't be told, with the answer private if it is from where the user is.
+        """
+        to = self._place(place)
+        begin = None if start is None or _zone_key(start) in HERE else self._place(start, WHERE_FROM, NOT_CAUGHT_FROM)
+        by_name = to.named or begin is not None and begin.named
+        # It is home, so the reminder to leave is watched for the traffic, which one from the phone can't be.
+        leaves_home = begin is None and leave and phone is not None and phone.said_home
+        here = None
+        if phone is not None and self.travels(satellite) and (
+                begin is None and not leaves_home or by_name and not (leaves_home and self._setting("town"))):
+            # Its town is looked up only for a name to be put right by.
+            here = phone.ask_where(name=True) if by_name else phone.ask_where()
+        from_user, note = False, ""
+        if leaves_home:
+            begin = _End("zone.home")
+        elif begin is None:
+            begin, note = self._origin(satellite, phone, here)
+            from_user = begin.kept != "zone.home"
+        # And by the phone itself, so that a distance from there is one it can measure against.
+        measured = leaves_home or begin.kept == FROM_THE_PHONE and begin.point is not None
+        if by_name:
+            try:
+                begin, to = self._put_right(begin, to, *self._round_here(satellite, phone, here))
+            except _Refused as refused:
+                if from_user:
+                    refused.answer["private"] = True
+                raise
+        return _Trip(begin, to, private=from_user or to.closest or begin.closest, measured=measured, note=note)
+
+    def _answer(self, trip: _Trip, mode: str, leave: bool, arrive_at: Optional[str], satellite: Optional[str], now: datetime,
+                day: Optional[str], offer: bool, phone, open_in: Optional[str], settled: Collection[str]) -> Dict:
+        """What is said of a journey whose ends are settled. Args and what it gives as ask's."""
+        begin, to = trip.start, trip.to
+        doubtful = next((end for end in (to, begin) if end.doubtful), None)
+        if doubtful is not None and not trip.sure:
+            raise _Refused(f"The nearest I found is {doubtful.said}.{IS_THAT_IT}", success=True, ask_first=self._to_say_yes_to(trip))
+        if to.kept.casefold() == begin.kept.casefold() and begin.said:
+            answer = {"success": True, "message": SAME_PLACE}
+        elif to.kept == begin.kept and phone is not None and open_in:
+            # A phone which doesn't travel starts from home as Google is asked, and he may be anywhere.
+            answer = {"success": True, "message": OPENING_IT, "opens": self._way_there(to, mode, open_in)}
+        elif to.kept == begin.kept:
+            # "How long to get home?" from home: there's nothing to ask Google.
+            answer = {"success": True, "message": ALREADY_THERE}
+        elif phone is not None and open_in and not begin.said:
+            answer = self._take_there(trip, mode, open_in)
+        elif not leave or mode == "transit":
+            found = self._google(trip, mode)
+            words, metres = self._time_words(found, mode, trip.way), found["metres"]
+            answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
+            if phone is not None and not begin.said:
+                answer.update(self._offer_way(to, mode, metres if trip.measured else None, settled))
+        else:
+            answer = self._leave(trip, mode, arrive_at, day, satellite, now, offer)
+            metres = answer.pop("metres", None)
+            if phone is not None and not begin.said and SO_LEAVE_NOW in answer["message"]:
+                answer.update(self._offer_way(to, mode, metres if trip.measured else None, settled))
         return answer
+
+    @staticmethod
+    def _to_say_yes_to(trip: _Trip) -> Action:
+        """What a yes to "Is that the one?" does."""
+        return Action("journey_there", {**trip.asked, "known": trip})
 
     @staticmethod
     def _way_there(to: _End, mode: str, app: str = "best", metres: Optional[int] = None) -> Action:
@@ -745,11 +822,11 @@ class Journeys:
         opens = self._way_there(to, mode, metres=metres)
         return {"question": f"Shall I open it in {APP_NAMES[opens.params['app']]}?", "ask_first": opens}
 
-    def _take_there(self, trip: _Trip, mode: str, app: str, from_phone: bool) -> Dict:
+    def _take_there(self, trip: _Trip, mode: str, app: str) -> Dict:
         """
         The answer to "take me to ...": the time in one short sentence, and the way opened once that is said. A
         time which can't be had doesn't keep it from being opened, as the map app works out its own - but a place
-        Google finds no way to does. With from_phone the origin is where the phone says it is.
+        Google finds no way to does.
         """
         metres = None
         try:
@@ -760,7 +837,7 @@ class Journeys:
             if found is None:
                 raise _Refused(f"I couldn't find a way {trip.way}.")
             self._ask_if_far(trip, mode, found)
-            metres = found["metres"] if from_phone else None
+            metres = found["metres"] if trip.measured else None
             by = BY.get(mode, "")
             said = f"It's {format_duration(_minutes(found['seconds']) * 60)} {trip.way}{by}."
         opens = self._way_there(trip.to, mode, app, metres)
@@ -953,7 +1030,7 @@ class Journeys:
             Both, one which Claude had no answer for as it was.
 
         Raises:
-            _Refused: If the closest of a chain or a kind can't be found.
+            _Refused: If the closest of a chain or a kind can't be found, or the start it is to be close to.
         """
         ends = [end for end in (begin, to) if end.named]
         meant = {end.kept: self._known(end.kept, town) for end in ends}
@@ -972,16 +1049,23 @@ class Journeys:
         if meant.get(to.kept):
             if begin.said:
                 # The closest one to where he sets off, which he needn't be at.
-                near = begin.point or (self._spot(begin.kept) if not begin.named else None) or near
+                off = begin.point or (self._spot(begin.kept) if not begin.named else None)
+                if off is None and self.find_places is not None and meant[to.kept].what != "place" and not meant[to.kept].town:
+                    # One close to where he is now would be said as if it were the one he asked for.
+                    raise _Refused(f"I couldn't find {begin.said} to look round.")
+                near = off or near
             to = self._find(to, meant[to.kept], town, near)
         return begin, to
 
     def _known(self, words: str, town: str) -> Optional[Meant]:
         """What a name was meant as, if that needs no asking: Claude's before, or with its town after a comma."""
         name, _, there = words.rpartition(",")
-        if name and there.strip() and not CLOSEST.search(words) and any(char.isalpha() for char in there):
+        there = there.strip()
+        # A town has no number in its name, as the end of "Flat 2, 10 Example Road" has, and is no street.
+        if (name and there and not CLOSEST.search(words) and limit_problem("journeys", "town", there) is None
+                and there.split()[-1].capitalize() not in STREET_ENDS):
             # Put right by Claude's journey tool, which gives the town only where the user did.
-            return Meant(name.strip(), there.strip(), "", "place")
+            return Meant(name.strip(), there, "", "place")
         return self._came_to.get((_zone_key(words), town.casefold()))
 
     def _find(self, end: _End, place: Meant, town: str, near: Optional[Tuple[float, float]]) -> _End:
@@ -1003,13 +1087,27 @@ class Journeys:
         if not text or ANY_ENTITY.fullmatch(text.lower()):
             return end
         try:
-            found = self._search(text, near, WIDEST, 1) if self.find_places is not None else []
+            found = self._search(text, near, WIDEST, MOST_FOUND) if self.find_places is not None else []
         except _Refused:
             # Google Maps takes the name as well.
             found = []
-        name = (_clean(found[0].name) if found else "") or _clean(place.name)
-        there = "" if _same_town(place.town, town) else _clean(place.town)
-        return _End(text, f"{name}, {there}" if there else name, end.activity, found[0][2:] if found else None, named=True)
+        # Each with the town it is in, by its address. The first may have nothing of the name but "park".
+        towns = [(each, _where(each.address)[2]) for each in found]
+        towns = [(each, its) for each, its in towns
+                 if is_the_place(place.name, each.name, place.town, _same_town(its, place.town))]
+        one, there = next((pair for pair in towns if _same_town(pair[1], place.town)), towns[0] if towns else (None, ""))
+        if one is None:
+            name, there, point = _clean(place.name), place.town, None
+        else:
+            name, point = _clean(one.name) or _clean(place.name), one[2:]
+            if place.town and there and not _same_town(there, place.town):
+                # It isn't in the town Claude took it to be in, and is called by the one it is.
+                text = _clean(f"{place.name}, {there}")
+            there = there or place.town
+        name = _in_full(name)
+        # A town goes by its name, whatever Google has it in, and one in the town he is in without that.
+        there = "" if not place.town or _same_town(there, town) else _clean(there)
+        return _End(text, f"{name}, {there}" if there else name, end.activity, point, named=True)
 
     def _closest(self, end: _End, place: Meant, town: str, near: Optional[Tuple[float, float]]) -> _End:
         """The closest of a chain or a kind, by the straight line to it. Args and errors as _find's."""
@@ -1018,16 +1116,20 @@ class Journeys:
         there = place.town or ("" if near else town)
         if near is None and not there:
             raise _Refused(WHERE_ARE_YOU)
-        found = self._search(f"{place.name}, {there}" if there else place.name, near, CLOSE, MOST_CLOSE)
-        if place.what == "chain":
-            # Google gives its rivals too where it has few of them.
-            found = [each for each in found if _plain(place.name) in _plain(each.name)]
+        found = self._search(f"{place.name}, {there}" if there else place.name, near, CLOSE, MOST_CLOSE, closest=True)
         if not found:
             raise _Refused(f"I couldn't find any {_clean(place.name)} {f'in {_clean(place.town)}' if place.town else 'near you'}.")
+        doubtful = False
+        if place.what == "chain":
+            # Google gives its rivals too where it has few of them, and its pharmacies.
+            its = [(each, of_the_chain(place.name, each.name, each.address)) for each in found]
+            shops = [each for each, own in its if own] or [each for each, own in its if own is not None]
+            found, doubtful = shops or found, not shops
         one = min(found, key=lambda each: _apart(near, each[2:])) if near else found[0]
         name, (where, street, part) = _clean(one.name) or _clean(place.name), _where(one.address)
         said = f"{'' if name.lower().startswith('the ') else 'the '}{name}{where}"
-        return _End(_clean(", ".join(filter(None, (name, street, part)))), said, end.activity, one[2:], named=True, closest=True)
+        return _End(_clean(", ".join(filter(None, (name, street, part)))), said, end.activity, one[2:], named=True,
+                    closest=True, short=_clean(place.name), doubtful=doubtful)
 
     def _origin(self, satellite: Optional[str], phone, here: Optional[Dict]) -> Tuple[_End, str]:
         """
@@ -1074,7 +1176,9 @@ class Journeys:
 
     def _google(self, trip: _Trip, mode: str, departure: Optional[str] = None,
                 none_is_refused: bool = True) -> Optional[Dict]:
-        """A journey through look, its failures made into the answers which say so."""
+        """A journey through look, its failures made into the answers which say so - or as it was a moment ago."""
+        if departure is None and trip.found is not None and clock_time.monotonic() - trip.found_at < TIME_STANDS:
+            return trip.found
         try:
             found = self.look(trip.start.asked, trip.to.asked, mode, departure)
         except (OverCap, NoJourneys, NotAllowed, ValueError, requests.RequestException) as e:
@@ -1085,8 +1189,7 @@ class Journeys:
             self._ask_if_far(trip, mode, found)
         return found
 
-    @staticmethod
-    def _ask_if_far(trip: _Trip, mode: str, found: Dict) -> None:
+    def _ask_if_far(self, trip: _Trip, mode: str, found: Dict) -> None:
         """
         Asks whether a place said by name is the one, where it is so long a walk or a cycle that another of the name
         was most likely meant.
@@ -1095,10 +1198,10 @@ class Journeys:
             _Refused: With the question, and the Action a yes to it runs.
         """
         far = trip.to if trip.to.named else trip.start
-        if trip.again is not None and far.named and found["seconds"] > TOO_LONG.get(mode, math.inf):
+        if not trip.sure and far.named and found["seconds"] > TOO_LONG.get(mode, math.inf):
             duration = format_duration(_minutes(found["seconds"]) * 60)
             raise _Refused(f"The nearest I found is {far.said}, {duration}{BY[mode]}.{IS_THAT_IT}", success=True,
-                           ask_first=trip.again)
+                           ask_first=self._to_say_yes_to(replace(trip, found=found, found_at=clock_time.monotonic())))
 
     def _distance(self, metres: int) -> str:
         """A distance as it's said: to a tenth under 10, else whole, in the unit chosen."""
@@ -1198,7 +1301,7 @@ class Journeys:
                 else:
                     activity, arrival = found[1], found[2]
         found = self._google(trip, mode)
-        place, start, way = trip.to.said, trip.start.said, trip.way
+        start, way = trip.start.said, trip.way
         if arrival is None:
             return {"success": True, "message": before + self._time_words(found, mode, way) + after}
         minutes, buffer = _minutes(found["seconds"]), timedelta(minutes=self._setting("buffer_minutes"))
@@ -1230,25 +1333,28 @@ class Journeys:
         if later and offer and self.clock is not None:
             # One reminder for one arrival: asked again, it's told when the one already set rings, not offered
             # another. One which rings after this arrival is for a later one.
-            leaving = "" if trip.start.kept == "zone.home" else start
-            rings = self.clock.reminder_due(_label(place, leaving))
+            leaving = "" if trip.start.kept == "zone.home" else trip.start.called
+            rings = self.clock.reminder_due(_label(trip.to.called, leaving))
             if rings is not None and rings <= arrival.timestamp():
                 set_for = _when(datetime.fromtimestamp(rings).astimezone(), now)
                 answer["message"] += f" Your reminder's set for {set_for}."
                 return answer
             # No point is kept for a reminder: neither the user's, of which it needs no more than that it was theirs,
             # nor a place's which was searched for.
-            params = {"place": place, "destination": trip.to.kept, "origin": trip.start.kept, "mode": mode,
+            params = {"place": trip.to.called, "destination": trip.to.kept, "origin": trip.start.kept, "mode": mode,
                       "arrive": arrival.timestamp(), "leave_by": leave_by.timestamp(),
                       "watch": mode == "driving" and trip.start.kept == "zone.home"}
             if leaving:
                 params["start"] = leaving
+            if trip.to.closest or trip.start.closest:
+                params["his_alone"] = True
             answer["message"] += OFFER
             answer["ask_first"] = Action("set_leave_reminder", params)
         return answer
 
     def remind(self, place: str, destination: str, origin: str, mode: str, arrive: float, leave_by: float,
-               watch: bool, satellite: Optional[str] = None, now: Optional[datetime] = None, start: str = "") -> Dict:
+               watch: bool, satellite: Optional[str] = None, now: Optional[datetime] = None, start: str = "",
+               his_alone: bool = False) -> Dict:
         """
         Sets the reminder to leave, on the user's yes to "Want a reminder?" - the params of the
         Action ask offered - and, for a drive from home, keeps it to be watched for the traffic.
@@ -1265,6 +1371,7 @@ class Journeys:
             satellite: The satellite it rings on, the one it was asked on.
             now: The time now, local - only given by the tests.
             start: What the place it starts from is called, if one other than home was named.
+            his_alone: Whether it is private though it is from home, as for the closest of a chain or a kind.
 
         Returns:
             Dict with 'success' and the 'message' to say: "I'll remind you at 8:15." - or the
@@ -1273,7 +1380,7 @@ class Journeys:
             arrival, is how far away they are.
         """
         now = (now or datetime.now()).astimezone()
-        private = origin == FROM_THE_PHONE or origin.startswith("person.")
+        private = his_alone or origin == FROM_THE_PHONE or origin.startswith("person.")
         rings = leave_by - self._setting("reminder_minutes") * 60
         # A moment which is here or all but is a minute on, so it still rings - the clock won't set one gone.
         # Rounded up: the time to leave is on a whole minute and now isn't, so rounding down could ring a moment
