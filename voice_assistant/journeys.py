@@ -68,7 +68,7 @@ from voice_assistant.config import CHOICES, limit_problem
 from voice_assistant.google_calendar import READ_FAILURES, SignInNeeded, _as_said, _sign_in_said
 from voice_assistant.google_places import WIDEST, Found
 from voice_assistant.home_assistant import ANY_ENTITY, HomeAssistant, NoJourneys, NotAllowed, journey_place
-from voice_assistant.place_names import Meant, is_the_place, of_the_chain
+from voice_assistant.place_names import TELLS_NOTHING, Meant, is_the_place, of_the_chain
 from voice_assistant.protocol import JOURNEY_APPS
 
 # Logger setup
@@ -122,7 +122,17 @@ AFTER_TOWN = re.compile(r"\s*\b(?:[a-z]{1,2}[0-9][a-z0-9]?(?: ?[0-9][a-z]{2})?|[
 # What comes between a town's short name and the rest of it: "Stoke-on-Trent".
 AFTER_PARTS = ("upon", "on", "under", "in", "by", "le", "next")
 # Words which ask for the closest of several, wherever that is.
-CLOSEST = re.compile(r"\b(?:closest|nearest|nearby|near me)\b", re.IGNORECASE)
+CLOSEST = re.compile(r"\b(?:closest|nearest|nearby|close by|(?:near|near to|close to|round|around) (?:me|us|here))\b", re.IGNORECASE)
+# What else goes with those, before what is wanted and after it: "the closest Asda to me".
+AROUND_IT = re.compile(r"^(?:(?:the|a|an|any|some|my)\s+)+|\s+to (?:me|us|here)$|^(?:the|a|an|any|some|my)$", re.IGNORECASE)
+# A closest one further off than this, in degrees of a circle round the earth, isn't near him: 50 km.
+NOT_NEAR = WIDEST / 111195
+# A journey longer than this, in metres, to words which Claude knows no place by is to nowhere he meant: 300 miles on
+# foot or by bike and 1,500 by any other way.
+ABSURD = {"walking": 300 * 1609.344, "cycling": 300 * 1609.344}
+ABSURD_ELSE = 1500 * 1609.344
+# The words of a name which have no capital in the middle of it.
+SMALL_WORDS = {"the", "a", "an", "of", "on", "in", "and", "at", "upon", "under", "by", "to", "le", "near"}
 # How Google shortens the last word of a street, and other words which one ends in: "on Example Road", but "at
 # Example Retail Park".
 STREETS = {"Rd": "Road", "St": "Street", "Ln": "Lane", "Ave": "Avenue", "Dr": "Drive", "Cl": "Close", "Pl": "Place",
@@ -303,6 +313,7 @@ class _End:
         named: Whether it was said by name and is no zone.
         closest: Whether it is the closest of a chain or a kind.
         short: What a reminder calls it, for the closest one: the chain alone, as which shop it is says where he is.
+        unknown: Whether Claude knew no place by its name, or couldn't be asked, so it is only the words he said.
         doubtful: Whether he is asked if it is the one however near it is, as it is none of the chain he said.
     """
     kept: str
@@ -313,6 +324,7 @@ class _End:
     closest: bool = False
     short: str = ""
     doubtful: bool = False
+    unknown: bool = False
 
     @property
     def called(self) -> str:
@@ -370,6 +382,28 @@ def _same_town(one: str, other: str) -> bool:
 
     first, second = words(one), words(other)
     return bool(first and second) and (first == second or first == short(second) or second == short(first))
+
+
+def _closest_of(words: str) -> Optional[str]:
+    """What he wants the closest of, by his own words: "Asda" of "the closest Asda to me", "" of none, and None if he doesn't."""
+    if not CLOSEST.search(words):
+        return None
+    left = " ".join(CLOSEST.sub(" ", words).split())
+    while AROUND_IT.search(left):
+        left = AROUND_IT.sub("", left).strip()
+    return left
+
+
+def _capitals(name: str) -> str:
+    """
+    A name as it's written, where it is as speech to text or Nova's own rules left it, all in small letters - but not
+    "the station", which is no name.
+    """
+    if name != name.lower() or set(re.findall(r"\w+", name)) <= TELLS_NOTHING:
+        return name
+    if POSTCODE.fullmatch(name):
+        return name.upper()
+    return re.sub(r"[^\W\d_][\w']*", lambda word: word[0] if word[0] in SMALL_WORDS else word[0][0].upper() + word[0][1:], name)
 
 
 def _in_full(name: str) -> str:
@@ -432,7 +466,7 @@ def told_claude(said: str, worked_out: bool = True) -> str:
         e.g. "I said how long the journey takes from where you are. When do you need to be there?"
     """
     if not worked_out:
-        return NOT_WORKED_OUT
+        return f"{NOT_WORKED_OUT} {WHERE_TO}" if said.endswith(WHERE_TO) else NOT_WORKED_OUT
     asked = next((question for question in (WHEN_THERE, OFFER, IS_THAT_IT) if said.endswith(question.strip())), "")
     return FROM_WHERE_YOU_ARE + asked
 
@@ -948,7 +982,7 @@ class Journeys:
                 # The activity's calendar would still give its start, and sent to Google as words, "work" would be
                 # a confident time to leave for wherever Google guessed, which never names the place.
                 raise _Refused(_unknown(words))
-        if _as_said(words).startswith("my "):
+        if _as_said(words).startswith("my ") and not CLOSEST.search(words):
             # "My gran's" is a place of the user's own, which only a zone can be: sent to Google as words, a
             # misheard one - "my grans" - would be a confident drive to the wrong place, said back as the same.
             raise _Refused(_unknown(words))
@@ -1035,8 +1069,8 @@ class Journeys:
         ends = [end for end in (begin, to) if end.named]
         meant = {end.kept: self._known(end.kept, town) for end in ends}
         # One in numbers alone is a point, which Claude is never given.
-        heard = [words for words, place in meant.items() if place is None and not POSTCODE.fullmatch(words)
-                 and any(char.isalpha() for char in words)]
+        names = [words for words in meant if not POSTCODE.fullmatch(words) and any(char.isalpha() for char in words)]
+        heard = [words for words in names if meant[words] is None]
 
         def remember(places: List[Meant]) -> None:
             self._came_to.update({(_zone_key(words), town.casefold()): place
@@ -1044,6 +1078,17 @@ class Journeys:
 
         answers = self.places_meant(heard, town, remember) if heard else None
         meant.update({words: place for words, place in zip(heard, answers or ()) if _clean(place.name)})
+        nowhere = set()
+        for words, place in meant.items():
+            closest = _closest_of(words)
+            if closest is not None:
+                meant[words] = self._as_closest(closest, place, town)
+            elif words in names and (place is None or place.what == "place" and not place.town and not place.county
+                                     and _zone_key(place.name) == _zone_key(words)):
+                # Claude gives a name back as it was where it knows no place by it.
+                nowhere.add(words)
+        begin, to = (replace(end, said=_capitals(end.said), unknown=end.kept in nowhere) if end.named else end
+                     for end in (begin, to))
         if meant.get(begin.kept):
             begin = self._find(begin, meant[begin.kept], town, near)
         if meant.get(to.kept):
@@ -1056,6 +1101,30 @@ class Journeys:
                 near = off or near
             to = self._find(to, meant[to.kept], town, near)
         return begin, to
+
+    @staticmethod
+    def _as_closest(words: str, place: Optional[Meant], town: str) -> Meant:
+        """
+        What is wanted the closest of, where his own words say closest. It is that whatever Claude made of it: sent to
+        Google Maps as a place's name, "the closest az dar" is somewhere on the other side of the world.
+
+        Args:
+            words: The rest of his words.
+            place: Claude's answer, or None if there was none.
+            town: The town he is in, or "", which Claude gives for one place there.
+
+        Raises:
+            _Refused: If he didn't say of what.
+        """
+        if not words:
+            raise _Refused(WHERE_TO)
+        if place is None:
+            return Meant(_capitals(words), "", "", "chain")
+        name = _closest_of(place.name) or place.name
+        if place.what != "place":
+            return place._replace(name=name)
+        # Not known for a chain or a kind, so it is asked about where what is found isn't called that.
+        return Meant(_capitals(name), "" if _same_town(place.town, town) else place.town, "", "chain")
 
     def _known(self, words: str, town: str) -> Optional[Meant]:
         """What a name was meant as, if that needs no asking: Claude's before, or with its town after a comma."""
@@ -1104,10 +1173,10 @@ class Journeys:
                 # It isn't in the town Claude took it to be in, and is called by the one it is.
                 text = _clean(f"{place.name}, {there}")
             there = there or place.town
-        name = _in_full(name)
+        name = _capitals(_in_full(name))
         # A town goes by its name, whatever Google has it in, and one in the town he is in without that.
         there = "" if not place.town or _same_town(there, town) else _clean(there)
-        return _End(text, f"{name}, {there}" if there else name, end.activity, point, named=True)
+        return _End(text, f"{name}, {there}" if there else name, end.activity, point, named=True, unknown=end.unknown)
 
     def _closest(self, end: _End, place: Meant, town: str, near: Optional[Tuple[float, float]]) -> _End:
         """The closest of a chain or a kind, by the straight line to it. Args and errors as _find's."""
@@ -1117,8 +1186,11 @@ class Journeys:
         if near is None and not there:
             raise _Refused(WHERE_ARE_YOU)
         found = self._search(f"{place.name}, {there}" if there else place.name, near, CLOSE, MOST_CLOSE, closest=True)
+        if near is not None and not place.town:
+            found = [each for each in found if _apart(near, each[2:]) <= NOT_NEAR]
         if not found:
-            raise _Refused(f"I couldn't find any {_clean(place.name)} {f'in {_clean(place.town)}' if place.town else 'near you'}.")
+            wanted = _clean(place.name) if place.what == "chain" else f"any {_clean(place.name)}"
+            raise _Refused(f"I couldn't find {wanted} {f'in {_clean(place.town)}' if place.town else 'near you'}.")
         doubtful = False
         if place.what == "chain":
             # Google gives its rivals too where it has few of them, and its pharmacies.
@@ -1197,6 +1269,9 @@ class Journeys:
         Raises:
             _Refused: With the question, and the Action a yes to it runs.
         """
+        nowhere = next((end for end in (trip.to, trip.start) if end.unknown), None)
+        if nowhere is not None and not trip.sure and found["metres"] > ABSURD.get(mode, ABSURD_ELSE):
+            raise _Refused(f"I don't know a place called {nowhere.said}. {WHERE_TO}")
         far = trip.to if trip.to.named else trip.start
         if not trip.sure and far.named and found["seconds"] > TOO_LONG.get(mode, math.inf):
             duration = format_duration(_minutes(found["seconds"]) * 60)

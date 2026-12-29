@@ -351,7 +351,7 @@ def test_with_no_calendar_or_an_unreadable_one_a_word_for_an_activity_is_as_befo
         home = FakeHome()
         assert ask(make(store, home, calendar), "my shift") == \
             {"success": False, "message": "I don't know where my shift is. Add it as a zone in Home Assistant."}
-        assert ask(make(store, home, calendar), "shift")["message"].startswith("The drive to shift is")
+        assert ask(make(store, home, calendar), "shift")["message"].startswith("The drive to Shift is")
         assert home.asked == [("zone.home", "shift", "driving", None)]
 
 
@@ -2357,7 +2357,7 @@ def test_the_closest_one_in_a_town_he_names_is_looked_for_there(store):
 
 @pytest.mark.parametrize("answers, said", [
     (None, "To find the closest one I need a Google Places key. It goes under Keys, in the settings."),
-    ([], "I couldn't find any Asda near you."),
+    ([], "I couldn't find Asda near you."), ([Found("Asda", "1 Far Rd, York YO1 1AA, UK", 56.0, 3.25)], "I couldn't find Asda near you."),
     (requests.ConnectionError("down"), "I couldn't look for the closest one right now.")])
 def test_the_closest_which_cant_be_found_says_why_and_google_is_asked_no_way(store, answers, said):
     home, search = PhoneHome(NO_DRIVE), None if answers is None else Search(answers)
@@ -2689,3 +2689,78 @@ def test_the_closest_to_a_start_which_couldnt_be_found_is_refused_rather_than_lo
     home.spot = None
     assert ask_out(journey, "azda", start="my gran's")["message"] == "I couldn't find Gran's to look round."
     assert home.asked == [] and [text for text, *_ in search.asked] == ["Kirkstall Abbey, Leeds"]
+
+
+@pytest.mark.parametrize("said, rest", [
+    ("the closest az dar", "az dar"), ("the nearest az dar", "az dar"), ("an az dar near me", "az dar"),
+    ("az dar nearby", "az dar"), ("the az dar around here", "az dar"), ("closest az dar to me", "az dar"),
+    ("a az dar close by", "az dar"), ("any az dar near here", "az dar"),
+    ("my nearest az dar", "az dar")])
+# Claude says nothing, or takes it for one place, as the quick answer once did, or for the chain it is.
+@pytest.mark.parametrize("claude", [None, Meant("az dar", "", "", "place"), Meant("Asda", "Leeds", "", "place"), ASDA])
+def test_the_closest_by_his_own_words_is_searched_for_whatever_claude_makes_of_it(store, said, rest, claude):
+    home, search = PhoneHome(NO_DRIVE), Search(SHOPS)
+    meant = Claude(None if claude is None else {said: claude})
+    answer = ask_out(at_phone(store, home, places_meant=meant, find_places=search), said)
+    assert search.asked == [("Asda" if claude and claude.name == "Asda" else rest.title(),
+                             (55.5, 3.25), journeys.CLOSE, 20)]
+    if claude and claude.name == "Asda":
+        assert answer["message"].startswith("The drive to the ASDA on Example Road is")
+    else:
+        # None is called that, so the closest Google gave is asked about.
+        assert answer["message"] == "The nearest I found is the Tesco Express on Next Road. Is that the one?"
+    # Never as words to Google Maps, and without the key not at all.
+    assert all("55." in to for _, to, *_ in home.asked)
+    asked = len(home.asked)
+    answer = ask_out(at_phone(store, home, places_meant=meant), said, mode="walking")
+    assert answer["message"].startswith("To find the closest one I need a Google Places key.") and len(home.asked) == asked
+
+
+def test_a_town_said_with_the_closest_is_kept_where_claude_takes_it_for_one_place(store):
+    there = Meant("Asda", "York", "", "place")
+    search = Search({"Asda, York": [Found("Asda", "1 Far Rd, York YO1 1AA, UK", 56.5, 3.25)]})
+    journey = at_phone(store, places_meant=Claude({"the nearest az dar in york": there}), find_places=search)
+    assert "to the Asda on Far Road is" in ask_out(journey, "the nearest az dar in york")["message"]
+
+
+def test_closest_with_nothing_said_of_what_asks_where_to(store):
+    journey = at_phone(store, places_meant=Claude(None), find_places=Search(SHOPS))
+    assert ask_out(journey, "the nearest")["message"] == "Where to?"
+
+
+def test_the_quick_answers_kind_is_used_as_its_name_is(store):
+    # Which is never remembered.
+    search = Search(SHOPS)
+    journey = at_phone(store, places_meant=lambda heard, town, remember: [ASDA], find_places=search)
+    assert "to the ASDA on Example Road is" in ask_out(journey, "az dar")["message"]
+
+
+MILE = 1609.344
+
+
+@pytest.mark.parametrize("mode, miles, known", [("walking", 299, True), ("walking", 301, False), ("cycling", 301, False),
+                                                ("driving", 1499, True), ("driving", 1501, False)])
+@pytest.mark.parametrize("claude", [None, {}])
+def test_words_which_are_no_place_and_come_out_absurdly_far_are_no_place(store, mode, miles, known, claude):
+    # Claude gives a name back as it was where it knows no such place.
+    home = PhoneHome({"seconds": 77220, "clear_seconds": None, "metres": round(miles * MILE)})
+    journey = at_phone(store, home, places_meant=Claude(claude))
+    for kwargs in ({}, {"open_in": "best"}):
+        answer = ask_out(journey, "az dar", mode=mode, **kwargs)
+        said = {"success": False, "private": True, "message": "I don't know a place called Az Dar. Where to?"}
+        assert (answer == said) is not known
+    # One he goes on from: Claude knows it was asked, and not how far it came out.
+    assert known or journeys.told_claude(answer["message"], False) == "I couldn't work that journey out. Where to?"
+    # A place which Claude knows is where it is, however far.
+    journey = at_phone(store, home, places_meant=Claude({"whit bee": WHITBY}))
+    assert "don't know" not in ask_out(journey, "whit bee", mode=mode)["message"]
+
+
+@pytest.mark.parametrize("heard, said", [
+    ("az dar", "Az Dar"), ("angel of the west", "Angel of the West"), ("stoke-on-trent", "Stoke-on-Trent"), ("the az dar", "the Az Dar"),
+    ("king's lynn", "King's Lynn"), ("ls1 1aa", "LS1 1AA"), ("Az dar", "Az dar"), ("the station", "the station")])
+def test_a_name_nobody_put_right_is_said_with_capitals(store, heard, said):
+    home = PhoneHome(NO_DRIVE)
+    for claude in (None, {}):
+        answer = ask_out(at_phone(store, home, places_meant=Claude(claude)), heard)
+        assert answer["message"] == f"The drive to {said} is 24 minutes, 6.4 miles."

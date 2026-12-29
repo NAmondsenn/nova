@@ -3997,6 +3997,18 @@ def test_a_no_to_is_that_the_one_asks_which_and_listens(no):
     assert actions.run == ["journey", "journey"]
 
 
+def test_a_place_nobody_knows_is_listened_after_for_another():
+    unknown = ActionResult(False, "I don't know a place called Whit Bee. Where to?", private=True)
+    actions = FakeActions({"journey": unknown})
+    asked = Action("journey", {"place": "whit bee"}, from_model=True)
+    llm = FakeLLM(_answer("Okay.", asked), _answer("Okay.", asked))
+    conversation = _conversation(llm=llm, actions=actions)
+    reply = conversation.handle("how long to walk to whit bee")
+    assert (reply.say, reply.listen_again) == (unknown.say, True)
+    conversation.handle("Whitby.", follow_up=True)
+    assert actions.run == ["journey", "journey"]
+
+
 def test_the_yes_words_of_is_that_the_one_are_for_that_question_alone():
     conversation, actions, llm = _offered(_answer("Okay.", Action("journey", {"place": "work"}, from_model=True)), _answer("Hm?"))
     conversation.handle("how long to get to work")

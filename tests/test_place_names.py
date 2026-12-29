@@ -155,6 +155,14 @@ def test_a_late_careful_answer_leaves_it_to_the_quick_one_and_is_remembered_when
     assert claude.learnt.wait(5) and claude.remembered == [[CAREFUL]] and claude.recorded == ["model-x"] * 2
 
 
+def test_the_quick_answer_says_what_kind_it_is_too(clock):
+    clock(0.05)
+    asda = Meant("Asda", "", "", "chain")
+    claude = Two(quick=asda)
+    assert claude.meant("quick") == [asda]
+    claude.may["careful"].set()
+
+
 def test_a_careful_request_which_fails_leaves_it_to_the_quick_one_at_once(clock):
     clock(60, 60)
     claude = Two(careful=None)
