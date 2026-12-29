@@ -918,6 +918,8 @@ class ActionExecutor:
         self.phone = phone
         self.usual_way = usual_way
         self.say_after = say_after
+        # Whether "Let me check." has been said in this turn.
+        self._checked = False
         # The thread answering something the user said aloud here, while it is: not a routine's step, nor
         # what was typed. Set by the Conversation - see asked_aloud.
         self.asked_aloud_on: Optional[int] = None
@@ -944,6 +946,7 @@ class ActionExecutor:
     def new_turn(self) -> None:
         """Told as each turn's actions are about to run, so what one turn set is told from what the last did."""
         self._set_in_new_turn = True
+        self._checked = False
 
     def _place_for(self, where: Optional[str]) -> Tuple[Optional[RingPlace], Optional[Dict]]:
         """
@@ -4036,7 +4039,8 @@ class ActionExecutor:
         needs="journeys",
         required=["place"],
         place={"type": "string", "description": "Where to, as the user said it - 'work', 'my gran's', 'the station', "
-               "'the nearest petrol station' - with its 'nearest' or 'closest'. Give a name just as it is, even if it "
+               "'the nearest petrol station' - with its 'nearest' or 'closest', and what it is to be near to: 'the nearest "
+               "Asda to my gran's' is one place, and has no start. Give a name just as it is, even if it "
                "looks misspelt: it's put right for you by where they are. Only when they say which town it's in, give "
                "both spelt right with a comma between: 'Clifford's Tower, York'."},
         start={"type": "string", "description": "Where from, as the user said it - 'my gran's', 'home', a postcode - "
@@ -4076,7 +4080,7 @@ class ActionExecutor:
 
     def _said_if_slow(self, work_out: Callable[[], Dict]) -> Dict:
         """
-        Works out a journey, saying "Let me check." once if that takes over SLOW_JOURNEY. It goes on while that is said,
+        Works out a journey, saying "Let me check." once in the turn if that takes over SLOW_JOURNEY. It goes on while that is said,
         on a thread of its own, as this one is what may speak. For what wasn't asked aloud nothing is said.
 
         Args:
@@ -4099,7 +4103,8 @@ class ActionExecutor:
         try:
             answer, error = came.get(timeout=SLOW_JOURNEY)
         except queue.Empty:
-            if self.asked_aloud():
+            if self.asked_aloud() and not self._checked:
+                self._checked = True
                 try:
                     self.say_after(LET_ME_CHECK)
                 except Exception as e:

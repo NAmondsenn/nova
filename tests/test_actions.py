@@ -5753,7 +5753,16 @@ def test_a_journey_which_takes_a_while_says_so_once_and_only_to_somebody_who_ask
     # Said while it is worked out, which goes on meanwhile.
     assert executor.execute(Action("journey", {"place": "whit bee"})).say == "The drive to Work is 24 minutes."
     assert said == ["Let me check."] and journeys.waited
+    # Once in a turn, however many are worked out in it, and again in the next.
+    journeys.said_first.clear()
+    executor.execute(Action("journey", {"place": "whit bee"}))
+    assert said == ["Let me check."]
+    executor.new_turn()
+    executor.execute(Action("journey", {"place": "whit bee"}))
+    assert said == ["Let me check."] * 2
+    said.pop()
     # Words which can't be said cost nobody the answer.
+    executor.new_turn()
     executor.say_after = lambda message: 1 / 0
     journeys.said_first.clear()
     assert executor.execute(Action("journey", {"place": "whit bee"})).ok

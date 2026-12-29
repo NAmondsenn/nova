@@ -20,7 +20,7 @@ import re
 import threading
 import time
 import unicodedata
-from typing import Callable, Dict, List, NamedTuple, Optional, Set
+from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ For each name, in the order given, answer with:
 - name: the place's proper name, spelt and capitalised as on a map, without the town it is in.
 - town: the town or city it is in. If that is the town they are in, write it as it was given to you. Leave it empty for a place which is itself a town, a city or a village.
 - county: its county or region.
-- what: "place" for one particular place. "chain" if they want the closest branch of a shop or business which has many ("the closest Asda", "a Tesco"). "kind" if they want the closest of a sort of place ("the nearest petrol station", "a cash machine"). For a chain or a kind the name is only that, "Asda" or "petrol station", without "closest" or "nearest", and the town and county are empty unless they said which town.
+- what: "place" for one particular place. "chain" if they want the closest branch of a shop or business which has many ("the closest Asda", "a Tesco"). "kind" if they want the closest of a sort of place ("the nearest petrol station", "a cash machine"). For a chain or a kind the name is only that, "Asda" or "petrol station", without "closest" or "nearest", a chain's in full, "Marks & Spencer" for "M&S", and the town and county are empty unless they said which town.
 
 "The station" is the main railway station of the town they are in. If you aren't told the town, it is the kind "railway station". If they said a town with the name, the place is in that town. If no real place is likely, give the name as it was written, with the town and county empty. Never guess at a postcode or the number of a house.
 
@@ -172,15 +172,22 @@ TELLS_NOTHING = {"the", "of", "and", "at", "in", "on", "st", "saint", "park", "s
                  "abbey", "church", "castle", "school", "hospital", "hotel", "museum", "stadium", "centre", "center",
                  "shopping", "market", "square", "house", "university", "college", "airport", "library", "beach", "town",
                  "city", "village", "central", "football", "ground", "railway", "train", "bus", "cinema", "theatre"}
-# Words a shop's name has beside its chain's and is still the shop: not "Pharmacy", "Opticians" or "Petrol".
-OF_A_SHOP = {"the", "and", "at", "in", "superstore", "supermarket", "hypermarket", "express", "local", "extra", "foodhall",
-             "store", "stores", "shop", "food", "metro", "simply", "coffee", "cafe", "restaurant"}
+# Words which make a name with a chain's at its start another business than the shop: "Asda Pharmacy". Any other word is
+# where the shop is, or how big: "Asda Example Road Superstore".
+ANOTHER_BUSINESS = {"pharmacy", "chemist", "optician", "opticians", "hearing", "hearingcare", "petrol", "fuel", "filling", "gas",
+                    "diesel", "cafe", "cash", "cashpoint", "atm", "travel", "money", "bureau", "exchange", "insurance", "tyre",
+                    "tyres", "garage", "motors", "mot", "wash", "carwash", "parking", "recharge", "charging", "charger", "charge",
+                    "ev", "locker", "lockers", "parcel", "parcels", "collect", "collection", "photo", "nursery", "living",
+                    "depot", "distribution", "warehouse", "office", "offices", "recruitment", "mobile", "kiosk", "laundry",
+                    "cleaners"}
+# Words of a place's name which are often left out of it, or said of it as well.
+LEFT_OUT = {"the", "of", "and", "at", "in", "on", "central", "railway", "train", "bus"}
 
 
 def _spellings(name: str) -> List[List[str]]:
     """A name's words, in small letters without accents: with the s of "Sainsbury's" or "St James's" and without it."""
     plain = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char)).casefold()
-    plain = plain.replace("\u2019", "'").replace("&", " and ").replace("+", " and ")
+    plain = re.sub(r"\bsaint\b", "st", plain.replace("\u2019", "'").replace("&", " and ").replace("+", " and "))
     ways = [re.findall(r"\w+", way.replace("'", "")) for way in (plain, re.sub(r"'s\b", "", plain))]
     return ways[:1] if ways[0] == ways[1] else ways
 
@@ -217,32 +224,49 @@ def is_the_place(meant_as: str, found: str, town: str, in_town: bool) -> bool:
     return bool(own) and (own <= theirs or in_town and bool((own - towns - {"the", "of", "and", "at", "in", "on"}) & theirs))
 
 
-def of_the_chain(chain: str, found: str, address: str) -> Optional[bool]:
+def same_name(one: str, other: str) -> bool:
+    """Whether two names are the same, but for how they are written: "the Saint James' Park" is "St. James' Park"."""
+    ways = [{"".join(words[1:] if words[:1] == ["the"] else words) for words in _spellings(name)} for name in (one, other)]
+    return bool(ways[0] & ways[1] - {""})
+
+
+def has_the_name(meant_as: str, found: str, town: str) -> bool:
+    """
+    Whether a place which was found has the whole name of the one which was meant, and not only a word of it: "Kirkstall
+    Abbey Visitor Centre" has "Kirkstall Abbey"'s, and "Kirkstall Road Surgery" hasn't. Args as is_the_place's.
+    """
+    if same_name(meant_as, found):
+        return True
+    theirs = set().union(*map(_runs, _spellings(found)))
+    towns = {word for way in _spellings(town) for word in way}
+    for way in _spellings(meant_as):
+        needed = [word for word in way if word not in LEFT_OUT and word not in towns]
+        if needed and (set(needed) <= theirs or "".join(needed) in theirs):
+            return True
+    return False
+
+
+def of_the_chain(chain: str, found: str) -> Optional[bool]:
     """
     Whether a shop which was found is one of a chain's.
 
     Args:
-        chain: The chain's name, "Marks & Spencer" or "M&S".
+        chain: The chain's name, "Marks & Spencer".
         found: The shop's name.
-        address: Its address, whose words may be in the name too: "Asda Example Road".
 
     Returns:
-        True for the chain's own shop, False for something else with its name in it - "Asda Pharmacy", "Boots Opticians"
-        - and None for one which isn't the chain's at all.
+        True for the chain's own shop, whose name begins with the chain's. False for something else with its name in it,
+        "Asda Pharmacy" or "Example Road Asda", and None for one which has nothing of the chain's.
     """
-    where = {word for way in _spellings(address) for word in way}
-    answers = [not [word for word in rest if word not in OF_A_SHOP and word not in where]
-               for wanted in _spellings(chain) for words in _spellings(found) for rest in _besides(wanted, words)]
+    answers = [not before and not ANOTHER_BUSINESS & set(after) - set(wanted)
+               for wanted in _spellings(chain) for words in _spellings(found) for before, after in _besides(wanted, words)]
     return any(answers) if answers else None
 
 
-def _besides(chain: List[str], words: List[str]) -> List[List[str]]:
-    """The words of a shop's name besides the chain's, for each place in it the chain's name is at."""
-    def initials(name: List[str]) -> List[str]:
-        return [word if word == "and" else word[0] for word in name]
-
-    # "M&S" is Marks & Spencer, either way about. Without an "and" initials are too often something else.
-    short = "and" in chain
-    return [words[:first] + words[last:] for first in range(len(words)) for last in range(first + 1, len(words) + 1)
-            if "".join(words[first:last]) == "".join(chain)
-            or short and (words[first:last] == initials(chain) or initials(words[first:last]) == chain)]
+def _besides(chain: List[str], words: List[str]) -> List[Tuple[List[str], List[str]]]:
+    """The words of a shop's name before the chain's and after them, for each place in it the chain's name is at."""
+    # "M&S" is Marks & Spencer. Not the other way about, as Mick & Sons are M&S too.
+    initials = [word if word == "and" else word[0] for word in chain] if "and" in chain else None
+    words = words[1:] if words[:1] == ["the"] else words
+    return [(words[:first], words[last:]) for first in range(len(words)) for last in range(first + 1, len(words) + 1)
+            if "".join(words[first:last]) == "".join(chain) or words[first:last] == initials]
