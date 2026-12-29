@@ -4686,3 +4686,55 @@ def test_where_a_person_is_is_read_from_their_state_alone(make_home, caplog):
     for entity in ("zone.work", "light.lamp", "person.sam/../x"):
         assert home.person_spot(entity) is None
     assert home._session.requests == []
+
+
+# The names of what runs in the home, for Claude to know one which was misheard
+
+def _named(states, platforms=None, devices=None):
+    """The names service_names finds in these states, with a registry which has those given a platform."""
+    entries = {entity: Entry(entity, platform, device, None, entity, None, (), False)
+               for entity, (platform, device) in (platforms or {}).items()}
+    return home_assistant.service_names(states, Snapshot(entries=entries, devices=devices or {}, areas={}, read_at=0.0))
+
+
+def test_the_names_of_what_runs_are_found_by_what_home_assistant_says_of_each():
+    states = [
+        # One written in Home Assistant's own files is in its states and not in its registry.
+        _status("binary_sensor.navidrome_status", "Navidrome status", "on"),
+        _status("binary_sensor.immich_status", "Immich Status", "unavailable", device_class="connectivity"),
+        _status("binary_sensor.films", "Jellyfin Running", "on", device_class="running"),
+        _status("sensor.paperless_status", "Paperless-ngx Status", "up", device_class="enum"),
+        _status("binary_sensor.notes_app", "Notes", "on", device_class="connectivity")]
+    watched = {"sensor.paperless_status": ("uptime_kuma", None), "binary_sensor.notes_app": ("uptimerobot", None)}
+    names = ["Immich", "Jellyfin", "Navidrome", "Notes", "Paperless-ngx"]
+    assert _named(states, watched) == names
+    # In order, however Home Assistant gives them and whether each is up, so what Claude is told stays the same.
+    assert _named([{**state, "state": "off"} for state in reversed(states)], watched) == names
+
+
+def test_what_doesnt_say_that_something_runs_isnt_named():
+    states = [
+        _status("sensor.printer_status", "Printer status", "idle"),
+        _status("sensor.paperless_response", "Paperless-ngx Response time", "12"),
+        _status("binary_sensor.front_door_status", "Front door status", "off", device_class="door"),
+        _status("binary_sensor.hub", "Hub", "on", device_class="connectivity"),
+        _status("light.lamp", "Lamp status", "on"),
+        _status("binary_sensor.status", "Status", "on"),
+        _status("binary_sensor.nameless", None, "on", device_class="running"),
+        # Whose things they are, and where they are on the network, is nothing Claude is told by this.
+        _status("binary_sensor.phone_status", "Alex's phone status", "on"),
+        _status("binary_sensor.desk_status", "Desk status", "on"),
+        _status("binary_sensor.gateway_status", "192.0.2.1 status", "on"),
+        _status("binary_sensor.site_status", "https://films.example.com status", "on"),
+        _status("binary_sensor.films_site_status", "films.example.com status", "on")]
+    personal = {"binary_sensor.phone_status": ("mobile_app", None), "binary_sensor.desk_status": ("mqtt", "pc"),
+                "sensor.paperless_response": ("uptime_kuma", None)}
+    assert _named(states, personal, devices={"pc": {"maker": "HASS.Agent Team"}}) == []
+
+
+def test_the_names_of_what_runs_are_short_plain_and_no_more_than_a_few_dozen():
+    many = [_status(f"binary_sensor.app_{number}_status", f"App {number:02} status", "on") for number in range(60)]
+    assert _named(many) == [f"App {number:02}" for number in range(home_assistant.MOST_SERVICES)]
+    assert _named([_status("binary_sensor.a_status", "Film\n  server\x07 status", "on"),
+                   _status("binary_sensor.b_status", "film server Status", "on"),
+                   _status("binary_sensor.c_status", f"{'Word ' * 20}status", "on")]) == ["Film server"]

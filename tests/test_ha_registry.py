@@ -475,3 +475,47 @@ def test_the_thread_reads_at_once_then_retries_sooner_after_a_failure():
     finally:
         registry.stop()
     assert registry._thread is None
+
+
+# The names of what runs in the home, read with the registry
+
+class WithStates(FakeSocket):
+    """A FakeSocket which has states too, or fails to give them."""
+
+    def __init__(self, states):
+        super().__init__()
+        self.states, self.states_fail = states, None
+
+    def call(self, messages):
+        if messages != [{"type": "get_states"}]:
+            return super().call(messages)
+        if self.states_fail:
+            raise self.states_fail
+        return [self.states]
+
+
+def test_what_runs_is_named_with_each_read_and_kept_while_the_states_cant_be_read(caplog):
+    socket = WithStates(["navidrome"])
+    given = []
+    registry = HomeRegistry(socket, name_services=lambda states, snapshot: given.append(snapshot) or list(states))
+    assert registry.service_names == []
+    assert registry.refresh() is True and registry.service_names == ["navidrome"]
+    assert given == [registry.snapshot()]
+    # The guard goes by the registry, which was read, and what Claude is told stays the same meanwhile.
+    with caplog.at_level(logging.WARNING, logger=ha_registry.logger.name):
+        for failure in (HomeSocketError("timed out"), AttributeError("no attribute 'get'")):
+            socket.states_fail = failure
+            assert registry.refresh() is True and registry.snapshot() is not None
+            assert registry.service_names == ["navidrome"]
+    assert len(caplog.records) == 1
+    socket.states_fail, socket.fail = None, HomeSocketError("down")
+    assert registry.refresh() is False and registry.service_names == ["navidrome"]
+    # One taken out of Home Assistant is.
+    socket.fail, socket.states = None, []
+    assert registry.refresh() is True and registry.service_names == []
+
+
+def test_the_states_arent_read_for_nobody():
+    socket = FakeSocket()
+    registry = HomeRegistry(socket)
+    assert registry.refresh() is True and registry.service_names == [] and len(socket.calls) == 2

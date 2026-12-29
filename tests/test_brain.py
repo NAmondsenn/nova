@@ -69,6 +69,7 @@ from voice_assistant.football_watch import FootballChoices, FootballWatcher
 from voice_assistant.news import NONE_ON, News
 from voice_assistant.google_calendar import GoogleCalendar
 from voice_assistant.ha_registry import HomeRegistry
+from voice_assistant.home_assistant import service_names
 from voice_assistant.journeys import JourneyWatcher
 from voice_assistant.listening import Listening
 from voice_assistant.wrapped import WrappedStore, WrappedWatcher
@@ -3917,6 +3918,10 @@ HOME_ASSISTANT = {"url": "http://home-assistant.test:8123"}
 @pytest.fixture
 def home_assistant_token(monkeypatch):
     monkeypatch.setenv("HA_TOKEN", "a-token")
+
+
+def test_the_brain_reads_the_names_of_what_runs_in_the_home_with_the_registry(make_brain, home_assistant_token):
+    assert make_brain(home_assistant=HOME_ASSISTANT).registry._name_services is service_names
 
 
 def test_the_brain_watches_batteries_when_home_assistant_is_set_up(make_brain, home_assistant_token, tmp_path,

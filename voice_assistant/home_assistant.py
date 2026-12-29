@@ -560,6 +560,23 @@ LIGHT = re.compile(r"light\.[a-z0-9_]+")
 # every one of the PC's sensors, and each is more for Claude to read.
 MOST_STATUS = 8
 
+# How many of the services and apps running in the home Claude is told the names of, and how long one may be, in
+# characters: they go with every request, so a few dozen - see service_names.
+MOST_SERVICES = 40
+LONGEST_SERVICE = 40
+
+# The integrations which watch other services, so that each of their things is one.
+WATCHERS = ("uptime_kuma", "uptimerobot")
+
+# What the name of a thing which says whether a service runs ends in, which isn't the service's: "Navidrome status".
+SERVICE_NAME_END = re.compile(r"[\s:,-]+(status|running)$", re.IGNORECASE)
+
+# The kinds a thing named "... status" may be to say that of a service, bar none: "Front door status" is a door's.
+SERVICE_CLASSES = (None, "running", "connectivity", "problem")
+
+# A name which is a web address or an account, or has one in it: "films.example.com". IP addresses are _holds_address's.
+WEB_ADDRESS = re.compile(r"://|[/@]|\w\.\w[\w-]*\.\w")
+
 # What status leaves out, as what Claude reads goes to Anthropic. It fails shut, in four
 # layers - see _private. First, whole domains: where people and things are, free text
 # such as an event's address, and what has tools of its own, such as the calendar.
@@ -2969,6 +2986,60 @@ def _unseen_said(entity_id: str, state: Optional[Dict]) -> str:
     if domain == "scene" and _members(state) is None:
         return UNSEEN_SCENE.format(name)
     return (UNSEEN_SCRIPT if domain in ("script", "scene") else UNSEEN_GROUP).format(name)
+
+
+def service_names(states: List[Dict], snapshot: Snapshot) -> List[str]:
+    """
+    The names of the services and apps which run in the home, as far as Home Assistant watches them, so that Claude
+    knows one which speech-to-text wrote as another word (see LLMHandler._system_prompt). Found by what each thing is, so
+    a service added to Home Assistant later is named with nothing changed here.
+
+    Args:
+        states: Every state, as /api/states has them - as one written in Home Assistant's own files may not be in its
+            registry.
+        snapshot: Its registry, just read, for which integration each is from and whose device it's on.
+
+    Returns:
+        Up to MOST_SERVICES of them in order, whatever order Home Assistant gives them in and whether or not each is
+        up, e.g. ["Immich", "Navidrome"]. None which is personal or holds an address, as they go to Anthropic.
+    """
+    found: Dict[str, str] = {}
+    for state in states:
+        entity, attributes = str(state.get("entity_id") or ""), state.get("attributes") or {}
+        name = " ".join(re.sub(r"[^\w\s]", lambda mark: mark[0] if mark[0].isprintable() else " ",
+                               str(attributes.get("friendly_name") or "")).split())
+        if not _says_a_service_runs(entity, name, attributes.get("device_class"), snapshot):
+            continue
+        name = SERVICE_NAME_END.sub("", name)
+        if (len(name) > LONGEST_SERVICE or SERVICE_NAME_END.fullmatch(f" {name}") or WEB_ADDRESS.search(name)
+                or _private(entity, attributes, "", snapshot)):
+            continue
+        # Two things may be the one service's. The same of the two each time, so what Claude is told is the same.
+        found[name.lower()] = min(name, found.get(name.lower(), name))
+    return [found[name] for name in sorted(found)][:MOST_SERVICES]
+
+
+def _says_a_service_runs(entity: str, name: str, device_class: Optional[str], snapshot: Snapshot) -> bool:
+    """
+    Whether a thing says that a service or an app is running, by what it is: of the device class for that, as a
+    container's or an add-on's is, of an integration which watches services, or one with "status" last in its name.
+    Never one of the Home Assistant app's or of a HASS.Agent PC, which are somebody's own.
+
+    Args:
+        entity: Its entity id.
+        name: Its name, e.g. "Navidrome status".
+        device_class: Its device class, or None.
+        snapshot: The registry.
+    """
+    entry = snapshot.entries.get(entity)
+    if not name or entry is not None and _personal(entity, snapshot):
+        return False
+    watched = entry is not None and entry.platform in WATCHERS
+    ends = SERVICE_NAME_END.search(name)
+    status = ends is not None and ends[1].lower() == "status"
+    if entity.startswith("binary_sensor."):
+        return watched or device_class == "running" or status and device_class in SERVICE_CLASSES
+    return entity.startswith("sensor.") and watched and status
 
 
 def _refused(error: Exception) -> bool:

@@ -9933,3 +9933,13 @@ def test_typed_it_is_said_again_as_any_answer_is(brain, connect, make_session, m
     session.ask("What did you say?")
     assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
     assert brain.tts.said == ["The washing's done."] * 2 and asked == [] and pi.messages("listen") == []
+
+
+def test_claude_is_told_what_runs_in_the_home_as_it_was_last_read(brain, make_session):
+    brain.helper = SimpleNamespace(set_up=True, may_change=True)
+    session = make_session()
+    assert "Navidrome" not in session.llm._system_prompt()
+    brain.registry = SimpleNamespace(service_names=["Navidrome"])
+    assert "Navidrome" in session.llm._system_prompt()
+    brain.helper.set_up = False
+    assert "Navidrome" not in session.llm._system_prompt()

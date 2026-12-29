@@ -60,6 +60,12 @@ What you do on the Jobs page is sent as well: your answer to a question, or what
 
 **For the daily article**, once a day while it is on (decision [0053](decisions/0053-the-daily-article.md)), Nova sends one job of its own: what went wrong in the lab since the last article, whether anything is still wrong, and up to two ideas, with the alerts ntfy received since then as quoted text. It is a quiet job: nothing of it is said, nothing goes to your phone as the helper's, and "stop that job", "how's that job going?" and "tell me more" never pick it. Its `from` is `article`, and the Jobs page lists it with the others. Nova waits up to 8 minutes for it, then sends one stop and writes the article with the alerts alone. A helper which doesn't list `quoted` in `takes` (below) is never sent it.
 
+### Names which are misheard
+
+Speech-to-text writes a name it doesn't know as another word: "Jellyfin" can come out as "jelly bean". So while a helper is set up, Claude is told the names of the services and apps which run in your home, as Home Assistant has them, and uses the one you meant in what Nova says back and in the job, if it's plain which that is. If it isn't, the word stays as it was heard.
+
+They are read from Home Assistant every five minutes, so one you add there later is known by itself: each binary sensor of the kind "Running" or with a name which ends in "status" ("Navidrome status"), and each thing Uptime Kuma or UptimeRobot watches. At most 40 are used, in order of the alphabet, and none which is a phone's or a computer's own, holds a network or web address, or is longer than 40 characters. If Home Assistant has none, Claude is told nothing of it.
+
 ## What it isn't
 
 - **Not a way round your yes.** A look changes nothing, and a change which was built goes live only once you have seen its card and said yes on the helper's own page. All a helper may do without that is what you have set it up to: something small on a server, such as starting again what has crashed, running a failed backup again or clearing a full disk. The Jobs page shows each of those too.

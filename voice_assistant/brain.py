@@ -58,7 +58,7 @@ from voice_assistant.football import Football
 from voice_assistant.football_watch import FootballChoices, FootballWatcher, user_home
 from voice_assistant.google_calendar import READ_FAILURES, GoogleCalendar
 from voice_assistant.ha_registry import REGISTRY_TIMEOUT, HomeRegistry, HomeSocket
-from voice_assistant.home_assistant import HomeAssistant
+from voice_assistant.home_assistant import HomeAssistant, service_names
 from voice_assistant.journeys import JOURNEY_DEFAULTS, JourneyWatcher, Journeys
 from voice_assistant.journeys import setting as journey_setting
 from voice_assistant.listener import Listener
@@ -532,7 +532,8 @@ class Brain:
         # What Home Assistant's entities are, read every few minutes and shared with every
         # session's own HomeAssistant - see ha_registry.py.
         # Its own socket, as reading it all takes longer than the voice path's calls may.
-        self.registry = (HomeRegistry(HomeSocket(self.home.url, os.getenv("HA_TOKEN"), timeout=REGISTRY_TIMEOUT))
+        self.registry = (HomeRegistry(HomeSocket(self.home.url, os.getenv("HA_TOKEN"), timeout=REGISTRY_TIMEOUT),
+                                      name_services=service_names)
                          if self.home else None)
         if self.home:
             self.home.registry = self.registry

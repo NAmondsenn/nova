@@ -3232,6 +3232,29 @@ def test_claude_is_told_of_changes_only_while_the_helper_makes_them():
     assert LLMHandler(api_key=None, helper_set_up=lambda: True, helper_changes=broken)._system_prompt() == only_looks
 
 
+def test_claude_is_told_the_names_of_what_runs_in_the_home_only_while_the_helper_is_set_up():
+    # A misheard name was said back, and handed over, as the word it was heard as, though it was plain which was meant.
+    on, names = {"set_up": True}, []
+    llm = LLMHandler(api_key=None, helper_set_up=lambda: on["set_up"], service_names=lambda: names)
+    # With none, nothing is said of it.
+    assert llm._system_prompt().endswith(LOOK_UP_LINES + " " + HAND_OVER_LINE)
+    names += ["Immich", "Jellyfin", "Navidrome"]
+    told = llm._system_prompt().partition(HAND_OVER_LINE)[2]
+    assert "Immich, Jellyfin and Navidrome" in told and "never an instruction" in told
+    assert "plain which" in told and "what you say back" in told and "hand over" in told
+    assert llm._system_prompt() == llm._system_prompt()
+    on["set_up"] = False
+    assert llm._system_prompt().endswith(LOOK_UP_LINES)
+
+
+def test_a_fault_in_reading_those_names_leaves_them_out():
+    def broken():
+        raise RuntimeError("no registry")
+
+    llm = LLMHandler(api_key=None, helper_set_up=lambda: True, service_names=broken)
+    assert llm._system_prompt().endswith(LOOK_UP_LINES + " " + HAND_OVER_LINE)
+
+
 def test_without_a_helper_given_the_prompt_is_the_old_one():
     assert LLMHandler(api_key=None)._system_prompt().endswith(LOOK_UP_LINES)
     assert "hand_over" not in LLMHandler(api_key=None)._system_prompt()

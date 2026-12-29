@@ -24,7 +24,7 @@ import threading
 import time
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from voice_assistant import network
 
@@ -358,12 +358,15 @@ class Snapshot:
 class HomeRegistry:
     """Keeps a Snapshot of Home Assistant's registries, read again every few minutes."""
 
-    def __init__(self, socket: HomeSocket, every: float = 300.0, retry: float = 30.0):
+    def __init__(self, socket: HomeSocket, every: float = 300.0, retry: float = 30.0,
+                 name_services: Optional[Callable[[List[Dict], Snapshot], List[str]]] = None):
         """
         Args:
             socket: How to reach Home Assistant.
             every: Seconds between reads.
             retry: Seconds before trying again after one fails.
+            name_services: Finds service_names in every state and the snapshot just read - see
+                home_assistant.service_names - or None for the states not to be read at all.
         """
         self._socket = socket
         self._every = every
@@ -379,6 +382,11 @@ class HomeRegistry:
         # session's HomeAssistant shares the one registry, so each is said once while the
         # brain runs, rather than once more for every satellite which connects.
         self.unseen_scripts: Set[str] = set()
+        self._name_services = name_services
+        # The names of the services and apps which run in the home, for Claude, whose cached instructions they are in: so
+        # they are read here, beside the registry and never as it is asked, and stay as they were while they can't be.
+        self.service_names: List[str] = []
+        self._naming_failed = False
         self._stopping = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -452,7 +460,21 @@ class HomeRegistry:
             logger.info("Home Assistant's registry is being read again")
         self._failing = False
         self.needs_administrator = False
+        if self._name_services is not None:
+            self._read_service_names()
         return True
+
+    def _read_service_names(self):
+        """Reads service_names again. A failure of any kind is logged the first time only, and loses no snapshot."""
+        try:
+            states, = self._socket.call([{"type": "get_states"}])
+            self.service_names = self._name_services(states, self._snapshot)
+            self._naming_failed = False
+        except Exception as error:
+            if not self._naming_failed:
+                logger.warning(f"Couldn't read the names of what runs in the home, so Claude has those from before: "
+                               f"{type(error).__name__}")
+            self._naming_failed = True
 
     def snapshot(self) -> Optional[Snapshot]:
         """The latest snapshot - None until a read works, and while the latest one is failing."""
