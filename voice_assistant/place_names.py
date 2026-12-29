@@ -1,9 +1,12 @@
 """
 Place Names Module.
 
-The one small request which asks Claude which real place each name in a journey is, before Google is asked the way:
-speech to text writes names down as they sound, and Google finds some place for nearly anything. It only asks and reads
-the answer: when to ask, and what is done with a name, are for journeys.py.
+Asks Claude which real place each name in a journey is, before Google is asked the way: speech to text writes names down
+as they sound, and Google finds some place for nearly anything. It only asks and reads the answer: when to ask, and
+what is done with a name, are for journeys.py.
+
+It is asked in two small requests at once, as the user is waiting. The careful one thinks first and is right more often,
+but now and then takes over 4 seconds. The quick one doesn't think, and is there for when that happens.
 
 Claude is given the names, the town the user is in and the country, and nothing more of where he is. Neither a name,
 the town nor the model's text is ever logged: only the kind of outcome.
@@ -11,7 +14,10 @@ the town nor the model's text is ever logged: only the kind of outcome.
 
 import json
 import logging
-from typing import Callable, List, NamedTuple, Optional
+import queue
+import threading
+import time
+from typing import Callable, Dict, List, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +50,9 @@ SCHEMA = {
 
 # Several times what a name or two took when it was tried, thinking included; an answer cut short is not used.
 MAX_TOKENS = 2000
+# Seconds the careful answer is waited for with the quick one there already, and any answer at all.
+CAREFUL_WAIT = 4.5
+MOST_WAIT = 8
 
 
 class Meant(NamedTuple):
@@ -63,7 +72,50 @@ class Meant(NamedTuple):
 
 
 def meant(client, model: str, heard: List[str], town: str, country: Optional[str],
-          record: Callable[[object, str], None]) -> Optional[List[Meant]]:
+          record: Callable[[object, str], None], remember: Callable[[List[Meant]], None]) -> Optional[List[Meant]]:
+    """
+    Asks the model which places were meant, with thought and without at once, and gives the better answer there is in
+    time: the careful one if it comes within CAREFUL_WAIT, else the quick one, else whichever comes first.
+
+    Args:
+        client, model, heard, town, country, record: As ask has them. Both requests are recorded, each on its thread.
+        remember: Called with the careful answer once it comes, on another thread and perhaps after this has given the
+            quick one, so that the next time is right. Never with the quick one.
+
+    Returns:
+        What each name was meant as, in their order, or None if both failed or neither came within MOST_WAIT.
+    """
+    answers: queue.SimpleQueue = queue.SimpleQueue()
+
+    def one(careful: bool) -> None:
+        places = ask(client, model, heard, town, country, record, careful)
+        if careful and places is not None:
+            remember(places)
+        answers.put((careful, places))
+
+    began = time.monotonic()
+    for careful in (True, False):
+        threading.Thread(target=one, args=(careful,), daemon=True, name="place-names").start()
+    # What has come, by whether it is the careful one: None for one which failed.
+    came: Dict[bool, Optional[List[Meant]]] = {}
+    while True:
+        waited = time.monotonic() - began
+        if came.get(True) is not None:
+            return came[True]
+        if came.get(False) is not None and (True in came or waited >= CAREFUL_WAIT):
+            return came[False]
+        if len(came) == 2 or waited >= MOST_WAIT:
+            return None
+        until = CAREFUL_WAIT if waited < CAREFUL_WAIT else MOST_WAIT
+        try:
+            careful, places = answers.get(timeout=until - waited)
+            came[careful] = places
+        except queue.Empty:
+            pass
+
+
+def ask(client, model: str, heard: List[str], town: str, country: Optional[str],
+        record: Callable[[object, str], None], careful: bool) -> Optional[List[Meant]]:
     """
     Asks the model which places were meant, in one request. Never raises.
 
@@ -74,6 +126,7 @@ def meant(client, model: str, heard: List[str], town: str, country: Optional[str
         town: The town the user is in, or "" if it isn't known.
         country: The code of the country the home is in, e.g. "GB", or None if it isn't known.
         record: Called with the response and the model, so the usage is logged.
+        careful: Whether it may think first.
 
     Returns:
         What each name was meant as, in their order - or None if the request failed, took too long, was refused or cut
@@ -82,11 +135,13 @@ def meant(client, model: str, heard: List[str], town: str, country: Optional[str
     lines = [f"They are in {town}."] if town else []
     lines += [f"Their country's code is {country}."] if country else []
     lines.append(f"The names as they were written down: {json.dumps(heard, ensure_ascii=False)}")
+    shape = {"format": {"type": "json_schema", "schema": SCHEMA}}
+    how = {"output_config": {"effort": "low", **shape}} if careful else {"output_config": shape,
+                                                                         "thinking": {"type": "disabled"}}
     try:
         response = client.messages.create(
             model=model, max_tokens=MAX_TOKENS, system=INSTRUCTIONS,
-            messages=[{"role": "user", "content": "\n".join(lines)}],
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}})
+            messages=[{"role": "user", "content": "\n".join(lines)}], **how)
     except Exception as e:  # APIError and anything else: the journey is answered without it
         logger.warning(f"Asking which place was meant failed: {type(e).__name__}")
         return None

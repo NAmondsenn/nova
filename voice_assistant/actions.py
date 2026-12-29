@@ -20,6 +20,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -194,6 +195,10 @@ PLAY_WHEN_DONE = "I'll play it when we're done."
 # asked again of a slower model, so the wait isn't silence.
 QUICK_ANSWERS = "Okay, quick answers."
 LET_ME_THINK = "Let me think about that."
+# Said before a search, which takes several seconds, and in the middle of working out a journey which has taken this
+# many already.
+LET_ME_CHECK = "Let me check."
+SLOW_JOURNEY = 2.5
 
 # What's said when the new-music playlist isn't there - before Nova's first morning making it,
 # see new_music.py - or isn't set, and when Spotify, which has none of it, is the player.
@@ -827,7 +832,8 @@ class ActionExecutor:
                 about a drive.
             phone: The RemoteSatellite the user is at, if it's a phone whose app can say where it is and open a
                 journey in a map app (see RemoteSatellite.knows_journeys), or None.
-            say_after: Says something here once the reply has been said: what came of opening a journey.
+            say_after: Says something here outside a reply, and returns once it is said: what came of opening a
+                journey, and "Let me check." while one is worked out.
             usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way. By car, by
                 default.
         """
@@ -4056,13 +4062,36 @@ class ActionExecutor:
                 at_phone["settled"] = settled
         # Waze knows the way by car alone.
         mode = mode or ("driving" if open_in == "waze" else self.usual_way())
-        answer = self.journeys.ask(place or "", mode, bool(leave), arrive_at or None,
-                                   satellite=self.satellite, day=day or None, start=start or None, **at_phone, **sure)
+        answer = self._said_if_slow(lambda: self.journeys.ask(
+            place or "", mode, bool(leave), arrive_at or None, satellite=self.satellite, day=day or None,
+            start=start or None, **at_phone, **sure))
         opens = answer.pop("opens", None)
         if opens is not None:
             # Once the time has been said, as the map app may well talk over it - and not if he talks over that.
             answer.update(after_said=lambda: self._open_way(phone, opens.params, after=True), if_heard=True)
         return answer
+
+    def _said_if_slow(self, work_out: Callable[[], Dict]) -> Dict:
+        """
+        Works out a journey, saying "Let me check." once if that takes over SLOW_JOURNEY. It goes on while that is said,
+        on a thread of its own, as this one is what may speak. For what wasn't asked aloud nothing is said.
+
+        Args:
+            work_out: Works it out.
+
+        Returns:
+            What that gave. What it raised is raised here.
+        """
+        if not self.asked_aloud():
+            return work_out()
+        with ThreadPoolExecutor(1, thread_name_prefix="journey") as pool:
+            answer = pool.submit(work_out)
+            if not wait([answer], timeout=SLOW_JOURNEY).done:
+                try:
+                    self.say_after(LET_ME_CHECK)
+                except Exception as e:
+                    logger.warning(f"Could not say a line first: {type(e).__name__}")
+            return answer.result()
 
     # Only ever run by the conversation, on the user's yes to "Is that the one?", asked of a place which is a very long
     # walk away.

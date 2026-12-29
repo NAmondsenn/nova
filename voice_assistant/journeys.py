@@ -470,7 +470,8 @@ class Journeys:
 
     def __init__(self, home, calendar, clock, store: ChoiceStore, settings: Callable[[], Dict],
                  goes_out: Callable[[str], bool] = lambda satellite: False,
-                 places_meant: Callable[[List[str], str], Optional[List[Meant]]] = lambda heard, town: None,
+                 places_meant: Callable[[List[str], str, Callable[[List[Meant]], None]],
+                                        Optional[List[Meant]]] = lambda heard, town, remember: None,
                  find_places: Optional[Callable[[str, Optional[Tuple[float, float]], int, int], List[Found]]] = None):
         """
         Args:
@@ -483,7 +484,8 @@ class Journeys:
             goes_out: Whether a satellite is one which goes out with the user, as a phone and a Mac do, so it
                 travels with them until that is switched off. None does, by default.
             places_meant: Asks Claude which places were meant by names speech to text wrote, given the town the user is
-                in or "", and gives what place_names.meant does - None if it couldn't say, as it never can by default.
+                in or "", and what remembers its careful answer, perhaps later. It gives what place_names.meant does -
+                None if it couldn't say, as it never can by default.
             find_places: Google's place search, as google_places.search from its text on, or None with no key for it.
                 Both may take some seconds, so they are called with no lock held.
         """
@@ -495,8 +497,8 @@ class Journeys:
         self.goes_out = goes_out
         self.places_meant = places_meant
         self.find_places = find_places
-        # What each name was meant as, by its _zone_key and the town the user was in, in small letters, for as long as
-        # the brain runs. Never saved, and never logged.
+        # What each name was meant as by Claude's careful answer, by its _zone_key and the town the user was in, in
+        # small letters, for as long as the brain runs. Never saved, and never logged.
         self._came_to: Dict[Tuple[str, str], Meant] = {}
 
     def _setting(self, name: str) -> Any:
@@ -678,8 +680,10 @@ class Journeys:
             if by_name:
                 begin, to = self._put_right(begin, to, *self._round_here(satellite, phone, here))
             closest = to.closest or begin.closest
-            asked = {"place": place, "mode": mode, "leave": leave, "arrive_at": arrive_at, "day": day, "start": start,
-                     "open_in": open_in}
+            # A yes to "Is that the one?" is to the place he was told of, and not to what its name comes to by then.
+            asked = {"place": to.kept if to.named and not to.closest else place, "mode": mode, "leave": leave,
+                     "arrive_at": arrive_at, "day": day,
+                     "start": begin.kept if begin.named and not begin.closest else start, "open_in": open_in}
             trip = _Trip(begin, to, None if sure or not offer else Action(
                 "journey_there", {name: value for name, value in asked.items() if value}))
             if to.kept.casefold() == begin.kept.casefold() and begin.said:
@@ -956,10 +960,13 @@ class Journeys:
         # One in numbers alone is a point, which Claude is never given.
         heard = [words for words, place in meant.items() if place is None and not POSTCODE.fullmatch(words)
                  and any(char.isalpha() for char in words)]
-        answers = self.places_meant(heard, town) if heard else None
-        for words, place in zip(heard, answers or ()):
-            if _clean(place.name):
-                meant[words] = self._came_to[_zone_key(words), town.casefold()] = place
+
+        def remember(places: List[Meant]) -> None:
+            self._came_to.update({(_zone_key(words), town.casefold()): place
+                                  for words, place in zip(heard, places) if _clean(place.name)})
+
+        answers = self.places_meant(heard, town, remember) if heard else None
+        meant.update({words: place for words, place in zip(heard, answers or ()) if _clean(place.name)})
         if meant.get(begin.kept):
             begin = self._find(begin, meant[begin.kept], town, near)
         if meant.get(to.kept):

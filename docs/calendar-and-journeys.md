@@ -77,7 +77,7 @@ A journey starts from home, or from where you are at a phone or a Mac ([Travels 
 - **"The closest Asda" or "the nearest petrol station"** needs [a Google Places key](#a-google-places-key).
 - **On foot over two hours, or by bike over four**, Nova asks first: "The nearest I found is Whitby, 5 hours on foot. Is that the one?" Say yes for the rest, or say which one: "No, the one in York."
 
-A phone knows the town it is in. For your satellites at home, put yours in "Your town", on the settings page under Journeys. Without it Claude is told your country alone, and is likelier to pick a place far away. With no Claude key, or no answer within four seconds, Google is asked with your words as they are.
+A phone knows the town it is in. For your satellites at home, put yours in "Your town", on the settings page under Journeys. Without it Claude is told your country alone, and is likelier to pick a place far away. With no Claude key, or no answer within eight seconds, Google is asked with your words as they are.
 
 ### A Google Places key
 

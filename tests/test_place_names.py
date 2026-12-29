@@ -2,6 +2,7 @@
 
 import json
 import logging
+import threading
 from types import SimpleNamespace
 
 import anthropic
@@ -37,7 +38,7 @@ def _answer(*places):
 
 
 def _ask(client, heard=("whit bee",), town="Leeds", country="GB", record=lambda response, model: None):
-    return place_names.meant(client, "model-x", list(heard), town, country, record)
+    return place_names.ask(client, "model-x", list(heard), town, country, record, careful=True)
 
 
 def test_the_request_has_the_names_the_town_and_the_country_and_nothing_more():
@@ -51,6 +52,15 @@ def test_the_request_has_the_names_the_town_and_the_country_and_nothing_more():
     assert request["output_config"] == {"effort": "low", "format": {"type": "json_schema", "schema": place_names.SCHEMA}}
     assert request["messages"] == [{"role": "user", "content": (
         'They are in Leeds.\nTheir country\'s code is GB.\nThe names as they were written down: ["whit bee", "az dar"]')}]
+
+
+def test_the_quick_request_is_the_same_without_thinking():
+    client = FakeClient(_answer(_place("Whitby")))
+    for careful in (True, False):
+        place_names.ask(client, "model-x", ["whit bee"], "Leeds", "GB", lambda response, model: None, careful=careful)
+    slow, quick = client.calls
+    assert quick.pop("thinking") == {"type": "disabled"} and "thinking" not in slow
+    assert slow["output_config"].pop("effort") == "low" and quick == slow
 
 
 def test_with_no_town_or_country_neither_is_spoken_of():
@@ -80,3 +90,109 @@ def test_a_cost_which_cant_be_recorded_doesnt_lose_the_answer():
     def record(response, model):
         raise OSError("full")
     assert _ask(FakeClient(_answer(_place("Whitby"))), record=record) == [Meant("Whitby", "", "", "place")]
+
+
+# Both at once.
+
+CAREFUL, QUICK = Meant("Whitby", "", "North Yorkshire", "place"), Meant("Whit Street", "Leeds", "", "place")
+
+
+class Two:
+    """Claude asked both ways, each answered once its event is set: with its place, or not at all if that is None."""
+
+    def __init__(self, careful=CAREFUL, quick=QUICK):
+        self.places = {"careful": careful, "quick": quick}
+        self.may = {"careful": threading.Event(), "quick": threading.Event()}
+        self.messages = SimpleNamespace(create=self._create)
+        self.recorded, self.remembered, self.learnt = [], [], threading.Event()
+
+    def _create(self, **kwargs):
+        which = "quick" if "thinking" in kwargs else "careful"
+        assert self.may[which].wait(5)
+        if self.places[which] is None:
+            raise RuntimeError("no")
+        return _answer(self.places[which]._asdict())
+
+    def meant(self, *ready):
+        """Asks, with those already there which are named."""
+        for which in ready:
+            self.may[which].set()
+        return place_names.meant(self, "model-x", ["whit bee"], "Leeds", "GB",
+                                 lambda response, model: self.recorded.append(model), self._remember)
+
+    def _remember(self, places):
+        self.remembered.append(places)
+        self.learnt.set()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Sets how long the careful answer is waited for, and any at all, in seconds."""
+    def waits(careful, most=5):
+        monkeypatch.setattr(place_names, "CAREFUL_WAIT", careful)
+        monkeypatch.setattr(place_names, "MOST_WAIT", most)
+    return waits
+
+
+def test_the_careful_answer_is_waited_for_with_the_quick_one_there(clock):
+    clock(5)
+    claude = Two()
+    # The quick one is recorded first, and only then does the careful one come.
+    waiting = threading.Thread(target=lambda: _until(lambda: claude.recorded) and claude.may["careful"].set())
+    waiting.start()
+    assert claude.meant("quick") == [CAREFUL]
+    waiting.join()
+    assert claude.remembered == [[CAREFUL]] and claude.recorded == ["model-x"] * 2
+
+
+def test_a_late_careful_answer_leaves_it_to_the_quick_one_and_is_remembered_when_it_comes(clock):
+    clock(0.05)
+    claude = Two()
+    assert claude.meant("quick") == [QUICK]
+    # Nothing is learnt from the quick one.
+    assert claude.remembered == []
+    claude.may["careful"].set()
+    assert claude.learnt.wait(5) and claude.remembered == [[CAREFUL]] and claude.recorded == ["model-x"] * 2
+
+
+def test_a_careful_request_which_fails_leaves_it_to_the_quick_one_at_once(clock):
+    clock(60, 60)
+    claude = Two(careful=None)
+    assert claude.meant("careful", "quick") == [QUICK] and claude.remembered == []
+
+
+def test_with_the_quick_one_failed_the_careful_one_is_waited_for_past_its_time(clock):
+    clock(0.05)
+    claude = Two(quick=None)
+    threading.Timer(0.2, claude.may["careful"].set).start()
+    assert claude.meant("quick") == [CAREFUL]
+
+
+def test_past_the_careful_ones_time_whichever_comes_first_is_used(clock):
+    clock(0.05)
+    for first, place in (("quick", QUICK), ("careful", CAREFUL)):
+        claude = Two()
+        threading.Timer(0.2, claude.may[first].set).start()
+        assert claude.meant() == [place]
+        for event in claude.may.values():
+            event.set()
+
+
+def test_with_both_failed_or_too_slow_there_is_no_answer(clock):
+    clock(60, 60)
+    assert Two(None, None).meant("careful", "quick") is None
+    clock(0.05, 0.1)
+    claude = Two()
+    assert claude.meant() is None
+    for event in claude.may.values():
+        event.set()
+
+
+def _until(done):
+    """Waits until something is so, for 5 seconds at most."""
+    pause = threading.Event()
+    for _ in range(500):
+        if done():
+            return True
+        pause.wait(0.01)
+    return False

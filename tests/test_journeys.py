@@ -2220,9 +2220,13 @@ class Claude:
     def __init__(self, right):
         self.right, self.asked = right, []
 
-    def __call__(self, heard, town):
+    def __call__(self, heard, town, remember):
         self.asked.append((list(heard), town))
-        return None if self.right is None else [self.right.get(name, Meant(name, "", "", "place")) for name in heard]
+        if self.right is None:
+            return None
+        places = [self.right.get(name, Meant(name, "", "", "place")) for name in heard]
+        remember(places)
+        return places
 
 
 class Search:
@@ -2414,6 +2418,35 @@ def test_what_a_name_came_to_is_remembered_for_that_town(store):
     assert "to Whitby is" in ask_out(journey, "whit bee")["message"]
 
 
+def test_only_the_careful_answer_is_remembered_whenever_it_comes(store):
+    later, asked = [], []
+
+    def quick(heard, town, remember):
+        asked.append(heard)
+        later.append(remember)
+        return [Meant("Whit Street", "Leeds", "", "place")]
+
+    journey = at_phone(store, places_meant=quick)
+    # It is asked again for as long as the careful one hasn't come.
+    for _ in range(2):
+        assert "to Whit Street is" in ask_out(journey, "whit bee")["message"]
+    assert len(asked) == 2
+    later[0]([WHITBY])
+    assert "to Whitby is" in ask_out(journey, "whit bee")["message"] and len(asked) == 2
+
+
+def test_a_yes_to_is_that_the_one_is_to_the_place_he_was_told_of(store):
+    # Though the careful answer has come meanwhile and is another place.
+    def quick(heard, town, remember):
+        remember([WHITBY])
+        return [ABBEY]
+
+    home = PhoneHome({"seconds": 19140, "clear_seconds": None, "metres": 25000})
+    journey = at_phone(store, home, places_meant=quick)
+    params = ask_out(journey, "whit bee", mode="walking")["ask_first"].params
+    assert "to Kirkstall Abbey is" in ask_out(journey, sure=True, **params)["message"]
+
+
 def test_both_ends_said_by_name_are_put_right_in_one_request(store):
     home, claude = PhoneHome(NO_DRIVE), Claude({"kirk stall abby": ABBEY, "whit bee": WHITBY})
     phone = FakePhone(IN_LEEDS)
@@ -2495,7 +2528,7 @@ def test_a_yes_to_is_that_the_one_gives_what_was_asked(store):
     answer = ask_out(journey, "abby", mode="walking")
     assert answer == {"success": True, "private": True, "message": (
         "The nearest I found is Kirkstall Abbey, 5 hours and 19 minutes on foot. Is that the one?"),
-        "ask_first": Action("journey_there", {"place": "abby", "mode": "walking"})}
+        "ask_first": Action("journey_there", {"place": "Kirkstall Abbey, Leeds", "mode": "walking"})}
     # Claude knows what was asked, and not how far it is.
     assert journeys.told_claude(answer["message"]) == (
         "I said how long the journey takes from where you are. Is that the one?")
@@ -2522,6 +2555,6 @@ def test_nobody_else_waits_while_claude_and_google_are_asked_which_place_was_mea
         other.join(timeout=5)
         others.append("answered")
 
-    journey = at_phone(store, places_meant=lambda heard, town: asked_meanwhile() or [ABBEY],
+    journey = at_phone(store, places_meant=lambda heard, town, remember: asked_meanwhile() or [ABBEY],
                        find_places=lambda *args: asked_meanwhile() or [ABBEY_FOUND])
     assert ask_out(journey, "abby")["success"] and others == [True, "answered"] * 2

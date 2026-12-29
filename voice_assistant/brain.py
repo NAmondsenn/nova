@@ -135,7 +135,7 @@ UNCLEAN_KEPT = 5
 ARTICLE_TIMEOUT = 60
 # Seconds Claude may take to say which places were meant, and Home Assistant which country the home is in
 # before that: the user is waiting for how long the journey takes.
-PLACE_TIMEOUT = 4
+PLACE_TIMEOUT = place_names.MOST_WAIT
 COUNTRY_TIMEOUT = 1
 
 # How often it's checked whether one of the user's routines is due, in seconds - a few
@@ -2744,13 +2744,15 @@ class Brain:
                 logger.warning(f"Couldn't read which country the home is in: {type(e).__name__}")
         return self._home_country
 
-    def _places_meant(self, heard: List[str], town: str) -> Optional[List[place_names.Meant]]:
+    def _places_meant(self, heard: List[str], town: str,
+                      remember: Callable[[List[place_names.Meant]], None]) -> Optional[List[place_names.Meant]]:
         """
         Asks Claude which places were meant, for Journeys, with Nova's usual model as it's set now.
 
         Args:
             heard: The names, as speech to text wrote them.
             town: The town the user is in, or "".
+            remember: Called with the careful answer once it comes, as place_names.meant has it.
 
         Returns:
             What place_names.meant gives, or None with no API key.
@@ -2762,7 +2764,8 @@ class Brain:
         client = self._plans_client.with_options(timeout=anthropic.Timeout(PLACE_TIMEOUT, connect=2.0))
         # Counted with the journeys Claude works out itself, which are Other.
         return place_names.meant(client, self.config.section("llm")["model"], heard, town, country,
-                                 lambda response, used: self.usage.record_later(response, used, kind=usage_module.OTHER))
+                                 lambda response, used: self.usage.record_later(response, used, kind=usage_module.OTHER),
+                                 remember)
 
     def _find_places(self, text: str, near: Optional[Tuple[float, float]], radius: int,
                      count: int) -> List[google_places.Found]:

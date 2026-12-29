@@ -27,7 +27,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 import anthropic
 from anthropic import Anthropic
-from voice_assistant.actions import LET_ME_THINK, Action, ActionExecutor, bare_acknowledgement, said_in
+from voice_assistant.actions import LET_ME_CHECK, LET_ME_THINK, Action, ActionExecutor, bare_acknowledgement, said_in
 from voice_assistant.clock import spoken_clock_time
 from voice_assistant.downloads import OFFERS
 from voice_assistant.intents import not_a_list, points_back
@@ -150,9 +150,6 @@ LOOK_UP = {
                                                     "more about a news story.")},
     }},
 }
-
-# Said before a search, which takes several seconds.
-LET_ME_CHECK = "Let me check."
 
 # What Claude is told, after the instructions it is always given, once the search is attached - a block of
 # its own, so those are the same with and without it. They still aren't read from the API's cache: it keeps

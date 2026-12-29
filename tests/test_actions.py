@@ -5733,6 +5733,44 @@ def test_a_journey_asked_aloud_at_a_phone_is_given_the_phone():
     assert not executor.execute(Action("open_journey", WAY)).ok and journeys.opened == []
 
 
+class SlowJourneys(PhoneJourneys):
+    """Journeys which work one out only once something has been said first, or a moment has passed."""
+
+    def __init__(self):
+        super().__init__()
+        self.said_first = threading.Event()
+
+    def ask(self, *args, **kwargs):
+        self.waited = self.said_first.wait(0.3)
+        return super().ask(*args, **kwargs)
+
+
+def test_a_journey_which_takes_a_while_says_so_once_and_only_to_somebody_who_asked_aloud(monkeypatch):
+    monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.05)
+    journeys = SlowJourneys()
+    executor, said = _at_a_phone(journeys=journeys)
+    executor.say_after = lambda message: said.append(message) or journeys.said_first.set()
+    # Said while it is worked out, which goes on meanwhile.
+    assert executor.execute(Action("journey", {"place": "whit bee"})).say == "The drive to Work is 24 minutes."
+    assert said == ["Let me check."] and journeys.waited
+    # Words which can't be said cost nobody the answer.
+    executor.say_after = lambda message: 1 / 0
+    journeys.said_first.clear()
+    assert executor.execute(Action("journey", {"place": "whit bee"})).ok
+    # Nobody waits for a routine's step or for what was typed.
+    executor.say_after = said.append
+    executor.asked_aloud_on = None
+    assert executor.execute(Action("journey", {"place": "whit bee"})).ok and len(said) == 1
+
+
+def test_a_journey_worked_out_at_once_says_nothing_first_and_a_fault_in_one_is_the_tools_own():
+    executor, said = _at_a_phone(journeys=PhoneJourneys())
+    assert executor.execute(Action("journey", {"place": "work"})).ok and said == []
+    executor.journeys = SimpleNamespace(ask=lambda *args, **kwargs: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        executor.execute(Action("journey", {"place": "work"}))
+
+
 def test_a_journey_asked_for_outright_is_opened_once_the_time_has_been_said():
     answer = {"success": True, "message": "It's 24 minutes to Work.", "opens": Action("open_journey", WAY)}
     journeys = PhoneJourneys(answer)
