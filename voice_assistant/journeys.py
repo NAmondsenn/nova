@@ -150,7 +150,7 @@ STREETS = {"Rd": "Road", "St": "Street", "Ln": "Lane", "Ave": "Avenue", "Dr": "D
            "Sq": "Square", "Ct": "Court", "Cres": "Crescent", "Blvd": "Boulevard", "Pkwy": "Parkway"}
 STREET_ENDS = {*STREETS.values(), "Way", "Row", "Hill", "Parade", "Terrace"}
 # A whole address: a number, a street and what comes after it, which is its town.
-ADDRESS = re.compile(rf"[0-9]+[a-z]?,? .+ (?:{'|'.join([*STREET_ENDS, *STREETS])})\b,? (?!.*\b(?:{'|'.join([*STREET_ENDS, *STREETS])})$)[a-z].*",
+ADDRESS = re.compile(rf"[0-9]+[a-z]?,? .+ (?:{'|'.join([*STREET_ENDS, *STREETS])})\b,? (?!.*\b(?:{'|'.join([*STREET_ENDS, *STREETS])})$)(?P<town>[a-z].*)",
                      re.IGNORECASE)
 # The soonest a moved reminder may ring, from the look which moved it.
 MOVE_AT_LEAST = 60
@@ -335,6 +335,8 @@ class _End:
         short: What a reminder calls it, for the closest one: the chain alone, as which shop it is says where he is.
         known: Whether Claude put a name to it. Else it is only the words he said.
         town: The town it is in, by its address or else as Claude has it, or "".
+        parts: The address of what was found, by its parts, from the street or the like to the town.
+        meant_in: The town Claude has it in, or "".
         is_town: Whether it is a town itself, by Claude or by Google.
         found: Whether Google's place search found one with the name which was meant, or None if that couldn't be asked.
         away: How far it is, in metres by the straight line, from where the journey starts, or a start by name from
@@ -349,6 +351,8 @@ class _End:
     short: str = ""
     known: bool = False
     town: str = ""
+    parts: Tuple[str, ...] = ()
+    meant_in: str = ""
     is_town: bool = False
     found: Optional[bool] = None
     away: Optional[float] = None
@@ -463,6 +467,15 @@ def _names_town(words: str, town: str) -> bool:
     return any(f" {name} " in said for name in names)
 
 
+def _town_said(words: str, meant_in: str) -> str:
+    """The town his own words have the place in: "in York", ", York", an address's, or the one Claude has it in if he said it."""
+    by = IN_TOWN.search(words) or ADDRESS.fullmatch(words)
+    # "The Asda in Example Road" has none, nor has "the walk in centre".
+    if by and by["town"].split()[-1].capitalize() not in STREET_ENDS and not set(_town_words(by["town"])) <= TELLS_NOTHING:
+        return by["town"]
+    return meant_in if _names_town(words, meant_in) else ""
+
+
 def _is_sure(words: str, place: _End, by_road: Optional[float], agreed: bool = False) -> bool:
     """
     Whether Nova is sure that a place is the one he meant. Only then is a journey to it, or from it, told as certain, and
@@ -478,13 +491,18 @@ def _is_sure(words: str, place: _End, by_road: Optional[float], agreed: bool = F
     # Where only the way there is known, the straight line is no longer than that.
     away = by_road if place.away is None else place.away
     near = away is not None and away <= NEAR
+    said = _town_said(words, place.meant_in)
+    there = any(_names_town(said, part) for part in place.parts)
+    if place.found and said and not there and not agreed and not place.is_town:
+        # It is in another town than he said, near him or not.
+        return False
     return bool(
         # Settled without a guess.
         agreed or any(plain.fullmatch(words) for plain in (POSTCODE, POINT, ADDRESS))
         # A town, however far.
         or place.is_town
         # Found by its name, near where he starts from or in the town he said.
-        or place.found and (near or _names_town(words, place.town))
+        or place.found and (near or there or _names_town(words, place.town))
         # Nobody could look, but Claude put a name to it and it is no long way.
         or place.found is None and place.known and by_road is not None and by_road <= NEAR)
 
@@ -1297,7 +1315,7 @@ class Journeys:
         area = place.county if place.what == "town" or same_name(place.name, place.town) else place.town or place.county
         text = _clean(", ".join(filter(None, (place.name, area))))
         end = replace(end, kept=text or end.kept, said=_capitals(_in_full(_clean(place.name))) or end.said, known=known,
-                      town=_clean(place.town), is_town=place.what == "town")
+                      town=_clean(place.town), meant_in=place.town, is_town=place.what == "town")
         if ANY_ENTITY.fullmatch(end.kept.lower()):
             return replace(end, kept=end.activity, said=end.activity)
         try:
@@ -1308,14 +1326,14 @@ class Journeys:
         # Those with its name. "The station" is a railway one, which may be called by its town alone.
         fitting = [each._replace(name=_in_full(each.name)) for each in found or ()]
         railway = is_the_station(place.name, place.town)
-        fitting = [each for each in fitting if (not railway or "train_station" in each.types)
+        # And a town is a town, and not what is called after it.
+        fitting = [each for each in fitting if (not railway or "train_station" in each.types) and (each.is_town or not end.is_town)
                    and (has_the_name(place.name, each.name, place.town) or railway and _same_town(each.name, place.town))]
 
         def fit(each: Found) -> Tuple[bool, ...]:
-            its = _where(each.address)[2]
-            return (end.is_town and each.is_town, _names_town(end.activity, its),
-                    start is not None and _apart(start, each.spot) <= NEAR, same_name(place.name, each.name),
-                    _same_town(its, place.town))
+            its, said = _parts(each.address), _town_said(end.activity, place.town)
+            return (any(_names_town(said, part) for part in its), same_name(place.name, each.name),
+                    start is not None and _apart(start, each.spot) <= NEAR, any(_same_town(part, place.town) for part in its))
 
         one = max(fitting, key=fit, default=None)
         if one is not None:
@@ -1323,7 +1341,8 @@ class Journeys:
             if there and not end.is_town and not _same_town(there, place.town):
                 # It goes by the town it is in, whichever Claude took that to be.
                 end = replace(end, kept=_clean(f"{place.name}, {there}"))
-            end = replace(end, said=_capitals(_clean(one.name)) or end.said, town=there, point=one.spot,
+            end = replace(end, said=_capitals(_clean(one.name)) or end.said, town=there, parts=tuple(_parts(one.address)),
+                          point=one.spot,
                           is_town=end.is_town or one.is_town and same_name(place.name, one.name),
                           away=_apart(start, one.spot) if start else None)
         end = replace(end, found=None if found is None else one is not None)
@@ -1352,7 +1371,7 @@ class Journeys:
         fits = True
         if place.town:
             # Google gives those of the next town as well.
-            its = [each for each in found if any(_same_town(_clean(part), place.town) for part in _parts(each.address))]
+            its = [each for each in found if any(_names_town(place.town, part) for part in _parts(each.address))]
             found, fits = its or found, bool(its)
         elif near is not None:
             found = [each for each in found if _apart(near, each.spot) <= NEAR]
@@ -1383,7 +1402,7 @@ class Journeys:
         # Nor is it the one if what it is to be close to may be another place.
         fits = fits and (by is None or not by.named or _is_sure(by.activity, by, None))
         return replace(end, kept=_clean(", ".join(filter(None, (name, street, part)))), said=said, point=one.spot, closest=True,
-                       short=_clean(place.name), town=part, found=fits, away=_apart(start, one.spot) if start else None)
+                       short=_clean(place.name), town=part, parts=tuple(_parts(one.address)), found=fits, away=_apart(start, one.spot) if start else None)
 
     def _origin(self, satellite: Optional[str], phone, here: Optional[Dict]) -> Tuple[_End, str]:
         """
