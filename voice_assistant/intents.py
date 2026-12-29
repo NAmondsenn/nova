@@ -720,6 +720,9 @@ class LocalIntents:
             # They're questions, the first for Assist's shape below.
             (rf"(?!(?:is|are)\b)(?P<words>{LIGHT}) (?P<state>on|off)", self._lights),
             (rf"set (?P<words>{LIGHT}) to (?P<brightness>\d{{1,3}})(?: percent)?", self._lights),
+            # "Lights on" as speech-to-text may hear it, which Claude could only ask about. Alone: with
+            # "play" in front, or more after, it's music.
+            (r"(?P<before>(?:turn |switch )?(?:the )?)light song", self._lights_misheard),
             # The calendar, for a day asked about by name. One rule each, since a
             # pattern can only name the day once.
             (rf"what(?:'s| is) (?:on )?(?:my )?(?:calendar|schedule|diary|agenda)(?:(?: (?:on|for))? {DAY})?",
@@ -1158,6 +1161,13 @@ class LocalIntents:
         on = found["state"] == "on" if level is None else level > 0
         return self._result("Okay.", [Action("control_home", {
             "command": found.string, "on": on, "words": found["words"], "brightness": level})])
+
+    def _lights_misheard(self, found) -> Dict:
+        # Home Assistant is sent what was said, not what was heard.
+        before = found["before"]
+        return self._result("Okay.", [Action("control_home", {
+            "command": f"{before}lights on", "on": True, "words": "the lights" if "the " in before else "lights",
+            "brightness": None})])
 
     def _dim(self, found) -> Dict:
         direction = "down" if found["direction"] == "dim" else "up"
