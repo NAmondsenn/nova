@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from voice_assistant.actions import (CONVERSATION_ENDED, LEFT_IT, LET_ME_THINK, Action, ActionExecutor, ActionResult,
-                                     Choice, confirm)
+                                     Choice, WhichOne, confirm)
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
@@ -107,6 +107,8 @@ THE_ONE = (r"(?:(?:hey nova|yes|yeah|yep|yup|ok|okay) )*(?:(?:that's|thats|that 
 NOT_THE_ONE = (r"(?:no|nope|nah)|(?:(?:no|nope|nah) )*(?:it isn't|it's not|it is not|that isn't (?:it|right|the one)|"
                r"(?:that's|that is) not (?:it|right|the one)|(?:that's|that is) wrong|not that one|(?:that's |it's )?(?:the )?wrong one)")
 WHICH_ONE = "Okay. Which one did you mean?"
+# What says no to both of two shops, besides a plain no.
+NEITHER = r"(?:no )?(?:neither|none)(?: of (?:them|those|these))?(?: one)?(?: thanks| thank you)?"
 
 # What says yes to "Shall I open it in Waze?" besides a plain yes - AGREED - by the app which was offered.
 OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?: up)?(?: in (?:google )?{app})?|open (?:google )?{app}|"
@@ -411,7 +413,15 @@ class Conversation:
             answers = follow_up and not (typed and _big_aloud(asked_first))
             in_car = self.at_phone_in_car()
             chosen, answer = _answer_to(asked_first, text, in_car) if answers else (None, None)
-            if answers and answer is None and in_car and _answer_to(asked_first, text)[1]:
+            which_one = answers and answer is None and isinstance(asked_first, WhichOne)
+            if which_one and (agreed(text) is False or re.fullmatch(NEITHER, _plain_answer(text))):
+                timeline.note(outcome="asked_first_answer")
+                self.llm.remember(text, LEFT_IT)
+                return Reply(say=LEFT_IT)
+            # A yes says neither of two.
+            unclear = (asked_first.again if which_one and (agreed(text) or re.fullmatch(THE_ONE, _plain_answer(text)))
+                       else SAY_YES if answers and answer is None and in_car and _answer_to(asked_first, text)[1] else "")
+            if unclear:
                 # As good as a yes anywhere else, so the question stands for a clear one. In a conversation he is only
                 # told so once, or a radio's "yeah" would be answered over and over.
                 self.asked_first = asked_first
@@ -420,7 +430,7 @@ class Conversation:
                     return Reply(ignored=True)
                 self._told_how = asked_first
                 if self._may_ask():
-                    return Reply(say=SAY_YES, listen_again=True)
+                    return Reply(say=unclear, listen_again=True)
                 # Nobody would hear a clear one any more.
                 self.asked_first = None
                 return Reply(say=LEFT_IT)

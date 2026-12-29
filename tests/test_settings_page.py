@@ -372,6 +372,7 @@ class FakeBrain:
         self.home = self.lists = self.weather = self.pc = None
         self.football = self.football_watcher = self.wrapped_store = self.journeys = self.downloads = None
         self.displays, self.display_server = NoDisplays(), None
+        self.use_places_key = lambda key: None
         self.rooms = FakeRooms()
         self.computers = Computers()
         self.driving = FakeDrivingKeys()
@@ -1741,6 +1742,19 @@ def test_the_page_takes_googles_keys(files, caplog):
     assert stat.S_IMODE(os.stat(files / ".env").st_mode) == 0o600
     assert "made-up-places-key" not in caplog.text and "made-up-places-key" not in json.dumps(page.state())
     assert "made-up-client-secret" not in caplog.text and "made-up-client-secret" not in json.dumps(page.state())
+
+
+def test_the_places_key_is_used_as_soon_as_it_is_saved(files, monkeypatch):
+    # It is no more than a string for the next search, so nothing need be restarted for it.
+    monkeypatch.setenv("GOOGLE_PLACES_KEY", "")
+    page, used = _page(), []
+    page.brain.use_places_key = used.append
+    result = page.set_key("GOOGLE_PLACES_KEY", " made-up-places-key ", LOGIN)
+    assert result == {"success": True, "message": "Saved. It's used straight away."} and used == ["made-up-places-key"]
+    assert not page._keys_changed and 'GOOGLE_PLACES_KEY="made-up-places-key"' in (files / ".env").read_text()
+    # Every other waits for a restart.
+    assert page.set_key("HA_TOKEN", "made-up-token", LOGIN)["message"] == "Saved. It's used once Nova restarts."
+    assert used == ["made-up-places-key"] and page._keys_changed
 
 
 def test_settings_are_saved_as_only_whats_different_with_a_copy_of_the_old_file(files):

@@ -334,6 +334,18 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class WhichOne(Choice):
+    """
+    The answers to "Which one?" of two shops, each going on to that one. A yes says neither, so it is asked again, and
+    "neither" leaves it (see Conversation.handle).
+
+    Attributes:
+        again: How it is asked again: "Which one, the big one or the Express?"
+    """
+    again: str = ""
+
+
+@dataclass(frozen=True)
 class WhereItGoesOff(Choice):
     """
     The answers to "Should it go off on the Pi or your phone?": the words for one of the places

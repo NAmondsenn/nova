@@ -2465,8 +2465,12 @@ class SettingsPage:
                 lines = []
             kept = [line for line in lines if not re.match(rf"\s*(?:export\s+)?{re.escape(name)}\s*=", line)]
             storage.save_text(path, "\n".join(kept + [f'{name}="{quoted}"']) + "\n")
-        self._keys_changed = True
         logger.info(f"Settings page: {who} set {name}")
+        if name == "GOOGLE_PLACES_KEY":
+            # No more than a string for the next search, so nothing waits for a restart.
+            self.brain.use_places_key(value)
+            return {"success": True, "message": "Saved. It's used straight away."}
+        self._keys_changed = True
         return {"success": True, "message": "Saved. It's used once Nova restarts."}
 
     def _unknown_to_the_code_before(self, names: List[Tuple[str, str]]) -> List[Tuple[str, str]]:

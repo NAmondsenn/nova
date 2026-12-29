@@ -67,7 +67,7 @@ Above the list the page names what needs you, each row opening its section: a pa
 2. Press "Save settings". Most settings are used straight away.
 3. A setting that says "Used once Nova restarts" under its label waits. After a save the bar offers "Restart Nova", which takes about half a minute.
 
-Settings are saved to the brain's own settings file, with the one before kept beside it: [Settings reference](configuration.md) says where. A key under Keys is saved on its own, is never shown back, and is used once Nova restarts.
+Settings are saved to the brain's own settings file, with the one before kept beside it: [Settings reference](configuration.md) says where. A key under Keys is saved on its own, is never shown back, and is used once Nova restarts, but for the Google Places key, which is used straight away.
 
 Most settings can also be changed by saying so: see [What it can do](what-it-can-do.md#novas-own-settings).
 

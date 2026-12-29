@@ -75,6 +75,7 @@ A journey starts from home, or from where you are at a phone or a Mac ([Travels 
 - **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
 - **Anything else you name**, such as a park, a town or an address, Nova first asks Claude about, as speech to text writes names as they sound and Google finds some place for nearly any. Claude is told the town you are in, never your street or where on the map you are, and picks the place there which sounds like it, or else one further off. Leeds is Leeds wherever you are. Nova says its proper name, with its town if that isn't yours. A postcode goes to Google as you said it.
 - **"The closest Asda", "the nearest petrol station" or "the nearest Tesco to my gran's"** needs [a Google Places key](#a-google-places-key).
+- **The closest Asda is a big one.** Where a small one is a lot nearer Nova says both: "The closest big Asda is on Example Road, 9 minutes. There's an Asda Express on Mill Lane, 3 minutes away. Which one?" Say "the big one", "the Express", "the first" or the street, or "neither". Ask for "the closest Asda Express", "a Tesco cash machine" or "the closest Asda petrol station" and you get that. So it is with every chain.
 - **When Nova isn't sure of the place**, she names it with its town and asks: "The nearest I found is Hitch Park, Exeter. Is that the one?" Nothing is opened before you say yes, and your yes holds for the day. She is sure of a zone, a postcode, a whole address and a town, and of a place which Google found by its name in the town you said, or within 50 km of where you set off.
 - **On foot over two hours, or by bike over four**, Nova asks first: "The nearest I found is Whitby, 5 hours on foot. Is that the one?" Say yes for the rest, or say which one: "No, the one in York." She asks the same where the closest shop she found isn't of the chain you said.
 
@@ -85,9 +86,9 @@ A phone knows the town it is in. For your satellites at home, put yours in "Your
 With a key for Google's place search, a place you name is found on the map before the journey is asked for, and the closest of a shop's branches or of a kind can be found at all. Without one Nova says "To find the closest one I need a Google Places key. It goes under Keys, in the settings."
 
 1. In [Google Cloud's console](https://console.cloud.google.com/), in a project with **billing switched on**, switch on the Places API (New) and make an API key. Limit the key to that API.
-2. On the settings page, under Keys, paste it at "Google Places key", save, and restart Nova.
+2. On the settings page, under Keys, paste it at "Google Places key" and save. It is used straight away.
 
-Google's free allowance was 5,000 searches a month at the time of writing. Nova counts her own and stops at 1,000: places you name still work then, and the closest one doesn't until the month ends. What a search finds is used for that one answer and isn't kept.
+Google's free allowance was 5,000 searches a month at the time of writing. Nova counts her own, two for each closest shop of a chain, and stops at 1,000: places you name still work then, and the closest one doesn't until the month ends. What a search finds is used for that one answer and isn't kept.
 
 ### Who "you" are
 

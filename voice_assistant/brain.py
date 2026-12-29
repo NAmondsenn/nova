@@ -638,7 +638,7 @@ class Brain:
                                   ChoiceStore(os.path.join(paths.DATA_DIR, "journeys.json"), JOURNEY_DEFAULTS),
                                   lambda: self.config.section("journeys"), goes_out=self._goes_out,
                                   places_meant=self._places_meant,
-                                  # The key is read as the brain starts, as the page says of every key.
+                                  # One saved on the settings page later is used at once - see use_places_key.
                                   find_places=self._find_places if self._places_key else None)
                          if self.home else None)
         # What looks at the traffic while a reminder to leave waits, and moves it. Started by run().
@@ -2769,6 +2769,12 @@ class Brain:
         return place_names.meant(client, usual, careful, heard, town, country,
                                  lambda response, used: self.usage.record_later(response, used, kind=usage_module.OTHER),
                                  remember)
+
+    def use_places_key(self, key: str) -> None:
+        """Has Google's place search use a key from now on, as the settings page has saved it."""
+        self._places_key = key
+        if self.journeys is not None:
+            self.journeys.find_places = self._find_places
 
     def _find_places(self, text: str, near: Optional[Tuple[float, float]], radius: int,
                      count: int, closest: bool) -> List[google_places.Found]:

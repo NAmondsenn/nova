@@ -223,3 +223,63 @@ def _until(done):
             return True
         pause.wait(0.01)
     return False
+
+
+# What each shop of a chain's is. The names are made up as Google writes such names.
+
+SHOP, PETROL, CORNER = ("supermarket", "store"), ("gas_station", "store"), ("convenience_store", "gas_station")
+
+
+@pytest.mark.parametrize("chain, name, types, kind, called", [
+    # Another business of its name, whatever its types.
+    ("Asda", "ASDA Pharmacy", ("pharmacy",), "other", ""), ("Asda", "Asda Living Example", SHOP, "other", ""),
+    ("Asda", "Asda Petrol Station", PETROL, "other", ""), ("Asda", "Asda Example Road Petrol Station", PETROL, "other", ""),
+    ("Tesco", "Tesco Bank ATM", ("atm",), "other", ""), ("Tesco", "ATM (Tesco)", ("atm",), "other", ""),
+    ("Tesco", "Tesco Cash Point", ("atm",), "other", ""), ("Tesco", "Tesco Extra EV Charging", (), "other", ""),
+    ("Sainsbury's", "Example Road Sainsbury's (Argos Collection Point)", ("department_store",), "other", ""),
+    ("Sainsbury's", "Sainsbury's Bank", ("bank",), "other", ""), ("Sainsbury's", "Sainsbury's Cafe", (), "other", ""),
+    ("Tesco", "Tesco Click & Collect", (), "other", ""), ("Boots", "Boots Opticians", (), "other", ""),
+    ("Co-op", "Co-op Funeralcare", (), "other", ""), ("Tesco", "Tesco Express ATM", SHOP, "other", ""),
+    # A small one, by its name, or by a petrol station it is the shop of.
+    ("Asda", "Asda Express Example Road Petrol Station", CORNER, "small", "Express"), ("Tesco", "Tesco Express", SHOP, "small", "Express"),
+    ("Tesco", "Tesco Example Road Express", SHOP, "small", "Express"), ("Tesco", "Tesco Metro", SHOP, "small", "Metro"),
+    ("Sainsbury's", "Sainsbury's Local", SHOP, "small", "Local"), ("Sainsbury's", "Sainsbury\u2019s Example Road Local", SHOP, "small", "Local"),
+    ("Waitrose", "Little Waitrose & Partners", SHOP, "small", "Little"), ("Sainsbury's", "Sainsbury's Central", SHOP, "small", "Central"),
+    ("Morrisons", "Morrisons Daily", SHOP, "small", "Daily"), ("Marks & Spencer", "M&S Simply Food", SHOP, "small", "Simply Food"),
+    ("Asda", "Asda On the Go", CORNER, "small", "On the Go"), ("Costa", "Costa Express", (), "small", "Express"),
+    ("Asda", "Asda Example Road Petrol Station", CORNER, "small", ""), ("Asda", "Asda Example Road", CORNER, "small", ""),
+    # Everything else which is its own.
+    ("Asda", "Asda Example Superstore", (*SHOP, "gas_station", "pharmacy"), "big", ""), ("Asda", "Asda Example Road Supermarket", SHOP, "big", ""),
+    ("Tesco", "Tesco Extra", SHOP, "big", ""), ("Tesco", "Tesco", SHOP, "big", ""), ("Sainsbury's", "Sainsbury's", SHOP, "big", ""),
+    ("Marks & Spencer", "M&S Foodhall", SHOP, "big", ""), ("Co-op", "Co-op Food", SHOP, "big", ""), ("Greggs", "Greggs", (), "big", ""),
+    ("Boots", "Boots Pharmacy", ("pharmacy",), "big", ""), ("Barclays", "Barclays Bank", ("bank",), "big", ""),
+    ("Premier Inn", "Premier Inn Leeds Central", (), "big", ""), ("Shell", "Shell", CORNER, "big", ""), ("Shell", "Shell Petrol Station", PETROL, "big", ""),
+    ("Tesco Extra", "Tesco Extra", SHOP, "big", "")])
+def test_what_a_shop_of_a_chains_is(chain, name, types, kind, called):
+    assert place_names.shop(chain, name, types) == place_names.Shop(kind, called)
+
+
+@pytest.mark.parametrize("chain, name", [("Aldi", "Geraldine's Cafe"), ("Asda", "Tesco Express"), ("M&S", "Mick & Sons Cafe")])
+def test_a_shop_with_nothing_of_the_chains_is_none(chain, name):
+    assert place_names.shop(chain, name, SHOP) is None
+
+
+NAMES = {"express": ("Asda Express Example Road Petrol Station", CORNER), "superstore": ("Asda Example Superstore", (*SHOP, "gas_station")),
+         "petrol": ("Asda Petrol Station", PETROL), "pharmacy": ("Asda Pharmacy", ("pharmacy",)), "extra": ("Asda Extra", SHOP),
+         "atm": ("ATM (Asda)", ("atm",)), "far express": ("Asda Example Road Express", SHOP), "plain": ("Asda", SHOP)}
+
+
+@pytest.mark.parametrize("wanted, those", [
+    ("Asda Express", {"express", "far express"}), ("asda extra", {"extra"}), ("Asda superstore", {"superstore", "plain", "extra"}),
+    ("Asda petrol station", {"petrol", "express"}), ("Asda cash machine", {"atm"}), ("Asda ATM", {"atm"}), ("Asda cash point", {"atm"}),
+    ("Asda Pharmacy", {"pharmacy"}), ("big Asda", {"superstore", "plain", "extra"}), ("large Asda", {"superstore", "plain", "extra"}),
+    ("small Asda", {"express", "far express"}), ("little Asda", {"express", "far express"})])
+def test_a_kind_of_shop_which_is_asked_for_is_that_alone(wanted, those):
+    asked = place_names.asked_for(wanted)
+    assert asked.chain == "asda"
+    assert {key for key, (name, types) in NAMES.items() if place_names.is_asked_for(asked, name, types)} == those
+
+
+@pytest.mark.parametrize("chain", ["Asda", "Marks & Spencer", "Greggs", "Express", "petrol station", "cash machine", "Premier Inn", ""])
+def test_a_chain_alone_asks_for_no_kind(chain):
+    assert place_names.asked_for(chain) is None

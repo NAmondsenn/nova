@@ -4009,6 +4009,63 @@ def test_a_place_nobody_knows_is_listened_after_for_another():
     assert actions.run == ["journey", "journey"]
 
 
+def _which(*replies, open_in=None, **settings):
+    """A real journey to the closest shop of a chain's, of which there is a big one and a small one a lot nearer."""
+    from tests.test_journeys import BIG, IN_LEEDS, SMALL, FakePhone, asda
+    from voice_assistant.journeys import JOURNEY_DEFAULTS
+    phone = FakePhone(IN_LEEDS)
+    store = ChoiceStore(settings.pop("path"), JOURNEY_DEFAULTS)
+    actions = ActionExecutor(satellite="phone", journeys=asda(store, SMALL, BIG), phone=phone)
+    params = {"place": "the closest asda", **({"open_in": open_in} if open_in else {})}
+    llm = FakeLLM(_answer("Okay.", Action("journey", params, from_model=True)), *replies)
+    return _conversation(llm=llm, actions=actions, **settings), phone, llm
+
+
+@pytest.mark.parametrize("in_car", [False, True])
+def test_which_shop_is_asked_and_the_one_he_says_is_opened(tmp_path, in_car):
+    conversation, phone, llm = _which(open_in="best", path=str(tmp_path / "j.json"), in_car=lambda: in_car)
+    reply = conversation.handle("take me to the closest asda")
+    assert reply.say.endswith("Which one?") and reply.listen_again and phone.opened == []
+    # A yes says neither, so she asks again, and it stands.
+    for yes in ("Yes.", "Yeah.", "That one."):
+        again = conversation.handle(yes, follow_up=True)
+        if again.say != "Okay, I'll leave it.":
+            assert (again.say, again.listen_again) == ("Which one, the big one or the Express?", True)
+        if yes == "Yes.":
+            break
+    reply = conversation.handle("The Express.", follow_up=True)
+    assert reply.say == "Okay, I'll open it."
+    for each in reply.after_heard:
+        each()
+    assert phone.opened[0][1].endswith("on Mill Lane")
+    # Claude has neither the street nor the time.
+    told = str((llm.recorded, llm.remembered, llm.tool_answers))
+    assert "Mill Lane" not in told and "minutes" not in told
+
+
+def test_which_shop_then_offers_to_open_it_where_only_the_time_was_asked(tmp_path):
+    conversation, phone, llm = _which(path=str(tmp_path / "j.json"))
+    conversation.handle("how long to the closest asda")
+    reply = conversation.handle("The big one.", follow_up=True)
+    assert (reply.say, reply.listen_again) == ("Okay. Shall I open it in Waze?", True)
+    assert conversation.handle("Yes.", follow_up=True).say == "Opening Waze." and phone.opened[0][1].endswith("on Example Road")
+
+
+@pytest.mark.parametrize("no", ["Neither.", "Never mind.", "No.", "Neither of them, thanks.", "Leave it."])
+def test_neither_shop_is_left_at_that(tmp_path, no):
+    conversation, phone, llm = _which(path=str(tmp_path / "j.json"))
+    conversation.handle("how long to the closest asda")
+    reply = conversation.handle(no, follow_up=True)
+    assert (reply.say, reply.listen_again) == ("Okay, I'll leave it.", False) and len(llm.asked) == 1
+    assert conversation.asked_first is None
+
+
+def test_anything_else_said_to_which_shop_is_a_fresh_request(tmp_path):
+    conversation, phone, llm = _which(_answer("Sunny."), path=str(tmp_path / "j.json"))
+    conversation.handle("how long to the closest asda")
+    assert conversation.handle("What's the weather?", follow_up=True).say == "Sunny."
+
+
 def test_the_yes_words_of_is_that_the_one_are_for_that_question_alone():
     conversation, actions, llm = _offered(_answer("Okay.", Action("journey", {"place": "work"}, from_model=True)), _answer("Hm?"))
     conversation.handle("how long to get to work")

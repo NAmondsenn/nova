@@ -21,7 +21,7 @@ import re
 import threading
 import time
 import unicodedata
-from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 import anthropic
 
@@ -38,7 +38,7 @@ For each name, in the order given, answer with:
 - name: the place's proper name, spelt and capitalised as on a map, without the town it is in.
 - town: the town or city it is in. If that is the town they are in, write it as it was given to you. Leave it empty for a place which is itself a town, a city or a village.
 - county: its county or region.
-- what: "town" for a town, a city or a village itself. "place" for any other one place. "chain" if they want the closest branch of a shop or business which has many ("the closest Asda", "a Tesco"). "kind" if they want the closest of a sort of place ("the nearest petrol station", "a cash machine"). For a chain or a kind the name is only that, "Asda" or "petrol station", without "closest" or "nearest", a chain's in full, "Marks & Spencer" for "M&S", and the town and county are empty unless they said which town.
+- what: "town" for a town, a city or a village itself. "place" for any other one place. "chain" if they want the closest branch of a shop or business which has many ("the closest Asda", "a Tesco"). "kind" if they want the closest of a sort of place ("the nearest petrol station", "a cash machine"). For a chain or a kind the name is only that, "Asda" or "petrol station", without "closest" or "nearest", a chain's in full, "Marks & Spencer" for "M&S". A word of theirs for which of the chain's they want is kept with its name: "Asda Express", "Tesco Extra", "big Tesco", "small Sainsbury's", "Asda petrol station", "Tesco cash machine", "Boots Opticians". The town and county of a chain or a kind are empty unless they said which town.
 
 "The station" is the main railway station of the town they are in. If you aren't told the town, it is the kind "railway station". If they said a town with the name, the place is in that town. If no real place is likely, give the name as it was written, with the town and county empty. Never guess at a postcode or the number of a house.
 
@@ -190,14 +190,33 @@ TELLS_NOTHING = {"the", "of", "and", "at", "in", "on", "st", "saint", "park", "s
                  "abbey", "church", "castle", "school", "hospital", "hotel", "museum", "stadium", "centre", "center",
                  "shopping", "market", "square", "house", "university", "college", "airport", "library", "beach", "town",
                  "city", "village", "central", "football", "ground", "railway", "train", "bus", "cinema", "theatre"}
-# Words which make a name with a chain's at its start another business than the shop: "Asda Pharmacy". Any other word is
-# where the shop is, or how big: "Asda Example Road Superstore".
-ANOTHER_BUSINESS = {"pharmacy", "chemist", "optician", "opticians", "hearing", "hearingcare", "petrol", "fuel", "filling", "gas",
-                    "diesel", "cafe", "cash", "cashpoint", "atm", "travel", "money", "bureau", "exchange", "insurance", "tyre",
-                    "tyres", "garage", "motors", "mot", "wash", "carwash", "parking", "recharge", "charging", "charger", "charge",
-                    "ev", "locker", "lockers", "parcel", "parcels", "collect", "collection", "photo", "nursery", "living",
-                    "depot", "distribution", "warehouse", "office", "offices", "recruitment", "mobile", "kiosk", "laundry",
-                    "cleaners"}
+# Words of a petrol station's name.
+PETROL = frozenset({"petrol", "fuel", "filling", "gas", "diesel", "garage"})
+# Words for other businesses of a chain's than its shops, those for the same one together.
+BUSINESSES: Tuple[FrozenSet[str], ...] = (
+    PETROL, frozenset({"cash", "cashpoint", "atm"}), frozenset({"bank"}), frozenset({"pharmacy", "chemist"}),
+    frozenset({"optician", "opticians"}), frozenset({"hearing", "hearingcare"}), frozenset({"tyre", "tyres", "mot"}),
+    frozenset({"collect", "collection", "argos"}), frozenset({"recharge", "charging", "charger", "charge", "ev"}),
+    frozenset({"funeral", "funeralcare"}), frozenset({"money", "bureau", "exchange", "travel"}), frozenset({"wash", "carwash"}),
+    *(frozenset({word}) for word in (
+        "cafe", "insurance", "motors", "parking", "locker", "lockers", "parcel", "parcels", "photo", "nursery", "living", "depot",
+        "distribution", "warehouse", "office", "offices", "recruitment", "mobile", "kiosk", "laundry", "cleaners")))
+# Words which go with those and say nothing alone: "cash machine", "click and collect".
+WITH_THEM = {"station", "machine", "point", "click", "and"}
+# What Google gives as a type of a petrol station and of a cash machine, which their names needn't say.
+TYPES_OF = {"petrol": "gas_station", "atm": "atm"}
+# The chains whose petrol stations and banks aren't the shop. Shell's petrol station and Barclays' bank are what they are.
+SUPERMARKETS = {"asda", "tesco", "sainsburys", "sainsbury", "morrisons", "waitrose", "marksandspencer", "mands", "coop", "costco",
+                "aldi", "lidl", "iceland", "booths", "spar", "budgens", "londis"}
+# The chains which are called by a word that is another business of others'.
+ITS_OWN = {"boots": {"pharmacy", "chemist"}, "superdrug": {"pharmacy", "chemist"}, "kwikfit": {"tyre", "tyres", "mot"},
+           "argos": {"argos", "collection"}}
+# How the small shops of chains are called. Those of one word but "Express" are so only next to the chain's name or at the
+# end, as they are words of places too.
+SMALL = ("simply food", "food to go", "on the go", "go local", "express", "local", "metro", "little", "central", "daily")
+# What he may call them by their size, and other names of the big ones.
+BIG_SIZES, SMALL_SIZES = {"big", "bigger", "large", "larger", "proper"}, {"small", "smaller", "little", "mini"}
+BIG_NAMES = {"superstore", "supermarket", "supercentre", "hypermarket"}
 # Words of a place's name which are often left out of it, or said of it as well.
 LEFT_OUT = {"the", "of", "and", "at", "in", "on", "central", "railway", "train", "bus"}
 
@@ -248,21 +267,124 @@ def _needed(name: str, town: str) -> List[List[str]]:
     return [[word for word in way if word not in LEFT_OUT and word not in towns] for way in _spellings(name)]
 
 
-def of_the_chain(chain: str, found: str) -> Optional[bool]:
+class Shop(NamedTuple):
     """
-    Whether a shop which was found is one of a chain's.
+    What a shop of a chain's is.
+
+    Attributes:
+        kind: "big" or "small", or "other" for another business of its name: a cash machine, a pharmacy, a petrol station.
+        called: What the chain calls a small one, "Express", or "" for one with no such name.
+    """
+    kind: str
+    called: str = ""
+
+
+class Asked(NamedTuple):
+    """
+    Which of a chain's shops he asks for, where he says.
+
+    Attributes:
+        chain: The chain's name alone, in small letters.
+        kind: As Shop's.
+        words: The words such a one has in its name, any of which will do, or none for any of its kind.
+        by_size: Whether he said how big, "big Tesco", which no shop is called.
+    """
+    chain: str
+    kind: str
+    words: FrozenSet[str] = frozenset()
+    by_size: bool = False
+
+
+def shop(chain: str, name: str, types: Sequence[str] = ()) -> Optional[Shop]:
+    """
+    What a shop which was found is to a chain. The name tells more than Google's types, which have a pharmacy for a
+    superstore with one in it and a supermarket for the smallest.
 
     Args:
         chain: The chain's name, "Marks & Spencer".
-        found: The shop's name.
+        name: The shop's name.
+        types: Google's types of it.
 
     Returns:
-        True for the chain's own shop, whose name begins with the chain's. False for something else with its name in it,
-        "Asda Pharmacy" or "Example Road Asda", and None for one which has nothing of the chain's.
+        What it is, or None for one which has nothing of the chain's in its name.
     """
-    answers = [not before and not ANOTHER_BUSINESS & set(after) - set(wanted)
-               for wanted in _spellings(chain) for words in _spellings(found) for before, after in _besides(wanted, words)]
-    return any(answers) if answers else None
+    found = [_judged("".join(wanted), set(wanted), before, after, types)
+             for wanted in _spellings(chain) for words in _spellings(name) for before, after in _besides(wanted, words)]
+    return next((each for each in found if each.kind != "other"), found[0]) if found else None
+
+
+def _judged(chain: str, its_words: Set[str], before: List[str], after: List[str], types: Sequence[str]) -> Shop:
+    """What a shop is by the words of its name before the chain's and after them."""
+    besides = {*before, *after} - its_words
+    fuel = chain in SUPERMARKETS and bool(besides & PETROL)
+    others = {word for group in BUSINESSES for word in group} - PETROL - ITS_OWN.get(chain, set())
+    if chain not in SUPERMARKETS:
+        others -= {"bank"}
+    small = "little" if before == ["little"] else next((words for words in SMALL if _is_small(words, after)), "")
+    if before and small != "little" or besides & others:
+        return Shop("other")
+    if small:
+        return Shop("small", " ".join(word if word in ("the", "to") else word.capitalize() for word in small.split()))
+    if fuel and "convenience_store" not in types:
+        return Shop("other")
+    # The shop at a petrol station, whether its name says so or not.
+    corner = chain in SUPERMARKETS and {"gas_station", "convenience_store"} <= set(types) and "supermarket" not in types
+    return Shop("small" if fuel or corner else "big")
+
+
+def _is_small(called: str, after: List[str]) -> bool:
+    """Whether the words after a chain's name are those of a small shop called so."""
+    words = called.split()
+    if len(words) > 1 or called == "express":
+        return any(after[at:at + len(words)] == words for at in range(len(after)))
+    return after[:1] == words or after[-1:] == words and called != "central"
+
+
+def asked_for(chain: str) -> Optional[Asked]:
+    """
+    Which of a chain's shops a name asks for: "Asda Express", "big Tesco", "Asda petrol station", "Boots Opticians".
+
+    Returns:
+        That, or None for a chain's name alone. What is after the first word is taken for it wherever it could be, so for
+        "Pizza Express" the whole name is to be tried as well.
+    """
+    words = _spellings(chain)[0]
+    if len(words) > 1 and words[0] in BIG_SIZES | SMALL_SIZES:
+        return Asked(" ".join(words[1:]), "big" if words[0] in BIG_SIZES else "small", by_size=True)
+    for at in range(1, len(words)):
+        name, rest = " ".join(words[:at]), words[at:]
+        if " ".join(rest) in SMALL:
+            return Asked(name, "small", frozenset({" ".join(rest)}))
+        if len(rest) == 1 and rest[0] in BIG_NAMES:
+            return Asked(name, "big")
+        if rest == ["extra"]:
+            return Asked(name, "big", frozenset(rest))
+        telling = set(rest) - WITH_THEM
+        business = next((group for group in BUSINESSES if telling and telling <= group), None)
+        if business is not None:
+            return Asked(name, "other", business)
+    return None
+
+
+def is_asked_for(asked: Asked, name: str, types: Sequence[str] = ()) -> bool:
+    """Whether a shop which was found is of the kind he asked for. Args as shop's."""
+    its = shop(asked.chain, name, types)
+    if its is None:
+        return False
+    theirs = {word for way in _spellings(name) for word in way}
+    if asked.kind == "other":
+        by_type = {TYPES_OF[word] for word in asked.words if word in TYPES_OF}
+        return bool(theirs & asked.words) or bool(by_type & set(types)) and "supermarket" not in types
+    return its.kind == asked.kind and (not asked.words or its.called.casefold() in asked.words or bool(theirs & asked.words))
+
+
+def with_his_word(name: str, his: str) -> str:
+    """A chain's name with his own word for which of its shops, where it was left out: "Asda" for "az dar express"."""
+    asked = asked_for(his)
+    if asked is None or asked_for(name) is not None:
+        return name
+    words = his.split()
+    return f"{words[0].lower()} {name}" if asked.by_size else " ".join([name, *words[len(asked.chain.split()):]])
 
 
 def _besides(chain: List[str], words: List[str]) -> List[Tuple[List[str], List[str]]]:

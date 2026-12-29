@@ -4223,6 +4223,17 @@ def test_places_are_searched_for_only_with_a_key_of_their_own(make_brain, home_a
     monkeypatch.setattr(brain_module.google_places, "search", lambda *args: args)
     assert brain.journeys.find_places("Asda", (55.5, 3.25), 5000, 20, True) == (
         "made-up-places-key", "Asda", (55.5, 3.25), 5000, 20, "GB", True)
+    # One saved on the settings page is used from the next search, and the first one from then on.
+    brain.use_places_key("another-made-up-key")
+    assert brain.journeys.find_places("Asda", None, 5000, 20, True)[0] == "another-made-up-key"
+    monkeypatch.delenv("GOOGLE_PLACES_KEY")
+    brain = make_brain(home_assistant=HOME_ASSISTANT)
+    brain.use_places_key("a-first-made-up-key")
+    monkeypatch.setattr(brain.home, "country", lambda timeout: "GB")
+    assert brain.journeys.find_places("Asda", None, 5000, 20, True)[0] == "a-first-made-up-key"
+    # Without Home Assistant there are no journeys to use it.
+    monkeypatch.delenv("HA_TOKEN")
+    make_brain(home_assistant=HOME_ASSISTANT).use_places_key("made-up")
 
 
 def test_a_phone_and_a_mac_go_out_with_the_user_and_nothing_else_does(make_brain, home_assistant_token):
