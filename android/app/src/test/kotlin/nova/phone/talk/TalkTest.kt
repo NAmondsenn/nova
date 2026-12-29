@@ -1799,17 +1799,17 @@ class TalkTest {
         assertEquals(listOf<Any?>(true), toldOfMusic())
     }
 
-    @Test fun `on a drive his music waits for a ring of the brain's, and for no other announcement`() {
+    @Test fun `on a drive his music waits for the last of two announcements, and off one for none`() {
         fun play(id: String, ring: Boolean) =
             take("play_sound", "id" to id, "name" to "timer_beep.wav", "volume" to 0.8, "kind" to "announcement", "ring" to ring)
         connectInCar()
         play("1", ring = false)
-        assertFalse(room.quiet)
-        play("2", ring = true)
         assertTrue(room.quiet)
+        play("2", ring = true)
         finish("2")
-        assertFalse(room.quiet)
+        assertTrue(room.quiet)
         finish("1")
+        assertFalse(room.quiet)
         // Off one it is as it always was.
         talk.driving(false)
         play("3", ring = true)
