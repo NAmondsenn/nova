@@ -245,7 +245,10 @@ class Switchboard(
      */
     @Volatile var onJourney: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
 
-    /** Called as the user begins to speak to Nova, by a tap, a press or the wake word, on Talk's thread. It mustn't wait. */
+    /**
+     * Called as the user speaks to Nova, by a tap, a press or the wake word, on Talk's thread: with true as he begins to,
+     * and with false as a tap or a press ends what he says. It mustn't wait.
+     */
     @Volatile var onSpeaks: (Boolean) -> Unit = {}
 
     /** Called when [look] has changed, on Talk's thread. */
@@ -295,7 +298,7 @@ class Switchboard(
         ears = Ears(ear, listener, headsetEar)
         talk = Talk(::send, ears, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
         // In a conversation, for which any other tap is. What the brain rings then goes on.
-        talk.pressStops = { ringer.ringing.also { if (it) ringer.dismiss() } }
+        talk.pressStops = { ringer.ringing.also { if (it) ringer.dismiss() else speaks() } }
         wakeFiles = files?.let { WakeFiles(File(it, "wake")) { type, fields -> send(up, type, fields) } }
         event { read() }
     }
@@ -317,10 +320,11 @@ class Switchboard(
     private fun wakenBy(wake: () -> Unit) {
         when {
             drive.phase != Phase.CAR -> {}
-            !talk.hearsWake() -> {}
+            // A conversation has all he says already, and yet a map which is about to open isn't what he wants now.
+            !talk.hearsWake() -> if (talk.heardAlready()) onSpeaks(true)
             ringer.ringing -> ringer.dismiss()
             else -> {
-                onSpeaks(true)
+                speaks()
                 wake()
                 if (!linked) event { hurry() }
             }
@@ -407,13 +411,17 @@ class Switchboard(
      */
     fun tap(ask: (Boolean) -> Unit) = onTalk { tapped(ask) }
 
+    /** He taps, presses or says the wake word, for Nova and not for something which rings. */
+    private fun speaks() = onSpeaks(!talk.beingHeard)
+
     private fun tapped(ask: (Boolean) -> Unit) {
-        onSpeaks(true)
         // What he says now is for the next link, which needn't wait for the last words on this one.
         if (lastWords) quitTalk()
         if (drive.parting != Parting.NONE) event { drive.leave() }
+        val stops = tapStops()
+        if (!stops) speaks()
         when {
-            tapStops() -> ringer.dismiss()
+            stops -> ringer.dismiss()
             added == Added.NO -> {}
             !mayListen() -> ask(refused)
             // Talk only says so. Nothing is recorded, so no notification is to say that the user is talking.

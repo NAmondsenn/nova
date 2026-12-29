@@ -69,6 +69,12 @@ fun pick(said: String, metres: Double, from: Spot, found: List<Candidate>): Cand
     return places.firstOrNull()?.takeIf { first -> places.all { apart(first.latitude, first.longitude, it) <= SAME_PLACE } }
 }
 
+/**
+ * For how long after he begins to speak a journey which comes isn't opened, in milliseconds: the brain sent it before it
+ * knew. One which is the answer to what he says takes longer, by the pause in which the brain takes him to have finished.
+ */
+private const val ON_ITS_WAY = 800L
+
 /** Android's looking up of names. */
 fun interface Names {
     /** Looks for a name, in a [box] or anywhere for null, and calls [found] once, from any thread, with none if it can't. */
@@ -86,11 +92,15 @@ class Placing(private val names: Names, private val later: (Long, () -> Unit) ->
     // Ends the look there is with nothing to open.
     private var drop: () -> Unit = {}
 
+    // What the moment is known by in which nothing which comes is opened, or null outside one.
+    private var speaking: Any? = null
+
     /**
      * Calls [then] once, with the way to the point or, if there is none within [LOOK_FOR], to the name as it was. With
      * null if it was called off meanwhile.
      */
     fun place(way: Way, then: (Way?) -> Unit) {
+        if (speaking != null) return then(null)
         val from = near()
         if (way.latitude != null || way.metres == null || from == null) return then(way)
         val found = mutableListOf<Candidate>()
@@ -117,8 +127,17 @@ class Placing(private val names: Names, private val later: (Long, () -> Unit) ->
         }
     }
 
-    /** The user has begun to say something else to Nova, so nothing is opened any more. */
-    fun callOff(begins: Boolean = false) = drop()
+    /**
+     * The user says something else to Nova, so nothing is opened any more. If he only [begins] to, that goes for what is
+     * on its way here as well. Otherwise he has just finished, and what comes next may be what he asked for.
+     */
+    fun callOff(begins: Boolean = false) {
+        drop()
+        if (!begins) return
+        val now = Any()
+        speaking = now
+        later(ON_ITS_WAY) { if (speaking === now) speaking = null }
+    }
 }
 
 /** Android's own, which asks Google on nearly every phone. */
