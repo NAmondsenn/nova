@@ -13,10 +13,27 @@
     return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   }
 
+  // Whether the last such marks of a text begin something in it which isn't closed there.
+  function opened(text, marks) {
+    const at = text.lastIndexOf(marks);
+    return at >= 0 && !/[\p{L}\p{N}*_/]/u.test(text.charAt(at - 1)) && !/\s/.test(text.charAt(at + marks.length));
+  }
+
+  // Escaped text whose addresses, each up to the next space, have their own _ and * written so that they're never
+  // taken for emphasis: without them it's another address, and it's there to be copied. Marks at its end which close
+  // what was opened before it are no part of it.
+  function addressesKept(text) {
+    return text.replace(/https?:\/\/\S+/g, (found, at) => {
+      const end = /(\*{1,3}|_)(?:[.,;:!?)]|&quot;|&#39;)*$/.exec(found);
+      const address = end && opened(text.slice(0, at), end[1]) ? found.slice(0, end.index) : found;
+      return address.replace(/[*_]/g, (mark) => `&#${mark.charCodeAt(0)};`) + found.slice(address.length);
+    });
+  }
+
   // Bold and emphasis in text already escaped. Underscores count only round a whole word, so a
   // file_name keeps its own; and emphasis never reaches over bold, whose tags it would cut across.
   function emphasised(text) {
-    return text
+    return addressesKept(text)
       .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/\*([^\s*<>](?:[^*<>]*[^\s*<>])?)\*/g, "<em>$1</em>")
@@ -25,7 +42,7 @@
 
   // A line's text: links (an address may hold one pair of parentheses) as their text; backticks
   // dropped, with what was between a pair kept as written; everything escaped; then the bold
-  // and the emphasis.
+  // and the emphasis, but for what is an address.
   function inline(text) {
     const plain = text.replace(/\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
     // Split on the pairs, which are then every second piece.
