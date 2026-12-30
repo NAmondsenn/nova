@@ -380,7 +380,8 @@ class _End:
             there is none, and once he has.
         google_id: What Google knows it by, or "".
         its_name: What Google calls it, or "" if it wasn't found.
-        kind: Whether it is whatever was found for a kind of place, and not one by name or of a chain.
+        kind_in: The town he said with a kind of place, "" for none, where it is whatever was found for that. None for one
+            by name or of a chain.
     """
     kept: str
     said: str = ""
@@ -401,7 +402,7 @@ class _End:
     smaller: Optional["_End"] = None
     google_id: str = ""
     its_name: str = ""
-    kind: bool = False
+    kind_in: Optional[str] = None
 
     @property
     def called(self) -> str:
@@ -980,9 +981,10 @@ class Journeys:
             to = trip.to
             if known is None and to.smaller is not None and to.found:
                 raise self._which_one(trip, "driving", None)
-            # A sort of place, "football pitches", is whatever has a word of it, unless he wants the closest one. Nor is one
-            # which was found instead of what he named asked about.
-            is_one = to.google_id and to.found is not False and not (to.kind and _closest_of(to.activity) is None)
+            # A sort of place in a town he named, "football pitches in Leeds", is the web's to tell, unless he wants the
+            # closest one: with none named it is the closest to him. Nor is one which was found instead of what he named
+            # asked about.
+            is_one = to.google_id and to.found is not False and not (to.kind_in and _closest_of(to.activity) is None)
             written = self._number(to.google_id) if is_one else None
         except _Refused as refused:
             answer = refused.answer
@@ -1001,7 +1003,9 @@ class Journeys:
             return {"success": False, "message": f"I couldn't find a number for {name if is_one else to.activity}.",
                     "look_further": True}
         sure = known is not None or _is_sure(to.activity, to, None, self._agreed.get(self._agreement(to)) == date.today())
-        called = to.said if in_his_town and sure else to.with_town
+        # Which he may not have meant to be the closest.
+        any_near = to.kind_in is not None and CLOSEST.search(to.activity) is None
+        called = to.said if in_his_town and (sure or any_near) else to.with_town
         if to.town and called.endswith(f", {to.town}"):
             called = f"{called.removesuffix(f', {to.town}')} in {to.town}"
         sentence = called[0].upper() + called[1:]
@@ -1009,7 +1013,7 @@ class Journeys:
         if not may_call(number):
             said = written.strip() if number.startswith("+") else spoken(number)
             return {"success": False, "message": f"{sentence} is on {said}. I can't call that one, {DIAL_IT}"}
-        if not sure:
+        if not sure or any_near:
             sentence = f"The nearest I found is {called}"
         return {"success": True, "message": f"{sentence}, {spoken(number)}.", "number": number, "name": name}
 
@@ -1702,7 +1706,7 @@ class Journeys:
             if part and (by is not None or place.town) and not _same_town(part, town) and part not in where:
                 said += f", {part}"
             return replace(end, kept=_clean(", ".join(filter(None, (name, street, part)))), said=said, point=each.spot,
-                           google_id=each.id, its_name=name, kind=place.what == "kind", closest=True, short=_clean(place.name), town=part, parts=tuple(_parts(each.address)), found=fits and sure_of_by,
+                           google_id=each.id, its_name=name, kind_in=place.town if place.what == "kind" else None, closest=True, short=_clean(place.name), town=part, parts=tuple(_parts(each.address)), found=fits and sure_of_by,
                            away=_apart(start, each.spot) if start else None)
 
         if small is None:

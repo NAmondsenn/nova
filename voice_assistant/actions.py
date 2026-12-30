@@ -115,6 +115,11 @@ LEFT_IT = "Okay, I'll leave it."
 JOURNEY_OPENS = (" On this phone the way there can be opened in a map app too: set open_in for 'take me to work', "
                  "'navigate to the station' or 'open Maps to my gran's', and only then. Asked just how long it takes, "
                  "leave it out, as the user is asked for you whether to open it.")
+# And of call_place at a phone which can call, as it goes by where he is.
+CALLS_NEAR_HIM = (" On this phone a sort of place with no town named is for this too, whether they want it called or only its "
+                  "number: 'call the pharmacy', 'who does MOTs round here?', 'find me somewhere to play five a side near me'. "
+                  "Give it the sort of place alone, in a word or two, 'MOT garage': it finds the closest one to where they "
+                  "are, which neither you nor the web know. So don't look that up, and don't call where_am_i for it.")
 JOURNEY_ONLY_SAID = (" For 'take me to ...' and 'navigate to ...' it's how long it takes as well: nothing can be opened "
                      "here, so say nothing of it.")
 
@@ -1161,6 +1166,8 @@ class ActionExecutor:
         told = {name: method.tool for name, method in self.tools().items()}
         told["hand_over"] = self._hand_over_told()
         told["journey"] = self._journey_told()
+        if getattr(self.phone, "knows_calls", False):
+            told["call_place"] = {**told["call_place"], "description": told["call_place"]["description"] + CALLS_NEAR_HIM}
         return [{"name": name,
                  "description": (self._described(told[name]["description"])
                                  + (self._activities_told() if name == "get_activity" else "")
@@ -4313,10 +4320,10 @@ class ActionExecutor:
     @tool(
         "Find the phone number of a place or a business and ask the user whether to call it: 'call the Grand Hotel', 'ring "
         "the garage on Example Road', 'ring the closest Domino's'. Only for a place which they or you have named, or the "
-        "closest of a chain or a kind they want called now: never give it a sort of place, 'football pitches', which has no "
-        "number. For 'are there any pitches I can book?', 'where can I get a tyre changed?' or 'who does boiler repairs?', "
-        "with 'and what's their number' too, look it up on the web first, and tell them a place or two by name, with the "
-        "number of the one which suits. It only ever asks: nothing is called before they "
+        "closest of a chain or a kind they want called now: never give it a sort of place in a town, 'football pitches in "
+        "Leeds', which has no number. For 'are there any pitches I can book in Leeds?', 'where can I get a tyre changed in "
+        "York?' or 'who does boiler repairs in Leeds?', with 'and what's their number' too, look it up on the web first, and "
+        "tell them a place or two by name, with the number of the one which suits. It only ever asks: nothing is called before they "
         "say yes to it, which is heard for you. What's found is said for you, so just reply 'Okay.' Give the place as they "
         "said it, and leave it out for 'call them' and 'ring that number', about a number you've just said. If they then "
         "say which place they meant, call this again with that one. Not for 'call me at seven', which is an alarm, nor for "

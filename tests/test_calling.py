@@ -718,11 +718,11 @@ def test_call_them_with_no_number_said_is_claudes(tmp_path):
 
 # A sort of place, and one Google hasn't got - after the live try of 30 December
 
-PITCHES = Meant("football pitches", "", "", "kind")
+PITCHES = Meant("football pitches", "Leeds", "", "kind")
 FOUND_ON_THE_WEB = f"Example Sports Centre has pitches to book, on {ITS}."
 
 
-def _pitches(tmp_path, *replies, place="football pitches", **kwargs):
+def _pitches(tmp_path, *replies, place="football pitches in Leeds", **kwargs):
     odd = CENTRE._replace(name="Football Pitch Hire Insurance", id="ChIJ-shares-a-word")
     return Talk(tmp_path, _wants(place), *replies, claude=Claude({place: PITCHES}), search=Search([odd]), **kwargs)
 
@@ -748,14 +748,14 @@ def test_of_two_found_so_call_them_asks_which(tmp_path):
 
 
 def test_it_goes_back_once_a_turn_and_then_what_was_found_is_said(tmp_path):
-    talk = _pitches(tmp_path, _wants("football pitches"))
+    talk = _pitches(tmp_path, _wants("football pitches in Leeds"))
     assert talk.says("Are there any football pitches I can book?").startswith("I couldn't find")
     assert len(talk.llm.asked) == 2 and talk.numbers == []
 
 
 def test_what_claude_found_itself_isnt_followed_by_that_nothing_was(tmp_path):
     # Whether it looked before it called or after.
-    talk = _pitches(tmp_path, {**_wants("football pitches"), "response": FOUND_ON_THE_WEB, "answers": True})
+    talk = _pitches(tmp_path, {**_wants("football pitches in Leeds"), "response": FOUND_ON_THE_WEB, "answers": True})
     said = talk.says("Are there any football pitches I can book?")
     assert "couldn't" not in said and said.startswith(FOUND_ON_THE_WEB) and len(talk.llm.asked) == 2
 
@@ -792,6 +792,37 @@ def test_the_closest_of_a_kind_is_still_found_at_once(tmp_path):
                                                                      "the closest garage": Meant("garage", "", "", "kind")}),
                 search=Search([CENTRE._replace(name="Example Motors", latitude=55.51, longitude=3.25)]))
     assert talk.says("Ring the nearest garage.") == f"Example Motors on Example Road, {ITS}.{SHALL_I}" and len(talk.llm.asked) == 1
+
+
+@pytest.mark.parametrize("place, kind, found", [
+    ("the pharmacy", "pharmacy", ("Example Chemist", ("pharmacy",))), ("a local pharmacy", "pharmacy", ("Example Chemist", ("pharmacy",))),
+    ("MOT garage", "MOT garage", ("Example Motors", ("car_repair",))), ("MOT garage near me", "MOT garage", ("Example Motors", ())),
+    ("five a side pitch round here", "five a side pitch", ("Example Goals", ()))])
+def test_a_sort_of_place_with_no_town_is_the_closest_to_him(tmp_path, place, kind, found):
+    # The web doesn't know where he is.
+    meant = Meant(kind, "", "", "kind")
+    name, types = found
+    near = CENTRE._replace(name=name, types=types, latitude=55.51, longitude=3.25)
+    # One of no such type is nearer.
+    others = [near._replace(name="Example Cafe", types=("cafe",), latitude=55.505)] if kind == "pharmacy" else []
+    talk = Talk(tmp_path, _wants(place), claude=lambda heard, town, remember: [meant for _ in heard], search=Search([*others, near]))
+    assert talk.says("Call one for me") == f"The nearest I found is {name} on Example Road, {ITS}.{SHALL_I}"
+    assert len(talk.llm.asked) == 1 and talk.says("Yes.") == f"Calling {name}."
+
+
+def test_with_none_near_him_claude_is_told_that_the_web_cant_tell_either(tmp_path):
+    talk = Talk(tmp_path, _wants("the pharmacy"), _answer("I couldn't find a pharmacy near you."), search=Search([]),
+                claude=lambda heard, town, remember: [Meant("pharmacy", "", "", "kind") for _ in heard])
+    assert talk.says("Call the pharmacy.") == "I couldn't find a pharmacy near you." and talk.numbers == []
+    for part in ("no town", "in a sentence", "never send them to a website"):
+        assert part in talk.llm.notes[0], part
+
+
+def test_only_at_the_phone_is_claude_told_to_go_by_where_he_is(tmp_path):
+    def told(actions):
+        return next(tool for tool in actions.tool_schemas() if tool["name"] == "call_place")["description"]
+    for part in ("who does MOTs round here", "no town", "where_am_i"):
+        assert part in told(ActionExecutor(phone=Phone())) and part not in told(ActionExecutor())
 
 
 def test_a_chain_which_isnt_about_is_no_other_shops_number(tmp_path):

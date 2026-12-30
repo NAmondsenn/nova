@@ -154,7 +154,8 @@ OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?:
 LOOK_FURTHER = (
     "You gave call_place \"{place}\" for this just now, and Google has no number for that: {said} The user hasn't heard so. If "
     "it is a sort of place and not one by name, or Google hasn't got it, look it up on the web, and tell them a place or two "
-    "by name with the number of the one which suits, or that you found none. Don't give call_place the same again.")
+    "by name with the number of the one which suits, or that you found none. If they named no town, the web can't tell what is near them: just say in a sentence that you "
+    "found none near them. Either way never send them to a website. Don't give call_place the same again.")
 
 # What a question's answer may go on to with a question of its own: the time to the one he said, or whether to call it.
 GOES_ON = ("journey_there", "call_there", "call_place")
