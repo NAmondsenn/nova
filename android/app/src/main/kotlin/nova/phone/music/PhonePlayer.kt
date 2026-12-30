@@ -23,7 +23,10 @@ import android.view.KeyEvent
 private const val API = "app.symfonium.api."
 private val RECEIVER = ComponentName(SYMFONIUM, "app.symfonium.remote.api.ApiReceiver")
 
-/** The numbers Symfonium may know the user's server by, which only it shows. It passes over one it has no server for. */
+/**
+ * The numbers Symfonium may know the user's server by, which only it shows. What it does with one it has no server for its
+ * documentation doesn't say, and when it was tried nothing was seen to come of it.
+ */
 private val SERVERS = 1..5
 
 /** The longest the phone is kept from sleeping while a playlist begins, in milliseconds. */
