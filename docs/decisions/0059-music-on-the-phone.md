@@ -1,6 +1,6 @@
 # 0059: Music on the phone
 
-30 December 2026 · Status: Being built (the phone's side is there, the brain's isn't yet) · Agreed with the user in chat
+30 December 2026 · Status: In use · Agreed with the user in chat (being built: the phone's side is there, and nothing in the brain asks it yet)
 
 **Context.** The user plays music on his phone with Symfonium, from his own Navidrome server, mostly playlists on shuffle. He wants to move what plays between the phone and his PC, his Mac and the Raspberry Pi, with the same song at the same second, as he already can between those ([0032](0032-music-that-moves-and-notes-on-the-computer.md)). He keeps Symfonium: Nova gets no player of her own on the phone.
 
