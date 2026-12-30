@@ -137,12 +137,13 @@ After the handshake, what a satellite sends the brain:
         hasn't let the app see what plays; true alone, when there is no player. Never logged: it holds what the user
         listens to)
     player_done  {"id": ..., "ok": true|false, "position"?: ms, "problem"?: one of PLAYER_PROBLEMS}  (the answer to a
-        player_do, once it has been passed on - a player answers nobody, so the player which follows says what
-        came of it - and to a player_play within 12 seconds, ok only once the phone has seen that very song playing,
-        with the position it plays at now. Its problem: refused, the player never began to play, or the message made
-        no sense; no_player, there is no player, or no Symfonium on the phone; not_seen, it played, but never that song;
-        not_allowed, the user hasn't let the app see what plays; dropped, something else was asked of it meanwhile. After any of
-        them the phone is quiet, but for a dropped one, after which it does what was asked instead)
+        player_do, once it has been passed on - a player answers nobody, so the player which follows says what came
+        of it - and to a player_play within 12 seconds, ok only once the phone has seen that very song playing, with
+        the position it plays at now. Its problem: refused, the player never began to play, or the message made no
+        sense; no_player, there is no player, or no Symfonium on the phone; not_seen, it played, but never that song;
+        not_allowed, the user hasn't let the app see what plays; dropped, something else was asked of it meanwhile.
+        After any of them the playlist is kept from playing, but for a dropped one, after which it does what was asked
+        instead)
 
 and what the brain sends a satellite:
 
@@ -247,16 +248,18 @@ and what the brain sends a satellite:
         longitude. metres: with a name alone, how long the journey is which the user has just been told of,
         by which the phone tells the place it was to from others of its name: without it the name is all the map app
         gets. Sent only when the user asked for it or said yes to it. Answered by journey_opened)
-    player_ask  {"id": ..., "wanted"?: true}  (what plays on the phone, answered by a player, and by another at each change from
-        then on. Nothing is watched there before it. wanted: the user has just spoken of the music there, so that the phone may ask him
-        for the access it needs, if it hasn't that. None of the three is ever sent to a phone whose app is older than PLAYER_APP)
-    player_do  {"id": ..., "do": one of PLAYER_ACTIONS, "to"?: ms}  (done to whichever app a player names. to: with seek, where
-        to in the song. Answered by player_done)
-    player_play  {"id": ..., "playlist": ..., "song": {"title": ..., "artist": ..., "album": ..., "duration": ms or null},
-        "at"?: ms, "age"?: ms}  (have Symfonium fetch its playlists and play the one of that name in its order, which begins with
-        that song. at: where in the song to go on from, for music which plays on elsewhere meanwhile, and age how old that was as
-        this was sent: the phone adds both that and the time it takes itself. Without at, from its start. Sent once the server has
-        the playlist, and with no reply being said on the phone, which the music would cut off. Answered by player_done)
+    player_ask  {"id": ..., "wanted"?: true}  (what plays on the phone, answered by a player, and by another at each
+        change from then on. Nothing is watched there before it. wanted: the user has just spoken of the music there,
+        so that the phone may ask him for the access it needs, if it hasn't that. None of the three is ever sent to a
+        phone whose app is older than PLAYER_APP)
+    player_do  {"id": ..., "do": one of PLAYER_ACTIONS, "to"?: ms}  (done to whichever app a player names. to: with
+        seek, where to in the song. Answered by player_done)
+    player_play  {"id": ..., "playlist": ..., "song": {"title": ..., "artist": ..., "album": ..., "duration": ms or
+        null}, "at"?: ms, "age"?: ms}  (have Symfonium fetch its playlists and play the one of that name in its order,
+        which begins with that song. at: where in the song to go on from, for music which plays on elsewhere meanwhile,
+        and age how old that was as this was sent: the phone adds both that and the time it takes itself. Without at,
+        from its start. Sent once the server has the playlist, and with no reply being said on the phone, which the
+        music would cut off. Answered by player_done)
     restart
 
 The handshake comes first, and proves the satellite's password to the brain and the
