@@ -117,9 +117,10 @@ JOURNEY_OPENS = (" On this phone the way there can be opened in a map app too: s
                  "leave it out, as the user is asked for you whether to open it.")
 # And of call_place at a phone which can call, as it goes by where he is.
 CALLS_NEAR_HIM = (" On this phone a sort of place with no town named is for this too, whether they want it called or only its "
-                  "number: 'call the pharmacy', 'who does MOTs round here?', 'find me somewhere to play five a side near me'. "
-                  "Give it the sort of place alone, in a word or two, 'MOT garage': it finds the closest one to where they "
-                  "are, which neither you nor the web know. So don't look that up, and don't call where_am_i for it.")
+                  "number, whatever words they ask in: 'call the pharmacy', 'who does MOTs round here?', 'find me somewhere to "
+                  "play five a side near me and get me their number'. Give it the sort of place alone, in a word or two, 'MOT garage': it finds the closest one to where they "
+                  "are, which neither you nor the web know. So never call look_up or where_am_i for that, nor say that you don't "
+                  "know where they are.")
 JOURNEY_ONLY_SAID = (" For 'take me to ...' and 'navigate to ...' it's how long it takes as well: nothing can be opened "
                      "here, so say nothing of it.")
 
@@ -307,7 +308,7 @@ NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_ove
               # How far the user is from somewhere.
               ("journey_there", "known"), ("open_journey", "metres"), ("open_journey", "latitude"), ("open_journey", "longitude"),
               # Whom he calls, and by which number.
-              ("call_number", "number"), ("call_number", "name"), ("call_place", "place"), ("call_there", "place"), ("call_there", "known")}
+              ("call_number", "number"), ("call_number", "name"), ("call_number", "question"), ("call_place", "place"), ("call_there", "place"), ("call_there", "known")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 

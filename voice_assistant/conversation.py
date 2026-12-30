@@ -31,7 +31,7 @@ from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
 from voice_assistant.intents import (told_to_call_999, told_to_end, told_to_pause, told_to_repeat, told_to_snooze, told_to_stop,
                                      wants_a_plan)
-from voice_assistant.journeys import LEAVE_REMINDER_SET
+from voice_assistant.journeys import LEAVE_REMINDER_SET, NEAR_HIM
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.timeline import Timeline
 
@@ -154,8 +154,18 @@ OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?:
 LOOK_FURTHER = (
     "You gave call_place \"{place}\" for this just now, and Google has no number for that: {said} The user hasn't heard so. If "
     "it is a sort of place and not one by name, or Google hasn't got it, look it up on the web, and tell them a place or two "
-    "by name with the number of the one which suits, or that you found none. If they named no town, the web can't tell what is near them: just say in a sentence that you "
-    "found none near them. Either way never send them to a website. Don't give call_place the same again.")
+    "by name with the number of the one which suits, or that you found none. If they named no town, the web can't tell what "
+    "is near them: just say in a sentence that you found none near them. Either way "
+    "never send them to a website. Don't give call_place the same again.")
+
+# And where it went to the web for what is near him, which tells it that nobody knows where he is.
+ASK_CALL_PLACE = ("You said that you don't know where the user is, who hasn't heard so. The call_place tool finds a sort of place "
+                  "near where they are, with its number: call it now with the sort of place they want, in a word or two.")
+KNOWS_NOT_WHERE = re.compile(r"\b(?:don't|do not|can't|cannot|couldn't|not sure|no idea)\b[^.?!]*\bwhere (?:exactly )?you(?:'re| are)\b|"
+                             r"\bwithout (?:knowing )?(?:your location|where you(?:'re| are))\b|"
+                             r"\b(?:don't have|can't see|don't know) your (?:current |exact )?location\b", re.IGNORECASE)
+NONE_NEAR = "I couldn't find one near you."
+WANTS_NUMBER = re.compile(r"\b(?:numbers?|call|ring|phone)\b", re.IGNORECASE)
 
 # What a question's answer may go on to with a question of its own: the time to the one he said, or whether to call it.
 GOES_ON = ("journey_there", "call_there", "call_place")
@@ -808,10 +818,12 @@ class Conversation:
         own = any(_of_a_journey(result.ask_first) for result in action_results)
         his = claude_answered and (not action_results or bool(result.get("answers"))) and not result.get("news")
         without = CLAUDE_ASKS.sub("", response_text) if his else response_text
+        # The number may be in Claude's question alone, and ours then has it.
+        numbered = without if phone_numbers.found(without) else response_text
         # Nor beside any other question, as a yes could be to that.
         may_offer = (his and "?" not in without and (not asking or without != response_text)
                      and not any(r.ask_first for r in action_results))
-        call = self.calls(without, may_offer and self._may_ask(count=False, own=True))
+        call = self.calls(numbered, may_offer and self._may_ask(count=False, own=True))
         if call is not None and call.params["number"] in phone_numbers.said_by_him(text):
             # "Who is 07700 900123?" He has it already.
             call = None
@@ -825,10 +837,13 @@ class Conversation:
             response_text = without.rstrip().removesuffix(SHALL_I_CALL).rstrip()
             if not _asks_about_it(text) and re.fullmatch(rf"(?:[^.,]+, )?{phone_numbers.spoken(number)}\.?", response_text):
                 response_text = NO_YES_CAUGHT
-        if call is not None:
+        if _is_call(asked):
             asking = own = True
-            without += "" if without.endswith((".", "!")) else "."
-            response_text = f"{without} {SHALL_I_CALL}"
+            without = without.rstrip().removesuffix(SHALL_I_CALL).rstrip()
+            without += "" if not without or without.endswith((".", "!")) else "."
+            question = _whether_to_call(without, asked)
+            asked = replace(asked, params={**asked.params, "question": question})
+            response_text = f"{without} {question}".strip()
 
         # A reminder is left alone by all of that - it isn't insistent enough to count
         # as heard just because the user happened to speak. One caught in the quiet gap
@@ -859,7 +874,7 @@ class Conversation:
         # Kept for "send that to my phone" - unless this was that, or the next one would
         # send "Sent.".
         if not any(action.tool == "send_to_phone" for action in actions):
-            self.actions.last_answer = (text, response_text if call is None else without)
+            self.actions.last_answer = (text, without if _is_call(asked) else response_text)
 
         # The model's history only has its own text for this turn - usually "Okay." when
         # it called a tool - so it's told what's actually being said. Otherwise a
@@ -956,7 +971,8 @@ class Conversation:
                         action_results: List[ActionResult]) -> Tuple[Dict, List[Action], List[ActionResult]]:
         """
         A turn in which Claude asked for the number of a place and none was found, once Claude was asked once more to look for
-        it on the web. Only where that is all the turn did, as anything else would be done twice.
+        it on the web - or in which Claude looked on the web for the number of something near him, and is told of the tool
+        which knows where he is. Only where that is all the turn did, as anything else would be done twice.
 
         Args:
             text: What the user said.
@@ -974,17 +990,27 @@ class Conversation:
             # Claude has told him by itself, so that nothing was found isn't said after it.
             return [replace(each, say="") if each.look_further else each for each in some] if answer.get("answers") else some
 
-        if not nothing_found(action_results) or result.get("answers") or len(actions) > 1 or not self.llm.history:
+        def lost(answer: Dict) -> bool:
+            return KNOWS_NOT_WHERE.search((answer.get("response") or "").replace("\u2019", "'")) is not None
+
+        near = (getattr(getattr(self.actions, "phone", None), "knows_calls", False) and NEAR_HIM.search(text) is not None
+                and WANTS_NUMBER.search(text) is not None and self.actions.asked_aloud())
+        if near and not actions and lost(result) and self.llm.history:
+            note = ASK_CALL_PLACE
+        elif nothing_found(action_results) and not result.get("answers") and len(actions) == 1 and self.llm.history:
+            note = LOOK_FURTHER.format(place=actions[0].params.get("place") or "", said=action_results[0].say)
+        else:
             return result, actions, without(result, action_results)
         logger.info("No number was found for the place, so Claude is asked to look further")
         earlier = self.llm.take_back()
-        note = LOOK_FURTHER.format(place=actions[0].params.get("place") or "", said=action_results[0].say)
         self.llm.note(note)
         again = self._ask_claude(text)
         if not again.get("success") or again.get("not_for_me"):
             self.llm.unnote(note)
             self.llm.put_back(earlier)
-            return result, actions, action_results
+            return ({**result, "response": NONE_NEAR} if lost(result) else result), actions, action_results
+        if lost(again):
+            again = {**again, "response": NONE_NEAR}
         actions = again.get("actions", [])
         return again, actions, without(again, self._run(actions))
 
@@ -994,7 +1020,8 @@ class Conversation:
         nothing was said or rang since which he may be answering, not even at a satellite beside this one.
         """
         last = self.said_last()
-        return (last is not None and not last.by_itself and last.words.rstrip().endswith((SHALL_I_CALL, SAY_YES_TO_CALL))
+        questions = (asked.params.get("question", SHALL_I_CALL), SAY_YES_TO_CALL)
+        return (last is not None and not last.by_itself and last.words.rstrip().endswith(questions)
                 and time.monotonic() <= asked.params["until"] and not self.said_since(last.at))
 
     def _may_ask_to_call(self, asked: Action) -> bool:
@@ -1316,6 +1343,18 @@ def _of_a_journey(asked: Union[Action, Choice, None]) -> bool:
 def _is_call(asked: Union[Action, Choice, None]) -> bool:
     """Whether a question is "Shall I call them?"."""
     return isinstance(asked, Action) and asked.tool == "call_number"
+
+
+def _whether_to_call(words: str, asked: Action) -> str:
+    """
+    The question whether to call a number, as it's asked after some words. "Them" is whoever the last of them are about, so where
+    the number isn't there it is said again, or the name of a place Google gave it for.
+    """
+    last = re.split(r"(?<=[.!?])\s+", words.strip())[-1]
+    number = asked.params["number"]
+    if phone_numbers.found(last) == [number]:
+        return SHALL_I_CALL
+    return f"Shall I call {asked.params['name'] or phone_numbers.spoken(number)}?"
 
 
 def _asks_about_it(text: str) -> bool:

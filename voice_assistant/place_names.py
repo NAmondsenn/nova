@@ -228,6 +228,10 @@ KINDS: Dict[str, Tuple[str, ...]] = {word: types for words, types in (
     (("supermarket",), ("supermarket",)),
     (("pharmacy", "chemist"), ("pharmacy",)),
     (("hospital",), ("hospital",)),
+    # Google has no type for a GP's alone, so its name has to say so as well - see is_of.
+    (("doctor", "gp", "surgery", "doctors surgery", "doctor surgery", "gp surgery", "gps surgery", "gp practice", "doctors practice",
+      "medical centre", "medical center", "medical practice", "health centre", "general practitioner", "general practice"),
+     ("doctor", "medical_clinic", "medical_center")),
     (("station", "train station", "railway station"), ("train_station",)),
     (("bus stop",), ("bus_stop", "bus_station")),
     (("bus station",), ("bus_station",)),
@@ -245,6 +249,11 @@ KINDS: Dict[str, Tuple[str, ...]] = {word: types for words, types in (
 # closest hospital may need one.
 HOSPITAL = re.compile(r"\b(?:hospital|infirmary)\b", re.IGNORECASE)
 ANIMALS = re.compile(r"\b(?:animals?|vets?|veterinary)\b", re.IGNORECASE)
+# So has a GP's surgery: the types have consultants, dentists and beauty clinics as well.
+SURGERY = re.compile(r"\b(?:surgery|medical (?:centre|center|practice|group)|health centre|(?:family|group|general) practice|gps?|"
+                     r"doctors?|dr)\b", re.IGNORECASE)
+NO_SURGERY = re.compile(r"\b(?:dent(?:al|ists?|istry)|cosmetic|aesthetics?|skin|hair|laser|eye|hearing|physio\w*|chiropract\w*|"
+                        r"plastic|private)\b", re.IGNORECASE)
 # Words before a kind's which leave it the same kind.
 SAME_KIND = {"the", "a", "an", "public", "local", "free", "cheap", "good", "nice", "electric", "ev"}
 # Words of a place's name which are often left out of it, or said of it as well.
@@ -308,6 +317,8 @@ def kind_types(name: str) -> Tuple[str, ...]:
 def is_of(types: Set[str], found: Found) -> bool:
     """Whether what Google found is a place of a kind with those types, as kind_types gives them."""
     if types == {"hospital"} and (not HOSPITAL.search(found.name) or ANIMALS.search(found.name)):
+        return False
+    if "doctor" in types and (not SURGERY.search(found.name) or ANIMALS.search(found.name) or NO_SURGERY.search(found.name)):
         return False
     return bool(types & set(found.types))
 

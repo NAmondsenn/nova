@@ -821,7 +821,7 @@ def test_with_none_near_him_claude_is_told_that_the_web_cant_tell_either(tmp_pat
 def test_only_at_the_phone_is_claude_told_to_go_by_where_he_is(tmp_path):
     def told(actions):
         return next(tool for tool in actions.tool_schemas() if tool["name"] == "call_place")["description"]
-    for part in ("who does MOTs round here", "no town", "where_am_i"):
+    for part in ("who does MOTs round here", "get me their number", "no town", "never call look_up or where_am_i"):
         assert part in told(ActionExecutor(phone=Phone())) and part not in told(ActionExecutor())
 
 
@@ -865,6 +865,90 @@ def test_the_parts_of_a_name_which_say_nothing_go(tmp_path, name, said):
     talk = Talk(tmp_path, _wants("that one"), claude=Claude({"that one": meant}), search=Search([CENTRE._replace(name=name)]))
     assert talk.says("Call it for me") == f"{said}, {ITS}.{SHALL_I}"
     assert talk.says("Yes.") == f"Calling {plain}."
+
+
+# Who "them" is, and what is near him - after the third live try
+
+TWO_PLACES = f"The Example Centre has pitches, on {ITS}. Example Goals takes bookings too, but I don't have a number for them."
+NAMED_IN_IT = f" Shall I call {ITS}?"
+
+
+@pytest.mark.parametrize("said", [TWO_PLACES, TWO_PLACES + SHALL_I, TWO_PLACES + NAMED_IN_IT, TWO_PLACES + f" Do you want me to call {ITS}?"])
+@pytest.mark.parametrize("settings", [{}, {"in_car": lambda: True}, {"conversing": lambda: True}])
+def test_where_them_may_be_another_place_the_question_has_the_number(tmp_path, said, settings):
+    talk = Talk(tmp_path, _looked_up(said), **settings)
+    assert talk.says("Where can I play in Leeds, and what's their number?") == TWO_PLACES + NAMED_IN_IT and talk.listens
+    # What "send that to my phone" sends has no question.
+    assert talk.actions.last_answer[1] == TWO_PLACES
+    assert talk.says("Say that again.") == TWO_PLACES + NAMED_IN_IT
+    assert talk.says("Yes.") == "Calling them." and talk.called == [(NUMBER, "")]
+
+
+def test_a_number_only_in_claudes_own_question_is_asked_about_as_ours(tmp_path):
+    talk = Talk(tmp_path, _looked_up(f"The Example Centre has pitches. Shall I call {ITS}?"))
+    assert talk.says("Where can I play in Leeds?") == "The Example Centre has pitches." + NAMED_IN_IT
+    assert talk.says("Yes.") == "Calling them." and len(talk.called) == 1
+
+
+def test_a_place_found_by_name_is_named_where_other_words_come_after_it(tmp_path):
+    talk = Talk(tmp_path, {**_wants("example sports centre"), "response": "Example Goals is shut today.", "answers": True})
+    said = talk.says("Call the centre, and is Example Goals open?")
+    assert said == f"Example Sports Centre in Leeds, {ITS}. Example Goals is shut today. Shall I call Example Sports Centre?"
+    assert talk.says("Yes.") == "Calling Example Sports Centre." and len(talk.called) == 1
+
+
+def test_past_the_limit_that_form_of_the_question_goes_too(tmp_path):
+    talk = Talk(tmp_path, *[_looked_up(TWO_PLACES)] * 3)
+    for _ in range(2):
+        assert talk.says("What's their number again?").endswith(NAMED_IN_IT)
+    assert talk.says("What's their number again?") == TWO_PLACES and not talk.listens
+    assert talk.called == []
+
+
+def test_the_question_with_the_number_in_it_is_logged_nowhere(tmp_path):
+    talk = Talk(tmp_path, _looked_up(TWO_PLACES))
+    talk.says("Where can I play in Leeds?")
+    assert ITS in talk.conversation.asked_first.params["question"] and ITS not in str(talk.conversation.asked_first.for_log())
+
+
+@pytest.mark.parametrize("place", ["the doctors", "the doctor's", "my GP", "my doctor's", "the surgery", "the GP surgery", "a medical centre"])
+def test_the_doctors_is_a_surgery_near_him(tmp_path, place):
+    def about(name, km, *types):
+        return CENTRE._replace(name=name, types=types, latitude=55.5 + km / 111.195, longitude=3.25)
+    # Whatever Claude makes of the words, and however near the others are.
+    talk = Talk(tmp_path, _wants(place), claude=lambda heard, town, remember: [Meant("doctor's surgery", "", "", "kind") for _ in heard],
+                search=Search([about("Example Heart Charity", 0.1, "non_profit_organization"), about("Example Vets Surgery", 0.2, "doctor"),
+                               about("Example Skin Clinic", 0.3, "medical_clinic"), about("Example Dental Practice", 0.4, "doctor"),
+                               about("Example Medical Centre", 2, "medical_center", "health")]))
+    assert talk.says("Phone them for me").startswith(f"The nearest I found is Example Medical Centre on Example Road, {ITS}.")
+
+
+LOST = "I don't know where you are, so I can't search near you."
+
+
+def test_with_the_web_asked_first_for_what_is_near_him_claude_is_told_of_call_place(tmp_path):
+    talk = Talk(tmp_path, _looked_up(LOST), _wants("five a side pitch"), search=Search([CENTRE._replace(latitude=55.51, longitude=3.25)]),
+                claude=lambda heard, town, remember: [Meant("five a side pitch", "", "", "kind") for _ in heard])
+    words = "Find me somewhere to play five a side near me and get me their number."
+    assert talk.says(words) == f"The nearest I found is Example Sports Centre on Example Road, {ITS}.{SHALL_I}"
+    assert talk.llm.asked == [words] * 2 and "call_place" in talk.llm.notes[0]
+
+
+@pytest.mark.parametrize("replies", [
+    [_looked_up(LOST), _looked_up("I can't tell where you are.")], [_wants("five a side pitch"), _looked_up(LOST)],
+    [_looked_up(LOST), _wants("five a side pitch")], [_looked_up(LOST), {"response": "Sorry.", "actions": [], "success": False}]])
+def test_she_never_says_that_she_doesnt_know_where_he_is(tmp_path, replies):
+    talk = Talk(tmp_path, *replies, search=Search([]),
+                claude=lambda heard, town, remember: [Meant("five a side pitch", "", "", "kind") for _ in heard])
+    said = talk.says("Find me somewhere to play five a side near me and get me their number.")
+    assert said.startswith("I couldn't find") and said.endswith("near you.") and len(talk.llm.asked) == 2
+
+
+def test_anywhere_else_or_asked_for_no_number_claudes_words_stand(tmp_path):
+    talk = Talk(tmp_path, _looked_up(LOST), at="bedroom")
+    assert talk.says("Find me a pitch near me and get me their number.") == LOST and len(talk.llm.asked) == 1
+    talk = Talk(tmp_path, _looked_up(LOST))
+    assert talk.says("What's the pollen like near me?") == LOST and len(talk.llm.asked) == 1
 
 
 def test_claude_is_told_to_look_up_a_sort_of_place_first():

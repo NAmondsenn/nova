@@ -1024,10 +1024,13 @@ class Journeys:
         Raises:
             _Refused: If it is none which could be, as "my dentist" and a zone of his aren't.
         """
-        to = self._place(place, WHICH_TO_CALL, NOT_CAUGHT_PLACE, unknown=lambda words: ONLY_PLACES_CALLED)
+        # "My GP" is no place of his own to add a zone for, but a surgery near him like "the doctors", whatever name that has.
+        his = re.sub(r"^my\s+", "", place.strip(), flags=re.IGNORECASE)
+        surgery = "doctor" in kind_types(his)
+        to = self._place(his if surgery else place, WHICH_TO_CALL, NOT_CAUGHT_PLACE, unknown=lambda words: ONLY_PLACES_CALLED)
         if not to.named:
             raise _Refused(f"I don't have a number for {to.said}. Say what the place is called and I'll look it up.")
-        return to
+        return replace(to, kept=f"the closest {ARTICLES.sub('', to.kept)}") if surgery else to
 
     def _found_to_call(self, to: _End, satellite: Optional[str], phone) -> _Trip:
         """
