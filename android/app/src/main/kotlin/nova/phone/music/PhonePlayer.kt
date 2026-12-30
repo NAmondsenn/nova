@@ -182,9 +182,12 @@ class PhonePlayers(private val context: Context) : Players {
     }
 
     override fun fetch() {
-        for (server in SERVERS) context.sendBroadcast(Intent(API + "MEDIA_SYNC").setComponent(RECEIVER).putExtra("PROVIDER_ID", server))
+        for (server in SERVERS) context.sendBroadcast(told("MEDIA_SYNC").putExtra("PROVIDER_ID", server))
     }
 
-    override fun start(playlist: String) = context.sendBroadcast(Intent(API + "MEDIA_START").setComponent(RECEIVER)
-        .putExtra("MEDIA_TYPE", "playlist").putExtra("NAME", playlist).putExtra("SHUFFLE", false))
+    override fun start(playlist: String) = context.sendBroadcast(
+        told("MEDIA_START").putExtra("MEDIA_TYPE", "playlist").putExtra("NAME", playlist).putExtra("SHUFFLE", false))
+
+    // Ahead of what Android brings apps in its own time, as somebody waits for it.
+    private fun told(what: String) = Intent(API + what).setComponent(RECEIVER).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
 }

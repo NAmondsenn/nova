@@ -164,8 +164,17 @@ class Player(
 
     /** Does what the brain says in one of its player messages, and answers it by [answer]. */
     fun take(message: Message, answer: (String, Map<String, Any?>) -> Unit) {
-        // What it does comes with the next change, after its tests have been seen to fail.
-        answer("player_done", done(message.fields.text("id") ?: return, "refused"))
+        val id = message.fields.text("id") ?: return
+        when (message.type) {
+            "player_ask" -> {
+                tell = answer
+                players.watch(true)
+                if (message.fields.opt("wanted") == true && !players.access) wantAccess()
+                say(id)
+            }
+            "player_do" -> act(message.fields) { problem -> answer("player_done", done(id, problem)) }
+            "player_play" -> play(id, message.fields, answer)
+        }
     }
 
     /** The connection is gone. A playlist which is just beginning is stopped, as nobody hears that it does, and the music goes on elsewhere. */
@@ -181,6 +190,7 @@ class Player(
     fun hold(on: Boolean) {
         if (on == held) return
         held = on
+        starting?.cutIn = on
         if (on) {
             // Another look, as it may not be watched for yet.
             hushed = playing()?.app ?: hushed
@@ -361,6 +371,9 @@ class Player(
         private var sought = 0L
         private var seeks = 0
 
+        // Whether Nova has taken the sound since it began. To play then would be over what the user says, or she does.
+        var cutIn = false
+
         private val gone get() = running() - began
         private fun shown() = players.all().firstOrNull { it.app == SYMFONIUM }
 
@@ -411,7 +424,7 @@ class Player(
                     players.press(SYMFONIUM, Press.PLAY)
                 }
             }
-            if (running() >= next && gone <= LAST_TRY && !(asked && right && shown?.state != State.PAUSED)) tryAgain(shown)
+            if (!cutIn && running() >= next && gone <= LAST_TRY && !(asked && right && shown?.state != State.PAUSED)) tryAgain(shown)
             later(LOOK) { step() }
         }
 

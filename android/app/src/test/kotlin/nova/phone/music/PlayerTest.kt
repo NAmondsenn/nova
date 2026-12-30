@@ -639,6 +639,25 @@ class PlayerTest {
         assertEquals(0, due.size)
     }
 
+    @Test fun `it isn't told to play over what he begins to say meanwhile, and goes on once Nova has finished`() {
+        ask()
+        val from = time
+        player.hold(true)
+        play()
+        // Asked for at the phone itself Nova has the sound already, and the music takes it.
+        pass(3000)
+        player.hold(false)
+        assertEquals(State.PLAYING, symfonium.state)
+        player.hold(true)
+        symfonium.set(State.PAUSED)
+        pass(5000)
+        assertEquals(1, pretend.count("start From Nova"))
+        player.hold(false)
+        symfonium.set(State.PLAYING)
+        pass(2000)
+        assertMoved(from)
+    }
+
     @Test fun `another app which plays is let go on until the playlist takes over`() {
         val podcast = app(PODCASTS, state = State.PLAYING)
         ask()

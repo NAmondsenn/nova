@@ -333,6 +333,7 @@ class Talk(
      * which comes after it asks for the sound again, so that the music waits for that one as for any other.
      */
     fun startsMusic() {
+        startsMusic = quieting
     }
 
     /**
