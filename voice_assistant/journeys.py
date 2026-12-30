@@ -678,14 +678,13 @@ def _where(address: str, name: str = "") -> Tuple[str, str, str]:
 
 def _said_in_full(text: str) -> str:
     """
-    What is said of a place with its street in full, for a call: "on High Street West" for Google's "at High St W". "St James
-    Park" stays as it is.
+    What is said of where a place is with the street in full, for a call: "on High Street West" for Google's "at High St W". Only
+    what is the end of a street after "on" or "at" is written out, so "St James Retail Park" stays as it is.
     """
-    ends = "|".join([*STREETS, *sorted(STREET_ENDS)])
-    text = re.sub(rf"\b({ends})(?: ([NESW]))?(?=[,.]|$| in )", lambda found: " ".join(filter(None, (
-        STREETS.get(found[1], found[1]), COMPASS.get(found[2])))), text)
-    whole = rf"(?:{'|'.join(sorted(STREET_ENDS))})(?: (?:{'|'.join(COMPASS.values())}))?"
-    return re.sub(rf" at (?=[^,.]* {whole}(?:[,.]|$| in ))", " on ", text)
+    ends, ways = "|".join([*STREETS, *sorted(STREET_ENDS)]), "|".join([*COMPASS, *COMPASS.values()])
+    street = rf" (?:at|on) ((?:St\. |[^,.])*?\S) ({ends})(?: ({ways}))?(?=[,.]|$| in )"
+    return re.sub(street, lambda found: " ".join(filter(None, (
+        " on", found[1], STREETS.get(found[2], found[2]), COMPASS.get(found[3], found[3])))), text)
 
 
 def _plain_name(name: str, town: str) -> str:
@@ -995,7 +994,9 @@ class Journeys:
         in_his_town = to.closest and _same_town(to.town, trip.town)
         if plain and (to.its_name in to.said or plain != to.its_name):
             # One he calls by the first part alone is said whole, as which police station it is matters.
-            to = replace(to, said=_said_in_full(to.said.replace(to.its_name, plain) if to.its_name in to.said else plain))
+            # Its name is its own, "Dr. Patel & Partners", and only what comes after it is where it is.
+            before, _, after = to.said.partition(to.its_name)
+            to = replace(to, said=f"{before}{plain}{_said_in_full(after)}" if to.its_name in to.said else plain)
         if to.closest and not to.its_name.casefold().startswith("the "):
             to = replace(to, said=to.said.removeprefix("the "))
         name = plain if to.closest else to.said.removesuffix(f", {to.town}") if to.town else to.said

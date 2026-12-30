@@ -286,13 +286,15 @@ def test_a_number_said_too_long_ago_is_claudes_to_find(tmp_path, monkeypatch):
 
 
 NAMED = ["Call them.", "Yes, call them.", "Yeah, ring them.", "Please call them.", "Yes, call them now.", "Give them a ring.",
-         "Yes, give them a call.", "Yeah, give them a ring.", "Go on, give them a bell.", "Yeah, can you call them?"]
-CLEAR = ["Yes.", "Yes please.", "Yes, yes.", "Yes, Nova.", "Yes, do it.", "Um, yes.", "Yes, thanks.", "Oh yes, please.", "Yes, go on then."]
+         "Yes, give them a call.", "Yeah, give them a ring.", "Go on, give them a bell.", "Yeah, can you call them?", "Call them, cheers."]
+CLEAR = ["Yes.", "Yes please.", "Yes, yes.", "Yes, Nova.", "Yes, do it.", "Um, yes.", "Yes, thanks.", "Oh yes, please.", "Yes, go on then.",
+         "Yes, ta.", "Yes, lovely, thanks.", "Yes, brilliant, thank you.", "Yes, thank you very much.", "Yes, perfect, thanks a lot."]
 CASUAL = ["Yeah.", "Yeah, go on.", "Go on then.", "Go for it.", "Yeah, sure.", "Sure.", "Please do.", "Yeah, that's the one.", "Go ahead.",
-          "That's the one.", "Yeah, that's it.", "Yeah, that's right.", "Aye.", "Aye, go on.", "Yes, mate.", "Yeah, alright."]
+          "That's the one.", "Yeah, that's it.", "Yeah, that's right.", "Aye.", "Aye, go on.", "Yes, mate.", "Yeah, alright.",
+          "Yeah, cheers.", "Yeah, great, thanks.", "Yep, lovely, cheers.", "Go on then, ta.", "Yeah, go on, cheers.", "Aye, ta."]
 # What rounds a talk off, or says that he has heard: none of it asks for a call.
 ROUNDS_OFF = ["That's it, thanks.", "That's it.", "Oh, that's it, thank you.", "That's right.", "Okay, that's right, thanks.",
-              "Lovely, thanks.", "Great, cheers.", "Thanks.", "Thank you.", "Yeah, that's it, thanks.", "Yeah, that's it, lovely, thanks.", "No, that's it.", "That's all, ta."]
+              "Lovely, thanks.", "Great, cheers.", "Thanks.", "Thank you.", "Yeah, that's it, thanks.", "Yeah, that's it, lovely, thanks.", "Yes, that's all, thanks.", "No, that's it.", "That's all, ta."]
 HEARD_IT = ["Perfect.", "Okay.", "Alright.", "Cool.", "That'll do.", "That's great.", "Got it.", "I'm good.", "Right.", "Fine.",
             "Lovely.", "Yeah, that's great, I'll do it later.", "It's right."]
 
@@ -846,7 +848,9 @@ def test_a_long_name_goes_by_his_word_for_it_and_a_station_by_its_whole_name(tmp
     ("Domino's Pizza - Leeds - Central", "10 High St W, Leeds LS1 1AA, UK", "Domino's Pizza on High Street West", "Domino's Pizza"),
     ("Domino's Pizza - Leeds", "10 North Rd, Leeds LS1 1AA, UK", "Domino's Pizza on North Road", "Domino's Pizza"),
     ("Domino's Pizza", "Park Ave E, Leeds LS1 1AA, UK", "Domino's Pizza on Park Avenue East", "Domino's Pizza"),
-    ("Domino's Pizza", "St James Retail Park, Leeds LS1 1AA, UK", "Domino's Pizza at St James Retail Park", "Domino's Pizza")])
+    ("Domino's Pizza", "St James Retail Park, Leeds LS1 1AA, UK", "Domino's Pizza at St James Retail Park", "Domino's Pizza"),
+    ("Domino's Pizza St. Mary's", "St. Mary's St, Leeds LS1 1AA, UK", "Domino's Pizza St. Mary's on St. Mary's Street", "Domino's Pizza St. Mary's"),
+    ("Domino's Pizza Ave", "10 High St W, Leeds LS1 1AA, UK", "Domino's Pizza Ave on High Street West", "Domino's Pizza Ave")])
 def test_the_closest_of_a_chain_is_said_as_somebody_would(tmp_path, name, address, said, calling):
     dominos = Meant("Domino's Pizza", "", "", "chain")
     talk = Talk(tmp_path, _wants("the closest dominos"), claude=Claude({"the closest dominos": dominos, "the closest Domino's": dominos}),
@@ -858,7 +862,8 @@ def test_the_closest_of_a_chain_is_said_as_somebody_would(tmp_path, name, addres
 @pytest.mark.parametrize("name, said", [
     ("Example Police - Hitch Lane Police Station", "Example Police, Hitch Lane Police Station in Leeds"),
     ("Example Police - Leeds", "Example Police in Leeds"), ("Leeds - Example Police", "Example Police in Leeds"),
-    ("St James - Leeds", "St James in Leeds")])
+    ("St James - Leeds", "St James in Leeds"), ("Dr. Patel & Partners", "Dr. Patel & Partners in Leeds"),
+    ("St. Mary's Church", "St. Mary's Church in Leeds"), ("Dr S. Khan", "Dr S. Khan in Leeds")])
 def test_the_parts_of_a_name_which_say_nothing_go(tmp_path, name, said):
     plain = said.removesuffix(" in Leeds")
     meant = Meant(plain.partition(",")[0], "Leeds", "", "place")
@@ -868,6 +873,53 @@ def test_the_parts_of_a_name_which_say_nothing_go(tmp_path, name, said):
 
 
 # Who "them" is, and what is near him - after the third live try
+
+ELSEWHERE = [f"The Grand Hotel is closed today. Shall I call the Station Hotel on {ITS} instead?",
+             f"The Grand Hotel doesn't take bookings by phone. Would you like me to ring the Station Hotel on {ITS}?",
+             f"The Grand Hotel's shut, so shall I call the Station Hotel on {ITS}?"]
+
+
+@pytest.mark.parametrize("said", ELSEWHERE)
+@pytest.mark.parametrize("settings", [{}, {"in_car": lambda: True}, {"conversing": lambda: True}])
+def test_a_place_which_is_only_in_claudes_question_is_named_in_what_he_hears(tmp_path, said, settings):
+    talk = Talk(tmp_path, _looked_up(said), **settings)
+    assert talk.says("Call the Grand Hotel for me") == said and talk.listens
+    assert talk.says("Say that again.") == said
+    assert talk.says("Yes.") == "Calling them." and talk.called == [(NUMBER, "")]
+
+
+@pytest.mark.parametrize("said", ELSEWHERE)
+def test_that_question_goes_by_the_same_rules(tmp_path, said):
+    talk = Talk(tmp_path, *[_looked_up(said)] * 2, _answer("The one by the station."), _looked_up(said), _answer("Right."))
+    talk.says("Call the Grand Hotel for me")
+    assert talk.says("No.") == "Okay, I'll leave it." and talk.called == []
+    talk.says("Call the Grand Hotel for me")
+    assert talk.says("Which one?") == "The one by the station." and talk.called == []
+    talk.says("Call the Grand Hotel for me", follow_up=False)
+    # Something else was said meanwhile.
+    talk.since = True
+    assert talk.says("Yes.") == "Right." and talk.called == []
+
+
+def test_asked_so_a_third_time_only_the_question_goes(tmp_path):
+    talk = Talk(tmp_path, *[_looked_up(ELSEWHERE[0])] * 3)
+    for _ in range(2):
+        assert talk.says("Sorry, what's happening?") == ELSEWHERE[0]
+    assert talk.says("Sorry, what's happening?") == "The Grand Hotel is closed today." and not talk.listens
+
+
+@pytest.mark.parametrize("said", [
+    f"The Grand is closed. Shall I call the Station Hotel on {ITS} and book a table?",
+    f"The Grand is closed. Shall I call the Station Hotel and the Park Hotel on {ITS}?",
+    f"The Grand is closed. Shall I call the Station Hotel on {ITS}, or the Park Hotel?",
+    f"The Grand is closed. Shall I call the Station Hotel on {ITS}, 0191 498 0124?",
+    f"Do you mean the Grand? Shall I call the Station Hotel on {ITS}?",
+    "The Grand is closed. Shall I call the Station Hotel on 0909 879 0123?"])
+def test_where_claudes_question_may_be_to_more_than_that_nothing_is_offered(tmp_path, said):
+    talk = Talk(tmp_path, _looked_up(said), _answer("Right."))
+    assert talk.says("Call the Grand for me") == said
+    assert talk.says("Yes.") == "Right." and talk.called == []
+
 
 TWO_PLACES = f"The Example Centre has pitches, on {ITS}. Example Goals takes bookings too, but I don't have a number for them."
 NAMED_IN_IT = f" Shall I call {ITS}?"
@@ -947,8 +999,17 @@ def test_she_never_says_that_she_doesnt_know_where_he_is(tmp_path, replies):
 def test_anywhere_else_or_asked_for_no_number_claudes_words_stand(tmp_path):
     talk = Talk(tmp_path, _looked_up(LOST), at="bedroom")
     assert talk.says("Find me a pitch near me and get me their number.") == LOST and len(talk.llm.asked) == 1
-    talk = Talk(tmp_path, _looked_up(LOST))
-    assert talk.says("What's the pollen like near me?") == LOST and len(talk.llm.asked) == 1
+    for asked in ("What's the pollen like near me?", "What number bus do I get into town from round here?",
+                  "Why has my phone got no signal round here?"):
+        talk = Talk(tmp_path, _looked_up(LOST))
+        assert talk.says(asked) == LOST and len(talk.llm.asked) == 1
+
+
+@pytest.mark.parametrize("asked", ["What's the number of a plumber near me?", "Get me a number for a taxi round here.",
+                                   "Phone a taxi near me.", "Ring somebody round here who does boilers.", "Is there a vet nearby? Get their number."])
+def test_whoever_wants_a_places_number_near_him_has_call_place_asked(tmp_path, asked):
+    talk = Talk(tmp_path, _looked_up(LOST), _looked_up(LOST))
+    assert talk.says(asked) == "I couldn't find one near you." and "Only if" in talk.llm.notes[0]
 
 
 def test_claude_is_told_to_look_up_a_sort_of_place_first():

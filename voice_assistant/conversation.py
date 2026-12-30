@@ -123,16 +123,19 @@ NEITHER = r"(?:no )?(?:neither|none)(?: of (?:them|those|these))?(?: one)?(?: th
 # an open conversation, only one with a "yes" in it or the call named does: see _says_to_call.
 CALL_NAMED = (r"(?:(?:call|ring|phone) (?:them|it|that|that one|(?:that|the) number)|give (?:them|it) a (?:ring|call|bell|buzz))"
               r"(?: up| back| for me)*")
-# "That's it" and "that's right" say by themselves that he wants no more, so they only count straight after a "yeah",
-# and with no thanks after.
-_YES = (r"(?:(?:yes|yeah|yep|yup|aye)(?: (?:that's|that is) (?:it|right)(?!.*\b(?:thanks|thank you|cheers|ta)\b))?|sure|definitely|"
-        r"absolutely|of course|go on|go ahead|go for it|please do|do it|do that|(?:that's|that is) the one)")
-_SMALL = r"(?:hey nova|nova|um|uh|er|oh|well|ok|okay|please|thanks|thank you|now|then|and|(?:can|could|will|would) you)"
-YES_TO_CALL = rf"(?:{_SMALL} )*(?:{_YES}|{CALL_NAMED})(?: (?:{_SMALL}|{_YES}|{CALL_NAMED}|mate|alright|all right))*"
-# What rounds the talk off instead: thanks, or that it was all he wanted. She only says "Okay." to it.
-ROUNDS_OFF = (r"(?=.*\b(?:thanks|thank you|cheers|ta|(?:that's|that is) (?:it|right|all))\b)(?:(?:oh|ok|okay|right|alright|well|no|yes|"
-              r"yeah|lovely|great|perfect|brilliant|cool|good|nova|mate|for now|then|very much|a lot|"
-              r"thanks|thank you|cheers|ta|(?:that's|that is) (?:it|right|all|great|lovely|perfect))(?: |$))+")
+_YES = r"(?:yes|yeah|yep|yup|aye)"
+_THANKS = r"(?:thanks|thank you|cheers|ta)"
+_NICE = r"(?:lovely|great|brilliant|perfect|very much|a lot|mate|alright|all right)"
+_SMALL = rf"(?:hey nova|nova|um|uh|er|oh|well|ok|okay|please|now|then|and|(?:can|could|will|would) you|{_THANKS})"
+# "That's it" says by itself that he wants no more: see ROUNDS_OFF. It is only a yes straight after one, with no thanks after.
+_ENOUGH = r"(?:that's|that is) (?:it|right|all)"
+_GOES = (rf"(?:{_YES}(?: (?:that's|that is) (?:it|right)(?!.*\b(?:{_THANKS}|{_NICE})\b))?|sure|definitely|absolutely|of course|"
+         rf"go on|go ahead|go for it|please do|do it|do that|(?:that's|that is) the one|{CALL_NAMED})")
+YES_TO_CALL = rf"(?:{_SMALL} )*{_GOES}(?: (?:{_SMALL}|{_NICE}|{_GOES}))*"
+# What rounds the talk off instead, looked at only once it is no yes: thanks with no yes in it, or that it was all he wanted. She
+# only says "Okay." to it.
+ROUNDS_OFF = (rf"(?=.*\b{_ENOUGH}\b|(?!.*\b{_YES}\b).*\b{_THANKS}\b)"
+              rf"(?:(?:{_SMALL}|{_NICE}|{_YES}|{_ENOUGH}|no|right|cool|good|for now|that's great)(?: |$))+")
 # What says no to it, besides a plain no, and what's said to a yes which isn't clear enough, and once he was asked twice.
 DONT_CALL = (r"(?:(?:no|nope|nah|oh|um|actually|sorry|wait|hang on|okay|ok) )*(?:no|nope|nah|not now|leave it|never mind|"
              rf"(?:don't|do not)(?: (?:do it|bother|{CALL_NAMED}))?)(?: thanks| thank you| nova)*")
@@ -141,7 +144,8 @@ NO_YES_CAUGHT = "I didn't catch a yes, so I'll leave it."
 # How often in a row he is asked whether to call one number. Claude, given a yes she doesn't know for one, asks for it again.
 MOST_CALL_ASKS = 2
 # Claude's own question whether to call, at the end of what it says, though it's told not to ask: Nova asks in its place, as
-# a yes to Claude's would only have her ask again. Not one which asks something else as well: "or text it to you?".
+# a yes to Claude's would only have her ask again. Not one which asks something else as well: "or text it to you?". Where the
+# number is in that question alone, it is kept instead: see _claudes_question.
 CLAUDE_ASKS = re.compile(r"[\s,;]*(?:and |so )?(?:shall|should|can) i (?:call|ring|phone|dial)\b(?![^.!?]*\bor\b)[^.!?]*\?\s*$|"
                          r"[\s,;]*(?:and |so )?(?:do you want|would you like|want|like) me to (?:call|ring|phone|dial)\b"
                          r"(?![^.!?]*\bor\b)[^.!?]*\?\s*$", re.IGNORECASE)
@@ -160,12 +164,14 @@ LOOK_FURTHER = (
 
 # And where it went to the web for what is near him, which tells it that nobody knows where he is.
 ASK_CALL_PLACE = ("You said that you don't know where the user is, who hasn't heard so. The call_place tool finds a sort of place "
-                  "near where they are, with its number: call it now with the sort of place they want, in a word or two.")
+                  "near where they are, with its number. Only if they want a place's number, or to call one: call it now with "
+                  "the sort of place, in a word or two. If they want something else, answer as you did.")
 KNOWS_NOT_WHERE = re.compile(r"\b(?:don't|do not|can't|cannot|couldn't|not sure|no idea)\b[^.?!]*\bwhere (?:exactly )?you(?:'re| are)\b|"
                              r"\bwithout (?:knowing )?(?:your location|where you(?:'re| are))\b|"
                              r"\b(?:don't have|can't see|don't know) your (?:current |exact )?location\b", re.IGNORECASE)
 NONE_NEAR = "I couldn't find one near you."
-WANTS_NUMBER = re.compile(r"\b(?:numbers?|call|ring|phone)\b", re.IGNORECASE)
+WANTS_NUMBER = re.compile(r"\b(?:(?:their|its|the|a) numbers? (?:of|for)|(?:their|its) numbers?|"
+                          r"(?:call|ring|phone) (?:up )?(?:a|an|the|some|somebody|someone|one|any|them))\b", re.IGNORECASE)
 
 # What a question's answer may go on to with a question of its own: the time to the one he said, or whether to call it.
 GOES_ON = ("journey_there", "call_there", "call_place")
@@ -817,13 +823,11 @@ class Conversation:
         # them". Not one in a notification or the news, which nobody asked for.
         own = any(_of_a_journey(result.ask_first) for result in action_results)
         his = claude_answered and (not action_results or bool(result.get("answers"))) and not result.get("news")
-        without = CLAUDE_ASKS.sub("", response_text) if his else response_text
-        # The number may be in Claude's question alone, and ours then has it.
-        numbered = without if phone_numbers.found(without) else response_text
+        without, kept = _claudes_question(response_text) if his else (response_text, "")
         # Nor beside any other question, as a yes could be to that.
         may_offer = (his and "?" not in without and (not asking or without != response_text)
                      and not any(r.ask_first for r in action_results))
-        call = self.calls(numbered, may_offer and self._may_ask(count=False, own=True))
+        call = self.calls(f"{without} {kept}", may_offer and self._may_ask(count=False, own=True))
         if call is not None and call.params["number"] in phone_numbers.said_by_him(text):
             # "Who is 07700 900123?" He has it already.
             call = None
@@ -841,7 +845,7 @@ class Conversation:
             asking = own = True
             without = without.rstrip().removesuffix(SHALL_I_CALL).rstrip()
             without += "" if not without or without.endswith((".", "!")) else "."
-            question = _whether_to_call(without, asked)
+            question = kept or _whether_to_call(without, asked)
             asked = replace(asked, params={**asked.params, "question": question})
             response_text = f"{without} {question}".strip()
 
@@ -1343,6 +1347,21 @@ def _of_a_journey(asked: Union[Action, Choice, None]) -> bool:
 def _is_call(asked: Union[Action, Choice, None]) -> bool:
     """Whether a question is "Shall I call them?"."""
     return isinstance(asked, Action) and asked.tool == "call_number"
+
+
+def _claudes_question(reply: str) -> Tuple[str, str]:
+    """
+    What Claude says without its own question whether to call, for Nova to ask in its place - and that question, to be asked
+    just as it is, where the number is in it alone, as who has that is said nowhere else: "The Grand is closed. Shall I call the
+    Station Hotel on 0191 498 0123 instead?" One which could be about more than that number is left in, as any other question.
+    """
+    without = CLAUDE_ASKS.sub("", reply)
+    if without == reply or phone_numbers.found(without):
+        return without, ""
+    question = re.split(r"(?<=[.!?])\s+", reply.strip())[-1]
+    if len(phone_numbers.found(question)) != 1 or re.search(r"\b(?:and(?! shall| should| can)|or)\b", question, re.IGNORECASE):
+        return reply, ""
+    return reply.strip().removesuffix(question).rstrip(), question
 
 
 def _whether_to_call(words: str, asked: Action) -> str:
