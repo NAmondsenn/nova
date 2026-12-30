@@ -53,26 +53,32 @@ private const val ASKED_OF_PLAYERS = "asked of players"
  */
 fun asksForPlayers(wants: Boolean, on: Boolean, quiet: Boolean, answered: Boolean, car: Boolean) = wants && !on && quiet && !answered && !car
 
-/** Under which it keeps that it has asked for that for the glow, which it does once as well. */
+/** Under which it keeps that the user has answered whether Nova may appear on top for the glow, which is asked until then. */
 private const val ASKED_FOR_GLOW = "asked for glow"
 
 /**
- * Whether to ask the user to let Nova appear on top as he starts hands-free, for the glow over his map: the first time,
- * unless it is [on]. Not with his [car] connected, as he may be about to drive off, and is [asked] another time.
+ * Whether to ask the user to let Nova appear on top as he starts hands-free, for the glow over his map: until he has
+ * [answered], unless it is [on]. Not with his [car] connected, as he may be about to drive off, and is asked another time.
  */
-fun asksForGlow(on: Boolean, asked: Boolean, car: Boolean) = !on && !asked && !car
+fun asksForGlow(on: Boolean, answered: Boolean, car: Boolean) = !on && !answered && !car
 
 /**
  * Shows that question. [answered] keeps that he has answered it, [lead] opens Android's page or says that there is none,
  * and [goOn] goes on with the drive.
  */
 internal fun askOfGlow(context: Context, answered: () -> Unit, lead: () -> Boolean, goOn: () -> Unit): AlertDialog {
-    answered()
     return AlertDialog.Builder(context).setTitle("Let Nova show over your map?")
         .setMessage("A glow round the screen then shows when she listens, thinks or speaks, whichever app you're in. " +
             "Android calls it appearing on top.")
-        .setPositiveButton("Open settings") { _, _ -> if (!lead()) goOn() }
-        .setNegativeButton("Not now") { _, _ -> goOn() }
+        // First of all, as the drive which goes on would ask again.
+        .setPositiveButton("Open settings") { _, _ ->
+            answered()
+            if (!lead()) goOn()
+        }
+        .setNegativeButton("Not now") { _, _ ->
+            answered()
+            goOn()
+        }
         .show()
 }
 

@@ -83,11 +83,11 @@ class MainActivityTest {
         assertFalse(leadsToTop(wants = true, on = false, quiet = true, led = false, car = true))
     }
 
-    @Test fun `as he first starts hands-free he is asked to let the glow show over his map, once, and not by his car`() {
-        assertTrue(asksForGlow(on = false, asked = false, car = false))
-        assertFalse(asksForGlow(on = true, asked = false, car = false))
-        assertFalse(asksForGlow(on = false, asked = true, car = false))
-        assertFalse(asksForGlow(on = false, asked = false, car = true))
+    @Test fun `as he first starts hands-free he is asked to let the glow show over his map, until he answers, and not by his car`() {
+        assertTrue(asksForGlow(on = false, answered = false, car = false))
+        assertFalse(asksForGlow(on = true, answered = false, car = false))
+        assertFalse(asksForGlow(on = false, answered = true, car = false))
+        assertFalse(asksForGlow(on = false, answered = false, car = true))
     }
 
     @Test fun `he is asked to let Nova see what plays once it is wanted, until he answers, and never in the middle of anything`() {
