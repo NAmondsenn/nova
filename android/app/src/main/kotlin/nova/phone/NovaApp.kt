@@ -78,8 +78,16 @@ import java.util.concurrent.CopyOnWriteArrayList
  * as the first of them is there, and once none is.
  */
 internal class Screens(private val changed: (Boolean) -> Unit) {
-    fun started() = changed(true)
-    fun stopped() = changed(false)
+    private var shown = 0
+
+    // The next is started before the last is stopped, so that going from one to another isn't leaving.
+    fun started() {
+        if (shown++ == 0) changed(true)
+    }
+
+    fun stopped() {
+        if (--shown == 0) changed(false)
+    }
 }
 
 /**
@@ -385,31 +393,30 @@ class NovaApp : Application() {
      * Nor is a press's, which nobody sees.
      */
     private inner class Fronts : ActivityLifecycleCallbacks {
-        private var shown = 0
-
-        // The next is started before the last is stopped, so that going from one to another isn't leaving.
-        override fun onActivityStarted(activity: Activity) {
-            if (activity is RingActivity) rings(true)
-            if (activity is RingActivity || activity is PressActivity || shown++ > 0) return
-            seen = true
+        private val own = Screens { there ->
+            seen = there
             glowing.changed()
-            switchboard.front(true)
+            // He has seen it, and may be back tomorrow.
+            if (!there) driveRefused = false
+            switchboard.front(there)
+        }
+        private val rings = Screens { there ->
+            ringing = there
+            glowing.changed()
+        }
+
+        private fun screensOf(activity: Activity) = when (activity) {
+            is RingActivity -> rings
+            is PressActivity -> null
+            else -> own
+        }
+
+        override fun onActivityStarted(activity: Activity) {
+            screensOf(activity)?.started()
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (activity is RingActivity) rings(false)
-            if (activity is RingActivity || activity is PressActivity || --shown > 0) return
-            seen = false
-            glowing.changed()
-            // He has seen it, and may be back tomorrow.
-            driveRefused = false
-            switchboard.front(false)
-        }
-
-        // There is only ever one of these.
-        private fun rings(yes: Boolean) {
-            ringing = yes
-            glowing.changed()
+            screensOf(activity)?.stopped()
         }
 
         // Going from one to another, the last is paused before the next is resumed.
