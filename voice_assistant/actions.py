@@ -229,6 +229,9 @@ LET_ME_CHECK = "Let me check."
 SLOW_JOURNEY = 2.5
 # The most seconds a journey is worked out for, as he has long given up by then.
 LONGEST_JOURNEY = 20
+# The same for music which is to begin elsewhere, in seconds: longer than any player may take, each of which gives up by
+# itself, as music given up on here would begin all the same.
+LONGEST_MUSIC = 600
 TOO_LONG = "That's taking too long. Try again in a moment."
 
 # What's said when the new-music playlist isn't there - before Nova's first morning making it,
@@ -2035,7 +2038,8 @@ class ActionExecutor:
         if self.mover is None:
             return {"success": False, "message": self._no_music()}
         try:
-            moved = self.mover(to or "", source) if source else self.mover(to or "")
+            moved = self._said_if_slow(
+                lambda: self.mover(to or "", source) if source else self.mover(to or ""), LONGEST_MUSIC)
             # A routine's step is heard by nobody who could stop it by a word over the reply, so it isn't left for that.
             return moved if self.asked_aloud() or "if_heard" not in moved else {**moved, "if_heard": False}
         except Exception as e:
@@ -2088,7 +2092,8 @@ class ActionExecutor:
             # As a move does: a pause or resume on its way there mustn't land after what's asked for.
             if other.settled is not None:
                 other.settled()
-            result = other.execute(Action(tool_name, params))
+            # A phone takes some seconds to begin, and Feishin longer if it has to be opened.
+            result = self._said_if_slow(lambda: other.execute(Action(tool_name, params)), LONGEST_MUSIC)
         except Exception as e:
             logger.warning(f"Couldn't play on the satellite asked for: {e}")
             return {"success": False, "message": f"I couldn't play that on {on.strip()}."}
@@ -4182,19 +4187,22 @@ class ActionExecutor:
             answer.update(after_said=lambda: self._open_way(phone, opens.params, after=True), if_heard=True)
         return answer
 
-    def _said_if_slow(self, work_out: Callable[[], Dict]) -> Dict:
+    def _said_if_slow(self, work_out: Callable[[], Any], longest: Optional[float] = None) -> Any:
         """
-        Works out a journey, saying "Let me check." once in the turn if that takes over SLOW_JOURNEY. It goes on while that is said,
-        on a thread of its own, as this one is what may speak. For what wasn't asked aloud nothing is said.
+        Works out a journey, or does something else he waits for, saying "Let me check." once in the turn if that takes over
+        SLOW_JOURNEY. It goes on while that is said, on a thread of its own, as this one is what may speak. For what wasn't
+        asked aloud nothing is said.
 
         Args:
             work_out: Works it out.
+            longest: The longest to wait for it, in seconds, or None for LONGEST_JOURNEY.
 
         Returns:
-            What that gave, or that it takes too long after LONGEST_JOURNEY - what it comes to then is let go of. What
+            What that gave, or that it takes too long after the longest - what it comes to then is let go of. What
             it raised is raised here.
         """
         came: queue.SimpleQueue = queue.SimpleQueue()
+        longest = LONGEST_JOURNEY if longest is None else longest
 
         def work() -> None:
             try:
@@ -4214,7 +4222,7 @@ class ActionExecutor:
                 except Exception as e:
                     logger.warning(f"Could not say a line first: {type(e).__name__}")
             try:
-                answer, error = came.get(timeout=max(0, began + LONGEST_JOURNEY - time.monotonic()))
+                answer, error = came.get(timeout=max(0, began + longest - time.monotonic()))
             except queue.Empty:
                 logger.warning("A journey took too long to work out, so it was given up on")
                 return {"success": False, "message": TOO_LONG}

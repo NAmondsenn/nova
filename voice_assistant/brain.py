@@ -89,7 +89,7 @@ from voice_assistant.phone_moves import NO_MUSIC_TO_MOVE, PhoneMoves
 from voice_assistant.phone_music import SYMFONIUM, FromNova
 from voice_assistant.plans import Plans
 from voice_assistant.playlist_changes import PlaylistChanges
-from voice_assistant.protocol import ProtocolError, Refused, admit
+from voice_assistant.protocol import PLAYER_APP, ProtocolError, Refused, admit
 from voice_assistant.remote import RemoteSatellite
 from voice_assistant.routines import Routines
 from voice_assistant.satellite_link import SOCKET_TIMEOUT, Stream
@@ -385,8 +385,10 @@ def _phone_heard_since(brain: "Brain", found: Optional[Session], everyone: List[
     """
     players = [session.music_player for session in everyone]
     library = next((player for player in players if isinstance(player, NavidromeLibrary)), None)
-    if library is None or any(brain.rooms.machine(session.satellite.name) == "phone" for session in everyone) \
-            or not any(brain.rooms.machine(name) == "phone" for name in brain.satellites()):
+    # To open an app which can't play music, or may not be able to, would help nobody.
+    phones = [name for name in brain.satellites() if brain.rooms.machine(name) == "phone"
+              and (brain.updates.app_of(name) or 0) >= PLAYER_APP] if library is not None else []
+    if not phones or any(brain.rooms.machine(session.satellite.name) == "phone" for session in everyone):
         return False
     heard = getattr(found.music_player, "last_heard", lambda: None)() if found is not None else None
     if heard is not None and found.music_player._clock() - heard <= HEARD_LATELY:
@@ -1730,6 +1732,8 @@ class Brain:
             return source.music_player.play(None)
         target = self.session_for(name)
         if target is None and to_phone:
+            if (self.updates.app_of(name) or PLAYER_APP) < PLAYER_APP:
+                return {"success": False, "message": PHONE_MUSIC}
             return self.phone_moves.wait_for(name, source, spoken_at)
         if target is None:
             away = there[:1].upper() + there[1:]
@@ -2514,7 +2518,7 @@ class Brain:
         # an update - said on a thread of its own, so this session isn't held up.
         self.update.caught_up(satellite.name)
         self._resume_music(session)
-        if hasattr(session.music_player, "begin"):
+        if satellite.machine == "phone":
             # On a thread of its own, as a move which waited for this phone may take a while.
             threading.Thread(target=self.phone_moves.linked, args=(session,), daemon=True,
                              name=f"music-{satellite.name}").start()

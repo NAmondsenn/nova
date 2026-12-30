@@ -48,7 +48,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
-from voice_assistant.music import OPEN_ON_PHONE, PHONE_MUSIC, MusicHold, in_feishin, make_player, why_no_music
+from voice_assistant.music import OPEN_ON_PHONE, MusicHold, in_feishin, make_player, why_no_music
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.pc import own_devices
@@ -692,7 +692,7 @@ class Session:
                                       updater=lambda: {"success": True,
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
-                                      no_music=lambda: why_no_music(config, machine), helper=brain.helper,
+                                      no_music=lambda: why_no_music(config, machine, satellite.knows_player), helper=brain.helper,
                                       article=brain.article, settings=brain.voice_settings,
                                       driving=brain.driving, tell_phone=satellite.send,
                                       # Where he is and the map apps, only of a phone whose app knows of them.
@@ -1937,7 +1937,7 @@ class Session:
             return None, problem
         session = self.brain.session_for(name)
         if self.brain.rooms.machine(name) == "phone" and (session is None or session.music_player is None):
-            return None, OPEN_ON_PHONE if session is None else PHONE_MUSIC
+            return None, OPEN_ON_PHONE if session is None else session.actions.no_music()
         if session is None:
             away = self.brain.spoken_name(name)
             return None, f"{away[:1].upper() + away[1:]} isn't connected."

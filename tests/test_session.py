@@ -2934,6 +2934,18 @@ def test_only_a_phone_whose_app_knows_how_is_given_the_playlist_music_goes_there
     assert ("from_nova" in asked[0]) is given and (not given or asked[0]["from_nova"] is brain.from_nova)
 
 
+def test_a_phone_with_the_new_app_and_no_music_set_up_says_why_as_any_other_satellite(make_session, connect, brain):
+    brain.from_nova = None
+    brain.rooms.seen("phone", True, "phone")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True, app=8)[0])
+    pi = make_session(connect("bedroom")[0])
+    assert phone.actions.no_music() == pi.actions.no_music() != music.PHONE_MUSIC
+    # And so from anywhere else.
+    brain.find_satellite = lambda said, here=None: ("phone", None)
+    brain.session_for = {"bedroom": pi, "phone": phone}.get
+    assert pi.actions.elsewhere("my phone") == (None, pi.actions.no_music())
+
+
 def test_a_phone_isnt_asked_what_plays_to_tell_what_plays_in_a_room(make_session, connect, brain):
     # That is asked at every state sent, and a phone which may not see what plays would ask him for it each time.
     brain.from_nova = None

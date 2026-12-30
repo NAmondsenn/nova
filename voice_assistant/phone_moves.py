@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from voice_assistant.actions import Action, Choice
-from voice_assistant.music import MusicStays
+from voice_assistant.music import PHONE_MUSIC, MusicStays
 from voice_assistant.satellite_names import listed, matching
 
 # Logger setup
@@ -202,17 +202,23 @@ class PhoneMoves:
 
     def linked(self, session) -> None:
         """
-        A phone has connected: it's asked what plays there, and has the music which waited for it.
+        A phone has connected: it's asked what plays there, and has the music which waited for it - or, with an app too
+        old for that, it's said where the music was asked for that it won't come.
 
         Args:
-            session: Its session, whose player is a PhonePlayer.
+            session: Its session.
         """
         try:
-            session.music_player.begin()
+            plays = hasattr(session.music_player, "begin")
+            if plays:
+                session.music_player.begin()
             waiting, name = self._waiting, session.satellite.name
             if waiting is None or waiting.phone != name:
                 return
             self._waiting = None
+            if not plays:
+                self._say(waiting.spoken_at, PHONE_MUSIC)
+                return
             source = self._session_for(waiting.source)
             if time.monotonic() > waiting.until or source is None:
                 return

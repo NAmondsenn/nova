@@ -281,6 +281,12 @@ class Updates:
             return [name for name, entry in self._known.items()
                     if entry.get("connected") and entry.get("updates") and entry.get("version") != self.version]
 
+    def app_of(self, name: str) -> Optional[int]:
+        """The app a phone last had, connected or not, or None if that isn't known."""
+        with self._lock:
+            app = self._known.get(name, {}).get("app")
+        return app if isinstance(app, int) else None
+
     def _new_app_for(self, entry: Dict) -> bool:
         """Whether what's known of a phone says that there is a newer app for it than its own."""
         app = entry.get("app")

@@ -98,8 +98,10 @@ FRESH = 3600
 NOT_TAKEN = "Your phone's player didn't take it."
 NO_SYMFONIUM = "Symfonium isn't on your phone, and that's what I play music with there."
 NO_ANSWER = "Your phone didn't answer."
-CANT_SEE = "I can't see what plays on your phone yet. Open Nova there, and she asks you to let her."
-STILL_CANT_SEE = "I still can't see what plays on your phone."
+# Both name the way on by itself, as Nova there no longer asks him once he has said "Not now".
+CANT_SEE = ("I can't see what plays on your phone yet. Nova needs notification access there. "
+            "You can switch that on in the phone's settings.")
+STILL_CANT_SEE = "I still can't see what plays on your phone. Notification access for Nova is off in its settings."
 NOT_IN_LIBRARY = "What's on your phone isn't in your library, so I can't move it."
 LIKE_IT = "I couldn't tell which playlist it was, so I'll carry on with songs like it."
 ANY_SONG = "I couldn't tell in time which playlist it was, so I'll carry on with anything from your library."

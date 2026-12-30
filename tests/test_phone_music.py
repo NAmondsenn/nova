@@ -391,6 +391,9 @@ class House:
         self.sessions, self.said = {}, []
         self.from_nova = FromNova(str(folder / "from_nova.json"))
         self.music_came_from = None
+        # The app the phone last had, as the brain keeps it while it is away.
+        self.app = 8
+        self.updates = SimpleNamespace(app_of=lambda name: self.app if name == "phone" else None)
         self.phone_moves = phone_moves.PhoneMoves(self.session_for, self.spoken_name,
                                                   lambda name, message: self.said.append((name, message)),
                                                   lambda name: setattr(self, "music_came_from", name))
@@ -922,6 +925,12 @@ def test_with_no_symfonium_it_is_said_which_player_is_missing(house):
     phone.problem = "no_player"
     house.says("pc", "Move this to my phone.")
     assert house.said == [("pc", NO_SYMFONIUM)] and house.sounding() == ["pc"]
+
+
+def test_what_is_said_of_a_phone_which_may_not_see_what_plays_names_the_way_on():
+    # Whether he has said "Not now" to Nova's own question or not, and after a restart of the brain too.
+    for sentence in (CANT_SEE, STILL_CANT_SEE):
+        assert "otification access" in sentence and "settings" in sentence and "asks you" not in sentence
 
 
 def test_a_phone_which_may_not_see_what_plays_is_told_how_once(house):
@@ -1539,6 +1548,38 @@ def test_home_with_nova_closed_on_the_phone_the_old_queue_isnt_started(house, mo
         assert speaker.started[0].paused is waits
         # "Play" there is the Pi's own queue, as ever.
         assert house.player("bedroom").play()["success"] and not speaker.started[0].paused
+
+
+UPDATE_FIRST = "I can't play music there until you've updated Nova on your phone."
+
+
+def test_a_closed_phone_with_an_older_app_isnt_waited_for(house):
+    pc = house.pc()
+    pc.plays(ids(1, 2, 3))
+    house.app = 7
+    assert house.says("pc", "Move this to my phone.") == UPDATE_FIRST
+    house.app = None
+    # Not known, it is asked for, and what comes tells.
+    assert house.says("pc", "Move this to my phone.") == OPEN_IT
+    phone = house.phone()
+    phone.knows_player = False
+    house.sessions["phone"].music_player = None
+    for _ in range(2):
+        house.phone_moves.linked(house.sessions["phone"])
+    del house.sessions["phone"]
+    # Once, where he asked.
+    assert house.said == [("pc", UPDATE_FIRST)] and house.sounding() == ["pc"]
+
+
+@pytest.mark.parametrize("app, promised", [(8, True), (7, False), (None, False)])
+def test_he_isnt_sent_to_open_an_app_which_couldnt_help(house, monkeypatch, app, promised):
+    house.pi(monkeypatch)
+    house.app = app
+    monkeypatch.setattr(brain_module, "time", SimpleNamespace(time=lambda: house.now.now))
+    house.navidrome.played = [("s200", house.now.now - 600)]
+    _phones_in_navidrome(house, [("Symfonium", 5)])
+    assert house.says("bedroom", "Move it to the Pi.") == (
+        "Open Nova on your phone first, then ask me again." if promised else "There's no music to move.")
 
 
 def test_a_navidrome_which_doesnt_say_who_played_leaves_it_as_it_was(house, monkeypatch):

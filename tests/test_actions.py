@@ -602,6 +602,35 @@ def test_a_move_which_a_word_over_the_reply_would_stop_is_made_in_a_routine_too(
     assert pair.pi.execute(move).if_heard is True
 
 
+def test_music_which_takes_a_while_to_begin_elsewhere_or_to_move_says_so_once(pair, monkeypatch):
+    monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.02)
+    # It takes as long as it takes, and longer than a journey may.
+    monkeypatch.setattr(actions_module, "LONGEST_JOURNEY", 0.05)
+    said, began = [], threading.Event()
+    pair.pi.say_after = said.append
+    pair.pi.asked_aloud_on = threading.get_ident()
+
+    def slow(answer):
+        began.wait(0.3)
+        return answer
+
+    pair.pc_player.play_playlist = lambda name: slow({"success": True, "message": "Playing Gym"})
+    pair.pi.mover = lambda *said: slow({"success": True, "message": "Moved to the PC."})
+    pair.pi.new_turn()
+    assert pair.pi.execute(Action("play_playlist", {"name": "Gym", "on": "the PC"})).say == "Playing Gym on the PC."
+    assert pair.pi.execute(Action("move_music", {"to": "the PC"})).say == "Moved to the PC."
+    assert said == ["Let me check."]
+    # What is done at once says nothing first, nor does a routine's step.
+    began.set()
+    pair.pi.new_turn()
+    pair.pi.execute(Action("move_music", {"to": "the PC"}))
+    began.clear()
+    pair.pi.new_turn()
+    pair.pi.asked_aloud_on = None
+    pair.pi.execute(Action("move_music", {"to": "the PC"}))
+    assert said == ["Let me check."]
+
+
 def test_move_music_is_offered_with_the_satellite_to_name(pair, make_executor):
     schemas = {schema["name"]: schema for schema in pair.pi.tool_schemas()}
     assert schemas["move_music"]["input_schema"]["required"] == ["to"]

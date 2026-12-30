@@ -945,6 +945,17 @@ def test_a_phone_with_no_player_is_not_told_to_set_up_music(spotify):
     assert page.play("pause", LOGIN) == {"success": False, "message": music_module.PHONE_MUSIC}
 
 
+def test_a_phone_with_the_new_app_says_why_there_is_no_music_as_any_other(files, spotify):
+    session = FakeSession(push_to_talk=True)
+    session.satellite.knows_player = True
+    page, _ = _running(files, 'music:\n  player: ""\n')
+    plain = page.music_state()["why"]
+    page.brain.sessions["phone"], page.brain.rooms.machine = session, lambda name: "phone"
+    assert page.music_state("phone")["why"] == plain
+    page.running = spotify
+    assert page.music_state("phone")["why"] == "Music on your phone only works with Navidrome."
+
+
 def test_the_page_tells_a_satellite_which_is_away_from_one_which_doesnt_exist(spotify):
     page = _page(running=spotify, sessions={"bedroom": FakeSession()}, known=["bedroom", "garage"])
     # Away, with no sign of a player to blame.
