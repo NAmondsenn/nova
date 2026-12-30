@@ -52,6 +52,9 @@ internal fun placeOf(state: PlaybackState?, now: Long): Long {
     return state.position + ((now - state.lastPositionUpdateTime).coerceAtLeast(0) * state.playbackSpeed).toLong()
 }
 
+/** For how long a session has been paused, by when it last said where it is, or null if it isn't or that isn't known. */
+internal fun pausedFor(state: PlaybackState?, now: Long): Long? = null
+
 /** What a session's state comes to. */
 internal fun stateOf(state: PlaybackState?): State = when (state?.state) {
     PlaybackState.STATE_PLAYING, PlaybackState.STATE_FAST_FORWARDING, PlaybackState.STATE_REWINDING -> State.PLAYING
@@ -144,7 +147,8 @@ class PhonePlayers(private val context: Context) : Players {
         val state = each.playbackState
         Shown(each.packageName, about?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: about?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
             about?.getString(MediaMetadata.METADATA_KEY_ARTIST), about?.getString(MediaMetadata.METADATA_KEY_ALBUM),
-            about?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 }, placeOf(state, SystemClock.elapsedRealtime()), stateOf(state))
+            about?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 }, placeOf(state, SystemClock.elapsedRealtime()), stateOf(state),
+            pausedFor(state, SystemClock.elapsedRealtime()))
     }
 
     override fun press(app: String, what: Press) {

@@ -66,7 +66,8 @@ class PlayerTest {
             return heard[song.title] ?: 0
         }
 
-        fun shown() = Shown(name, song.title, song.artist, song.album, song.duration, position, state)
+        fun shown() = Shown(name, song.title, song.artist, song.album, song.duration, position, state,
+            if (state == State.PAUSED) time - since else null)
     }
 
     private inner class PretendPlayers : Players {
@@ -302,6 +303,24 @@ class PlayerTest {
         assertNull(told().last()["album"])
     }
 
+    @Test fun `music which is paused says for how long it has been, once`() {
+        val music = app(state = State.PLAYING)
+        ask()
+        assertFalse("paused_for" in told().last())
+        music.set(State.PAUSED)
+        pass(1000)
+        assertEquals(250L, told().last()["paused_for"])
+        // That it gets longer is no change to tell of.
+        pretend.onChanged()
+        pass(MINUTE)
+        assertEquals(2, told().size)
+        // A brain which asks much later, on another connection, is told as well.
+        player.lost()
+        pass(10 * MINUTE)
+        ask()
+        assertEquals(11 * MINUTE + 1000, told().last()["paused_for"])
+    }
+
     // While Nova has the sound
 
     @Test fun `music which only waits for Nova to finish still counts as playing, where it was`() {
@@ -312,6 +331,8 @@ class PlayerTest {
         pass(10_000)
         assertEquals(1, told().size - 1)
         assertEquals(listOf(true, true, 30_000L), listOf("playing", "hushed", "position").map { told().last()[it] })
+        // Only Nova has it wait, which is no pause of his.
+        assertFalse("paused_for" in told().last())
         player.hold(false)
         pass(400)
         music.set(State.PLAYING)

@@ -62,9 +62,13 @@ private const val MAY_BE_CUT = 80
 /** What a player does, as far as it matters here. [WAITING] is that it is about to play. */
 enum class State { PLAYING, WAITING, PAUSED }
 
-/** What an app's media session shows. The [duration] and the [position] now are in milliseconds, and what isn't known is null. */
+/**
+ * What an app's media session shows. The [duration] and the [position] now are in milliseconds, and so is for how long it has
+ * been [paused], if it is. What isn't known is null.
+ */
 data class Shown(
     val app: String, val title: String?, val artist: String?, val album: String?, val duration: Long?, val position: Long, val state: State,
+    val paused: Long? = null,
 )
 
 /** A press on a button of the player's, known to the brain by its [word]. */

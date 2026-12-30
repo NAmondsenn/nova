@@ -7,6 +7,7 @@ import android.media.session.MediaController
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,6 +81,16 @@ class PhonePlayerTest {
         assertEquals(30_000, placeOf(state(PlaybackState.STATE_BUFFERING, 30_000), 15_000))
         assertEquals(0, placeOf(state(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN), 15_000))
         assertEquals(0, placeOf(null, 15_000))
+    }
+
+    @Test fun `music has been paused since its session last said where it is`() {
+        assertEquals(5000L, pausedFor(state(PlaybackState.STATE_PAUSED, 30_000), 15_000))
+        assertEquals(5000L, pausedFor(state(PlaybackState.STATE_STOPPED, 0), 15_000))
+        assertEquals(0L, pausedFor(state(PlaybackState.STATE_PAUSED, 30_000, at = 15_001), 15_000))
+        assertNull(pausedFor(state(PlaybackState.STATE_PLAYING, 30_000), 15_000))
+        assertNull(pausedFor(state(PlaybackState.STATE_BUFFERING, 30_000), 15_000))
+        assertNull(pausedFor(state(PlaybackState.STATE_PAUSED, 30_000, at = 0), 15_000))
+        assertNull(pausedFor(null, 15_000))
     }
 
     @Test fun `what is about to play doesn't play yet`() {
