@@ -783,10 +783,9 @@ class Conversation:
             action_results = self._run(actions, in_routine=in_routine)
         if claude_answered and not in_routine:
             result, actions, action_results = self._looked_further(text, result, actions, action_results)
-        # What else he asked, where Claude gave it with the call and not in words of its own.
-        beside = next((a.params["answer"] for a in actions if a.tool in CALL_ASKERS and a.params.get("answer")), None)
-        if beside and (not result.get("answers") or bare_acknowledgement(result["response"])):
-            result = {**result, "response": str(beside), "answers": True}
+        beside = _beside_the_call(result, actions)
+        if beside:
+            result = {**result, "response": beside, "answers": True}
         response_text = result["response"]
         action_results = self._without_offer(action_results, answered=bool(result.get("answers")))
         if actions:
@@ -833,8 +832,9 @@ class Conversation:
         his = claude_answered and (not action_results or bool(result.get("answers"))) and not result.get("news")
         without, kept = _claudes_question(response_text) if his else (response_text, "")
         # Nor beside any other question, as a yes could be to that.
+        # Nor a number which Claude gave without saying whose it is.
         may_offer = (his and "?" not in without and (not asking or without != response_text)
-                     and not any(r.ask_first for r in action_results))
+                     and not any(r.ask_first or isinstance(r.look_further, str) for r in action_results))
         call = self.calls(f"{without} {kept}", may_offer and self._may_ask(count=False, own=True))
         if call is not None and call.params["number"] in phone_numbers.said_by_him(text):
             # "Who is 07700 900123?" He has it already.
@@ -1011,7 +1011,8 @@ class Conversation:
         if near and not actions and lost(result) and self.llm.history:
             note = ASK_CALL_PLACE
         elif (nothing_found(action_results) and len(actions) == 1 and self.llm.history
-              and (not result.get("answers") or bare_acknowledgement(result["response"]))):
+              and (not result.get("answers") or bare_acknowledgement(result["response"])
+                   or isinstance(action_results[0].look_further, str))):
             told = action_results[0].look_further
             note = told if isinstance(told, str) else LOOK_FURTHER.format(
                 place=actions[0].params.get("place") or "", said=action_results[0].say)
@@ -1027,7 +1028,10 @@ class Conversation:
             return ({**result, "response": NONE_NEAR} if lost(result) else result), actions, action_results
         if lost(again):
             again = {**again, "response": NONE_NEAR}
-        actions = again.get("actions", [])
+        # What else he asked was answered the first time, and may not be again.
+        before, actions = _beside_the_call(result, actions), again.get("actions", [])
+        if before and actions and not lost(result) and not _beside_the_call(again, actions):
+            again = {**again, "response": before, "answers": True}
         return again, actions, without(again, self._run(actions))
 
     def _call_stands(self, asked: Action) -> bool:
@@ -1359,6 +1363,15 @@ def _of_a_journey(asked: Union[Action, Choice, None]) -> bool:
 def _is_call(asked: Union[Action, Choice, None]) -> bool:
     """Whether a question is "Shall I call them?"."""
     return isinstance(asked, Action) and asked.tool == "call_number"
+
+
+def _beside_the_call(result: Dict, actions: List[Action]) -> str:
+    """What else he asked, as Claude answered it beside a call_place: in words of its own, or given with the call - or ""."""
+    if not any(action.tool in CALL_ASKERS for action in actions):
+        return ""
+    if result.get("answers") and not bare_acknowledgement(result["response"]):
+        return result["response"]
+    return next((str(action.params["answer"]) for action in actions if action.params.get("answer")), "")
 
 
 def _claudes_question(reply: str) -> Tuple[str, str]:

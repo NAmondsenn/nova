@@ -315,7 +315,8 @@ NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_ove
               # How far the user is from somewhere.
               ("journey_there", "known"), ("open_journey", "metres"), ("open_journey", "latitude"), ("open_journey", "longitude"),
               # Whom he calls, and by which number.
-              ("call_number", "number"), ("call_number", "name"), ("call_number", "question"), ("call_place", "place"), ("call_there", "place"), ("call_there", "known")}
+              ("call_number", "number"), ("call_number", "name"), ("call_number", "question"), ("call_place", "place"),
+              ("call_place", "name"), ("call_place", "answer"), ("call_there", "place"), ("call_there", "known")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 

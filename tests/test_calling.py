@@ -684,7 +684,7 @@ def test_nothing_of_it_is_logged_but_with_what_is_said(tmp_path, caplog):
     kept = [record.getMessage() for record in caplog.records if not getattr(record, "transcript", False)]
     assert TRANSCRIPT and kept
     assert not any("4980123" in line.replace(" ", "") or "8790123" in line.replace(" ", "") or "Example" in line for line in kept)
-    for action in (Action("call_number", {"number": NUMBER, "name": "Example"}), Action("call_place", {"place": ITS}),
+    for action in (Action("call_number", {"number": NUMBER, "name": "Example"}), Action("call_place", {"place": ITS, "name": "Example", "answer": "Example"}),
                    Action("call_there", {"place": ITS, "known": "Example"})):
         assert ITS not in str(action.for_log()) and NUMBER not in str(action.for_log()) and "Example" not in str(action.for_log())
 
@@ -928,6 +928,28 @@ def test_and_with_nobody_named_again_it_is_only_said(tmp_path):
     talk = _scripted(tmp_path, _reply("Okay.", BARE), _reply("Okay.", BARE), _reply("Right."))
     assert talk.says(ASKED_BOTH) == f"{ITS}." and not talk.listens
     assert talk.says("Yes.") == "Right." and talk.called == []
+
+
+SEARCH = _reply("", _tool("look_up", use_id="t1"))
+UNNAMED = [
+    # After the search, together with it, and with what else he asked beside the number, with a search or without.
+    [SEARCH, _searched(SHUT, BARE)], [_reply("", _tool("look_up", use_id="t1"), BARE), _searched(SHUT)],
+    [_reply("Okay.", _calls(place=ITS, answer=SHUT))], [SEARCH, _searched("Okay.", _calls(place=ITS, answer=SHUT))]]
+
+
+@pytest.mark.parametrize("first", UNNAMED)
+def test_a_number_of_nobody_beside_an_answer_is_never_offered(tmp_path, first):
+    talk = _scripted(tmp_path, *first, _reply("Okay.", _calls(place=ITS, answer=SHUT)), _reply("Right."))
+    assert talk.says(ASKED_BOTH) == f"{SHUT} {ITS}." and not talk.listens
+    assert "whose number" in talk.llm.client.requests[len(first)]["messages"][-1]["content"]
+    assert talk.says("Yes.") == "Right." and talk.called == []
+
+
+@pytest.mark.parametrize("first", UNNAMED)
+def test_named_the_second_time_it_is_and_the_first_answer_is_kept(tmp_path, first):
+    talk = _scripted(tmp_path, *first, _reply("Okay.", WHOSE))
+    assert talk.says(ASKED_BOTH) == f"{SHUT} Example Park, {ITS}.{SHALL_I}"
+    assert talk.says("Yes.") == "Calling Example Park."
 
 
 @pytest.mark.parametrize("asked, before", [
