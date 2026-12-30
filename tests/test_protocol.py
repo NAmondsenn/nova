@@ -1016,9 +1016,10 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone.ask_player(wanted=True, wait=0)
     phone.tell_player("pause", wait=0)
     phone.tell_player("seek", to=61250, wait=0)
-    song, other = (one["fields"]["song"] for one in FROM_BRAIN if one["type"] == "player_play")
+    song, other, paused = (one["fields"]["song"] for one in FROM_BRAIN if one["type"] == "player_play")
     phone.play_playlist("From Nova", song, at=61250, age=300, wait=0)
     phone.play_playlist("From Nova", other, wait=0)
+    phone.play_playlist("From Nova", paused, at=61250, still=True, wait=0)
     # What it sends of a drive as one goes on is held to these in tests/test_brain.py.
     for one in FROM_BRAIN:
         if one["type"].startswith("drive"):

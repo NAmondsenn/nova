@@ -255,10 +255,10 @@ and what the brain sends a satellite:
     player_do  {"id": ..., "do": one of PLAYER_ACTIONS, "to"?: ms}  (done to whichever app a player names. to: with
         seek, where to in the song. Answered by player_done)
     player_play  {"id": ..., "playlist": ..., "song": {"title": ..., "artist": ..., "album": ..., "duration": ms or
-        null}, "at"?: ms, "age"?: ms}  (have Symfonium fetch its playlists and play the one of that name in its order,
-        which begins with that song. at: where in the song to go on from, for music which plays on elsewhere meanwhile,
-        and age how old that was as this was sent: the phone adds both that and the time it takes itself. Without at,
-        from its start. Sent once the server has the playlist, and with no reply being said on the phone, which the
+        null}, "at"?: ms, "age"?: ms, "still"?: true}  (have Symfonium fetch its playlists and play the one of that name
+        in its order, which begins with that song. at: where in the song to go on from, for music which plays on elsewhere
+        meanwhile, and age how old that was as this was sent: the phone adds both that and the time it takes itself. still:
+        that music is paused there, so it goes on from just there, with nothing added. Without at, from its start. Sent once the server has the playlist, and with no reply being said on the phone, which the
         music would cut off. Answered by player_done)
     restart
 

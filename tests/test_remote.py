@@ -2626,3 +2626,14 @@ def test_a_playlist_is_waited_for_longer_than_the_phone_tries_and_its_names_alwa
     asked = fake.messages("player_play")[1]
     assert "at" not in asked and "age" not in asked
     assert asked["song"]["album"] == "" and asked["song"]["duration"] is None
+
+
+def test_a_phone_is_told_when_the_music_it_takes_is_paused(music_phone):
+    satellite, fake, serving = music_phone
+    song = {"title": "Example Song", "artist": "The Examples", "album": "Made Up", "duration": 200_000}
+    satellite.play_playlist("From Nova", song, at=61250, wait=0)
+    satellite.play_playlist("From Nova", song, at=61250, still=True, wait=0)
+    assert wait_for(lambda: len(fake.messages("player_play")) == 2)
+    first, second = fake.messages("player_play")
+    # Only said of paused music, so an app which doesn't know the word is told no more than before.
+    assert "still" not in first and second["still"] is True and second["at"] == 61250

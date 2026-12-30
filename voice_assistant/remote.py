@@ -1242,7 +1242,7 @@ class RemoteSatellite:
         return self._ask(f"player-{next(_player_ids)}", "player_do", b"", wait, do=action,
                          **({"to": int(to)} if to is not None else {}))
 
-    def play_playlist(self, playlist: str, song: Dict, at: Optional[int] = None, age: int = 0,
+    def play_playlist(self, playlist: str, song: Dict, at: Optional[int] = None, age: int = 0, still: bool = False,
                       wait: float = protocol.PLAYLIST_WAIT) -> Optional[Dict]:
         """
         Has a phone's Symfonium play a playlist, from a place in its first song. For one whose knows_player is True.
@@ -1252,6 +1252,7 @@ class RemoteSatellite:
             song: What it begins with, as {"title", "artist", "album", "duration"}, the last in milliseconds or None.
             at: How far into that song it is to go on, in milliseconds, or None for its start.
             age: How long ago the song was there, in milliseconds. It is taken to have played on since.
+            still: Whether it is paused there instead, so that it goes on from just there.
             wait: The longest to wait for its answer, in seconds, which is longer than the phone takes to give up.
 
         Returns:
@@ -1259,7 +1260,7 @@ class RemoteSatellite:
             protocol.PLAYER_PROBLEMS} - or None if the phone didn't answer in time, or went.
         """
         names = {key: str(song.get(key) or "")[:MOST_SONG_NAME] for key in ("title", "artist", "album")}
-        place = {} if at is None else {"at": int(at), "age": int(age)}
+        place = {} if at is None else {"at": int(at), "age": int(age), **({"still": True} if still else {})}
         return self._ask(f"player-{next(_player_ids)}", "player_play", b"", wait, playlist=playlist[:MOST_PLAYLIST_NAME],
                          song={**names, "duration": song.get("duration")}, **place)
 
