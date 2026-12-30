@@ -45,7 +45,7 @@ private const val PATCH_WIDE = 189f
 private const val PATCH_HIGH = 179f
 
 /** The orb's own window, which takes the touches: its bright middle, and no more of the map than a finger needs. */
-internal const val ORB_TOUCH = 112f
+internal const val ORB_TOUCH = 96f
 
 /** How many dp one pixel of the glow's picture stands for. It is so soft that none of them can be seen. */
 private const val GRAIN = 4f
