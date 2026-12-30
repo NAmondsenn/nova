@@ -288,7 +288,13 @@ def test_a_number_said_too_long_ago_is_claudes_to_find(tmp_path, monkeypatch):
 NAMED = ["Call them.", "Yes, call them.", "Yeah, ring them.", "Please call them.", "Yes, call them now.", "Give them a ring.",
          "Yes, give them a call.", "Yeah, give them a ring.", "Go on, give them a bell.", "Yeah, can you call them?"]
 CLEAR = ["Yes.", "Yes please.", "Yes, yes.", "Yes, Nova.", "Yes, do it.", "Um, yes.", "Yes, thanks.", "Oh yes, please.", "Yes, go on then."]
-CASUAL = ["Yeah.", "Yeah, go on.", "Go on then.", "Go for it.", "Yeah, sure.", "Sure.", "Please do.", "Yeah, that's the one.", "Go ahead."]
+CASUAL = ["Yeah.", "Yeah, go on.", "Go on then.", "Go for it.", "Yeah, sure.", "Sure.", "Please do.", "Yeah, that's the one.", "Go ahead.",
+          "That's the one.", "Yeah, that's it.", "Yeah, that's right.", "Aye.", "Aye, go on.", "Yes, mate.", "Yeah, alright."]
+# What rounds a talk off, or says that he has heard: none of it asks for a call.
+ROUNDS_OFF = ["That's it, thanks.", "That's it.", "Oh, that's it, thank you.", "That's right.", "Okay, that's right, thanks.",
+              "Lovely, thanks.", "Great, cheers.", "Thanks.", "Thank you.", "Yeah, that's it, thanks.", "Yeah, that's it, lovely, thanks.", "No, that's it.", "That's all, ta."]
+HEARD_IT = ["Perfect.", "Okay.", "Alright.", "Cool.", "That'll do.", "That's great.", "Got it.", "I'm good.", "Right.", "Fine.",
+            "Lovely.", "Yeah, that's great, I'll do it later.", "It's right."]
 
 
 @pytest.mark.parametrize("said", NAMED + CLEAR + CASUAL)
@@ -319,6 +325,42 @@ def test_where_others_are_heard_any_other_yes_is_asked_about_once_and_then_left(
     talk.says("What's their number?", follow_up=False)
     talk.says(said)
     assert talk.says("Yes.") == "Calling them." and len(talk.called) == 1
+
+
+@pytest.mark.parametrize("said", ROUNDS_OFF)
+@pytest.mark.parametrize("in_car", [False, True])
+def test_words_which_round_it_off_call_nothing_and_end_it(tmp_path, said, in_car):
+    talk = Talk(tmp_path, _looked_up(WEB), _answer("Hm?"), in_car=lambda: in_car)
+    talk.says("What's their number?")
+    assert talk.says(said) == "Okay." and not talk.listens and talk.called == [] and len(talk.llm.asked) == 1
+    assert talk.says("Yes.") == "Hm?" and talk.called == []
+
+
+@pytest.mark.parametrize("said", HEARD_IT)
+def test_words_which_only_say_he_heard_call_nothing(tmp_path, said):
+    talk = Talk(tmp_path, _looked_up(WEB), _answer("Right."))
+    talk.says("What's their number?")
+    assert talk.says(said) == "Right." and talk.called == []
+
+
+@pytest.mark.parametrize("asked, answer", [
+    ("What was the number again?", WEB), ("Which place is that?", f"The one on Example Road, {ITS}."),
+    ("Sorry, how do I spell it?", f"It's as it sounds, on {ITS}.")])
+@pytest.mark.parametrize("in_car", [False, True])
+def test_past_the_limit_what_he_asked_is_still_answered(tmp_path, asked, answer, in_car):
+    talk = Talk(tmp_path, _looked_up(WEB), *([] if in_car else [_wants()]), _looked_up(answer), in_car=lambda: in_car)
+    talk.says("What's their number?")
+    assert talk.says("Yeah." if in_car else "That would be lovely.").endswith((SHALL_I, "Say yes and I'll call them."))
+    # Without the question, which he has had twice.
+    assert talk.says(asked) == answer and not talk.listens and talk.called == []
+    assert talk.says("Call them.") == f"{ITS}.{SHALL_I}"
+
+
+def test_past_the_limit_the_bare_number_is_the_answer_to_a_question_about_it(tmp_path):
+    talk = Talk(tmp_path, _looked_up(WEB), _wants(), _wants())
+    talk.says("What's their number?")
+    talk.says("That would be lovely.")
+    assert talk.says("Which number is it?") == f"{ITS}." and not talk.listens
 
 
 @pytest.mark.parametrize("conversing", [False, True])
@@ -452,6 +494,12 @@ def test_whoever_comes_on_999_is_his_to_dial_whatever_claude_makes_of_it(tmp_pat
     talk = Talk(tmp_path, _wants(place, person=True), at=at)
     assert talk.says("Somebody's hurt, get help") == "I can't call 999. Dial it yourself."
     assert talk.search.asked == [] and talk.called == []
+
+
+@pytest.mark.parametrize("said", ["Get me The Police.", "I want The Police.", "Get The Police."])
+def test_a_band_is_claudes_to_tell(tmp_path, said):
+    talk = Talk(tmp_path, _answer("Playing The Police."), at="bedroom")
+    assert talk.says(said) == "Playing The Police."
 
 
 def test_so_it_is_in_answer_to_a_question(tmp_path):

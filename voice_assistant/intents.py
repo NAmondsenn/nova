@@ -107,7 +107,10 @@ NAMED_DEVICE = r"(?P<device>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
 CALL = r"(?:(?:ok|okay|yes|yeah|right|hey nova|nova) )*(?:please )?(?:call|ring|phone|dial)(?: up)?"
 CALL_THEM = (rf"{CALL} (?:them|him|her|that|that one|(?:that|this|the) number)(?: up| back| now| for me)*|"
              r"give (?:them|him|her) a (?:call|ring|bell)")
-CALL_999 = (rf"(?:(?:no|oh|god|help|quick|quickly|actually|hurry) )*(?:{CALL}|(?:i|we) (?:need|want)|(?:somebody |someone |just )*(?:get|send)|help) (?:(?:for|me|us) )*"
+# With "get" and "want" the police may be the band, so that is Claude's, whose tool says the same for the real ones.
+CALL_999 = (rf"(?:(?:no|oh|god|help|quick|quickly|actually|hurry) )*"
+            rf"(?:{CALL}|(?:i|we) (?:need|want(?!.*\bpolice))|(?:somebody |someone |just )*(?:get(?!.*\bpolice)|send)|help) "
+            rf"(?:(?:for|me|us) )*"
             rf"(?:{EMERGENCY}|999|nine nine nine|112)(?: (?:now|quick|quickly|here|for me))*")
 CALL_NUMBER = rf"{CALL} (?P<number>[a-z0-9 ]+?)(?: now| for me)?"
 # The PC, as ha_guard.PC_LOCK has it - see pc.py.

@@ -123,10 +123,16 @@ NEITHER = r"(?:no )?(?:neither|none)(?: of (?:them|those|these))?(?: one)?(?: th
 # an open conversation, only one with a "yes" in it or the call named does: see _says_to_call.
 CALL_NAMED = (r"(?:(?:call|ring|phone) (?:them|it|that|that one|(?:that|the) number)|give (?:them|it) a (?:ring|call|bell|buzz))"
               r"(?: up| back| for me)*")
-_YES = (r"(?:yes|yeah|yep|yup|sure|definitely|absolutely|of course|go on|go ahead|go for it|please do|do it|do that|"
-        r"(?:that's|that is|it's) (?:it|right|the one))")
+# "That's it" and "that's right" say by themselves that he wants no more, so they only count straight after a "yeah",
+# and with no thanks after.
+_YES = (r"(?:(?:yes|yeah|yep|yup|aye)(?: (?:that's|that is) (?:it|right)(?!.*\b(?:thanks|thank you|cheers|ta)\b))?|sure|definitely|"
+        r"absolutely|of course|go on|go ahead|go for it|please do|do it|do that|(?:that's|that is) the one)")
 _SMALL = r"(?:hey nova|nova|um|uh|er|oh|well|ok|okay|please|thanks|thank you|now|then|and|(?:can|could|will|would) you)"
-YES_TO_CALL = rf"(?:{_SMALL} )*(?:{_YES}|{CALL_NAMED})(?: (?:{_SMALL}|{_YES}|{CALL_NAMED}))*"
+YES_TO_CALL = rf"(?:{_SMALL} )*(?:{_YES}|{CALL_NAMED})(?: (?:{_SMALL}|{_YES}|{CALL_NAMED}|mate|alright|all right))*"
+# What rounds the talk off instead: thanks, or that it was all he wanted. She only says "Okay." to it.
+ROUNDS_OFF = (r"(?=.*\b(?:thanks|thank you|cheers|ta|(?:that's|that is) (?:it|right|all))\b)(?:(?:oh|ok|okay|right|alright|well|no|yes|"
+              r"yeah|lovely|great|perfect|brilliant|cool|good|nova|mate|for now|then|very much|a lot|"
+              r"thanks|thank you|cheers|ta|(?:that's|that is) (?:it|right|all|great|lovely|perfect))(?: |$))+")
 # What says no to it, besides a plain no, and what's said to a yes which isn't clear enough, and once he was asked twice.
 DONT_CALL = (r"(?:(?:no|nope|nah|oh|um|actually|sorry|wait|hang on|okay|ok) )*(?:no|nope|nah|not now|leave it|never mind|"
              rf"(?:don't|do not)(?: (?:do it|bother|{CALL_NAMED}))?)(?: thanks| thank you| nova)*")
@@ -478,6 +484,11 @@ class Conversation:
             answers = (follow_up and not (typed and (_big_aloud(asked_first) or _is_call(asked_first)))
                        and (not _is_call(asked_first) or self._call_stands(asked_first)))
             in_car = self.at_phone_in_car() or _is_call(asked_first) and self.conversing()
+            if (answers and _is_call(asked_first) and not (self.conversing() and told_to_end(text))
+                    and _answer_to(asked_first, text)[1] is None and re.fullmatch(ROUNDS_OFF, _plain_answer(text))):
+                timeline.note(outcome="asked_first_answer")
+                self.llm.remember(text, "Okay.")
+                return Reply(say="Okay.")
             chosen, answer = _answer_to(asked_first, text, in_car) if answers else (None, None)
             which_one = answers and answer is None and isinstance(asked_first, WhichOne)
             if which_one and (agreed(text) is False or re.fullmatch(NEITHER, _plain_answer(text))):
@@ -799,9 +810,12 @@ class Conversation:
         if not _is_call(asked):
             self._call_asked = ("", 0)
         elif not self._may_ask_to_call(asked):
-            call = asked = None
+            # Only the question goes, and what he may have asked for stays: "which number is it?"
+            number, call, asked, asking = asked.params["number"], None, None, False
             action_results = [replace(r, question="", ask_first=None) for r in action_results]
-            response_text, asking = NO_YES_CAUGHT, False
+            response_text = without.rstrip().removesuffix(SHALL_I_CALL).rstrip()
+            if not _asks_about_it(text) and re.fullmatch(rf"(?:[^.,]+, )?{phone_numbers.spoken(number)}\.?", response_text):
+                response_text = NO_YES_CAUGHT
         if call is not None:
             asking = own = True
             without += "" if without.endswith((".", "!")) else "."
@@ -1259,6 +1273,13 @@ def _is_call(asked: Union[Action, Choice, None]) -> bool:
     return isinstance(asked, Action) and asked.tool == "call_number"
 
 
+def _asks_about_it(text: str) -> bool:
+    """Whether what the user said is a question, by its mark or its first word: "what was the number again"."""
+    return text.rstrip().endswith("?") or re.match(
+        r"(?:(?:sorry|and|but|so|wait|hang on|oh|no|yes|yeah|ok|okay) )*"
+        r"(?:what|which|who|whose|where|when|why|how|is|are|does|do)\b", _plain_answer(text)) is not None
+
+
 def _says_to_call(said: str, careful: bool) -> bool:
     """
     Whether an answer, as _plain_answer has it, is a yes to "Shall I call them?".
@@ -1269,7 +1290,9 @@ def _says_to_call(said: str, careful: bool) -> bool:
     """
     if not re.fullmatch(YES_TO_CALL, said):
         return False
-    return not careful or re.search(rf"\byes\b|{CALL_NAMED}", said) is not None
+    if not careful or re.search(CALL_NAMED, said):
+        return True
+    return re.search(r"\byes\b", said) is not None and re.search(r"\b(?:mate|alright|all right)\b", said) is None
 
 
 def _big_aloud(asked: Union[Action, Choice, None]) -> bool:
