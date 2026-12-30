@@ -8,9 +8,11 @@ internal const val GOES = 400L
 
 /**
  * How long what Talk last said counts, and how often it is asked meanwhile whether that is still so, in milliseconds. A
- * glow left over the user's map would be worse than one which goes too early.
+ * glow left over the user's map would be worse than one which goes too early. That Nova thinks is never said again, and he
+ * may wonder whether she is still there, so that counts for longer.
  */
 private const val COUNTS = 30_000L
+private const val THOUGHT_COUNTS = 120_000L
 private const val ASKS = 10_000L
 
 /** What there is round a talk which bears on the glow, each asked as it is needed. */
@@ -89,7 +91,7 @@ class Glowing(
 
     private fun look() {
         val now = face
-        val counts = now == null || running() - said < COUNTS
+        val counts = now == null || running() - said < if (now == Face.THINKING) THOUGHT_COUNTS else COUNTS
         when {
             !counts || around.own || around.rings || !around.lit || !around.allowed -> gone()
             now == null -> if (state == State.THERE) go()
