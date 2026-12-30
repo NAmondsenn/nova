@@ -60,6 +60,12 @@ internal fun stateOf(state: PlaybackState?): State = when (state?.state) {
     else -> State.PAUSED
 }
 
+/** Of each app the one session which counts. */
+internal fun <T> oneEach(all: List<T>, app: (T) -> String, plays: (T) -> Boolean): List<T> = all
+
+/** Whether what a session plays comes from the phone. */
+internal fun playsHere(kind: Int?) = true
+
 /** Android's own. */
 class PhonePlayers(private val context: Context) : Players {
     private val sessions = context.getSystemService(MediaSessionManager::class.java)

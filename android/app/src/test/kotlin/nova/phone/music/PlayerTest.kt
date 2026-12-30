@@ -94,17 +94,27 @@ class PlayerTest {
         var startTakes = 800L
         var seekWorks = true
 
+        // How long a press on play takes to be heard, and how often it was looked at what there is.
+        var pressTakes = 0L
+        var looks = 0
+
         override fun watch(on: Boolean) {
             watched = on && access
         }
 
-        override fun all() = if (access) apps.map { it.shown() } else emptyList()
+        override fun all(): List<Shown> {
+            looks++
+            return if (access) apps.map { it.shown() } else emptyList()
+        }
 
         override fun press(app: String, what: Press) {
             log += "$app ${what.word}"
             val which = apps.firstOrNull { it.name == app } ?: return
             when (what) {
-                Press.PLAY -> begin(which)
+                Press.PLAY -> {
+                    if (app == SYMFONIUM) pressed = true
+                    if (pressTakes > 0) later(pressTakes) { begin(which) } else begin(which)
+                }
                 Press.PAUSE -> if (which.state != State.PAUSED) which.set(State.PAUSED)
                 else -> {}
             }
@@ -112,6 +122,7 @@ class PlayerTest {
 
         private fun begin(which: App) {
             if (which.name == SYMFONIUM) pressed = true
+            // Which is where it is already, if it plays.
             apps -= which
             apps.add(0, which)
             which.set(State.PLAYING)
@@ -680,6 +691,214 @@ class PlayerTest {
         pass(1000)
         assertEquals(State.PLAYING, podcast.state)
         assertFalse("$PODCASTS pause" in pretend.log)
+    }
+
+    // One which begins later than it was looked for
+
+    @Test fun `a playlist which takes as long as it was seen to is told to begin once`() {
+        pretend.startTakes = 2300
+        ask()
+        val from = time
+        play()
+        pass(GIVE_UP)
+        assertMoved(from)
+        assertEquals(1, pretend.count("start From Nova"))
+    }
+
+    @Test fun `one which begins once more after it was said to play goes on where it was`() {
+        pretend.startTakes = 3500
+        ask()
+        val from = time
+        play()
+        pass(GIVE_UP)
+        assertTrue(pretend.count("start From Nova") > 1)
+        assertMoved(from)
+        pass(10_000)
+        assertMoved(from)
+        assertEquals(1, answers().size)
+    }
+
+    @Test fun `it goes on where he sought it since, stays paused if he paused it, and is left alone once he skips`() {
+        pretend.startTakes = 3500
+        ask()
+        play()
+        pass(7000)
+        assertEquals(true, answers().last()["ok"])
+        act("seek", "to" to 200_000)
+        pass(5000)
+        assertEquals(205_000.0, symfonium.position.toDouble(), 750.0)
+        play()
+        pass(7000)
+        act("pause")
+        pass(MINUTE)
+        assertEquals(State.PAUSED, symfonium.state)
+        play()
+        pass(7000)
+        symfonium.set(State.PLAYING, OLD, 0)
+        val before = pretend.log.size
+        pass(1000)
+        assertEquals(before, pretend.log.size)
+    }
+
+    @Test fun `a skip or a seek straight after it was told to begin keeps it from beginning`() {
+        for (word in listOf("next", "previous", "seek")) {
+            app()
+            ask()
+            play()
+            pass(2000)
+            assertEquals(1, pretend.count("start From Nova"))
+            act(word, "to" to 1000)
+            assertEquals(listOf("dropped", null), answers().takeLast(2).map { it["problem"] })
+            pass(MINUTE)
+            assertEquals(word, State.PAUSED, symfonium.state)
+            assertTrue(symfonium.heardOf(WANTED) <= 200)
+            pretend.apps.clear()
+            pretend.log.clear()
+        }
+    }
+
+    @Test fun `what he has play instead goes on, and only the playlist is kept from it`() {
+        val music = app()
+        ask()
+        play()
+        pass(2000)
+        act("play")
+        pass(500)
+        assertEquals(State.PLAYING, music.state)
+        pass(MINUTE)
+        assertTrue(symfonium.heardOf(WANTED) <= 200)
+        // Where the playlist never comes there is nothing to keep out.
+        pretend.apps.clear()
+        pretend.after = null
+        val again = app()
+        play()
+        pass(2000)
+        act("play")
+        pass(MINUTE)
+        assertEquals(State.PLAYING, again.state)
+    }
+
+    @Test fun `paused while its old copy is on its way, the song that begins with is paused as well`() {
+        val other = Song("Another Song", "The Examples", "Old Songs", 180_000)
+        pretend.before = other
+        pretend.fetchTakes = 5000
+        app()
+        ask()
+        play()
+        pass(2000)
+        act("pause")
+        pass(10_000)
+        assertEquals(State.PAUSED, symfonium.state)
+        assertEquals(other, symfonium.song)
+        assertTrue(symfonium.heardOf(other) <= 200)
+        // From then on it is his own again.
+        symfonium.set(State.PLAYING)
+        pass(MINUTE)
+        assertEquals(State.PLAYING, symfonium.state)
+    }
+
+    @Test fun `his own pause and skip once the song has come are left as they are`() {
+        // It is told from Nova's by when it comes, for which there has to be time before it is in its place.
+        pretend.seekWorks = false
+        ask()
+        play()
+        pass(3500)
+        assertEquals(0, answers().size)
+        symfonium.set(State.PAUSED)
+        pass(1000)
+        assertEquals(listOf(problem("dropped", "player-3")), answers())
+        pass(MINUTE)
+        assertEquals(State.PAUSED, symfonium.state)
+        play()
+        pass(3500)
+        assertEquals(1, answers().size)
+        symfonium.set(State.PLAYING, OLD, 0)
+        pass(MINUTE)
+        assertEquals(problem("dropped", "player-3"), answers().last())
+        assertEquals(State.PLAYING to OLD, symfonium.state to symfonium.song)
+    }
+
+    @Test fun `music which takes a moment to come back after Nova wasn't paused by him`() {
+        pretend.seekWorks = false
+        ask()
+        play()
+        pass(3500)
+        player.hold(true)
+        symfonium.set(State.PAUSED)
+        pass(1000)
+        player.hold(false)
+        pass(1500)
+        assertEquals(0, answers().size)
+        symfonium.set(State.PLAYING)
+        pass(GIVE_UP)
+        assertEquals(true, answers().single()["ok"])
+    }
+
+    @Test fun `given up while Nova has the sound, it no longer counts as playing`() {
+        pretend.seekWorks = false
+        ask()
+        play()
+        pass(3500)
+        player.hold(true)
+        symfonium.set(State.PAUSED)
+        pass(GIVE_UP)
+        assertEquals(problem("not_seen", "player-3"), answers().last())
+        assertEquals(false, told().last()["playing"])
+    }
+
+    @Test fun `the song it had last, played by the press, isn't taken for the playlist which begins with it`() {
+        pretend.holdingHelps = false
+        pretend.pressTakes = 1100
+        pretend.startTakes = 1000
+        app(song = WANTED)
+        ask()
+        val from = time
+        play()
+        pass(GIVE_UP)
+        assertMoved(from)
+        pass(10_000)
+        assertMoved(from)
+        assertEquals(1, answers().size)
+    }
+
+    // How Nova's having the sound is known
+
+    @Test fun `the wait for music to come back begins anew each time Nova has finished`() {
+        val music = app(state = State.PLAYING)
+        ask()
+        player.hold(true)
+        music.set(State.PAUSED)
+        pass(1000)
+        player.hold(false)
+        pass(1000)
+        player.hold(true)
+        pass(500)
+        player.hold(false)
+        pass(2000)
+        assertEquals(true, told().last()["playing"])
+        pass(2000)
+        assertEquals(false, told().last()["playing"])
+    }
+
+    @Test fun `music which was quicker to pause than Nova to look is known by what was last said`() {
+        val music = app(state = State.PLAYING)
+        ask()
+        music.set(State.PAUSED)
+        player.hold(true)
+        pass(1000)
+        assertEquals(listOf(true, true), listOf("playing", "hushed").map { told().last()[it] })
+    }
+
+    @Test fun `a ring with no link looks at nothing, and a tap before the brain has asked does`() {
+        val music = app(state = State.PLAYING)
+        player.hold(true, rings = true)
+        pass(1000)
+        assertEquals(0, pretend.looks)
+        player.hold(false, rings = true)
+        player.hold(true)
+        music.set(State.PAUSED)
+        ask()
+        assertEquals(true, told().last()["hushed"])
     }
 
     // Which song it is

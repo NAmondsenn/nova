@@ -3,6 +3,7 @@ package nova.phone.music
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.media.session.MediaController
 import android.media.session.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,6 +59,18 @@ class PhonePlayerTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(1, ready)
         letGo()
+    }
+
+    @Test fun `of an app with several sessions it is the one which plays, or else its first`() {
+        val all = listOf("a" to false, "b" to false, "a" to true, "b" to false)
+        assertEquals(listOf("a" to true, "b" to false), oneEach(all, { it.first }, { it.second }))
+        assertEquals(emptyList<Pair<String, Boolean>>(), oneEach(emptyList<Pair<String, Boolean>>(), { it.first }, { it.second }))
+    }
+
+    @Test fun `what is played on another device isn't the phone's music`() {
+        assertFalse(playsHere(MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE))
+        assertTrue(playsHere(MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL))
+        assertTrue(playsHere(null))
     }
 
     @Test fun `a session's place goes on from when it was said, for as long as it plays`() {

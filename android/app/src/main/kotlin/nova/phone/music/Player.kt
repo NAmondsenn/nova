@@ -187,7 +187,7 @@ class Player(
     }
 
     /** Whether Nova has the sound, which pauses other apps. It is said just before she asks for it. */
-    fun hold(on: Boolean) {
+    fun hold(on: Boolean, rings: Boolean = false) {
         if (on == held) return
         held = on
         starting?.cutIn = on
