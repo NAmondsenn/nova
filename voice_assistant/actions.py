@@ -4340,8 +4340,14 @@ class ActionExecutor:
         return self._ask_to_call(answer["message"], answer["number"], answer["name"])
 
     def _ask_to_call(self, message: str, number: str, name: str) -> Dict:
-        """The question whether to call a number which may be, after a message with it in."""
-        self._note_numbers([number], name)
+        """
+        The question whether to call a number which may be, after a message with it in - or the message alone if there is
+        another number in it, as in a taxi firm's name, which a yes could be to as well.
+        """
+        numbers = phone_numbers.found(message)
+        self._note_numbers(numbers, name if numbers == [number] else "")
+        if numbers != [number]:
+            return {"success": True, "message": message}
         return {"success": True, "message": message, "question": SHALL_I_CALL, "ask_first": self._to_call(number, name)}
 
     def _which_number(self) -> Dict:

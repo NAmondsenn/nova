@@ -5,6 +5,7 @@ from what he says to what the phone is asked. Every number is one Ofcom keeps fo
 
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -239,7 +240,7 @@ def test_the_wrong_place_is_asked_about_and_the_right_one_looked_up(tmp_path, wr
 
 @pytest.mark.parametrize("said", [
     "Yes, but what time do they close?", "Yes, set a timer for ten minutes.", "Yes no.", "Yesterday.", "Which one is that?",
-    "What's the weather?", "Is that yes or no?", "Yes, call Mum.", "Yes, 10.", "Call me later.", "Right."])
+    "What's the weather?", "Call her.", "Is that yes or no?", "Yes, call Mum.", "Yes, 10.", "Call me later.", "Right."])
 def test_other_words_are_taken_as_words_and_the_question_is_gone(tmp_path, said):
     talk = Talk(tmp_path, _wants("example sports centre"), _answer("It's on Example Road."), _answer("Hm?"))
     talk.says("Call Example Sports Centre.")
@@ -281,6 +282,8 @@ def test_a_number_said_too_long_ago_is_claudes_to_find(tmp_path, monkeypatch):
 def test_saying_to_call_is_a_yes_to_the_question(tmp_path, said):
     talk = Talk(tmp_path, _looked_up(WEB))
     talk.says("What's their number?")
+    # What "send that to my phone" sends is the answer, and not the question.
+    assert talk.actions.last_answer[1] == WEB
     assert talk.says(said) == "Calling them." and len(talk.called) == 1
 
 
@@ -355,6 +358,23 @@ def test_two_numbers_in_one_answer_are_only_said_and_then_he_is_asked_which(tmp_
     assert talk.says("Yes.") == "Which one, the first or the second?" and talk.called == []
     assert talk.says("The second one.") == f"0191 498 0124.{SHALL_I}" and talk.called == []
     assert talk.says("Yes.") == "Calling them." and talk.called == [("01914980124", "")]
+
+
+def test_a_question_before_the_number_keeps_a_yes_from_being_to_the_call(tmp_path):
+    text = f"Did you mean the one on Mill Lane? {WEB} Shall I call them?"
+    talk = Talk(tmp_path, _looked_up(text), _answer("That one, then."))
+    assert talk.says("What's their number?") == text
+    assert talk.says("Yes.") == "That one, then." and talk.called == []
+
+
+def test_a_place_with_another_number_in_its_name_is_only_said():
+    said = f"Example Taxis 0191 498 0999 in Sunderland, {ITS}."
+    actions = ActionExecutor(satellite="phone", phone=Phone(), journeys=SimpleNamespace(
+        number_of=lambda *args, **kwargs: {"success": True, "message": said, "number": NUMBER, "name": "Example Taxis 0191 498 0999"}))
+    actions.asked_aloud_on = threading.get_ident()
+    result = actions.execute(Action("call_place", {"place": "example taxis"}))
+    assert result.say == said and result.ask_first is None and not result.question
+    assert actions.execute(Action("call_place")).say.endswith("Which one?")
 
 
 @pytest.mark.parametrize("text", [
@@ -483,7 +503,7 @@ def test_claude_can_ask_but_never_call(tmp_path):
 
 def test_the_number_is_checked_again_as_it_is_called(tmp_path):
     talk = Talk(tmp_path)
-    talk.actions.asked_aloud_on = __import__("threading").get_ident()
+    talk.actions.asked_aloud_on = threading.get_ident()
     for number in ("999", "09098790123", "+441914980123", ""):
         result = talk.actions.execute(Action("call_number", {"number": number, "name": ""}))
         assert not result.ok and result.after_said is None
@@ -546,7 +566,7 @@ def test_claude_is_told_what_is_no_call_and_never_to_ask_itself():
 def test_with_no_journeys_a_place_cant_be_looked_up_but_a_number_can_be_called(tmp_path):
     phone = Phone()
     actions = ActionExecutor(satellite="phone", phone=phone, say_after=[].append)
-    actions.asked_aloud_on = __import__("threading").get_ident()
+    actions.asked_aloud_on = threading.get_ident()
     assert "I need Home Assistant" in actions.execute(Action("call_place", {"place": "example sports centre"})).say
     assert actions.execute(Action("call_place", {"place": ITS})).question == "Shall I call them?"
 
@@ -555,5 +575,5 @@ def test_an_answer_which_took_a_moment_says_let_me_check(tmp_path, monkeypatch):
     monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.02)
     actions = ActionExecutor(satellite="phone", phone=Phone(), say_after=(said := []).append, journeys=SimpleNamespace(
         number_of=lambda *args, **kwargs: time.sleep(0.2) or {"success": False, "message": "No."}))
-    actions.asked_aloud_on = __import__("threading").get_ident()
+    actions.asked_aloud_on = threading.get_ident()
     assert actions.execute(Action("call_place", {"place": "example sports centre"})).say == "No." and said == ["Let me check."]

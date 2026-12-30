@@ -120,7 +120,7 @@ NEITHER = r"(?:no )?(?:neither|none)(?: of (?:them|those|these))?(?: one)?(?: th
 # What says yes to "Shall I call them?" besides a plain yes, as it names what is to be done, what says no besides a plain no,
 # and what's said to a yes which isn't clear enough. A call can't be taken back and rings at somebody else's, so with others
 # to be heard, in the car and in an open conversation, only CLEAR_YES or the first of these calls.
-_CALL_THEM = r"(?:call|ring|phone) (?:them|him|her|it|that|that one|(?:that|the) number)(?: up| now| nova| for me)*"
+_CALL_THEM = r"(?:call|ring|phone) (?:them|it|that|that one|(?:that|the) number)(?: up| now| nova| for me)*"
 CALL_THEM = rf"(?:(?:hey nova|yes|yeah|yep|ok|okay|please) )*{_CALL_THEM}"
 DONT_CALL = (r"(?:(?:no|nope|nah|oh|um|actually|sorry|wait|hang on|okay|ok) )*(?:no|nope|nah|not now|leave it|never mind|"
              rf"don't(?: (?:do it|bother|{_CALL_THEM}))?|do not {_CALL_THEM})(?: thanks| thank you| nova)*")
@@ -460,7 +460,8 @@ class Conversation:
         if asked_first is not None:
             # A yes to something big on a drive is said, where the question was heard: one typed in Home
             # Assistant could be anyone's.
-            answers = follow_up and not (typed and (_big_aloud(asked_first) or _is_call(asked_first))) and not _too_late(asked_first)
+            answers = (follow_up and not (typed and (_big_aloud(asked_first) or _is_call(asked_first)))
+                       and not _too_late(asked_first))
             in_car = self.at_phone_in_car() or _is_call(asked_first) and self.conversing()
             chosen, answer = _answer_to(asked_first, text, in_car) if answers else (None, None)
             which_one = answers and answer is None and isinstance(asked_first, WhichOne)
@@ -470,7 +471,8 @@ class Conversation:
                 return Reply(say=LEFT_IT)
             # A yes says neither of two.
             unclear = (asked_first.again if which_one and (agreed(text) or re.fullmatch(THE_ONE, _plain_answer(text)))
-                       else (SAY_YES_TO_CALL if _is_call(asked_first) else SAY_YES) if answers and answer is None and in_car and _answer_to(asked_first, text)[1] else "")
+                       else "" if not (answers and answer is None and in_car and _answer_to(asked_first, text)[1])
+                       else SAY_YES_TO_CALL if _is_call(asked_first) else SAY_YES)
             if unclear:
                 # As good as a yes anywhere else, so the question stands for a clear one. In a conversation he is only
                 # told so once, or a radio's "yeah" would be answered over and over.
@@ -751,11 +753,14 @@ class Conversation:
         own = any(_of_a_journey(result.ask_first) for result in action_results)
         his = claude_answered and (not action_results or bool(result.get("answers"))) and not result.get("news")
         without = CLAUDE_ASKS.sub("", response_text) if his else response_text
-        may_offer = his and (not asking or without != response_text) and not any(r.ask_first for r in action_results)
+        # Nor beside any other question, as a yes could be to that.
+        may_offer = (his and "?" not in without and (not asking or without != response_text)
+                     and not any(r.ask_first for r in action_results))
         call = self.calls(without, may_offer and self._may_ask(count=False, own=True))
         if call is not None:
             asking = own = True
-            response_text = f"{without}{'' if without.endswith(('.', '!', '?')) else '.'} {SHALL_I_CALL}"
+            without += "" if without.endswith((".", "!")) else "."
+            response_text = f"{without} {SHALL_I_CALL}"
 
         # A reminder is left alone by all of that - it isn't insistent enough to count
         # as heard just because the user happened to speak. One caught in the quiet gap
@@ -786,7 +791,7 @@ class Conversation:
         # Kept for "send that to my phone" - unless this was that, or the next one would
         # send "Sent.".
         if not any(action.tool == "send_to_phone" for action in actions):
-            self.actions.last_answer = (text, response_text)
+            self.actions.last_answer = (text, response_text if call is None else without)
 
         # The model's history only has its own text for this turn - usually "Okay." when
         # it called a tool - so it's told what's actually being said. Otherwise a
