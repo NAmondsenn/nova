@@ -34,6 +34,7 @@ Do these on the phone.
 | Location | To work out a journey from where you are. Asked only as [the first one](#journeys) needs it. | Journeys start from where Home Assistant has you. |
 | Appearing on top | To show you [a glow](#over-your-other-apps) while you talk to Nova with another app in front, and to open Waze or Maps for you there. Nova asks once, the first time you start hands-free away from your car. Android's page also opens once if she couldn't open a map, the next time you open Nova. | There is no glow. The map waits in a notification to be tapped. |
 | Notification access | To see what plays on the phone, so that Nova can move your music to and from it. Android gives that away only together with your notifications, and Nova reads none of them. Nova asks once, the first time music on the phone is spoken of, and never in hands-free. | Nova can't see what plays there, start a playlist or move your music. "Pause" and "skip" still work, for whichever app has the buttons. |
+| Making and managing phone calls | To [call a number](#calling) you have said yes to. Asked only at the first one, with Nova in front. Nova sees neither your calls nor your contacts. | The number waits in your phone app or in a notification, for you to press. |
 | Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End hands-free while that is on. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
 | Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
 
@@ -132,6 +133,21 @@ This needs [journeys](../calendar-and-journeys.md#journeys-and-leaving-time) set
 With another app in front, Android lets Nova open Waze only if she may appear on top. Until then "Open Waze: to Work" is among your notifications for ten minutes, to be tapped, and so it is with the phone locked. The next time you open Nova after that, away from your car, Android's page for it opens, once: pick Nova and switch it on.
 
 In [hands-free](#hands-free) all of this works by voice, and Android asks you nothing on the way. To have your journeys start from where you are with the map in front, allow location before you set off: ask Nova for a journey once with hands-free off. [Privacy](../privacy.md#on-an-android-phone) says what is done with where you are.
+
+## Calling
+
+This needs version 8 or later of Nova's app.
+
+- **When Nova says a phone number here, she asks "Shall I call them?"** Say "yes" or "call them", and she says who she is calling and calls. "No", or anything else, calls nothing. She always asks first, and there is no setting for that. In the car, or in a conversation, it has to be a clear yes: to a "yeah" she says "Say yes and I'll call them."
+- **"Call the Grand Hotel"**, "ring the nearest garage": Nova looks the number up, says which place it is and in which town, and asks. This needs [a Google Places key](../calendar-and-journeys.md#a-google-places-key). If it is the wrong place, say which you meant.
+- **"Call them"**, within two minutes of a number she said, asks about that one. If she said two, she asks which.
+- **Say "Hey Nova, stop"** over "Calling ...", or tap the orb, and nothing is called.
+- **Some numbers Nova never calls**: 999, 112, 111, 101 and other short ones, premium and other dear ones (09, 087, 084, 070, 118), and numbers abroad. She says the number, and you dial it yourself. **In an emergency dial 999 yourself**, on the phone's own keypad.
+- **People by name** she can't call, as Nova has no contacts.
+
+The first time, Android asks whether Nova may make phone calls. Allow it within 20 seconds and the call begins. Otherwise, and on a drive before you have allowed it, the number is in your phone app or among your notifications, to be pressed. So allow it once with hands-free off before you count on it in the car. While you are on the phone Nova hears nothing, and she goes on after it.
+
+Only the phone calls. At a Pi or a computer Nova just says the number. Why it works this way is in decision [0060](../decisions/0060-calling-from-the-phone.md).
 
 ## Hands-free
 
@@ -348,7 +364,8 @@ In your Navidrome there is then a playlist called "From Nova". It is Nova's own 
 - **Hear "Hey Nova" anywhere but in the car.** At home you tap instead, and on a walk you press your headphones.
 - **Change how loud the phone's music is.** The buttons on its side do that. "Louder" with no music playing is Nova's own voice.
 - **Play music in any app but Symfonium.** [Your music](#your-music) says what it needs.
-- **Open apps or save notes on the phone.** Those are for [a computer](../what-it-can-do.md#at-a-computer). The one thing Nova opens is Waze or Google Maps, [for a journey](#journeys).
+- **Open apps or save notes on the phone.** Those are for [a computer](../what-it-can-do.md#at-a-computer). The only things Nova opens are Waze or Google Maps, [for a journey](#journeys), and the phone app, [for a call](#calling).
+- **Call people by their name**, or read and send your messages. She [calls numbers and places](#calling).
 
 ## Good to know
 

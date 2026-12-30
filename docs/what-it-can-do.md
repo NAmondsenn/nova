@@ -146,7 +146,7 @@ See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the 
 
 With Nova's app on the phone, tap the orb and ask, at home or away: "set a timer for ten minutes", "what have I got on tomorrow?", "turn off the kitchen lights", "let's talk". Nova answers through the phone or its headphones, and music on the phone pauses meanwhile. For a timer set at the phone, at home Nova asks whether it should go off on the Pi or the phone. Away from home it goes off on the phone, with the app closed and with no signal too.
 
-There is no "Hey Nova" there but in hands-free, in the car. Music plays on the phone in Symfonium, from your Navidrome server, and moves between the phone and your other satellites: "move this to my PC". Nova saves no notes to the phone, and opens no other app on it but Waze or Google Maps, for a journey. See [An Android phone](install/phone.md).
+There is no "Hey Nova" there but in hands-free, in the car. Music plays on the phone in Symfonium, from your Navidrome server, and moves between the phone and your other satellites: "move this to my PC". Nova saves no notes to the phone, and opens no other app on it but Waze or Google Maps, for a journey. It can call a number for you, once you have said yes to it: "call the Grand Hotel". See [An Android phone](install/phone.md).
 
 ### Hands-free
 

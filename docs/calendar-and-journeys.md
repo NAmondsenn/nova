@@ -90,6 +90,8 @@ With a key for Google's place search, a place you name is found on the map befor
 
 Google's free allowance was 5,000 searches a month at the time of writing. Nova counts her own, two for each closest shop of a chain, or of a kind the first search finds none of, and stops at 1,000: places you name still work then, and the closest one doesn't until the month ends. What a search finds is used for that one answer and isn't kept.
 
+The same key finds the number of a place [you ask your phone to call](install/phone.md#calling). Google charges for that by itself: 1,000 a month were free, and 1,000 more cost $20. Nova stops at 500.
+
 ### Who "you" are
 
 Nova takes the first person Home Assistant lists as you. That person's place decides when you have left the house, which drops a leave reminder, and is where a journey starts from with "Travels with me" below. With more than one person in Home Assistant the first may not be you, and there is no setting to choose another.
