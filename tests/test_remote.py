@@ -2532,6 +2532,48 @@ def test_a_journey_is_opened_on_a_phone_which_says_what_came_of_it(journey_phone
     assert results == [given]
 
 
+# A number called from a phone - see docs/decisions/0060. All numbers are Ofcom's for drama.
+
+@pytest.mark.parametrize("hello, knows", [
+    ({"machine": "phone", "app": 8}, True), ({"machine": "phone", "app": 9}, True), ({"machine": "phone", "app": 7}, False),
+    ({"machine": "phone"}, False), ({"machine": "mac", "app": 8}, False), ({}, False)])
+def test_only_a_phone_with_an_app_which_knows_of_calls_is_asked_for_one(hello, knows):
+    made = connect(**hello)
+    try:
+        assert made[0].knows_calls is knows
+    finally:
+        disconnect(*made)
+
+
+@pytest.mark.parametrize("said, given", [
+    ("calling", "calling"), ("dialler", "dialler"), ("notification", "notification"), ("refused", "refused"),
+    ("none", "none"), ("dropped", "dropped"), ("ringing", "none"), (5, "none"), (None, "none")])
+def test_a_number_is_called_by_a_phone_which_says_what_came_of_it(music_phone, caplog, said, given):
+    satellite, fake, serving = music_phone
+    with caplog.at_level(logging.DEBUG):
+        thread, results = _asked(satellite.call, "01914980123", "Example Sports Centre", wait=5)
+        assert wait_for(lambda: fake.messages("call"))
+        [asked] = fake.messages("call")
+        assert asked == {"type": "call", "id": asked["id"], "number": "01914980123", "name": "Example Sports Centre"}
+        fake.say("call_done", id=asked["id"], did=said)
+        # Said again it is nothing to anybody.
+        fake.say("call_done", id=asked["id"], did="calling")
+        thread.join(5)
+    assert results == [given]
+    assert "4980123" not in caplog.text and "Example Sports" not in caplog.text
+
+
+def test_a_phone_which_goes_after_the_yes_isnt_asked_to_call_once_it_is_back(music_phone):
+    satellite, fake, serving = music_phone
+    thread, results = _asked(satellite.call, "01914980123", wait=30)
+    assert wait_for(lambda: fake.messages("call"))
+    fake.go()
+    thread.join(5)
+    assert results == [None]
+    # Nor is one asked for on the connection which is gone kept for the next.
+    assert satellite.call("01914980123", wait=5) is None and len(fake.messages("call")) == 1
+
+
 # The music on a phone - see docs/decisions/0059. Nobody has made the song.
 PLAYS = {"access": True, "app": "app.symfonik.music.player", "symfonium": True, "title": "Example Song",
          "artist": "The Examples", "album": "Made Up", "duration": 240000, "position": 61250, "playing": True}

@@ -119,6 +119,8 @@ _journey_ids = itertools.count(1)
 
 # The same for what it asks and says of the music on a phone.
 _player_ids = itertools.count(1)
+# And for the numbers one is asked to call.
+_call_ids = itertools.count(1)
 
 # The most characters of each name of a song sent to a phone, and of a playlist's, so that all four in characters JSON writes
 # as 12 bytes each still fit protocol.MAX_LINE. The phone takes one as long as this for the start of a longer one.
@@ -718,6 +720,9 @@ class RemoteSatellite:
         # Whether it can say what plays on it, and play and stop that, as a phone can from this app on.
         self.knows_player: bool = (self.machine == "phone" and self.app is not None
                                    and self.app >= protocol.PLAYER_APP)
+        # Whether it can call a number, as a phone can from this app on.
+        self.knows_calls: bool = (self.machine == "phone" and self.app is not None
+                                  and self.app >= protocol.CALLS_APP)
         # The music on it, as it last said by protocol.parse_player, with "said", when that was by monotonic(). None until
         # it has been asked by ask_player on this connection, from when it says each change.
         self.player: Optional[Dict] = None
@@ -844,6 +849,7 @@ class RemoteSatellite:
             "journey_opened": self._journey_opened,
             "player": self._player,
             "player_done": self._player_done,
+            "call_done": self._call_done,
             **{kind: self._drive_message for kind in protocol.DRIVE_MESSAGES},
         }
 
@@ -1213,6 +1219,21 @@ class RemoteSatellite:
         return self._ask(f"journey-{next(_journey_ids)}", "open_journey", b"", wait, app=app, name=name, mode=mode,
                          **where)
 
+    def call(self, number: str, name: str = "", wait: float = protocol.CALL_WAIT) -> Optional[str]:
+        """
+        Has a phone call a number, which the user has just said yes to. For one whose knows_calls is True.
+
+        Args:
+            number: One which phone_numbers.may_call.
+            name: Whose it is, or "" if that isn't known.
+            wait: The longest to wait for its answer, in seconds.
+
+        Returns:
+            One of protocol.CALL_DID - or None if it didn't answer in time, or went. It is never asked again by itself.
+        """
+        answer = self._ask(f"call-{next(_call_ids)}", "call", b"", wait, number=number, **({"name": name} if name else {}))
+        return None if answer is None else answer["did"]
+
     def ask_player(self, wanted: bool = False, wait: float = protocol.PLAYER_WAIT) -> Optional[Dict]:
         """
         Asks a phone what plays on it, and has it say each change from then on. For one whose knows_player is True.
@@ -1556,6 +1577,11 @@ class RemoteSatellite:
         else:
             answer = {"ok": False, "problem": problem if problem in protocol.PLAYER_PROBLEMS else "refused"}
         self._answered("player-", message, answer)
+
+    def _call_done(self, message: Dict, payload: bytes):
+        """What came of a call - none, for what makes no sense."""
+        did = message.get("did")
+        self._answered("call-", message, {"did": did if did in protocol.CALL_DID else "none"})
 
     def _answered(self, prefix: str, message: Dict, answer: Dict):
         """Gives an answer to whoever waits for it, once. One which is late, or was never asked for, is let go."""

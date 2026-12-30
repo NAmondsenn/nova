@@ -8537,10 +8537,10 @@ def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make
 def test_a_satellite_knows_every_message_of_the_examples_a_phone_is_held_to(make):
     # tests/test_protocol.py holds the brain to the same file. The handshake and pong are the link's own, and
     # only a phone asks for a wake_file, a Pi having its wake word's model beside it, or goes on a drive, or is asked
-    # where it is, to open a journey and what another app plays on it.
+    # where it is, to open a journey, to call a number and what another app plays on it.
     with open(os.path.join(os.path.dirname(__file__), "fixtures", "protocol_examples.json"), encoding="utf-8") as file:
         messages = json.load(file)["messages"]
     kinds = {one["type"] for one in messages if one["from"] == "brain"} - {
         "challenge", "ready", "refused", "pong", "wake_file", "drive", "drive_challenge", "drive_longer",
-        "where", "open_journey", "player_ask", "player_do", "player_play"}
+        "where", "open_journey", "player_ask", "player_do", "player_play", "call"}
     assert kinds and kinds <= set(make(start=False)._handlers)

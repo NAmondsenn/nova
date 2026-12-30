@@ -145,6 +145,11 @@ After the handshake, what a satellite sends the brain:
         not_allowed, the user hasn't let the app see what plays; dropped, something else was asked of it meanwhile.
         After any of them the playlist is kept from playing, but for a dropped one, after which it does what was asked
         instead)
+    call_done  {"id": ..., "did": one of CALL_DID}  (the answer to a call. calling: the phone has begun to call;
+        dialler: it may not call by itself, so its phone app is open with the number in; notification: nor may it open
+        that, so the number waits in one to be tapped; refused: it isn't a number the app ever calls, whoever asks; none:
+        nothing could be done, as in the middle of another call; dropped: the user spoke to Nova again meanwhile, so it
+        was let go of)
 
 and what the brain sends a satellite:
 
@@ -261,6 +266,11 @@ and what the brain sends a satellite:
         meanwhile, and age how old that was as this was sent: the phone adds both that and the time it takes itself. still:
         that music is paused there, so it goes on from just there, with nothing added. Without at, from its start. Sent once the server has the playlist, and with no reply being said on the phone, which the
         music would cut off. Answered by player_done)
+    call  {"id": ..., "number": ..., "name"?: ...}  (call a number, once the user has said a clear yes to that very one.
+        number: its digits as they're dialled in the UK, "01914980123", and no other form. The app holds it to its own
+        rule, the same as phone_numbers.may_call. name: whose it is, for the notification it may have to wait in. Never
+        sent to a phone whose app is older than CALLS_APP. Answered by call_done, within CALL_WAIT as the user may first
+        be asked to allow the app to call. Never logged)
     restart
 
 The handshake comes first, and proves the satellite's password to the brain and the
@@ -385,6 +395,12 @@ PLAYER_ACTIONS = ("play", "pause", "next", "previous", "seek")
 PLAYER_PROBLEMS = ("refused", "no_player", "not_seen", "not_allowed", "dropped")
 # The longest name of a song, an artist, an album or an app which is taken from a phone, in characters.
 MOST_PLAYER_NAME = 200
+
+# The first app of a phone's which calls a number, how long that is waited for, in seconds, as the phone gives the user 20 to
+# allow it the first time, and what came of it.
+CALLS_APP = 8
+CALL_WAIT = 23.0
+CALL_DID = ("calling", "dialler", "notification", "refused", "none", "dropped")
 
 # How much of a file one wake_file carries - well inside MAX_AUDIO, which caps every payload.
 WAKE_PIECE = 256 * 1024

@@ -973,6 +973,7 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     monkeypatch.setattr(remote, "_playback_ids", itertools.count(12))
     monkeypatch.setattr(remote, "_journey_ids", itertools.count(1))
     monkeypatch.setattr(remote, "_player_ids", itertools.count(1))
+    monkeypatch.setattr(remote, "_call_ids", itertools.count(1))
     phone._handle({"type": "ping"}, b"")
     phone._handle({"type": "wake", **_example("wake")["fields"]}, b"")
     phone.stop_listening(phone.wakes.get_nowait()["feed"])
@@ -1020,6 +1021,8 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone.play_playlist("From Nova", song, at=61250, age=300, wait=0)
     phone.play_playlist("From Nova", other, wait=0)
     phone.play_playlist("From Nova", paused, at=61250, still=True, wait=0)
+    phone.call("01914980123", "Example Sports Centre", wait=0)
+    phone.call("07700900123", wait=0)
     # What it sends of a drive as one goes on is held to these in tests/test_brain.py.
     for one in FROM_BRAIN:
         if one["type"].startswith("drive"):

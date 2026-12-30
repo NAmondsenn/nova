@@ -1,5 +1,5 @@
 {
-  "about": "What a phone and the brain send each other, one of each message, with the line it is sent as. tests/test_protocol.py holds the brain to it and ProtocolTest.kt, in android, the phone, so neither can change alone. A phone's line may have its fields in any order. The first two proofs are the ones in the challenge and the proof.",
+  "about": "What a phone and the brain send each other, one of each message, with the line it is sent as. tests/test_protocol.py holds the brain to it and ProtocolTest.kt, in android, the phone, so neither can change alone. A phone's line may have its fields in any order. The numbers are those which may be called, and some which never are, whoever asks. The first two proofs are the ones in the challenge and the proof.",
   "messages": [
     {"from": "phone", "type": "hello", "fields": {"name": "phone", "hostname": "Beyoncé's phone", "sample_rate": 48000, "unclean": false, "nonce": "000102030405060708090a0b0c0d0e0f", "push_to_talk": true, "machine": "phone", "conversations": true, "app": 1}, "payload_hex": "", "line": "{\"type\":\"hello\",\"name\":\"phone\",\"hostname\":\"Beyoncé's phone\",\"sample_rate\":48000,\"unclean\":false,\"nonce\":\"000102030405060708090a0b0c0d0e0f\",\"push_to_talk\":true,\"machine\":\"phone\",\"conversations\":true,\"app\":1}"},
     {"from": "brain", "type": "challenge", "fields": {"nonce": "f0e0d0c0b0a090807060504030201000", "proof": "364b525a5acf0451c97ebcdd39cb13b565d1a4c58ec9dadcd900a04194996f30"}, "payload_hex": "", "line": "{\"type\": \"challenge\", \"nonce\": \"f0e0d0c0b0a090807060504030201000\", \"proof\": \"364b525a5acf0451c97ebcdd39cb13b565d1a4c58ec9dadcd900a04194996f30\"}"},
@@ -111,11 +111,23 @@
     {"from": "phone", "type": "player_done", "fields": {"id": "player-6", "ok": false, "problem": "no_player"}, "payload_hex": "", "line": "{\"type\":\"player_done\",\"id\":\"player-6\",\"ok\":false,\"problem\":\"no_player\"}"},
     {"from": "phone", "type": "player_done", "fields": {"id": "player-6", "ok": false, "problem": "not_seen"}, "payload_hex": "", "line": "{\"type\":\"player_done\",\"id\":\"player-6\",\"ok\":false,\"problem\":\"not_seen\"}"},
     {"from": "phone", "type": "player_done", "fields": {"id": "player-6", "ok": false, "problem": "not_allowed"}, "payload_hex": "", "line": "{\"type\":\"player_done\",\"id\":\"player-6\",\"ok\":false,\"problem\":\"not_allowed\"}"},
-    {"from": "phone", "type": "player_done", "fields": {"id": "player-6", "ok": false, "problem": "dropped"}, "payload_hex": "", "line": "{\"type\":\"player_done\",\"id\":\"player-6\",\"ok\":false,\"problem\":\"dropped\"}"}
+    {"from": "phone", "type": "player_done", "fields": {"id": "player-6", "ok": false, "problem": "dropped"}, "payload_hex": "", "line": "{\"type\":\"player_done\",\"id\":\"player-6\",\"ok\":false,\"problem\":\"dropped\"}"},
+    {"from": "brain", "type": "call", "fields": {"id": "call-1", "number": "01914980123", "name": "Example Sports Centre"}, "payload_hex": "", "line": "{\"type\": \"call\", \"id\": \"call-1\", \"number\": \"01914980123\", \"name\": \"Example Sports Centre\"}"},
+    {"from": "phone", "type": "call_done", "fields": {"id": "call-1", "did": "calling"}, "payload_hex": "", "line": "{\"type\":\"call_done\",\"id\":\"call-1\",\"did\":\"calling\"}"},
+    {"from": "brain", "type": "call", "fields": {"id": "call-2", "number": "07700900123"}, "payload_hex": "", "line": "{\"type\": \"call\", \"id\": \"call-2\", \"number\": \"07700900123\"}"},
+    {"from": "phone", "type": "call_done", "fields": {"id": "call-2", "did": "dialler"}, "payload_hex": "", "line": "{\"type\":\"call_done\",\"id\":\"call-2\",\"did\":\"dialler\"}"},
+    {"from": "phone", "type": "call_done", "fields": {"id": "call-2", "did": "notification"}, "payload_hex": "", "line": "{\"type\":\"call_done\",\"id\":\"call-2\",\"did\":\"notification\"}"},
+    {"from": "phone", "type": "call_done", "fields": {"id": "call-2", "did": "refused"}, "payload_hex": "", "line": "{\"type\":\"call_done\",\"id\":\"call-2\",\"did\":\"refused\"}"},
+    {"from": "phone", "type": "call_done", "fields": {"id": "call-2", "did": "none"}, "payload_hex": "", "line": "{\"type\":\"call_done\",\"id\":\"call-2\",\"did\":\"none\"}"},
+    {"from": "phone", "type": "call_done", "fields": {"id": "call-2", "did": "dropped"}, "payload_hex": "", "line": "{\"type\":\"call_done\",\"id\":\"call-2\",\"did\":\"dropped\"}"}
   ],
   "proofs": [
     {"password": "correct-horse-battery-staple", "role": "brain", "first": "000102030405060708090a0b0c0d0e0f", "second": "f0e0d0c0b0a090807060504030201000", "proof": "364b525a5acf0451c97ebcdd39cb13b565d1a4c58ec9dadcd900a04194996f30"},
     {"password": "correct-horse-battery-staple", "role": "satellite", "first": "f0e0d0c0b0a090807060504030201000", "second": "000102030405060708090a0b0c0d0e0f", "proof": "b17461de923bbda11e731b1457e0970d7914ec73fe3f1e687bfefbb6c484b280"},
     {"password": "crème-brûlée", "role": "satellite", "first": "000102030405060708090a0b0c0d0e0f", "second": "f0e0d0c0b0a090807060504030201000", "proof": "663c9b7f9ee571d0f0428343baad76f1979a90e2368e2b44874aaa99a0acbfbf"}
-  ]
+  ],
+  "numbers": {
+    "called": ["01914980123", "01134960123", "01632960123", "02079460123", "02896496123", "02920180123", "03069990123", "07700900123", "08081570123", "0800000000"],
+    "refused": ["", "999", "112", "111", "101", "105", "119", "118000", "09098790123", "08450000000", "08700000000", "07000000000", "07600000000", "05600000000", "01481000000", "01534000000", "01624000000", "+441914980123", "00441914980123", "+4930000000", "0191 498 0123", "1914980123", "0191498012", "019149801234", "*21*01914980123#", "01914980123,1", "01914980123\n", "\u0660\u0661\u0669\u0661\u0664\u0669\u0668\u0660\u0661\u0662\u0663"]
+  }
 }
