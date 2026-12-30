@@ -2337,4 +2337,175 @@ class SwitchboardTest {
         wake()
         assertEquals(listOf(true), spoke)
     }
+
+    // What the glow over other apps is to show
+
+    private val glows = mutableListOf<Face?>()
+
+    /** Keeps each change of it, and not what is only said again. */
+    private fun watchGlow() {
+        switchboard.onGlow = {
+            assertSame(talks, on)
+            if (glows.isEmpty() || glows.last() != it) glows += it
+        }
+    }
+
+    /** What it was told since the last time this was asked, beginning with what it was then. */
+    private fun assertGlows(vararg faces: Face?) {
+        assertEquals(faces.toList(), glows)
+        glows.retainAll { false }
+        glows += faces.last()
+    }
+
+    /** One request and its answer, from when she begins to listen. */
+    private fun assertGlowsForATurn(begins: () -> Unit) {
+        watchGlow()
+        begins()
+        assertGlows(Face.LISTENING)
+        say("stop_listening")
+        assertGlows(Face.LISTENING, Face.THINKING)
+        brainReplies()
+        assertGlows(Face.THINKING, Face.SPEAKING)
+        // Whether there is more to come is for the brain to say.
+        voice.finish()
+        pass(1000)
+        assertGlows(Face.SPEAKING)
+        say("allow", "kind" to "reply")
+        assertGlows(Face.SPEAKING, null)
+    }
+
+    @Test fun `the glow goes with a talk from the tap to the end of the turn`() {
+        begin()
+        assertGlowsForATurn { tap() }
+    }
+
+    @Test fun `so it does from the wake word on a drive`() {
+        drive()
+        assertGlowsForATurn { wake() }
+    }
+
+    @Test fun `it stays between the turns of a conversation, and shows that she speaks over an open microphone`() {
+        begin()
+        watchGlow()
+        converse()
+        assertGlows(Face.LISTENING)
+        brainReplies()
+        // On her own screen the orb goes on listening then, as it always has.
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        assertGlows(Face.LISTENING, Face.SPEAKING)
+        voice.finish()
+        pass()
+        assertGlows(Face.SPEAKING, Face.LISTENING)
+        say("stop_listening")
+        say("allow", "kind" to "reply")
+        assertGlows(Face.LISTENING, Face.THINKING, Face.LISTENING)
+        say("conversation", "on" to false)
+        say("allow", "kind" to "reply")
+        assertGlows(Face.LISTENING, null)
+    }
+
+    @Test fun `it shows that she speaks for an announcement and the article too, and nothing for a chime`() {
+        begin()
+        watchGlow()
+        brainPlays()
+        assertTrue(glows.all { it == null })
+        voice.finish()
+        pass()
+        glows.clear()
+        say("play_stream", "id" to "15", "rate" to 22050, "channels" to 1, "volume" to 0.5, "kind" to "announcement", "ring" to false, "paused" to false)
+        assertGlows(Face.SPEAKING)
+        voice.finish()
+        pass()
+        assertGlows(Face.SPEAKING, null)
+    }
+
+    @Test fun `without a link, in a call, in a stop and after Stop there is none`() {
+        drive()
+        watchGlow()
+        // The link is lost while she listens. That she can't be reached is said with no glow.
+        wake()
+        assertGlows(Face.LISTENING)
+        lose()
+        assertGlows(Face.LISTENING, null)
+        voice.finish()
+        connect()
+        // A call in the middle of what she thinks about.
+        wake()
+        say("stop_listening")
+        assertGlows(null, Face.LISTENING, Face.THINKING)
+        call(true)
+        assertGlows(Face.THINKING, null)
+        call(false)
+        say("allow", "kind" to "reply")
+        glows.clear()
+        // The user's stop, over her answer.
+        brainReplies()
+        assertGlows(Face.SPEAKING)
+        quit()
+        assertEquals(null, glows.last())
+        connect()
+        // The car goes, and in the stop he talks to her in the app.
+        car(false)
+        say("drive", "on" to true, "big" to false)
+        front()
+        connect()
+        glows.clear()
+        tap()
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        assertTrue(glows.all { it == null })
+    }
+
+    @Test fun `what it shows is only said again while she hears or speaks`() {
+        begin()
+        val said = mutableListOf<Face?>()
+        switchboard.onGlow = { said += it }
+        fun again(): List<Face?> {
+            said.clear()
+            switchboard.askGlow()
+            pass()
+            return said.toList()
+        }
+        assertEquals(emptyList<Face?>(), again())
+        tap()
+        assertEquals(listOf(Face.LISTENING), again())
+        say("stop_listening")
+        assertEquals(emptyList<Face?>(), again())
+        brainReplies()
+        assertEquals(listOf(Face.SPEAKING), again())
+        voice.finish()
+        pass()
+        assertEquals("Nothing is heard of her any more", emptyList<Face?>(), again())
+    }
+
+    @Test fun `a tap on the orb over another app stops her while she speaks, and else opens her screen`() {
+        begin()
+        var opened = 0
+        fun tapOver() {
+            switchboard.tapOver { opened++ }
+            pass()
+        }
+        tap()
+        tapOver()
+        assertEquals(1, opened)
+        assertEquals("The recording goes on", Face.LISTENING, switchboard.look.face)
+        say("stop_listening")
+        tapOver()
+        assertEquals(2, opened)
+        brainReplies()
+        tapOver()
+        assertEquals(2, opened)
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        assertFalse(voice.heard.containsValue("Nova's voice"))
+        assertEquals(2, ear.opened)
+        // Over a conversation's reply it cuts in, and the recording is the same.
+        quit()
+        connect()
+        converse()
+        val before = ear.opened
+        brainReplies()
+        tapOver()
+        assertTrue("cut_in" in line.types())
+        assertEquals(before, ear.opened)
+        assertEquals(2, opened)
+    }
 }

@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -17,6 +18,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
+import android.view.WindowManager
 import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.makeChannels
 import nova.phone.alarms.showMissed
@@ -29,6 +31,9 @@ import nova.phone.drive.hideOver
 import nova.phone.drive.makeDriveChannel
 import nova.phone.drive.pairedDevices
 import nova.phone.drive.watchPaired
+import nova.phone.glow.Glowing
+import nova.phone.glow.PhoneAround
+import nova.phone.glow.PhonePane
 import nova.phone.journeys.Locating
 import nova.phone.journeys.Opener
 import nova.phone.journeys.PhoneDesk
@@ -50,7 +55,9 @@ import nova.phone.screen.MainActivity
 import nova.phone.screen.OverScreen
 import nova.phone.screen.PressActivity
 import nova.phone.screen.RingActivity
+import nova.phone.screen.appScreen
 import nova.phone.screen.askFingerprint
+import nova.phone.screen.driveScreen
 import nova.phone.talk.PhoneEar
 import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
@@ -130,6 +137,10 @@ class NovaApp : Application() {
     @Volatile private var seen = false
     @Volatile private var firstScreen: MainActivity? = null
 
+    // Whether a ring's screen can be seen. This and the glow over other apps are for Android's main thread alone.
+    private var ringing = false
+    private lateinit var glowing: Glowing
+
     // Tells the brain where the phone is, on a thread of its own.
     private lateinit var locating: Locating
     private lateinit var journeys: (Long, () -> Unit) -> Unit
@@ -199,6 +210,7 @@ class NovaApp : Application() {
         joinDrives { user.isUserUnlocked }
         joinJourneys()
         joinMusic(bellsRoom)
+        joinGlow()
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)
         registerActivityLifecycleCallbacks(Fronts())
@@ -285,6 +297,21 @@ class NovaApp : Application() {
         bellsRoom.onHeld = held
     }
 
+    /** Joins what Nova does to the glow over other apps, which shows it while none of her own screens does. */
+    private fun joinGlow() {
+        val main = Handler(Looper.getMainLooper())
+        val pane = PhonePane(this, getSystemService(WindowManager::class.java),
+            getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch) {
+            switchboard.tapOver {
+                // Which Android lets an app do from anywhere that may appear on top.
+                startActivity((if (switchboard.drive.on) driveScreen(this) else appScreen(this)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        glowing = Glowing(PhoneAround(this, front = { seen }, ringing = { ringing }), pane, SystemClock::elapsedRealtime,
+            later = { wait, what -> main.postDelayed(what, wait) }, ask = switchboard::askGlow)
+        switchboard.onGlow = { face -> main.post { glowing.say(face) } }
+    }
+
     /** The user may have been to Android's page with the switch for what plays. */
     fun lookAtPlayers() = music(0) { player.look() }
 
@@ -353,17 +380,27 @@ class NovaApp : Application() {
 
         // The next is started before the last is stopped, so that going from one to another isn't leaving.
         override fun onActivityStarted(activity: Activity) {
+            if (activity is RingActivity) rings(true)
             if (activity is RingActivity || activity is PressActivity || shown++ > 0) return
             seen = true
+            glowing.changed()
             switchboard.front(true)
         }
 
         override fun onActivityStopped(activity: Activity) {
+            if (activity is RingActivity) rings(false)
             if (activity is RingActivity || activity is PressActivity || --shown > 0) return
             seen = false
+            glowing.changed()
             // He has seen it, and may be back tomorrow.
             driveRefused = false
             switchboard.front(false)
+        }
+
+        // There is only ever one of these.
+        private fun rings(yes: Boolean) {
+            ringing = yes
+            glowing.changed()
         }
 
         // Going from one to another, the last is paused before the next is resumed.

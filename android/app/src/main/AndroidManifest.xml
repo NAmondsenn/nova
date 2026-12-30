@@ -17,7 +17,8 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <!-- To open Waze or Maps for the user with another app in front, if he lets Nova appear on top. Nova draws nothing there. -->
+    <!-- To open Waze or Maps for the user with another app in front, and to show him over that app that Nova listens, thinks
+         or speaks, if he lets Nova appear on top. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- To see whether the phone is at home, and when it changes network. -->

@@ -113,6 +113,10 @@ class Opener(private val desk: Desk, private val wantsTop: () -> Unit) {
 /** What the brain is told of one which was let go of before it was opened, as he had begun to say something else. */
 fun dropped(app: MapApp): Map<String, Any?> = mapOf("app" to app.word, "shown" to "dropped")
 
+/** Whether the user can see his apps: the screen is lit and the phone isn't locked. */
+fun screenLit(context: Context) = context.getSystemService(PowerManager::class.java).isInteractive &&
+    !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
 /** Android's own. [front] is whether one of the app's screens can be seen. */
 class PhoneDesk(private val context: Context, private val front: () -> Boolean) : Desk {
     private val notifications = context.getSystemService(NotificationManager::class.java)
@@ -124,8 +128,7 @@ class PhoneDesk(private val context: Context, private val front: () -> Boolean) 
         false
     }
 
-    override val seen get() = context.getSystemService(PowerManager::class.java).isInteractive &&
-        !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    override val seen get() = screenLit(context)
     override val inFront get() = front()
     override val onTop get() = Settings.canDrawOverlays(context)
 

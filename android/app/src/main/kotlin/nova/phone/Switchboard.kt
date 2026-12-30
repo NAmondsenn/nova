@@ -171,6 +171,10 @@ class Switchboard(
     private var deafFrom: Long? = null
     private var shownLinked = false
 
+    // What the glow over other apps was last to show, or null, and Nova's face then.
+    private var glow: Face? = null
+    private var glowsFace = Face.IDLE
+
     /** Whether the phone has been added to Nova, from any thread. As it turns out not to have been, [look] changes too. */
     @Volatile var added = Added.UNREAD
         private set
@@ -256,6 +260,12 @@ class Switchboard(
      * and with false as a tap or a press ends what he says. It mustn't wait.
      */
     @Volatile var onSpeaks: (Boolean) -> Unit = {}
+
+    /**
+     * Told what a glow over other apps is to show, on Talk's thread: that Nova listens, thinks or speaks here, or null. It
+     * is told as that or her face changes, and when [askGlow] asks. It mustn't wait.
+     */
+    @Volatile var onGlow: (Face?) -> Unit = {}
 
     /** Called when [look] has changed, on Talk's thread. */
     @Volatile var onLook: () -> Unit = {}
@@ -449,6 +459,15 @@ class Switchboard(
             }
         }
     }
+
+    /**
+     * A tap on the orb over another app: as on Nova's own screen it stops her while she speaks, and she listens. At any
+     * other time it is to [open] that screen, on Talk's thread.
+     */
+    fun tapOver(open: () -> Unit) = onTalk { open() }
+
+    /** Has [onGlow] told once more, if Nova still hears or speaks. What she thinks about for long may never come. */
+    fun askGlow() = onTalk {  }
 
     /** The user was asked for the microphone and said no. */
     fun refused() = onTalk { refused = true }
@@ -749,6 +768,11 @@ class Switchboard(
     /** Whether a tap stops a ring. The Ringer has the rest done, and no recording is started. */
     private fun tapStops() = ringer.ringing || (ringer.ringsHere && !talk.inTurn)
 
+    /** What the glow over other apps is to show in a [phase]. It is for a talk alone: a stop, a call and no link have none. */
+    private fun glowFor(phase: Phase): Face? {
+        return null
+    }
+
     private fun show() {
         val phase = drive.phase
         // The rest is looked at in the car alone, by when there is a Talk.
@@ -760,6 +784,12 @@ class Switchboard(
             waiting = waits
             shownLinked = on
             onDrive()
+        }
+        val glows = glowFor(phase)
+        if (glows != glow || face != glowsFace) {
+            glow = glows
+            glowsFace = face
+            onGlow(glows)
         }
         // A tap would say so. In the car nobody taps, and that nothing is heard then is as it should be.
         val now = if (waits == Waiting.IN_CALL && (face == Face.IDLE || face == Face.NO_LINK)) Face.IN_CALL else face

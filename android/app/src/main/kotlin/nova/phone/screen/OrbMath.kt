@@ -132,6 +132,9 @@ class OrbMath {
     /** Where each of [PARTS] is. */
     val poses = List(PARTS.size) { Pose() }
 
+    /** How much of the outer aura shows, which is what is seen of the orb's breath from afar. */
+    val breath get() = poses[OUTER].opacity
+
     /** How big the whole orb is, how much of it shows, and how grey it is. */
     var scale = 0.0
         private set

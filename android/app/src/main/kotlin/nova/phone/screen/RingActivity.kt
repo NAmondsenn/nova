@@ -136,7 +136,7 @@ private fun ringButton(context: Context, words: String, pressed: () -> Unit) =
 
 /** The glow behind it all: Nova's orb without its core, so large that no more than its upper half is in the window. */
 private class Rising(context: Context) : ViewGroup(context) {
-    private val orb = OrbView(context, core = false).apply {
+    private val orb = OrbView(context, 0 until CORE).apply {
         // Its calmest at its full size.
         face = Face.LISTENING
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO

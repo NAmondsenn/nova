@@ -53,6 +53,15 @@ private const val ASKED_OF_PLAYERS = "asked of players"
  */
 fun asksForPlayers(wants: Boolean, on: Boolean, quiet: Boolean, answered: Boolean, car: Boolean) = wants && !on && quiet && !answered && !car
 
+/** Under which it keeps that it has asked for that for the glow, which it does once as well. */
+private const val ASKED_FOR_GLOW = "asked for glow"
+
+/**
+ * Whether to ask the user to let Nova appear on top as he starts hands-free, for the glow over his map: the first time,
+ * unless it is [on]. Not with his [car] connected, as he may be about to drive off, and is [asked] another time.
+ */
+fun asksForGlow(on: Boolean, asked: Boolean, car: Boolean) = false
+
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {
     /** Android is to ask for what isn't allowed yet. */
@@ -129,7 +138,7 @@ class MainActivity : Activity() {
     private var toldOfBluetooth = false
     private var sentForCar = false
 
-    // The question about the music, while it is there.
+    // The question about the music, or for the glow, while it is there.
     private var question: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -205,8 +214,28 @@ class MainActivity : Activity() {
                 draw()
                 openSettings()
             }
-            Next.START -> if (nova.startDrive()) openDrive() else draw()
+            Next.START -> if (asksForGlow(Settings.canDrawOverlays(this), getPreferences(MODE_PRIVATE).getBoolean(ASKED_FOR_GLOW, false),
+                    nova.carConnected)) askForGlow() else if (nova.startDrive()) openDrive() else draw()
         }
+    }
+
+    /**
+     * Asks to appear on top, with why, and goes on with the drive if he would rather not. From Android's page he comes back
+     * to the button: he may be away for any time, and a drive which then began by itself would open the microphone.
+     */
+    private fun askForGlow() {
+        getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_FOR_GLOW, true).apply()
+        question = AlertDialog.Builder(this).setTitle("Let Nova show over your map?")
+            .setMessage("A glow round the screen then shows when she listens, thinks or speaks, whichever app you're in. " +
+                "Android calls it appearing on top.")
+            .setPositiveButton("Open settings") { _, _ ->
+                if (!lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on. Then go back and press Hands-free mode.")) {
+                    startDriving(answered = false)
+                }
+            }
+            .setNegativeButton("Not now") { _, _ -> startDriving(answered = false) }
+            .setOnDismissListener { question = null }
+            .show()
     }
 
     private fun openDrive() = startActivity(driveScreen(this))
@@ -362,7 +391,9 @@ class MainActivity : Activity() {
     }
 }
 
-/** What opens the app from a notification: the screen which is there, if there is one. */
-fun showApp(context: Context): PendingIntent = PendingIntent.getActivity(context, 0,
-    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-    PendingIntent.FLAG_IMMUTABLE)
+/** What opens the app from outside it: the screen which is there, if there is one. */
+fun appScreen(context: Context): Intent = Intent(context, MainActivity::class.java)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+/** The same from a notification. */
+fun showApp(context: Context): PendingIntent = PendingIntent.getActivity(context, 0, appScreen(context), PendingIntent.FLAG_IMMUTABLE)

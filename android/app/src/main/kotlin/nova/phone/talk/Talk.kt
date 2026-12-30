@@ -47,7 +47,8 @@ private const val BYTES_A_SECOND = 32_000
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
  * [tap], [woken], [take], [linked], [stopRing], [startsMusic], [driving], [lastWords] and [quit] are called on that thread, and
- * [inTurn], [muted] and [hearsWake] are asked there. [take] and [linked] are called in the order the link said them.
+ * [inTurn], [conversing], [speaks], [muted] and [hearsWake] are asked there. [take] and [linked] are called in the
+ * order the link said them.
  * [later] runs something on it after so many milliseconds, and with 0 as soon as whatever is running, and
  * whatever was handed over before, is done. The ear, the mouth and the room may call back from any thread and at any moment, as
  * each such call is handed over here with later(0). [onFace] and [onBusy] are called on Talk's thread.
@@ -99,7 +100,10 @@ class Talk(
 
     // From a tap, or the brain listening by itself, until the brain's allow, which ends every turn.
     private var turn = false
-    private var conversing = false
+
+    /** Whether there is a conversation, with what goes on between its turns. */
+    var conversing = false
+        private set
 
     /**
      * Whether a tap's turn or a conversation is going on, from the tap's wait for the brain to its end,
@@ -234,6 +238,12 @@ class Talk(
 
     /** Whether what the user says is being recorded, so that a tap ends it. Over a reply of a conversation one cuts in. */
     val beingHeard get() = recording.let { it != null && !(it.open && sounds.replying()) }
+
+    /**
+     * Whether Nova speaks, and a tap would stop her. Over the recording of a conversation she does so too, for which
+     * the face is that she listens. One the brain has wait isn't heard.
+     */
+    val speaks get() = up == true && !beingHeard && sounds.any { it.spoken && !it.stopped && !it.paused }
 
     private fun takesWakes(): Boolean {
         lookForCall()
