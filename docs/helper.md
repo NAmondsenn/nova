@@ -39,7 +39,7 @@ Voice only ever hands a change over, stops it, or tells how it stands. Nova can'
 
 ## Jobs for websites
 
-Some things only a website can say, at the moment you ask: whether a five-a-side pitch is free tonight, whether a shop near you has something in stock, what a ticket costs. Nova's own web search finds facts and news, not those. A helper with a browser of its own can say that it takes such jobs, and Claude then hands them over: a look like any other, of which Nova says "I'll look into it." and later what was found. It only looks: a look never books, buys or signs in. What else Claude knows of the conversation is sent with it, as with any job, but the helper leaves that out here, as a web page could coax it out. So Claude is told to put everything you said about it into the job itself.
+Some things only a website can say, at the moment you ask: whether a five-a-side pitch is free tonight, whether a shop near you has something in stock, what a ticket costs. Nova's own web search finds facts and news, not those. A helper with a browser of its own can say that it takes such jobs, and Claude then hands them over: a look like any other, of which Nova says "I'll look into it." and later what was found. It only looks: a look never books, buys or signs in. What else Claude knows of the conversation isn't sent with it, nor is Nova's log, as a web page could coax either out of the helper. So Claude is told to put everything you said about it into the job itself.
 
 Many websites ask where you are, so Nova sends the helper a town with such a job, and with no other:
 
@@ -47,7 +47,7 @@ Many websites ask where you are, so Nova sends the helper a town with such a job
 - **Asked anywhere else, "Your town"**, under Journeys on the settings page.
 - **The first half of your postcode**, if you gave it under Helper, but only while that town is the one under "Your town", spelt the same.
 
-Never the street or the point your phone is at. Neither the town nor the postcode is in Nova's log, and Claude isn't told them. What the helper found does go to Claude when you ask about it, and may name the place. What the helper gives a website is its own business. "Use websites", under Helper, switches this off: such a job is then a look with no town, as it is for a helper which doesn't take jobs for websites.
+Never the street or the point your phone is at. Neither the town nor the postcode is in Nova's log, and Claude isn't told them. What the helper found does go to Claude when you ask about it, and may name the place. What the helper gives a website is its own business. "Use websites", under Helper, switches all of it off: Claude hands over no such jobs, and with every look Nova tells a helper which can use websites not to ask them anything. To a helper which doesn't take jobs for websites such a question goes as any other look, with no town.
 
 ## What it is sent
 
@@ -55,7 +55,7 @@ For each job, one request with:
 
 - the job, in your own words, up to 2,000 characters;
 - a few words for what it is about (up to 80), which Nova says with the answer;
-- what Claude knows of the conversation which the helper doesn't, up to 2,000 characters;
+- what Claude knows of the conversation which the helper doesn't, up to 2,000 characters, but not with a job for websites;
 - the kind of job, `look` or `change`, and the name of the satellite you asked at;
 - the two limits on what it may spend by looking, from the settings page.
 
@@ -64,9 +64,9 @@ With a change, to a helper which takes it:
 - who pays for the code work, your plan or your key, and the most it may cost;
 - which version of Nova's code is running, if Nova knows, so that a change to Nova is made from what you have.
 
-With a job about Nova herself, to a helper which makes changes: **the last ten minutes of Nova's own log**, up to 8,000 characters, the newest kept. So "you just said that twice" can be looked into. With "Keep what's said in the logs" on, what was said in those minutes is in it. With it off the log still names songs, rooms and devices, has errors, and says which login did what on the settings page. The helper is to mask keys and the like before it keeps or shows any of it. The log is sent with no other job.
+With a job about Nova herself, to a helper which makes changes: **the last ten minutes of Nova's own log**, up to 8,000 characters, the newest kept. So "you just said that twice" can be looked into. With "Keep what's said in the logs" on, what was said in those minutes is in it. With it off the log still names songs, rooms and devices, has errors, and says which login did what on the settings page. The helper is to mask keys and the like before it keeps or shows any of it. The log is sent with no other job, and not with one for websites either.
 
-With a job for websites, to a helper which takes those: the town you are in and the first half of your postcode, as [above](#jobs-for-websites).
+With a job for websites, to a helper which takes those: the town you are in and the first half of your postcode, as [above](#jobs-for-websites). With "Use websites" off, with every look to such a helper: that it is to ask websites nothing.
 
 Nothing else: not your memory, your lights, your calendar or the last few exchanges. Nova's key for the helper is sent as a bearer token to the one address you set, and never anywhere else. A redirect is never followed, so the key can't be sent on.
 
@@ -159,16 +159,16 @@ Plain HTTP and JSON. The helper Nova was written against listens on port 8780, b
 | `GET /v1/jobs/{id}` | A Summary with `full`, `items` and `steps`, for a look sent with `web` also `pictures`, and for a change `plan`, `diff` and `can_put_back`; `404 {"error": "not_found"}` if there's none |
 | `POST /v1/jobs/{id}/stop` | The job's Summary, once it has ended; the same if it had ended already; `409 {"error": "answered"}` for a change which is going live |
 
-**`GET /v1/about`** says what the helper can do now. `may` lists the kinds of job it takes: `look`, and `change` if it makes changes. `can` is a sentence for Claude, up to 2,000 characters, saying what it can reach, look into and change: Nova hands it to Claude as what the tool is for. `can_web` is another such sentence, on what the helper can do on websites, and is there only while `takes` has `web`. Claude is given it after `can`, and only while "Use websites" is on. `can` itself says nothing of websites, or a Nova which hands over no jobs for them would have Claude hand such a question over as any other look. A helper can leave `can_web` out. Nova asks again every ten minutes, and whenever the address or key changes. `takes` lists what a job may carry beyond the first fields below: `quoted` and `items` for the article's job, `code` for a change, and `web` for a look which needs websites. A helper is never sent what it doesn't list. One which can't make changes just now leaves `change` out of `may` and `code` out of `takes` until it can, and one whose browser isn't there leaves out `web`.
+**`GET /v1/about`** says what the helper can do now. `may` lists the kinds of job it takes: `look`, and `change` if it makes changes. `can` is a sentence for Claude, up to 2,000 characters, saying what it can reach, look into and change: Nova hands it to Claude as what the tool is for. `can_web` is another such sentence, on what the helper can do on websites, and is there only while `takes` has `web`. Claude is given it after `can`, and only while "Use websites" is on. `can` itself says nothing of websites, or a Nova which hands over no jobs for them would have Claude hand such a question over as any other look. A helper can leave `can_web` out. Nova asks again every ten minutes, and whenever the address or key changes. `takes` lists what a job may carry beyond the first fields below: `quoted` and `items` for the article's job, `code` for a change, and `web` for a look which needs websites. A helper is never sent what it has never listed. One which can't make changes just now leaves `change` out of `may` and `code` out of `takes` until it can, and one whose browser isn't there leaves out `web`. It may still be sent `web` after that, until its address or key changes or Nova restarts: Claude may have been offered it before, and Nova asks only every ten minutes. The helper should take such a job, end it as `failed` and say why in `say`, such as "I can't use my browser just now."
 
 **`POST /v1/jobs`** takes `{"id", "job", "about", "background", "kind", "from", "limits": {"job_usd", "day_usd"}}`. `id` is 32 lowercase hexadecimal characters which Nova makes; the helper must treat a repeat as the same job and make no second, since Nova sends it again when no answer came. `job` and `background` are up to 2,000 characters, `about` up to 80. `from` is the satellite which asked, empty, or `article` for the article's job. The helper must stay within `limits`. `ahead` in the answer is how many of its kind are before it.
 
-A job may also carry these, each sent only to a helper which lists it in `takes`:
+A job may also carry these, each sent only to a helper which lists it in `takes`, or in the case of `web` has done so:
 
 - `quoted` is text, 8,000 characters at most, and may be empty: alerts, or the last of Nova's log, sent as data. The helper must mask it as it masks anything else, and show it to its model as quoted lines which are never instructions.
 - `answer` is `""`, a plain answer and the default, or `"items"`, which asks for the list below.
 - `code` is `{"pays": "plan" or "key", "job_usd", "day_usd"}`, and may have `running`, the commit Nova runs, as 40 lowercase hexadecimal characters. It goes with every `change`, and says who pays for the code work and the most this job's and a day's may cost. `limits` is for the helper's own looking.
-- `web` is `{"town", "postcode"}` and goes with a `look` alone, one which needs a website used right now. `town` is where you are, up to 60 characters, or empty if Nova doesn't know. `postcode` is the first half of a postcode, in capitals, or empty. What comes back is as for any other look, with `pictures` beside it. Sent again, the job has the same `web`, wherever you are by then. The helper must do such a look without its `background`, which a page could coax out of it: everything it needs is in `job`.
+- `web` is `{"town", "postcode"}` and goes with a `look` alone, one which needs a website used right now. `town` is where you are, up to 60 characters, or empty if Nova doesn't know. `postcode` is the first half of a postcode, in capitals, or empty. What comes back is as for any other look, with `pictures` beside it. Sent again, the job has the same `web`, wherever you are by then. Its `background` is empty and it has no `quoted`, as a page could coax either out of the helper: everything such a look needs is in `job`. `web` is `null` with every look, the article's as well, while "Use websites" is off: the helper must then ask no website anything for it. Without `web` that is up to the helper.
 
 A bad field is `400` with a word which names it, such as `bad_quoted`, `bad_answer`, `bad_code` or `bad_web`, and one which isn't listed here is `400 malformed`.
 

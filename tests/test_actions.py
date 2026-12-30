@@ -5555,7 +5555,7 @@ def test_a_fault_in_asking_whether_it_makes_changes_leaves_the_tools_as_they_wer
 
 def test_a_fault_in_asking_whether_it_uses_websites_leaves_the_tools_as_they_were(caplog):
     class Broken(FakeHelper):
-        uses_websites = property(lambda self: 1 / 0)
+        uses_websites = sends_websites = property(lambda self: 1 / 0)
 
     assert _hand_over_tool(Broken()) == _hand_over_tool(FakeHelper()) and "ZeroDivisionError" in caplog.text
     helper = Broken()
@@ -5577,7 +5577,7 @@ def test_a_fault_in_reading_what_it_can_do_on_websites_leaves_the_rest_told(capl
 
 def test_a_job_for_websites_goes_without_a_town_where_there_are_no_settings():
     helper = FakeHelper()
-    helper.uses_websites = True
+    helper.sends_websites = True
     assert ActionExecutor(helper=helper).execute(Action("hand_over", {"job": "x", "kind": "look", "websites": True})).ok
     assert helper.web == [{"town": "", "postcode": ""}]
 

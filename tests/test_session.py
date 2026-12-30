@@ -8989,7 +8989,7 @@ def test_a_session_gives_claude_the_helper_only_while_one_is_set_up(brain, conne
 
 def test_a_job_for_websites_from_a_phone_never_has_the_town_he_lives_in_for_where_he_is(brain, connect, make_session):
     handed = []
-    brain.helper = SimpleNamespace(set_up=True, can="", uses_websites=True, takes=lambda: ["web"], hand_over=(
+    brain.helper = SimpleNamespace(set_up=True, can="", uses_websites=True, sends_websites=True, takes=lambda: ["web"], hand_over=(
         lambda *job, web=None, **more: handed.append(web) or {"success": True, "message": "I'll look into it."}))
     brain.config.apply({("journeys", "town"): "Sometown"})
     # The second has an app from before one could say where it is.

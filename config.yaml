@@ -356,6 +356,7 @@ helper:
   code_day_limit: 10
   # Whether a helper which can use websites is given jobs for them: what is free, in stock or on right
   # now, and what it costs. It is told the town you are in, which at home is the one under journeys.
+  # With false it is told with every look to ask websites nothing.
   websites: true
   # The first half of your postcode, e.g. "AB1", which goes with that town for a website which asks where
   # you are. Never the whole postcode. Empty means the town alone.

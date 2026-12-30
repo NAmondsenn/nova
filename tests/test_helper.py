@@ -2854,7 +2854,7 @@ def test_switched_off_it_is_not_offered(helper, server, settings):
     # The rest is as it was, and nothing goes for a website though Claude says so.
     del on["input_schema"]["properties"]["websites"]
     assert on == off
-    assert ask(executor).say == "I'll look into it." and "web" not in server.posts()[0]["json"]
+    assert ask(executor).say == "I'll look into it." and server.posts()[0]["json"]["web"] is None
     settings["websites"] = True
     assert "websites" in offered(executor)["input_schema"]["properties"]
 
@@ -2934,6 +2934,99 @@ def test_what_it_can_do_on_websites_is_kept_as_what_else_it_can_is(helper, serve
     server.down = True
     settings["url"] = "http://helper.test:9000"
     assert helper.can_web == ""
+
+
+def test_a_job_for_websites_stays_one_though_the_browser_has_gone_since_claude_was_offered_it(
+        helper, server, settings, clock):
+    takes_web(helper, server)
+    executor = tools_at(helper, settings)
+    assert "websites" in offered(executor)["input_schema"]["properties"]
+    server.about = dict(server.about, takes=["quoted", "items"])
+    clock.at += helper_module.ABOUT_EVERY
+    server.gate = threading.Event()
+    # What Claude is given now is still from before, and by the time it answers the helper has said that it's gone.
+    assert "websites" in offered(executor)["input_schema"]["properties"]
+    server.gate.set()
+    helper._about_thread.join(5)
+    assert "websites" not in offered(executor)["input_schema"]["properties"]
+    assert ask(executor).say == "I'll look into it."
+    assert server.posts()[0]["json"]["web"] == {"town": "Sometown", "postcode": ""}
+    # Not to a helper at another address, which has to have said itself that it takes such jobs.
+    settings["url"] = "http://helper.test:9000"
+    knows_it_may(helper)
+    assert ask(executor).ok and "web" not in server.posts()[1]["json"]
+
+
+def test_a_job_for_websites_goes_without_what_a_page_could_coax_out_of_the_helper(helper, server, settings, monkeypatch):
+    monkeypatch.setattr(actions_module, "last_minutes", lambda path: "12:01 said twice")
+    takes_web(helper, server, may=["look", "change"])
+    server.about = dict(server.about, takes=["quoted", "items", "code", "web"])
+    helper._ask_about(helper._about_number)
+    executor = tools_at(helper, settings)
+    server.post = requests.ReadTimeout()
+    assert ask(executor, background="He plays with Sam on Wednesdays", about_nova=True).ok
+    body = server.posts()[0]["json"]
+    assert body["web"] and body["background"] == "" and "quoted" not in body
+    # Nor is it kept for nothing.
+    assert "Wednesdays" not in json.dumps(kept(helper)) and "said twice" not in json.dumps(kept(helper))
+    # Any other look has both.
+    assert ask(executor, background="It did so on Wednesday", about_nova=True, websites=False).ok
+    body = server.posts()[1]["json"]
+    assert (body["background"], body["quoted"]) == ("It did so on Wednesday", "12:01 said twice") and "web" not in body
+
+
+def test_with_websites_switched_off_every_look_says_so_to_a_helper_which_has_them(helper, server, settings, clock):
+    takes_web(helper, server, may=["look", "change"])
+    settings["websites"] = False
+    hand(helper)
+    hand(helper, kind="change")
+    finish_on_look(server)
+    assert helper.ask_quietly("look at the lab", "the lab", "x", 60) is not None
+    look, change, article = (post["json"] for post in server.posts())
+    assert look["web"] is None and article["web"] is None and "web" not in change
+    # The same while its browser is away, as it may be back before Nova hears of it.
+    server.about = dict(server.about, takes=["quoted", "items"])
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    hand(helper)
+    assert server.posts()[-1]["json"]["web"] is None
+    # Switched on, any other look is as it always was.
+    settings["websites"] = True
+    hand(helper)
+    assert "web" not in server.posts()[-1]["json"]
+
+
+@pytest.mark.parametrize("takes", [["quoted", "items"], [], None])
+def test_a_helper_which_has_no_websites_isnt_told_that_they_are_switched_off(helper, server, settings, takes):
+    server.about = dict(server.about, takes=takes)
+    settings["websites"] = False
+    knows_it_may(helper)
+    hand(helper)
+    finish_on_look(server)
+    helper.ask_quietly("look at the lab", "the lab", "x", 60)
+    assert len(server.posts()) == (2 if takes else 1) and all("web" not in post["json"] for post in server.posts())
+
+
+def test_that_websites_are_switched_off_is_said_also_before_the_helper_has_been_heard_from(
+        tmp_path, server, said, clock, settings):
+    # As after a power cut, when Nova is up before the helper.
+    settings["websites"] = False
+    server.about = dict(server.about, takes=["quoted", "items", "web"])
+    server.down = True
+    helper = make(tmp_path, server, said, clock, settings)
+    knows_it_may(helper)
+    server.down = False
+    server.post = requests.ReadTimeout()
+    hand(helper)
+    # And again after a restart, with the same said though it has been switched on since.
+    settings["websites"] = True
+    second = make(tmp_path, server, said, clock, settings)
+    second.start()
+    second._look()
+    one, two = (post["json"] for post in server.posts())
+    assert one == two and "web" in one and one["web"] is None
+    helper.close()
+    second.close()
 
 
 @pytest.mark.parametrize("more", [{"kind": "change"}, {"websites": False}, {"websites": "true"}, {"websites": None}])

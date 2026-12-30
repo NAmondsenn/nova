@@ -1144,10 +1144,13 @@ class ActionExecutor:
             logger.exception("Whether the helper makes changes couldn't be read for Claude")
             return False
 
-    def _helper_uses_websites(self) -> bool:
-        """Whether there's a helper which is given jobs for websites now. Never raises, as _helper_can_told."""
+    def _helper_uses_websites(self, handing_over: bool = False) -> bool:
+        """
+        Whether there's a helper which is given jobs for websites: as Claude is told now or, with handing_over, for a
+        job Claude has already said is one - see Helper.sends_websites. Never raises, as _helper_can_told.
+        """
         try:
-            return getattr(self.helper, "uses_websites", False) is True
+            return getattr(self.helper, "sends_websites" if handing_over else "uses_websites", False) is True
         except Exception:
             logger.exception("Whether the helper uses websites couldn't be read for Claude")
             return False
@@ -4461,7 +4464,7 @@ class ActionExecutor:
                 and self._helper_changes():
             return {"success": False, "message": WHATS_WRONG}
         # The phone is only asked where it is for a job which that goes with.
-        for_websites = websites is True and kind == "look" and self._helper_uses_websites()
+        for_websites = websites is True and kind == "look" and self._helper_uses_websites(handing_over=True)
         return self.helper.hand_over(job, about, kind, background, self.satellite,
                                      understood=understood if isinstance(understood, str) else "",
                                      quoted=self._her_log() if about_nova is True else "",

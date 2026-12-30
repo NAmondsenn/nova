@@ -7,11 +7,12 @@
 **Decision.**
 
 1. **A job for websites is a look, with one thing more.** `hand_over` has `websites`, which Claude sets when a website is needed right now, and Nova says "I'll look into it." as for any look. The answer comes back the same way, and on the Jobs page a picture of the page it came from stands under it, so that he can see for himself what the site said.
-2. **It's there only while it works.** The helper lists `web` in `takes` while its browser is there, and `websites` is offered to Claude only then, and only with "Use websites" on. An older helper is sent what it always was. If Claude says it without being offered it, or for a change, the job goes without.
+2. **It's there only while it works.** The helper lists `web` in `takes` while its browser is there, and `websites` is offered to Claude only then, and only with "Use websites" on. An older helper is sent what it always was. A job which Claude says is one goes out as one also if the browser has gone since it was offered, or it would be looked for in the lab: the helper says that it can't use its browser. For a change, or a helper which has never listed `web`, the job goes without. With "Use websites" off every look to a helper which has listed `web` has `web: null`, as a helper with a browser may ask websites by itself otherwise.
 3. **`look_up` keeps facts and news.** While `websites` is offered, its description leaves what is free, in stock or for sale right now to `hand_over`. It goes by the tools offered beside it, so the two never disagree, and both stay the same from one request to the next.
 4. **A town goes with it, and where he is out it's the town he is in.** At a phone Nova asks the phone, as "where am I?" does, and says "Let me check." once if that takes over 2.5 seconds, as for a journey. If the phone can't say, or nobody spoke at it, or its app is too old to be asked, there is no town, and never the one he lives in in its place: a wrong town gives an answer which sounds right and isn't. Asked anywhere else it is "Your town". This changes [0058](0058-journeys-from-the-phone.md), where the phone was asked where it is for a journey and for "where am I?" and at no other time.
 5. **The first half of the postcode goes with the town he lives in alone**, and only if he gave it. A whole postcode tells a street, so the settings page doesn't take one.
-6. **Where he is goes to the helper alone.** It is in no log and Claude isn't told it. What the helper found does go to Claude when he asks about it, and may name the place. The town is kept with the job in `helper_jobs.json` only until the helper has the job, so that one sent again after a restart is the same, wherever he is by then.
+6. **What Claude knows of the conversation stays here**, and so does Nova's log: a page which a website shows could coax either out of the helper. Everything needed has to stand in the job.
+7. **Where he is goes to the helper alone.** It is in no log and Claude isn't told it. What the helper found does go to Claude when he asks about it, and may name the place. The town is kept with the job in `helper_jobs.json` only until the helper has the job, so that one sent again after a restart is the same, wherever he is by then.
 
 **Turned down.**
 
@@ -26,6 +27,6 @@
 **Known and left.**
 
 - A computer he takes along counts as at home, so a job asked for there has "Your town".
-- Nova asks what the helper takes every ten minutes, so for that long after its browser has gone a job for websites may still be sent, which the helper may then turn down.
+- Nova asks what the helper takes every ten minutes, so for that long after its browser has gone Claude may still be offered `websites`. What he asks then ends with the helper saying that it can't use its browser.
 
 **Hardware.** None shapes this: the browser is the helper's, on a machine of its own.
