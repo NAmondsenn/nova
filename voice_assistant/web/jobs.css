@@ -712,6 +712,19 @@ body {
 
 .pictures .gone { margin: 0; color: var(--dusk); font-size: 15px; }
 
+/* The page an answer came from has the whole column, as it is there to be read. It has the shape of the helper's
+   browser window, so that its room is kept until it comes and the steps under it don't move. */
+#page-pictures {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+
+#page-pictures img {
+  height: auto;
+  aspect-ratio: 64 / 45;
+  margin: 0;
+}
+
 #card-acts { margin-top: 20px; }
 
 .change .waiting { margin: 16px 0 0; overflow-wrap: anywhere; }

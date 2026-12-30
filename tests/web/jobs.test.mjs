@@ -977,6 +977,86 @@ test("the Jobs page loads the one function which says money, before its own scri
   assert.equal(/function money/.test(SCRIPT), false);
 });
 
+// A look on websites, with a picture of the page its answer came from
+
+const ADDRESS = "https://www.example.test/pitches?day=today&page=2";
+const ON_WEBSITES = (more = {}) => summary(ID, { pictures: ["answer.png"], ...more });
+const webStep = (what) => RUNNING({ what, source: "web", output: "Page 1 of 2" });
+const picturesOf = (page) => page.nodes["page-pictures"].children;
+
+test("the picture of a look is under its answer", async () => {
+  const state = stateOf([ON_WEBSITES(), summary(OTHER)], { steps: { [ID]: [webStep("Opened example.test"), webStep('Clicked "Sometown"')] } });
+  const page = standIn(helperAs(state), `#${ID}`);
+  await page.ready;
+  assert.equal(sees(page, "page-part"), true);
+  assert.match(HTML, /id="job-found"><\/div>\s*(<!--[^>]*-->\s*)?<section id="page-part"[^>]*>\s*<h3 class="part" id="page-title">The page<\/h3>\s*<ul class="pictures" id="page-pictures">/);
+  assert.ok(HTML.indexOf('id="page-pictures"') < HTML.indexOf('id="steps-title"'));
+  assert.equal(picturesOf(page).length, 1);
+  const [link] = picturesOf(page)[0].children;
+  assert.deepEqual([link.tag, link.href, link.target, link.rel], ["a", `/api/jobs/${ID}/pictures/answer.png`, "_blank", "noopener"]);
+  // Named by the heading over it, and so by nothing under it.
+  assert.deepEqual(link.children.map((one) => [one.tag, one.src, one.alt]), [["img", `/api/jobs/${ID}/pictures/answer.png`, "The page"]]);
+  // The steps are the helper's own words.
+  assert.deepEqual(page.nodes.steps.children.map((item) => item.children[0].children[0].children[0].textContent),
+    ["Opened example.test", 'Clicked "Sometown"']);
+  // Another job, tapped, has none of it from the first moment on.
+  const shown = hashTo(page, OTHER);
+  assert.equal(sees(page, "page-part"), false);
+  assert.equal(picturesOf(page).length, 0);
+  await shown;
+  assert.equal(sees(page, "page-part"), false);
+});
+
+test("a picture of a look which can't be had says so", async () => {
+  const page = standIn(helperAs(stateOf([ON_WEBSITES()])), `#${ID}`);
+  await page.ready;
+  await picturesOf(page)[0].children[0].children[0].fire("error");
+  assert.equal(sees(page, "page-part"), true);
+  assert.equal(picturesOf(page)[0].textContent, "This picture can't be shown.");
+});
+
+test("a look which gets its picture while it's open shows it, and no refresh fetches it again", async () => {
+  const state = stateOf([ON_WEBSITES({ status: "running", pictures: [] }), summary(OTHER, { status: "running" })]);
+  const page = standIn(helperAs(state), `#${ID}`);
+  await page.ready;
+  assert.equal(sees(page, "page-part"), false);
+  state.jobs[ID] = ON_WEBSITES();
+  await page.polls()[0].run();
+  assert.equal(sees(page, "page-part"), true);
+  const [drawn] = picturesOf(page);
+  await page.polls()[0].run();
+  assert.ok(picturesOf(page).length === 1 && picturesOf(page)[0] === drawn);
+});
+
+test("a look without one has no heading for it", async () => {
+  // None was taken, it's no look on websites, or the helper is an older one. A change's are its card's.
+  for (const job of [ON_WEBSITES({ pictures: [] }), summary(ID), summary(ID, { pictures: "answer.png" }), waits(CARD), isLive(ID)]) {
+    const page = standIn(helperAs(stateOf([job])), `#${ID}`);
+    await page.ready;
+    assert.equal(sees(page, "page-part"), false);
+    assert.equal(picturesOf(page).length, 0);
+  }
+});
+
+test("an address in an answer is text", async () => {
+  const state = stateOf([ON_WEBSITES({ say: ADDRESS })], { full: `Two are free at 8.\n\nLooked at example.test at 18:05.\n${ADDRESS}\n<${ADDRESS}>`,
+    steps: { [ID]: [webStep(`Opened ${ADDRESS}`)] } });
+  const page = standIn(helperAs(state), `#${ID}`);
+  await page.ready;
+  const [html] = page.parsed;
+  assert.ok(html.includes(ADDRESS.replace("&", "&amp;")) && !html.includes("<a") && !html.includes("href"), html);
+  // The one link of the job's is its picture, which comes from Nova.
+  const links = ["job-found", "page-pictures", "steps"].flatMap((name) => page.nodes[name].all()).filter((node) => node.tag === "a" || node.href);
+  assert.deepEqual(links.map((link) => link.href), [`/api/jobs/${ID}/pictures/answer.png`]);
+});
+
+test("the picture of a page is as wide as its column and no wider, and has its room before it comes", () => {
+  const rule = (name) => (new RegExp(`(?:^|\\n)${name.replace(/[.#]/g, "\\$&")} \\{([^}]*)\\}`).exec(STYLE) || [])[1] || "";
+  assert.match(rule(".pictures img"), /\n  width: 100%;/);
+  assert.match(rule("#page-pictures"), /grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(rule("#page-pictures img"), /aspect-ratio: 64 \/ 45;/);
+});
+
 // Fix round 2
 
 const twoGoing = (more = {}) => stateOf([summary(ID, { status: "running" }), summary(OTHER, { status: "running" })], more);

@@ -1685,7 +1685,7 @@ class Helper:
 
     def picture(self, id: Any, name: Any) -> Optional[bytes]:
         """
-        One of the pictures a card names, for the page, or None if it can't be had. It is a PNG by its own first
+        One of the pictures a job names, for the page, or None if it can't be had. It is a PNG by its own first
         bytes and of MOST_PICTURE bytes at most, whatever the helper says it is.
         """
         if not (isinstance(id, str) and _ID.fullmatch(id) and changes.is_picture_name(name)):

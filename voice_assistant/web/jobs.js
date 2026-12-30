@@ -13,6 +13,9 @@
 // page has a sentence for each, which never says more than is known: an answer which was never heard may have
 // got there. One thing is asked at a time, and while something is on its way nothing else can be pressed.
 //
+// A look on websites has a picture of the page its answer came from under it, which comes through Nova as a card's do.
+// That picture is a link, to itself. The page's own address, in the answer or in a step, is only text.
+//
 // How it stays true to what is shown: there is one timer, set only when an ask has ended and cleared when
 // the next goes out; one ask at a time, each with a time limit; and a newer view (a tap, Back, a stop)
 // ends the ask which is out. What an answer changes is decided when it comes, by what is shown then:
@@ -93,6 +96,8 @@
   const IN_TRAIL = 8;  // the newest steps, which fit a phone
   const STILL_LOOKING = "Still in progress. No result yet.";
   const NOTHING_FOUND = "No answer was given.";
+  const THE_PAGE = "The page";
+  const GONE = "this picture can't be shown.";
   const STILL_RUNNING = "Still running.";
   const NOTHING_BACK = "No output.";
   const NOTHING_MORE = "No further details.";
@@ -346,6 +351,7 @@
   // The job drawn now, and what its parts last showed, so a refresh only draws what changed.
   let drawnJob = null;
   let drawnFound = null;
+  let drawnPage = null;
   let stepsDrawn = [];
   // The jobs being stopped, each with whether the stop is still on its way to Nova: until one is seen to have ended,
   // or Nova says of a change that it isn't being stopped, its button says so and stays off.
@@ -641,6 +647,16 @@
     else box.replaceChildren(make("p", "nothing", isOpen(found) ? STILL_LOOKING : NOTHING_FOUND));
   }
 
+  // The pictures of the page an answer came from. A refresh leaves them alone, as drawn again they'd be fetched again.
+  function drawPage(found) {
+    const pictures = Array.isArray(found.pictures) ? found.pictures.map(String) : [];
+    byId("page-part").hidden = !pictures.length;
+    const key = pictures.join();
+    if (key === drawnPage) return;
+    drawnPage = key;
+    byId("page-pictures").replaceChildren(...pictures.map((name) => pictureOf(found.id, name)));
+  }
+
   // What a step's box says: what came back, or why there is nothing yet.
   function outputOf(one) {
     const output = String(one.step.output || "");
@@ -763,6 +779,7 @@
     byId("stop-said").textContent = "";
     stepsDrawn = [];
     drawnFound = null;
+    drawPage({});
     // And of a change: what he was being asked, and what was said about it once that is done with.
     if (drawnJob && told.has(drawnJob) && told.get(drawnJob).came !== "sending") told.delete(drawnJob);
     asking = null;
@@ -808,6 +825,7 @@
     } else {
       drawFound(found, byId("job-found"));
     }
+    drawPage(found);
     const steps = Array.isArray(found.steps) ? found.steps : [];
     syncSteps(steps, going, found.steps_total);
   }
@@ -1061,7 +1079,7 @@
     byId("card-about").replaceChildren(...rows.map(([name, text]) => aboutRow(name, text)));
 
     const pictures = Array.isArray(needs.pictures) ? needs.pictures : [];
-    byId("card-pictures").replaceChildren(...pictures.map((name) => pictureOf(id, needs.n, String(name))));
+    byId("card-pictures").replaceChildren(...pictures.map((name) => pictureOf(id, String(name), needs.n)));
     hide("card-pictures", !pictures.length);
 
     const link = liveLink(needs.link);
@@ -1075,20 +1093,22 @@
     notice(byId("put-live-bad"), link ? "" : bad);
   }
 
-  // One picture, small, which opens by itself. The card's number is in its address only so that the browser doesn't
-  // show the one it kept from the card before, which may have had the same name.
-  function pictureOf(id, n, name) {
+  // One picture, small, which opens by itself. One of a card's has what it is of under it, and the card's number `n` in
+  // its address, only so that the browser doesn't show the one it kept from the card before, which may have had the same
+  // name. One of the page an answer came from has neither: the heading over it says what it is of.
+  function pictureOf(id, name, n) {
     const item = make("li");
-    const words = pictureWords(name);
+    const words = n ? pictureWords(name) : "";
     const link = make("a");
-    link.href = `${SAY}${id}/pictures/${encodeURIComponent(name)}?n=${n}`;
+    link.href = `${SAY}${id}/pictures/${encodeURIComponent(name)}${n ? `?n=${n}` : ""}`;
     link.target = "_blank";
     link.rel = "noopener";
     const picture = make("img");
-    picture.alt = words;
-    picture.addEventListener("error", () => item.replaceChildren(make("p", "gone", `${words}: this picture can't be shown.`)));
+    picture.alt = words || THE_PAGE;
+    picture.addEventListener("error", () => item.replaceChildren(make("p", "gone", words ? `${words}: ${GONE}` : capital(GONE))));
     picture.src = link.href;
-    link.append(picture, make("span", "", words));
+    link.append(picture);
+    if (words) link.append(make("span", "", words));
     item.append(link);
     return item;
   }

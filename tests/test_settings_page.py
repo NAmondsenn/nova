@@ -8348,6 +8348,30 @@ def test_a_step_says_whether_its_still_going_only_where_the_helper_did(helping):
     assert "going" not in steps[2] and "going" not in steps[3]
 
 
+def test_a_look_on_websites_has_the_names_of_its_pictures(helping):
+    helping.answers.add(JOB_ID, _midnight() + 5, pictures=["answer.png"])
+    helping.answers.steps[JOB_ID] = [{"at": _midnight() + 6, "what": 'Clicked "Sometown"', "source": "web", "ok": True,
+                                      "output": "Page 1 of 2"}]
+    found = _json(_ask(helping, f"/api/jobs/job?id={JOB_ID}"))[1]
+    assert found["pictures"] == ["answer.png"]
+    assert (found["steps"][0]["what"], found["steps"][0]["source"]) == ('Clicked "Sometown"', "web")
+    # The list draws none, and so names none.
+    assert "pictures" not in _json(_ask(helping, "/api/jobs"))[1]["jobs"][0]
+
+
+@pytest.mark.parametrize("sent, passed_on", [
+    (["../x.png", "a.svg", "A.png", "x/y.png", "", None, 7, ["a.png"], "answer.png", "answer.png/.."], ["answer.png"]),
+    ([f"n{number}.png" for number in range(20)], [f"n{number}.png" for number in range(10)]),
+    ([], None), (["a.svg"], None), ("answer.png", None), ({"answer.png": 1}, None), (None, None)])
+def test_what_is_no_name_of_a_picture_is_left_out_and_a_look_without_one_is_as_it_always_was(helping, sent, passed_on):
+    helping.answers.add(JOB_ID, _midnight() + 5)
+    before = _json(_ask(helping, f"/api/jobs/job?id={JOB_ID}"))
+    assert before[0] == 200 and "pictures" not in before[1]
+    helping.answers.jobs[JOB_ID]["pictures"] = sent
+    after = _json(_ask(helping, f"/api/jobs/job?id={JOB_ID}"))
+    assert after == (200, {**before[1], **({"pictures": passed_on} if passed_on else {})})
+
+
 def test_text_which_was_cut_and_steps_which_were_left_out_are_said_to_be(helping):
     helping.answers.add(JOB_ID, _midnight() + 5)
     helping.answers.jobs[JOB_ID]["full"] = "y" * 30_000
@@ -8513,6 +8537,12 @@ def test_only_the_fields_the_page_draws_are_passed_on(changing):
         **row, "needs": {**A_CARD, "also_more": 0}, "acts": True, "stopping": False, "can_put_back": False,
         "full": "", "full_cut": False,
         "plan": "1. Look", "plan_cut": False, "diff": "-a\n+b", "diff_cut": False, "steps": [], "steps_total": 0}
+
+
+def test_the_pictures_of_a_change_are_its_cards_alone(changing):
+    _add_change(changing.answers, JOB_ID, A_CARD, pictures=["answer.png"])
+    found = _json(_ask(changing, f"/api/jobs/job?id={JOB_ID}"))[1]
+    assert "pictures" not in found and found["needs"]["pictures"] == A_CARD["pictures"]
 
 
 @pytest.mark.parametrize("sent,passed_on", [(1_800_000_600.5, 1_800_000_600.5), (None, None), ("soon", None), (True, None)])
