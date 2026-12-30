@@ -739,6 +739,28 @@ class PlayerTest {
         assertEquals(1, answers().size)
     }
 
+    @Test fun `a second playlist straight after the first goes on where it was once both have begun`() {
+        pretend.startTakes = 3500
+        ask()
+        play()
+        pass(2000)
+        assertEquals(1, pretend.count("start From Nova"))
+        val from = time
+        play(id = "player-4")
+        // The first one's start brings the song, and then its own begins that anew.
+        pass(GIVE_UP)
+        assertMoved(from)
+        assertEquals(listOf("player-3" to false, "player-4" to true), answers().map { it["id"] to it["ok"] })
+    }
+
+    @Test fun `paused music is sought even to where its song seems to be already`() {
+        app()
+        play(at = 400, still = true)
+        pass(GIVE_UP)
+        assertEquals(true, answers().single()["ok"])
+        assertEquals(1, pretend.count("$SYMFONIUM seek 400"))
+    }
+
     @Test fun `it goes on where he sought it since, stays paused if he paused it, and is left alone once he skips`() {
         pretend.startTakes = 3500
         ask()
