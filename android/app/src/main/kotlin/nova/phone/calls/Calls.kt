@@ -17,6 +17,7 @@ import android.telecom.TelecomManager
 import nova.phone.Notice
 import nova.phone.R
 import nova.phone.journeys.screenLit
+import nova.phone.talk.number
 import nova.phone.talk.text
 import org.json.JSONObject
 
@@ -37,18 +38,24 @@ const val ALLOW_BY = 20_000L
  */
 const val BEGINS = 1500L
 
+/**
+ * How much longer a call is waited for which hasn't begun by then, in milliseconds: with no signal, or in aeroplane mode, none
+ * ever does, and Android tells the app nothing of it.
+ */
+const val STARTS = 3500L
+
 /** For how long after he begins to speak to Nova a call which comes is let go of, in milliseconds, as with a journey's way. */
 private const val ON_ITS_WAY = 800L
 
 // As phone_numbers.py has them, which says what each is: this is the app's own look, whatever the brain sends.
 private val MAY_CALL = Regex("01[1-9][0-9]{8}|02[03489][0-9]{8}|03[0347][0-9]{8}|07[1-57-9][0-9]{8}|080[08][0-9]{7}|0800[0-9]{6}")
-private val NOT_THE_UK = listOf("01481", "01534", "01624")
+private val NOT_THE_UK = Regex("(?:01(?:481|534|624)|07(?:509|781|797|829|839|924|937|4184|452[0-6]|4576|700[378]|911[17])).*")
 
 /**
  * Whether the app may ever call a [number]: an ordinary UK one, by its digits as they are dialled there, and in no other form.
  * Never 999, a premium number or one abroad. The examples the brain is held to hold this to the same.
  */
-fun mayCall(number: String) = MAY_CALL.matches(number) && NOT_THE_UK.none(number::startsWith)
+fun mayCall(number: String) = MAY_CALL.matches(number) && !NOT_THE_UK.matches(number)
 
 /** What Android lets the app do about a call, each asked as it is needed. */
 interface Handset {
@@ -75,12 +82,13 @@ interface Handset {
  * Calls a number the user has said yes to at the brain, or leaves it in his phone app or a notification for want of being
  * allowed to, and tells the brain which.
  *
- * All of it runs on one thread, [later]'s, which runs things there after so many milliseconds. [mayAsk] is whether he can be
+ * All of it runs on one thread, [later]'s, which runs things there after so many milliseconds. [now] is the time in
+ * milliseconds since 1970, by the phone's clock, as the alarms' is. [mayAsk] is whether he can be
  * asked for the permission now: with the app's first screen in front and never on a drive. [ask] does so, and [answered] is
  * called once he has said.
  */
 class Caller(
-    private val handset: Handset, private val later: (Long, () -> Unit) -> Unit,
+    private val handset: Handset, private val later: (Long, () -> Unit) -> Unit, private val now: () -> Long,
     private val mayAsk: () -> Boolean, private val ask: () -> Unit,
 ) {
     private class Wanted(val number: String, val name: String?, val answer: (String) -> Unit)
@@ -94,10 +102,13 @@ class Caller(
     /** Does as a call of the brain's [fields] says, and gives [answer] once what came of it, but for a brain which is gone. */
     fun take(fields: JSONObject, answer: (String) -> Unit) {
         val number = fields.text("number")
+        val until = fields.number("until")
         val wanted = Wanted(number.orEmpty(), fields.text("name")?.takeIf { it.isNotBlank() }, answer)
         letGo()
         when {
             number == null || !mayCall(number) -> answer("refused")
+            // Held up on its way, as in a tunnel. Whoever it calls would be rung long after his yes.
+            until == null || now() > until * 1000 -> answer("late")
             speaking != null -> answer("dropped")
             handset.inCall -> answer("none")
             handset.allowed -> call(wanted)
@@ -142,7 +153,11 @@ class Caller(
     }
 
     private fun call(wanted: Wanted) {
-        if (handset.call(wanted.number)) later(BEGINS) { wanted.answer("calling") } else leave(wanted)
+        if (!handset.call(wanted.number)) return leave(wanted)
+        later(BEGINS) {
+            if (handset.inCall) wanted.answer("calling")
+            else later(STARTS) { wanted.answer(if (handset.inCall) "calling" else "none") }
+        }
     }
 
     private fun leave(wanted: Wanted) = wanted.answer(when {

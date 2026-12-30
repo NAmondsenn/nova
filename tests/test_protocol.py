@@ -974,6 +974,7 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     monkeypatch.setattr(remote, "_journey_ids", itertools.count(1))
     monkeypatch.setattr(remote, "_player_ids", itertools.count(1))
     monkeypatch.setattr(remote, "_call_ids", itertools.count(1))
+    monkeypatch.setattr(remote, "wall_clock", lambda: _example("call")["fields"]["until"] - protocol.CALL_COUNTS)
     phone._handle({"type": "ping"}, b"")
     phone._handle({"type": "wake", **_example("wake")["fields"]}, b"")
     phone.stop_listening(phone.wakes.get_nowait()["feed"])

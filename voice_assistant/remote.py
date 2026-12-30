@@ -22,7 +22,7 @@ import math
 import os
 import queue
 import threading
-from time import monotonic
+from time import monotonic, time as wall_clock
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
@@ -194,6 +194,9 @@ class RemotePlayback:
         # Whether it was cut off by the satellite going, or never reached it - so it didn't end,
         # and the music's player keeps its place rather than taking it for played.
         self.lost = False
+        # Whether it was stopped before its end, by the brain or at the satellite, or refused there, so that not all of it
+        # was heard.
+        self.cut = False
         # Whether the satellite has been sent the message which starts it. Until it has, a
         # stop which gets to the satellite first leaves it playing there - see RemoteSpeaker._matching.
         self._told = False
@@ -276,6 +279,7 @@ class RemotePlayback:
         """Stops it straight away, part way through or not - and nothing else."""
         if self.done:
             return
+        self.cut = True
         # Told first, and only then finished here - see RemoteSpeaker.stop.
         self._speaker._send("stop", id=self.id)
         self._finish()
@@ -456,6 +460,7 @@ class RemoteSpeaker:
         # the next song, say - reaches the satellite after the stop, so isn't stopped by it.
         self._send("stop", kinds=kinds)
         for playback in stopping:
+            playback.cut = True
             playback._finish()
 
     def silence(self, kind: str):
@@ -470,6 +475,7 @@ class RemoteSpeaker:
         silenced = self._matching(lambda playback: playback.kind == kind)
         self._send("silence", kind=kind)
         for playback in silenced:
+            playback.cut = True
             playback._finish()
 
     def allow(self, kind: str):
@@ -569,11 +575,13 @@ class RemoteSpeaker:
         with self._lock:
             return [playback for playback in self._playing.values() if playback._told and which(playback)]
 
-    def _played(self, id: str, position: Optional[int]):
+    def _played(self, id: str, position: Optional[int], stopped: bool = False):
         """The satellite has finished or stopped a sound."""
         with self._lock:
             playback = self._playing.pop(id, None)
         if playback is not None:
+            # A satellite in a call, or told to be silent, plays nothing of it and says that it ended at its start.
+            playback.cut = playback.cut or stopped or playback._rate is not None and position == 0
             playback._finish(position)
             self._check_speaking()
 
@@ -822,7 +830,8 @@ class RemoteSatellite:
             "audio": self._audio,
             "audio_end": lambda message, payload: self._end_feed(pressed=message.get("reason") == "pressed",
                                                                  limit=message.get("reason") == "limit"),
-            "played": lambda message, payload: self.speaker._played(message["id"], message.get("position")),
+            "played": lambda message, payload: self.speaker._played(message["id"], message.get("position"),
+                                                                             message.get("stopped") is True),
             "progress": lambda message, payload: self.speaker._progress(message["id"], message["position"]),
             "away": self._away,
             "note_saved": self._note_saved,
@@ -1231,7 +1240,8 @@ class RemoteSatellite:
         Returns:
             One of protocol.CALL_DID - or None if it didn't answer in time, or went. It is never asked again by itself.
         """
-        answer = self._ask(f"call-{next(_call_ids)}", "call", b"", wait, number=number, **({"name": name} if name else {}))
+        answer = self._ask(f"call-{next(_call_ids)}", "call", b"", wait, number=number,
+                           until=int(wall_clock()) + protocol.CALL_COUNTS, **({"name": name} if name else {}))
         return None if answer is None else answer["did"]
 
     def ask_player(self, wanted: bool = False, wait: float = protocol.PLAYER_WAIT) -> Optional[Dict]:

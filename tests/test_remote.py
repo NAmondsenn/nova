@@ -2547,14 +2547,15 @@ def test_only_a_phone_with_an_app_which_knows_of_calls_is_asked_for_one(hello, k
 
 @pytest.mark.parametrize("said, given", [
     ("calling", "calling"), ("dialler", "dialler"), ("notification", "notification"), ("refused", "refused"),
-    ("none", "none"), ("dropped", "dropped"), ("ringing", "none"), (5, "none"), (None, "none")])
-def test_a_number_is_called_by_a_phone_which_says_what_came_of_it(music_phone, caplog, said, given):
+    ("none", "none"), ("dropped", "dropped"), ("late", "late"), ("ringing", "none"), (5, "none"), (None, "none")])
+def test_a_number_is_called_by_a_phone_which_says_what_came_of_it(music_phone, caplog, monkeypatch, said, given):
     satellite, fake, serving = music_phone
+    monkeypatch.setattr(remote, "wall_clock", lambda: 1000.6)
     with caplog.at_level(logging.DEBUG):
         thread, results = _asked(satellite.call, "01914980123", "Example Sports Centre", wait=5)
         assert wait_for(lambda: fake.messages("call"))
         [asked] = fake.messages("call")
-        assert asked == {"type": "call", "id": asked["id"], "number": "01914980123", "name": "Example Sports Centre"}
+        assert asked == {"type": "call", "id": asked["id"], "number": "01914980123", "until": 1008, "name": "Example Sports Centre"}
         fake.say("call_done", id=asked["id"], did=said)
         # Said again it is nothing to anybody.
         fake.say("call_done", id=asked["id"], did="calling")

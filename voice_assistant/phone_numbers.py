@@ -17,16 +17,23 @@ from typing import List, Optional
 # The numbers which may be called: a landline, a UK-wide 03, a mobile or a free one. Not 070 and 076, which are dear and
 # pass for mobiles, nor 084, 087, 09 and 118, which are dear as well, nor anything short. [0-9], as \d takes other scripts' digits.
 MAY_CALL = re.compile(r"01[1-9][0-9]{8}|02[03489][0-9]{8}|03[0347][0-9]{8}|07[1-57-9][0-9]{8}|080[08][0-9]{7}|0800[0-9]{6}")
-# Those of them which are Guernsey's, Jersey's and the Isle of Man's landlines, which cost as a call abroad does.
-NOT_THE_UK = ("01481", "01534", "01624")
+# Those of them which are Guernsey's, Jersey's and the Isle of Man's, which cost as a call abroad does: their landlines, and
+# the mobiles which Ofcom's list has for their networks (its file S7, read on 30 December 2026).
+NOT_THE_UK = re.compile(r"01(?:481|534|624)|07(?:509|781|797|829|839|924|937|4184|452[0-6]|4576|700[378]|911[17])")
 
-# What may stand between two digits of one number: a space, a dot, a dash, or a bracket with a space on its other side.
-# Not a full stop and a space, or "open from 9 to 5. 0191 ..." would be one number.
-_BETWEEN = "(?:[ \u00a0]?[()\\-\u2010-\u2013][ \u00a0(]?|[ \u00a0.])?"
-_WRITTEN = re.compile(rf"(?<![\w*#/+])\+?\(?[0-9](?:{_BETWEEN}[0-9])+(?![\w*#/])")
+# What may stand between two digits of one number: a space, a dot, a dash, or a bracket which closes. Not a full stop and a
+# space, or "open from 9 to 5. 0191 ..." would be one number. A bracket opens in front of one, or after the country's code
+# and nowhere else, or the hours in "0191 498 0123 (24 hours)" would be more of it.
+_BETWEEN = "(?:[ \u00a0]?[)\\-\u2010-\u2013][ \u00a0]?|[ \u00a0.])?"
+_CODE = "(?:(?:\\+|00)[0-9]{1,3}[ \u00a0]?\\([0-9]{1,4}\\)[ \u00a0]?)?"
+_WRITTEN = re.compile(rf"(?<![\w*#/+]){_CODE}\+?\(?[0-9](?:{_BETWEEN}[0-9])+(?![\w*#/])")
 # The least digits of a number which isn't a short one, and the short ones, which are only told by being these.
 _LEAST = 9
 _SHORT = re.compile(r"999|112|111|101|105|119|116[0-9]{3}|118[0-9]{3}")
+
+# Whoever comes on 999, as he asks for them: by no more than that, as a pub or a police station may have the word in its name.
+EMERGENCY = (r"(?:(?:the|an|a) )?(?:ambulances?|police|fire (?:brigade|service|engine)|coast ?guard|paramedics?|"
+             r"emergency services?)")
 
 # A digit as it's said, and what has the next one said more than once.
 _SAID = {"zero": "0", "oh": "0", "o": "0", "nought": "0", "naught": "0", "one": "1", "two": "2", "three": "3", "four": "4",
@@ -61,7 +68,7 @@ def may_call(number: str) -> bool:
     Args:
         number: It in its one form. In any other it may not be.
     """
-    return MAY_CALL.fullmatch(number) is not None and not number.startswith(NOT_THE_UK)
+    return MAY_CALL.fullmatch(number) is not None and NOT_THE_UK.match(number) is None
 
 
 def found(text: str) -> List[str]:
@@ -81,6 +88,11 @@ def found(text: str) -> List[str]:
         if _SHORT.fullmatch(number) or len(number.lstrip("+")) >= (_LEAST if number[0] in "0+" else _LEAST + 1):
             numbers.append(number)
     return list(dict.fromkeys(numbers))
+
+
+def said_by_him(text: str) -> List[str]:
+    """As found, of what the user said, in which speech to text may have the digits as words: "Who is oh seven seven ...?"""
+    return found(" ".join(_SAID.get(word.lower(), word) for word in text.replace("?", " ").split()))
 
 
 def heard(words: str) -> Optional[str]:

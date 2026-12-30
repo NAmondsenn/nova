@@ -19,7 +19,15 @@ class CallsTest {
         var notifications = true
         val did = mutableListOf<String>()
 
-        override fun call(number: String) = calls.also { if (it) did += "call $number" }
+        // Whether a call then begins, as with a signal it does.
+        var begins = true
+
+        override fun call(number: String): Boolean {
+            if (!calls) return false
+            did += "call $number"
+            inCall = begins
+            return true
+        }
         override fun dial(number: String) = dials.also { if (it) did += "dial $number" }
         override fun notify(number: String, name: String?) = notifications.also { if (it) did += "notify $number $name" }
     }
@@ -29,10 +37,11 @@ class CallsTest {
     private var mayAsk = true
     private var asked = 0
     private val said = mutableListOf<String>()
-    private val caller = Caller(handset, { wait, what -> due += wait to what }, { mayAsk }) { asked++ }
+    private var now = 1_000_000L
+    private val caller = Caller(handset, { wait, what -> due += wait to what }, { now }, { mayAsk }) { asked++ }
 
-    private fun take(number: Any? = "01914980123", name: Any? = "Example Sports Centre") =
-        caller.take(JSONObject().put("id", "call-1").putOpt("number", number).putOpt("name", name)) { said += it }
+    private fun take(number: Any? = "01914980123", name: Any? = "Example Sports Centre", until: Any? = 1008) =
+        caller.take(JSONObject().put("id", "call-1").putOpt("number", number).putOpt("until", until).putOpt("name", name)) { said += it }
 
     /** Runs what waits for so long, as it comes due. */
     private fun after(wait: Long) = due.filter { it.first == wait }.also { due.removeAll(it) }.forEach { it.second() }
@@ -55,6 +64,34 @@ class CallsTest {
         after(BEGINS)
         assertEquals(listOf("calling"), said)
         assertEquals("+441914980123", dialled("01914980123"))
+    }
+
+    @Test fun `a call which hasn't begun is waited for, and none said if it never does`() {
+        handset.begins = false
+        take()
+        after(BEGINS)
+        assertEquals(0, said.size)
+        handset.inCall = true
+        after(STARTS)
+        assertEquals(listOf("calling"), said)
+        handset.inCall = false
+        take()
+        after(BEGINS)
+        after(STARTS)
+        assertEquals(listOf("calling", "none"), said)
+    }
+
+    @Test fun `a call which comes after its time isn't made, nor is one which says no time`() {
+        now = 1_008_001
+        take()
+        now = 1_000_000
+        take(until = null)
+        take(until = "soon")
+        assertEquals(listOf("late", "late", "late"), said)
+        assertEquals(0, handset.did.size + asked)
+        now = 1_008_000
+        take()
+        assertEquals(1, handset.did.size)
     }
 
     @Test fun `no number the rule refuses is called, dialled or left, whatever the brain sends`() {
@@ -145,6 +182,7 @@ class CallsTest {
         take()
         assertEquals(1, handset.did.size)
         // The end of what he says is his yes, for all this knows.
+        handset.inCall = false
         caller.callOff(begins = false)
         take()
         assertEquals(2, handset.did.size)

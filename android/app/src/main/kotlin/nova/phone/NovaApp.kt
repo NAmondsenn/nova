@@ -306,7 +306,7 @@ class NovaApp : Application() {
     /** Joins the numbers the brain asks to have called, each once the user has said yes to it, to Android's own calling. */
     private fun joinCalls() {
         // As with the place.
-        caller = Caller(PhoneHandset(this, front = { seen }, busy = { room.inCall }), journeys,
+        caller = Caller(PhoneHandset(this, front = { seen }, busy = { room.inCall }), journeys, System::currentTimeMillis,
             mayAsk = { firstScreen != null && !switchboard.drive.on }, ask = { firstScreen?.askForCalls() })
         switchboard.onCall = { message, answer ->
             val id = message.fields.text("id")
