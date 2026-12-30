@@ -1517,8 +1517,11 @@ def _phones_in_navidrome(house, seen):
     ([("Symfonium", 5), ("nova", 0), ("Feishin", 400)], 10, 3 * 24 * 60, True),
     # There is none on the Pi at all.
     ([("Symfonium", 5)], 10, None, True),
+    # What asks Navidrome something all day and plays nothing doesn't hide it.
+    ([("Symfonium", 5), ("homeassistant", 0), ("SoulSync", 0), ("homepage", 1)], 10, 3 * 24 * 60, True),
     # It was a computer which played last, or it can't be told, or it's hours ago, or the Pi had just played.
     ([("Symfonium", 500), ("Feishin", 5)], 10, 3 * 24 * 60, False), ([("Symfonium", 5), ("Feishin", 5)], 10, 3 * 24 * 60, False),
+    ([("Symfonium", 5), ("NavidromeUI", 5)], 10, 3 * 24 * 60, False),
     ([("Symfonium", 190)], 200, 3 * 24 * 60, False), ([("Symfonium", 5)], 10, 30, False)])
 def test_home_with_nova_closed_on_the_phone_the_old_queue_isnt_started(house, monkeypatch, seen, played, paused, waits):
     if paused is None:

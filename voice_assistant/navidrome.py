@@ -38,6 +38,9 @@ logger = logging.getLogger(__name__)
 
 API_VERSION = "1.16.1"
 CLIENT_NAME = "nova"
+# The other apps music is heard in, in lower case: Feishin, and Navidrome's own page. Home Assistant, SoulSync and a home
+# page ask Navidrome things all day and play nothing, so when they were last seen says nothing of where music was heard.
+PLAYING_APPS = ("feishin", "navidromeui")
 
 # Seconds to wait for Navidrome before giving up. It's on the local network, so
 # anything slower than this means it's down.
@@ -971,7 +974,8 @@ class NavidromeLibrary:
     def last_heard_on(self, client: str, since: float, but: Sequence[str] = ()) -> bool:
         """
         Whether it was in this app that a song was heard last, since a time. Navidrome doesn't keep which app a song was
-        played in, only when each app was last heard of: so it was that one if no other was since the song began.
+        played in, only when each app was last heard of: so it was that one if no other which plays music was since the
+        song began.
 
         Args:
             client: The app's name, or part of it, in lower case, e.g. "symfonium".
@@ -987,10 +991,9 @@ class NavidromeLibrary:
         players = self._native("player")
         if not isinstance(players, list):
             raise ValueError("Navidrome's answer wasn't a list of players")
-        # Nova herself asks it something all the time, and tells it of no song.
         seen = [str(player.get("client") or player.get("name") or "").lower() for player in players
                 if isinstance(player, dict) and (_time_of(player.get("lastSeen")) or 0.0) >= songs[0]["played"]]
-        others = [name for name in seen if client not in name and name != CLIENT_NAME and not any(app in name for app in but)]
+        others = [name for name in seen if any(app in name for app in PLAYING_APPS) and not any(app in name for app in but)]
         return any(client in name for name in seen) and not others
 
     def _native(self, what: str, **params):
