@@ -461,10 +461,15 @@ class Switchboard(
     }
 
     /**
-     * A tap on the orb over another app: as on Nova's own screen it stops her while she speaks, and she listens. At any
-     * other time it is to [open] that screen, on Talk's thread.
+     * A tap on the orb over another app: as on Nova's own screen it stops her while she speaks, and she listens. While she
+     * listens or thinks it is to [open] that screen, on Talk's thread.
+     *
+     * It goes by what the glow shows, as he does. She may just have finished, and her screen over the map is the last
+     * thing he meant then. With no glow any more the tap was on its way as that ended, and is nothing.
      */
-    fun tapOver(open: () -> Unit) = onTalk { if (talk.speaks) tapped { open() } else open() }
+    fun tapOver(open: () -> Unit) = onTalk {
+        if (glow == Face.SPEAKING || talk.speaks) tapped { open() } else if (glow != null) open()
+    }
 
     /** Has [onGlow] told once more, if Nova still hears or speaks. What she thinks about for long may never come. */
     fun askGlow() = onTalk { if (face == Face.LISTENING || talk.speaks) glow?.let(onGlow) }

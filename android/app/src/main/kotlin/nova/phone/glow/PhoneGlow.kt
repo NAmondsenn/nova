@@ -51,6 +51,8 @@ class PhonePane(
     private var glow: GlowView? = null
     private var orb: OrbButton? = null
     private val there get() = listOfNotNull(glow, orb)
+
+    // Whether it is there or on its way, and not going.
     private var coming = false
 
     override fun show(face: Face): Boolean {
@@ -71,7 +73,9 @@ class PhonePane(
         glow = large
         val small = OrbButton(context).apply {
             alpha = 0f
-            setOnClickListener { tapped() }
+            // While it goes, a tap was meant for what it was a moment ago. The window takes it all the same: one which took
+            // none would, as opaque as this one is, have Android keep the touch from the map as well.
+            setOnClickListener { if (coming) tapped() }
         }
         windows.addView(small, orbPlace(density))
         orb = small
