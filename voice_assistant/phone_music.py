@@ -78,6 +78,8 @@ ELSEWHERE = 5.0
 # plays: he has gone on from the large one, which has them as well, as his liked songs may.
 MUCH_SMALLER = 3
 NEWEST = 4
+# And one is small beside the whole library if that is so many times larger.
+SMALL_BESIDE_ALL = 10
 
 # How far apart two lengths of one song may be, in seconds: Navidrome has whole ones.
 SAME_LENGTH = 2.5
@@ -919,7 +921,7 @@ class PhonePlayer(NavidromeChooser):
         if they came in its order, which goes on; or the smallest playlist, his liked songs among them, which has the song
         and the last ten on it, or fewer down to five, but for one; or, of a playlist he has just begun, the smallest with
         all he has heard since; or, if he has gone on from a playlist to another, that one, by three songs of it at least.
-        Else, unless he has gone on to something she can't tell, the whole library, if so many artists came that he shuffles that, or he usually does.
+        Else, unless he has gone on to something she can't tell, or to a playlist which is small beside it, the whole library, if so many artists came that he shuffles that, or he usually does.
         A playlist and the library go on shuffled, a playlist with what he has just heard last. Else songs like it.
         """
         # One more, as the song itself may be among them by now.
@@ -950,6 +952,9 @@ class PhonePlayer(NavidromeChooser):
         everything = playlists is not None and switched is None and (self._many_artists(heard[:MOST_LOOKED_AT]) if first is None
                                                 else self._usually_everything(heard, playlists))
         if everything:
+            small = self._if_asked("the size of the library", lambda: self._small_playlist(song, heard, playlists))
+            if small:
+                return self._after(song, self._unheard(small, song, just, shuffled=True)), BY_THE_PLAYLIST
             library = self._if_asked("songs from the whole library", lambda: self._whole_library(but=[song] + just))
             if library:
                 return self._after(song, library), BY_THE_LIBRARY
@@ -1097,6 +1102,15 @@ class PhonePlayer(NavidromeChooser):
     def _with_all(self, playlists: List[List[Dict]], song: Dict, last: List[Dict], but: int) -> List[List[Dict]]:
         """The playlists with a song on them, and those played last, but for so many."""
         return [songs for songs in playlists if self._holds(songs, song, [each["id"] for each in last], but)]
+
+    def _small_playlist(self, song: Dict, heard: List[Dict], playlists: List[List[Dict]]) -> List[Dict]:
+        """
+        The smallest playlist with this song and the last three on it, if it's so small beside the library that a shuffle of
+        everything would hardly give them: he has gone on to it from that, or from a few songs of this and that.
+        """
+        size = self.library_size() or 0
+        return min((songs for songs in self._with_all(playlists, song, heard[:NEWEST - 1], 0)
+                    if len(songs) * SMALL_BESIDE_ALL <= size), key=len, default=[])
 
     def _switched(self, song: Dict, heard: List[Dict], playlists: List[List[Dict]]) -> Optional[List[Dict]]:
         """

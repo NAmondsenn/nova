@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from voice_assistant.actions import Action, Choice
 from voice_assistant.music import MusicStays
@@ -31,6 +31,10 @@ GOES_ON_WITHIN = 2.0
 WAITS_FOR = 120
 # How long after a phone's music has gone elsewhere it may still be given back to it, in seconds.
 GIVES_BACK_WITHIN = 60
+# How long a satellite whose link had gone as its music moved to a phone is remembered, in seconds, and how long after it is
+# back it is looked at: it may go on with that music by itself, as a laptop does which was shut.
+REMEMBERED_FOR = 300
+COMES_BACK_WITHIN = 15
 
 NO_MUSIC_TO_MOVE = "There's no music to move."
 
@@ -87,6 +91,8 @@ class PhoneMoves:
         self._say = say
         self._came_from = came_from
         self._waiting: Optional[_Waiting] = None
+        # The music which moved from each satellite that had gone by then: its songs' ids, and until when that counts.
+        self._left: Dict[str, Tuple[Set[str], float]] = {}
 
     def which(self, sessions: List, places: Dict[str, Tuple[Optional[str], List[str]]], to: str) -> Dict:
         """Asks which music is meant, of the sessions which play."""
@@ -155,6 +161,8 @@ class PhoneMoves:
             return stays
         said = f"Moved to {there}." if self._stopped(source) else f"It's on {there} now, but I couldn't stop it on {here}."
         paused.update(at=time.monotonic(), uses=source.music_player.uses())
+        # Whatever left there before, this is music he asked for.
+        self._left.pop(target.satellite.name, None)
         self._moved(source, target)
         return {"success": True, "message": f"{said} {state['say']}" if state.get("say") else said}
 
@@ -238,15 +246,56 @@ class PhoneMoves:
             if taken["message"]:
                 self._say(spoken_at, taken["message"])
             return
-        if played and player.is_paused():
+        # Its link may have dropped and be back since, with another player, which is the one that sounds.
+        giver = self._session_for(source.satellite.name)
+        if played and giver is not None and giver.music_player.is_paused():
             # He has said pause there since, or pressed it: it's to be quiet, and stays where it was. One which has gone,
             # as a laptop does which is shut, hasn't been paused.
             target.music_player.pause()
             return
-        if not self._stopped(source):
+        if giver is not source:
+            self.remember(source.satellite.name, [song.get("id") for song in state["queue"]])
+        if giver is not None and not self._stopped(giver):
             self._say(spoken_at, f"It's on {self._spoken_name(name)} now, but I couldn't stop it on "
                                  f"{self._spoken_name(source.satellite.name)}.")
         self._moved(source, target)
+        if giver is not None and giver is not source:
+            # What was kept for it as its link went may only be about to go on.
+            self.came_back(giver)
+
+    def remember(self, name: str, song_ids: List[str]):
+        """Notes the music which moved to a phone from a satellite which had gone, which so was never told to stop."""
+        self._left[name] = set(song_ids), time.monotonic() + REMEMBERED_FOR
+
+    def came_back(self, session):
+        """
+        A satellite has connected. If its music moved to a phone while it was gone, and it goes on with that by itself, it is
+        paused there, by a thread which looks at it for a while. Not once he has asked for music there.
+
+        Args:
+            session: Its session.
+        """
+        name, player = session.satellite.name, session.music_player
+        left = self._left.get(name)
+        if left is None or not hasattr(player, "let_go"):
+            return
+        asked = player.asks
+
+        def look():
+            until = min(left[1], time.monotonic() + COMES_BACK_WITHIN)
+            while time.monotonic() < until and player.asks == asked and self._left.get(name) is left:
+                now = player.now_at()
+                if now is not None and now[2] and now[0] in left[0]:
+                    self._stopped(session)
+                    break
+                if not session.satellite.connected:
+                    # Gone again, so it's looked at when it is back.
+                    return
+                time.sleep(0.05)
+            if self._left.get(name) is left:
+                del self._left[name]
+
+        threading.Thread(target=look, daemon=True, name="came-back").start()
 
     @staticmethod
     def _let_it_go_on(player):

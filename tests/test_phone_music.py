@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
+from voice_assistant import brain as brain_module
 from voice_assistant import feishin, network, phone_moves, phone_music
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.brain import Brain
@@ -47,8 +48,8 @@ def ids(*numbers):
 
 
 class Answer:
-    def __init__(self, body, status=200):
-        self.body, self.status_code, self.headers = body, status, {}
+    def __init__(self, body, status=200, headers=None):
+        self.body, self.status_code, self.headers = body, status, headers or {}
 
     def json(self):
         return self.body
@@ -65,6 +66,8 @@ class PretendNavidrome:
         self.songs = {each["id"]: each for each in songs}
         self.now = now
         self.playlists, self.liked, self.similar = {}, [], []
+        # The players it has seen - see _phones_in_navidrome - and what happens as it's asked for them.
+        self.players, self.answers_players = [], lambda: None
         # The queue Feishin keeps there.
         self.kept = []
         # What was played, the last one first, as (id, seconds ago), and what Symfonium said that it plays.
@@ -97,15 +100,22 @@ class PretendNavidrome:
         if self.down:
             raise requests.ConnectionError("down")
         params = dict(params or {})
+        if url.endswith("/api/player"):
+            self.asked.append("player")
+            self.answers_players()
+            return Answer([{**each, "lastSeen": datetime.fromtimestamp(self.now() - each["seen"], timezone.utc).isoformat()}
+                           for each in self.players])
         if "/api/" in url:
-            assert url.endswith("/api/song") and params["_sort"] == "play_date" and params["_order"] == "DESC"
+            assert url.endswith("/api/song") and (params.get("_sort"), params.get("_order")) in (
+                ("play_date", "DESC"), (None, None))
             self.asked.append("song")
             seen, found = set(), []
             for song_id, at in self.played:
                 if song_id not in seen:
                     seen.add(song_id)
                     found.append({**self.songs[song_id], "playDate": datetime.fromtimestamp(at, timezone.utc).isoformat()})
-            return Answer((found + [{"id": "never", "title": "Never Played"}])[:params["_end"]])
+            return Answer((found + [{"id": "never", "title": "Never Played"}])[:params["_end"]],
+                          headers={"X-Total-Count": str(len(self.songs))})
         endpoint = url.rsplit("/rest/", 1)[1]
         self.asked.append(endpoint)
         body = getattr(self, f"_{endpoint}")(params)
@@ -478,7 +488,7 @@ class House:
     def settle(self):
         """Waits until whatever is on its way to the phone has come to something."""
         for thread in threading.enumerate():
-            if thread.name in ("to-the-phone", "phone-music", "music-phone", "give-back"):
+            if thread.name in ("to-the-phone", "phone-music", "music-phone", "give-back", "came-back"):
                 thread.join(10)
                 assert not thread.is_alive(), "a move which goes on for ever"
 
@@ -493,6 +503,7 @@ def house(tmp_path, monkeypatch):
     made = House(tmp_path)
     monkeypatch.setattr(feishin, "STARTS_WITHIN", 0.3)
     monkeypatch.setattr(feishin, "QUIET_WITHIN", 0.3)
+    monkeypatch.setattr(phone_moves, "COMES_BACK_WITHIN", 0.3)
     monkeypatch.setattr(phone_music, "_sleep", lambda seconds: setattr(made.now, "now", made.now.now + seconds))
     yield made
     for session in made.sessions.values():
@@ -1452,6 +1463,118 @@ def test_a_phone_paused_before_nova_was_opened_has_its_real_time(house, monkeypa
     assert house.says("bedroom", "Move the music here.").startswith("Moved to the Pi.")
     _until(lambda: speaker.started)
     assert speaker.started[0].song[0]["id"] == ("s1" if whose == "pc" else "s200")
+
+
+def _linked_again(house, plays=True):
+    """The PC's link has dropped and is back. Its Feishin has played on meanwhile, or is paused."""
+    old = house.sessions["pc"].satellite
+    house.sessions["pc"].music_player.close()
+    old.connected = False
+    pc = house.pc()
+    pc.plays(old.queue, old.index, old.place(), playing=plays)
+    return pc
+
+
+def test_the_pcs_link_drops_and_is_back_before_the_phone_begins(house):
+    pc, phone = house.pc(), house.phone()
+    pc.plays(ids(1, 2, 3), at=30.0)
+    phone.meanwhile = lambda: _linked_again(house)
+    house.says("pc", "Move this to my phone.")
+    assert house.sounding() == ["phone"] and phone.playing and house.said == []
+
+
+@pytest.mark.parametrize("does, there", [
+    ("goes on by itself", ["phone"]), ("other music", ["pc", "phone"]), ("too late", ["pc", "phone"]), ("he asked", ["pc", "phone"])])
+def test_a_laptop_opened_again_which_goes_on_with_the_music_that_moved_is_paused(house, monkeypatch, does, there):
+    pc, phone = house.pc(), house.phone()
+    pc.plays(ids(1, 2, 3), at=30.0)
+    phone.meanwhile = lambda: setattr(pc, "connected", False)
+    house.says("pc", "Move this to my phone.")
+    house.now.now += 60
+    if does == "too late":
+        monkeypatch.setattr(phone_moves, "REMEMBERED_FOR", -1)
+        house.phone_moves.remember("pc", ids(1, 2, 3))
+    back = _linked_again(house)
+    if does == "other music":
+        back.plays(ids(200, 201))
+    if does == "he asked":
+        back.set(playing=False)
+    house.phone_moves.came_back(house.sessions["pc"])
+    if does == "he asked":
+        house.player("pc").play()
+    house.settle()
+    assert sorted(house.sounding()) == there and phone.playing
+
+
+def _phones_in_navidrome(house, seen):
+    """The players Navidrome has seen, by the app and how many minutes ago."""
+    house.navidrome.players = [{"client": client, "name": f"{client} [somewhere]", "username": "nova", "seen": ago * 60}
+                               for client, ago in seen]
+
+
+@pytest.mark.parametrize("seen, played, paused, waits", [
+    # He has listened on the phone on his way, and the Pi's queue is of three days ago. The PC was on in the morning.
+    ([("Symfonium", 5), ("nova", 0), ("Feishin", 400)], 10, 3 * 24 * 60, True),
+    # There is none on the Pi at all.
+    ([("Symfonium", 5)], 10, None, True),
+    # It was a computer which played last, or it can't be told, or it's hours ago, or the Pi had just played.
+    ([("Symfonium", 500), ("Feishin", 5)], 10, 3 * 24 * 60, False), ([("Symfonium", 5), ("Feishin", 5)], 10, 3 * 24 * 60, False),
+    ([("Symfonium", 190)], 200, 3 * 24 * 60, False), ([("Symfonium", 5)], 10, 30, False)])
+def test_home_with_nova_closed_on_the_phone_the_old_queue_isnt_started(house, monkeypatch, seen, played, paused, waits):
+    if paused is None:
+        speaker = house.pi(monkeypatch)
+    else:
+        speaker = _on_the_pi(house, monkeypatch, 1, 2, 3)
+        house.says("bedroom", "Pause.")
+        house.now.now += paused * 60
+    house.navidrome.played = [("s200", house.now.now - played * 60)]
+    _phones_in_navidrome(house, seen)
+    monkeypatch.setattr(brain_module, "time", SimpleNamespace(time=lambda: house.now.now))
+    reply = house.says("bedroom", "Move it to the Pi.")
+    assert reply == ("Open Nova on your phone first, then ask me again." if waits else "")
+    if speaker.started:
+        assert speaker.started[0].paused is waits
+        # "Play" there is the Pi's own queue, as ever.
+        assert house.player("bedroom").play()["success"] and not speaker.started[0].paused
+
+
+def test_a_navidrome_which_doesnt_say_who_played_leaves_it_as_it_was(house, monkeypatch):
+    speaker = _on_the_pi(house, monkeypatch, 1, 2, 3)
+    house.says("bedroom", "Pause.")
+    house.now.now += 3 * 24 * 3600
+    house.navidrome.played = [("s200", house.now.now - 600)]
+    slow = threading.Event()
+    monkeypatch.setattr(brain_module, "WHO_PLAYED_WITHIN", 0.2)
+    house.navidrome.answers_players = lambda: slow.wait(20)
+    began = time.monotonic()
+    assert house.says("bedroom", "Move it to the Pi.") == "" and not speaker.started[0].paused
+    assert time.monotonic() - began < 5
+    slow.set()
+
+
+def test_with_a_phone_linked_or_the_source_named_navidrome_isnt_asked_who_played(house, monkeypatch):
+    _on_the_pi(house, monkeypatch, 1, 2, 3)
+    house.says("bedroom", "Pause.")
+    house.now.now += 3 * 24 * 3600
+    house.navidrome.played = [("s200", house.now.now - 600)]
+    _phones_in_navidrome(house, [("Symfonium", 5)])
+    pc = house.pc()
+    assert house.says("bedroom", "Move the music from the Pi to the PC.") == "Moved to the PC."
+    assert pc.playing and "player" not in house.navidrome.asked
+
+
+@pytest.mark.parametrize("size, known", [(60, True), (120, False)])
+def test_a_small_playlist_begun_after_a_shuffle_of_everything_is_told_from_it(house, size, known):
+    _many_artists(house)
+    house.navidrome.by_chance = ids(500, 501)
+    house.navidrome.liked = ids(*range(1, 400, 3))
+    house.navidrome.playlist("Gym", ids(*range(1, 1 + size)))
+    # Seven from all over the library, and then three of Gym before this one.
+    house.navidrome.play(*ids(*range(400, 420), 7, 12, 30))
+    phone, pc = house.phone(), house.pc()
+    phone.plays(ids(31))
+    assert house.says("phone", "Move this to my PC.") == "Moved to the PC."
+    assert (set(pc.queue) == set(ids(*range(1, 1 + size)))) is known and ("s500" in pc.queue) is not known
 
 
 # Which music

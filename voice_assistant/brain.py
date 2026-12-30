@@ -53,6 +53,7 @@ from voice_assistant.displays import Displays
 from voice_assistant.downloads import PHONE, Downloads
 from voice_assistant.drive_messages import DriveMessages
 from voice_assistant.driving import Driving
+from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.following import FollowWatcher
 from voice_assistant.football import Football
 from voice_assistant.football_watch import FootballChoices, FootballWatcher, user_home
@@ -73,6 +74,7 @@ from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
 from voice_assistant.music_resume import MusicResume
 from voice_assistant.music_search import Board, MusicSearch
+from voice_assistant.navidrome import NavidromeLibrary
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.helper import Helper
@@ -84,7 +86,7 @@ from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.passkeys import PasskeyStore
 from voice_assistant.pc import PCPower
 from voice_assistant.phone_moves import NO_MUSIC_TO_MOVE, PhoneMoves
-from voice_assistant.phone_music import FromNova
+from voice_assistant.phone_music import SYMFONIUM, FromNova
 from voice_assistant.plans import Plans
 from voice_assistant.playlist_changes import PlaylistChanges
 from voice_assistant.protocol import ProtocolError, Refused, admit
@@ -257,6 +259,15 @@ def _speech_to_text(config, tts: TextToSpeech):
     return NemotronSpeechToText(nemotron, please=make_please(tts), fallback=fallback)
 
 
+# Said when the music he most likely means is on his phone, where Nova is closed.
+OPEN_FIRST = "Open Nova on your phone first, then ask me again."
+# That is so only if what is paused at home is older than this, and something was heard on the phone within this, both in
+# seconds - and Navidrome has said so within the last.
+HEARD_LATELY = 3600
+PHONE_HEARD_WITHIN = 3 * 3600
+WHO_PLAYED_WITHIN = 2.0
+
+
 def _is_playing(session: Session) -> bool:
     """Whether a session's music is playing - not for a player which can't say, as Spotify's can't."""
     asked = getattr(session.music_player, "is_playing", None)
@@ -354,8 +365,46 @@ def _music_to_move(brain: "Brain", spoken_at: str, to: str, to_said: str, said: 
         if here is not None or len(others) == 1:
             return here or others[0]
         return brain.phone_moves.which(others, brain._named_satellites(), to_said)
-    return ((None if playing else _heard_last(spoken_at, everyone))
-            or _music_source(brain.room_sessions(spoken_at), everyone))
+    found = ((None if playing else _heard_last(spoken_at, everyone))
+             or _music_source(brain.room_sessions(spoken_at), everyone))
+    if not playing and brain.rooms.machine(to) != "phone" and _phone_heard_since(brain, found, everyone):
+        # With none to move there was none either, which has a play on another satellite start some there all the same.
+        return {"success": False, "message": OPEN_FIRST, **({} if found is not None else {"nothing_to_move": True})}
+    return found
+
+
+def _phone_heard_since(brain: "Brain", found: Optional[Session], everyone: List[Session]) -> bool:
+    """
+    Whether music was heard on a phone lately on which Nova is closed, and what would be moved is older: he has come home,
+    and means that, not a queue the Pi has had for days. Navidrome tells, within WHO_PLAYED_WITHIN, or it's as if not.
+
+    Args:
+        brain: The brain.
+        found: The session of the paused music which would be moved, or None for none.
+        everyone: Every connected session.
+    """
+    players = [session.music_player for session in everyone]
+    library = next((player for player in players if isinstance(player, NavidromeLibrary)), None)
+    if library is None or any(brain.rooms.machine(session.satellite.name) == "phone" for session in everyone) \
+            or not any(brain.rooms.machine(name) == "phone" for name in brain.satellites()):
+        return False
+    heard = getattr(found.music_player, "last_heard", lambda: None)() if found is not None else None
+    if heard is not None and found.music_player._clock() - heard <= HEARD_LATELY:
+        return False
+    # A computer's Feishin which is linked is heard by Nova herself, and wasn't it.
+    linked = [player.name.lower() for player in players if isinstance(player, FeishinPlayer)]
+    said: List[bool] = []
+
+    def ask():
+        try:
+            said.append(library.last_heard_on(SYMFONIUM, time.time() - PHONE_HEARD_WITHIN, linked))
+        except Exception as e:
+            logger.info(f"Navidrome couldn't be asked where music was heard last: {type(e).__name__}")
+
+    asking = threading.Thread(target=ask, daemon=True, name="who-played")
+    asking.start()
+    asking.join(WHO_PLAYED_WITHIN)
+    return bool(said and said[0])
 
 
 def _skipped_message(skipped: List[Dict], where: str) -> str:
@@ -1617,9 +1666,8 @@ class Brain:
 
     def _note_where_from(self, name: str) -> None:
         self.music_came_from = name
-        if self.session_for(name) is None:
-            # It went as its music did, so that was kept for it, and isn't to begin there as well once it's back.
-            self.music_resume.let_go(name)
+        # If its link went as its music did, that was kept for it, and isn't to begin there as well once it's back.
+        self.music_resume.let_go(name)
 
     def could_move_back(self) -> bool:
         """Whether music has been moved and some plays now, so that "move it back" is about that."""
@@ -2457,6 +2505,8 @@ class Brain:
             # On a thread of its own, as a move which waited for this phone may take a while.
             threading.Thread(target=self.phone_moves.linked, args=(session,), daemon=True,
                              name=f"music-{satellite.name}").start()
+        else:
+            self.phone_moves.came_back(session)
         return True
 
     def _let_go_of_music_not_to_carry_on(self, satellite: RemoteSatellite) -> None:

@@ -24,7 +24,7 @@ import threading
 import time
 import unicodedata
 from datetime import datetime, timezone
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
 import numpy as np
@@ -962,9 +962,44 @@ class NavidromeLibrary:
             self._native_token = None
             return self._native_sign_in()
 
-    def _native(self, what: str, **params):
+    def library_size(self) -> Optional[int]:
+        """How many songs the library has, or None if Navidrome doesn't say. Raises as _native does."""
+        # As the pages of Navidrome's own site have it, beside the first song.
+        said = self._native_answer("song", _start=0, _end=1).headers.get("X-Total-Count") or ""
+        return int(said) if said.isdecimal() else None
+
+    def last_heard_on(self, client: str, since: float, but: Sequence[str] = ()) -> bool:
         """
-        What Navidrome's own API answers, as its JSON says it.
+        Whether it was in this app that a song was heard last, since a time. Navidrome doesn't keep which app a song was
+        played in, only when each app was last heard of: so it was that one if no other was since the song began.
+
+        Args:
+            client: The app's name, or part of it, in lower case, e.g. "symfonium".
+            since: The time, in seconds since the epoch.
+            but: Other apps, named so, which are known not to have been it.
+
+        Raises:
+            As _native does.
+        """
+        songs = self.last_played(1)
+        if not songs or songs[0]["played"] < since:
+            return False
+        players = self._native("player")
+        if not isinstance(players, list):
+            raise ValueError("Navidrome's answer wasn't a list of players")
+        # Nova herself asks it something all the time, and tells it of no song.
+        seen = [str(player.get("client") or player.get("name") or "").lower() for player in players
+                if isinstance(player, dict) and (_time_of(player.get("lastSeen")) or 0.0) >= songs[0]["played"]]
+        others = [name for name in seen if client not in name and name != CLIENT_NAME and not any(app in name for app in but)]
+        return any(client in name for name in seen) and not others
+
+    def _native(self, what: str, **params):
+        """What Navidrome's own API answers, as its JSON says it - see _native_answer."""
+        return self._native_answer(what, **params).json()
+
+    def _native_answer(self, what: str, **params) -> requests.Response:
+        """
+        Navidrome's own API's answer.
 
         Args:
             what: The path under /api/, with anything from outside in it quoted.
@@ -988,7 +1023,7 @@ class NavidromeLibrary:
                 break
             refused = token
         response.raise_for_status()
-        return response.json()
+        return response
 
     def last_played(self, most: int) -> List[Dict]:
         """
@@ -1243,6 +1278,9 @@ class NavidromeChooser(NavidromeLibrary):
     player, or another one which plays Navidrome's songs. It reads the covers and the playlists'
     names either one shows, too.
     """
+
+    # How often music was asked of it, for telling what it plays by itself - see PhoneMoves.came_back.
+    asks = 0
 
     def _find_song(self, query: str, offering: bool = False) -> Tuple[List[Dict], str]:
         """
@@ -1626,6 +1664,7 @@ class NavidromePlayer(NavidromeChooser):
             Dict with 'success' and a 'message' - silent when carrying on, since the
             music coming back says so.
         """
+        self.asks += 1
         try:
             if not query:
                 with self._lock:
@@ -1658,6 +1697,7 @@ class NavidromePlayer(NavidromeChooser):
             playlist_id: Play only the playlist of this id - Nova's own New Music, as it recorded
                 the id when it made it - and say it's missing if it's gone, not look by name.
         """
+        self.asks += 1
         try:
             songs, said = self.playlist_songs(name, exact, playlist_id)
         except (requests.RequestException, NavidromeError, ValueError) as e:

@@ -185,6 +185,7 @@ class FeishinPlayer(NavidromeChooser):
         Returns:
             Dict with 'success' and a 'message', as NavidromePlayer.play's.
         """
+        self.asks += 1
         if not query:
             state = self._state()
             # Closed, Feishin is opened and carries on with the queue it kept.
@@ -218,6 +219,7 @@ class FeishinPlayer(NavidromeChooser):
         """
         Plays one of the user's playlists in Feishin, shuffled - as NavidromePlayer.play_playlist.
         """
+        self.asks += 1
         try:
             songs, said = self.playlist_songs(name, exact, playlist_id)
         except (requests.RequestException, NavidromeError, ValueError) as e:

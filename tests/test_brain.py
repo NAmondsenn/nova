@@ -1397,13 +1397,13 @@ def test_music_moved_to_a_phone_which_isnt_there_waits_for_nova_to_be_opened_on_
     assert moving.moved() == [] and playing.playing
 
 
-@pytest.mark.parametrize("gone", [True, False])
-def test_music_of_a_computer_which_went_as_it_moved_isnt_carried_on_there_as_well(moving, gone):
-    if not gone:
+@pytest.mark.parametrize("back", [True, False])
+def test_music_of_a_computer_which_went_as_it_moved_isnt_carried_on_there_as_well(moving, back):
+    if back:
         moving.add("pc")
     moving.brain.music_resume.keep("pc", {"queue": []}, dropped=True)
     moving.brain._note_where_from("pc")
-    assert (moving.brain.music_resume.take("pc") is None) is gone and moving.brain.music_came_from == "pc"
+    assert moving.brain.music_resume.take("pc") is None and moving.brain.music_came_from == "pc"
 
 
 def test_a_phone_is_asked_what_plays_on_it_as_it_connects_and_no_other_satellite_is(brain, connect, passwords, monkeypatch):
