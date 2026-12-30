@@ -21,6 +21,7 @@ import secrets
 import subprocess
 import tempfile
 import threading
+import time
 import unicodedata
 from datetime import datetime, timezone
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
@@ -416,10 +417,10 @@ def _arrived(item: Dict) -> Optional[float]:
 def _time_of(said) -> Optional[float]:
     """A time as Navidrome writes it, in seconds since the epoch, or None if it is none - see _arrived."""
     try:
-        time = datetime.fromisoformat(FRACTION.sub("", str(said or "")).replace("Z", "+00:00"))
+        at = datetime.fromisoformat(FRACTION.sub("", str(said or "")).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return (time if time.tzinfo else time.replace(tzinfo=timezone.utc)).timestamp()
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
 
 
 def goes_on_from(state: Dict) -> Tuple[int, float]:
@@ -1563,6 +1564,9 @@ class NavidromePlayer(NavidromeChooser):
         # Set as another player has its music now (let_go), until it plays again: the queue is kept, but it's no
         # longer the music of the house - see has_music.
         self._moved_away = False
+        # When it was last paused after it had played, by the clock, for which music was heard last - see last_heard.
+        self._clock = time.monotonic
+        self._last_heard: Optional[float] = None
         # The last cover fetched, by its id, so the settings page only has it fetched
         # once a song - see _cover_art.
         self._cover: Optional[Tuple[str, Tuple[bytes, str]]] = None
@@ -1933,6 +1937,16 @@ class NavidromePlayer(NavidromeChooser):
         with self._lock:
             return self.has_music() and (self._resume_after if self._talking else not self._paused)
 
+    def is_paused(self) -> bool:
+        """Whether there's music which was asked to pause - not for one whose satellite has gone, which has none."""
+        with self._lock:
+            return self.has_music() and not self.goes_on()
+
+    def last_heard(self) -> Optional[float]:
+        """When this music was last heard, by the clock all players go by, or None if it never was."""
+        with self._lock:
+            return self._clock() if self.is_playing() else self._last_heard
+
     def take_over(self, state: Dict) -> Dict:
         """
         Plays what another player handed over, from the same place - as _start does, so
@@ -1960,6 +1974,9 @@ class NavidromePlayer(NavidromeChooser):
     # Playing the queue - called with the lock held
 
     def _set_paused(self, paused: bool):
+        if paused and not self._paused and self._index < len(self._queue):
+            # Not again for music which was paused already, or a word said to Nova would make an old queue look new.
+            self._last_heard = self._clock()
         self._paused = paused
         if not paused:
             self._moved_away = False

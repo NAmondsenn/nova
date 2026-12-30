@@ -70,6 +70,15 @@ RETRY_SONG_AFTER = 60.0
 # Player.kt. The next move to it waits for that, or the last one's songs could take the place of this one's.
 LANDS = 5.0
 
+# How far from where it was a phone's song may be shown and still be what was left there as its music went elsewhere, in
+# seconds. Further off, he has played it since.
+ELSEWHERE = 5.0
+
+# A playlist so many times smaller than another goes before it, if the newest songs are on it, this many with the one which
+# plays: he has gone on from the large one, which has them as well, as his liked songs may.
+MUCH_SMALLER = 3
+NEWEST = 4
+
 # How far apart two lengths of one song may be, in seconds: Navidrome has whole ones.
 SAME_LENGTH = 2.5
 # How near its end a song is let run out on the phone by itself, in seconds, rather than being skipped there.
@@ -92,6 +101,7 @@ STILL_CANT_SEE = "I still can't see what plays on your phone."
 NOT_IN_LIBRARY = "What's on your phone isn't in your library, so I can't move it."
 LIKE_IT = "I couldn't tell which playlist it was, so I'll carry on with songs like it."
 ANY_SONG = "I couldn't tell in time which playlist it was, so I'll carry on with anything from your library."
+NOTHING_AFTER = "I couldn't find anything to go on with, so it's only this song."
 NOT_THERE = "I can't change that on your phone. Symfonium has a button for it."
 NO_VOLUME = "I can't change how loud your phone's music is. The buttons on its side do."
 
@@ -126,13 +136,16 @@ class _Phone:
             the name of the one it is from, if it is one. "left", once something else played there.
         last_played: When it was last heard playing music, by the player's clock, or None.
         was_playing: Whether it was, as it was last heard.
-        moved_away: Whether its music went elsewhere since it last played.
+        moved_away: What went elsewhere from there, by its title and how far into it that was, in seconds, or None once
+            something else is there, or it has played again.
+        uses: How often something was done with the music there, by the user or for him.
         landed: Until when what it was last sent may still begin there, by the player's clock.
     """
     sent: Optional[Dict] = None
     last_played: Optional[float] = None
     was_playing: bool = False
-    moved_away: bool = False
+    moved_away: Optional[Tuple[str, float]] = None
+    uses: int = 0
     landed: float = 0.0
 
 
@@ -265,10 +278,19 @@ class PhonePlayer(NavidromeChooser):
     def _heard(self, name: str, player: Dict):
         playing, phone = self._is_music(player) and player["playing"], self._phone
         with self._lock:
-            if playing or phone.was_playing:
+            if not playing and self._is_music(player) and "paused_for" in player:
+                # It may have been paused with Nova closed, long before this is heard.
+                phone.last_played = self._clock() - player["paused_for"] / 1000
+            elif playing or phone.was_playing:
                 phone.last_played = self._clock()
             if playing and (self._first or not phone.was_playing):
-                phone.moved_away = False
+                phone.moved_away = None
+                phone.uses += 1
+            elif phone.moved_away is not None and self._is_music(player) and (
+                    _plain(player["title"]) != phone.moved_away[0]
+                    or abs(self._place(player) - phone.moved_away[1]) > ELSEWHERE):
+                # He has played something there since, with Nova closed.
+                phone.moved_away = None
             phone.was_playing, self._first = playing, False
         # Another app's is no sign of it: what he listens to goes on after a video.
         if self._is_music(player):
@@ -316,6 +338,7 @@ class PhonePlayer(NavidromeChooser):
 
     def play(self, query: Optional[str] = None, search_type: Optional[str] = None, offering: bool = False) -> Dict:
         """Plays something on the phone, or carries on with what it has - as NavidromePlayer.play."""
+        self._used()
         if not query:
             player = self._player(asking=True)
             if player is None:
@@ -336,6 +359,7 @@ class PhonePlayer(NavidromeChooser):
 
     def play_playlist(self, name: str, exact: bool = False, playlist_id: Optional[str] = None) -> Dict:
         """Plays one of the user's playlists on the phone, shuffled - as NavidromePlayer.play_playlist."""
+        self._used()
         try:
             songs, said = self.playlist_songs(name, exact, playlist_id)
         except NAVIDROME_FAILURES as e:
@@ -462,6 +486,7 @@ class PhonePlayer(NavidromeChooser):
 
     def pause(self) -> Dict:
         """Pauses the phone's music, whatever plays it, and keeps music which was still to begin there from it."""
+        self._used()
         with self._lock:
             # Nor is music which is still on its way there wanted.
             self._kept = self._wanted = None
@@ -599,13 +624,30 @@ class PhonePlayer(NavidromeChooser):
         if not self._is_music(player):
             return False
         with self._lock:
-            if phone.moved_away:
+            if phone.moved_away is not None:
                 return False
             return player["playing"] or (phone.last_played is not None and self._clock() - phone.last_played <= FRESH)
 
+    def _used(self):
+        with self._lock:
+            self._phone.uses += 1
+
+    def uses(self) -> int:
+        """How often something was done with the music there, for telling whether anything was since."""
+        return self._phone.uses
+
+    def last_heard(self) -> Optional[float]:
+        """When the phone's music was last heard, as NavidromePlayer.last_heard has it."""
+        return self._clock() if self.is_playing() else self._phone.last_played
+
+    def is_paused(self) -> bool:
+        """Whether the phone says it has music which is paused."""
+        player = self._player()
+        return self._is_music(player) and not player["playing"]
+
     def can_be_carried_on(self) -> bool:
         """Whether the phone has music for whoever has it in his hand: however old, unless it was moved away since."""
-        return self._is_music(self._player()) and not self._phone.moved_away
+        return self._is_music(self._player()) and self._phone.moved_away is None
 
     def is_playing(self) -> bool:
         player = self._player()
@@ -653,16 +695,18 @@ class PhonePlayer(NavidromeChooser):
         if not self._is_music(player):
             return None
         try:
-            song = self._look_up(player)
+            song, state, why = self._what_follows(lambda: self._look_up(player),
+                                                  time.time() - self._place(player) if player["playing"] else None)
         except NAVIDROME_FAILURES as e:
             raise MusicStays(self._failure_message(e)) from None
         if song is None:
             raise MusicStays(NOT_IN_LIBRARY)
         self._moving = song
-        state, why = self._what_follows(song, time.time() - self._place(player) if player["playing"] else None)
         logger.info(f"What follows the phone's song is known by {why}: {len(state['queue']) - state['index'] - 1} songs")
         state = {**state, "position": self._place(player), "now_at": self.now_at}
         say = {BY_LIKENESS: LIKE_IT, BY_NO_TIME: ANY_SONG}.get(why)
+        if say and state["index"] + 1 >= len(state["queue"]):
+            say = NOTHING_AFTER
         return {**state, "say": say} if say else state
 
     def let_go(self):
@@ -676,12 +720,14 @@ class PhonePlayer(NavidromeChooser):
         if self._tell("pause", nothing="") and self._tell("pause", nothing=""):
             raise RuntimeError("the phone's music couldn't be paused as it moved")
         with self._lock:
-            self._phone.moved_away, self._interrupted = True, False
+            player = self.satellite.player
+            self._phone.moved_away = (_plain(player["title"]), self._place(player)) if self._is_music(player) else None
+            self._interrupted = False
 
     def take_back(self) -> Optional[str]:
         """Has the phone's music go on again, as the other player didn't start it. What to say if it doesn't, or None."""
         with self._lock:
-            self._phone.moved_away = False
+            self._phone.moved_away = None
         return self._tell("play")
 
     def why_not(self) -> Optional[str]:
@@ -814,39 +860,50 @@ class PhonePlayer(NavidromeChooser):
             return abs(song["duration"] - player["duration"] / 1000) <= SAME_LENGTH
         return not player["artist"] or artist_likeness(song.get("artist") or "", player["artist"]) > 0
 
-    def _what_follows(self, song: Dict, began: Optional[float] = None) -> Tuple[Dict, str]:
+    def _what_follows(self, find: Callable[[], Optional[Dict]], began: Optional[float] = None
+                      ) -> Tuple[Optional[Dict], Dict, str]:
         """
-        Works out what comes after the phone's song, which its player doesn't show, within LONGEST_LOOK: see _work_out. If
-        that takes longer it's the whole library, by chance.
+        Finds the phone's song in the library, and works out what comes after it, which its player doesn't show, all of it
+        within LONGEST_LOOK: see _work_out. If only the first is done by then it's the whole library, by chance.
 
         Args:
-            song: The song, as Navidrome describes it.
+            find: Finds the song, as Navidrome describes it, or gives None for one the library hasn't got.
             began: When it began, in seconds since the epoch, or None for music which is paused.
 
         Returns:
-            The music as NavidromePlayer.handing_over gives it, and what it is known by, one of the names beginning BY_.
+            The song, or None, the music as NavidromePlayer.handing_over gives it, and what it is known by, one of the names
+            beginning BY_.
+
+        Raises:
+            NAVIDROME_FAILURES: Navidrome couldn't be asked for the song, or not in time.
         """
+        songs: List[Optional[Dict]] = []
         found: List[Tuple[Dict, str]] = []
+        failed: List[Exception] = []
 
         def work():
             try:
-                found.append(self._work_out(song, began))
+                songs.append(find())
+                if songs[0] is not None:
+                    found.append(self._work_out(songs[0], began))
             except Exception as e:
-                logger.warning(f"Couldn't work out what follows the phone's song: {type(e).__name__}")
+                failed.append(e)
+                logger.warning(f"Couldn't work out what the phone plays: {type(e).__name__}")
 
         # On a thread of its own, as each of many questions to Navidrome may take its time.
         looking = threading.Thread(target=work, daemon=True, name="what-follows")
         looking.start()
         looking.join(LONGEST_LOOK)
+        if not songs:
+            raise failed[0] if failed and isinstance(failed[0], NAVIDROME_FAILURES) else requests.Timeout()
+        song = songs[0]
+        if song is None:
+            return None, {}, ""
         if found:
-            return found[0]
+            return song, *found[0]
         logger.warning("What follows the phone's song wasn't known in time")
-        try:
-            songs = self._whole_library(LAST_LOOK)
-        except NAVIDROME_FAILURES as e:
-            self._log_unasked("songs from the whole library", e)
-            songs = []
-        return self._after(song, [each for each in songs if each.get("id") != song["id"]]), BY_NO_TIME
+        library = self._if_asked("songs from the whole library", lambda: self._whole_library(LAST_LOOK, but=[song])) or []
+        return song, self._after(song, library), BY_NO_TIME
 
     @staticmethod
     def _after(song: Dict, after: List[Dict]) -> Dict:
@@ -861,8 +918,9 @@ class PhonePlayer(NavidromeChooser):
         What Nova sent there, if that is still what plays: its own order goes on. Else, by the songs played last: an album,
         if they came in its order, which goes on; or the smallest playlist, his liked songs among them, which has the song
         and the last ten on it, or fewer down to five, but for one; or, of a playlist he has just begun, the smallest with
-        all he has heard since. Else the whole library, if so many artists came that he shuffles that, or he usually does.
-        A playlist and the library go on shuffled, without what he has just heard. Else songs like it.
+        all he has heard since; or, if he has gone on from a playlist to another, that one, by three songs of it at least.
+        Else, unless he has gone on to something she can't tell, the whole library, if so many artists came that he shuffles that, or he usually does.
+        A playlist and the library go on shuffled, a playlist with what he has just heard last. Else songs like it.
         """
         # One more, as the song itself may be among them by now.
         heard = [each for each in self._if_asked("the songs played last", lambda: self.last_played(MOST_PLAYED + 1)) or []
@@ -886,7 +944,10 @@ class PhonePlayer(NavidromeChooser):
         if found:
             return self._after(song, self._unheard(found, song, just, shuffled=True)), BY_THE_PLAYLIST
         # Without his playlists it can't be told that it is none of them.
-        everything = playlists is not None and (self._many_artists(heard[:MOST_LOOKED_AT]) if first is None
+        switched = self._switched(song, heard, playlists) if first is None and playlists is not None else None
+        if switched:
+            return self._after(song, self._unheard(switched, song, just, shuffled=True)), BY_THE_PLAYLIST
+        everything = playlists is not None and switched is None and (self._many_artists(heard[:MOST_LOOKED_AT]) if first is None
                                                 else self._usually_everything(heard, playlists))
         if everything:
             library = self._if_asked("songs from the whole library", lambda: self._whole_library(but=[song] + just))
@@ -954,15 +1015,17 @@ class PhonePlayer(NavidromeChooser):
 
     @staticmethod
     def _unheard(songs: List[Dict], song: Dict, heard: List[Dict], shuffled: bool) -> List[Dict]:
-        """Of these the ones he hasn't just heard - or, of a playlist with none such, those, the longest ago first."""
+        """
+        Of these the ones he hasn't just heard. Of a playlist, which is then shuffled, those as well after them, the longest
+        ago first, so that a small one doesn't leave him with silence - and so it is where he has heard all of them.
+        """
         ago = {each["id"]: place for place, each in enumerate(heard)}
         others = [each for each in songs if each.get("id") and each["id"] != song["id"]]
         unheard = [each for each in others if each["id"] not in ago]
-        if not unheard:
-            return sorted(others, key=lambda each: -ago[each["id"]])
-        if shuffled:
-            random.shuffle(unheard)
-        return unheard
+        if unheard and not shuffled:
+            return unheard
+        random.shuffle(unheard)
+        return unheard + sorted((each for each in others if each["id"] in ago), key=lambda each: -ago[each["id"]])
 
     def _where_in(self, sent: Dict, song: Dict, since: List[str]) -> Optional[int]:
         """
@@ -1024,11 +1087,38 @@ class PhonePlayer(NavidromeChooser):
         if first is not None and len(first) >= FEWEST_FIRST - 1:
             looks.append((len(first), 0))
         for many, but in looks:
-            last = [each["id"] for each in heard[:many]]
-            fitting = [songs for songs in playlists if self._holds(songs, song, last, but)]
+            fitting = self._with_all(playlists, song, heard[:many], but)
             if fitting:
-                return min(fitting, key=len)
+                found = min(fitting, key=len)
+                small = min(self._with_all(playlists, song, heard[:NEWEST - 1], 0), key=len, default=found)
+                return small if len(small) * MUCH_SMALLER <= len(found) else found
         return []
+
+    def _with_all(self, playlists: List[List[Dict]], song: Dict, last: List[Dict], but: int) -> List[List[Dict]]:
+        """The playlists with a song on them, and those played last, but for so many."""
+        return [songs for songs in playlists if self._holds(songs, song, [each["id"] for each in last], but)]
+
+    def _switched(self, song: Dict, heard: List[Dict], playlists: List[List[Dict]]) -> Optional[List[Dict]]:
+        """
+        Whether he has gone on from one playlist to something else among the last ten songs, which by then look like a
+        shuffle of everything: the older ones of them are on a playlist, and not the newest, four at most and this one.
+
+        Returns:
+            The songs of the smallest playlist with all the newest on it, if they are enough to say - else none - or None
+            if he hasn't.
+        """
+        ten = heard[:MOST_LOOKED_AT]
+        for but in (0, 1):
+            for newest in range(FEWEST_LOOKED_AT):
+                older = [each["id"] for each in ten[newest:]]
+                if len(older) < FEWEST_LOOKED_AT or not any(
+                        sum(each not in some for each in older) <= but
+                        for some in ({each.get("id") for each in songs} for songs in playlists)):
+                    continue
+                if newest + 1 < FEWEST_FIRST:
+                    return []
+                return min(self._with_all(playlists, song, ten[:newest], 0), key=len, default=[])
+        return None
 
     @staticmethod
     def _holds(songs: List[Dict], song: Dict, last: List[str], but: int) -> bool:

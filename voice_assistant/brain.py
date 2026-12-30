@@ -263,6 +263,39 @@ def _is_playing(session: Session) -> bool:
     return bool(asked and asked())
 
 
+def _has_music(session: Session) -> bool:
+    """Whether a session has music, playing or paused, as its player says it."""
+    asked = getattr(session.music_player, "has_music", None)
+    return bool(asked and asked())
+
+
+def _heard_last(spoken_at: str, everyone: List[Session]) -> Optional[Session]:
+    """
+    Of music which is all paused, that which was heard last, if some of it is on a phone: coming home it's the phone's, and
+    not a queue the Pi has had for days. A phone's own music from longer ago counts only where he speaks, or beside others'.
+
+    Args:
+        spoken_at: The satellite the user was talking to.
+        everyone: Every connected session.
+
+    Returns:
+        Its session, the one he speaks at first of those which don't know when, or None with no music on a phone.
+    """
+    paused = [session for session in everyone if _has_music(session)]
+    phones = [session for session in everyone if hasattr(session.music_player, "can_be_carried_on")
+              and session.music_player.can_be_carried_on()
+              and (session.satellite.name == spoken_at or paused)]
+    if not phones:
+        return None
+
+    def heard(session: Session) -> float:
+        at = getattr(session.music_player, "last_heard", lambda: None)()
+        return float("-inf") if at is None else at
+
+    found = [session for session in everyone if session in paused or session in phones]
+    return max(sorted(found, key=lambda session: session.satellite.name != spoken_at), key=heard)
+
+
 def _music_source(room: List[Session], everyone: List[Session]) -> Optional[Session]:
     """
     Finds the music to move: what's playing, where it was asked for, else somewhere near, else
@@ -279,11 +312,7 @@ def _music_source(room: List[Session], everyone: List[Session]) -> Optional[Sess
         of the room with music paused, else the first of everyone with music paused - or None.
         A player which can't say, as Spotify's can't, has none.
     """
-    def has_music(session: Session) -> bool:
-        asked = getattr(session.music_player, "has_music", None)
-        return bool(asked and asked())
-
-    for sessions, has in ((room, _is_playing), (everyone, _is_playing), (room, has_music), (everyone, has_music)):
+    for sessions, has in ((room, _is_playing), (everyone, _is_playing), (room, _has_music), (everyone, _has_music)):
         found = next((session for session in sessions if has(session)), None)
         if found is not None:
             return found
@@ -325,19 +354,8 @@ def _music_to_move(brain: "Brain", spoken_at: str, to: str, to_said: str, said: 
         if here is not None or len(others) == 1:
             return here or others[0]
         return brain.phone_moves.which(others, brain._named_satellites(), to_said)
-    room = brain.room_sessions(spoken_at)
-    if not playing and brain.rooms.machine(to) == "phone":
-        # What the phone itself had last isn't what is to come to it, if another has some.
-        found = _music_source([session for session in room if session.satellite.name != to],
-                              [session for session in everyone if session.satellite.name != to])
-        if found is not None:
-            return found
-    if not playing and brain.rooms.machine(spoken_at) == "phone":
-        here = next((session for session in everyone if session.satellite.name == spoken_at), None)
-        # Paused on the phone in his hand, however long ago, unless it has gone on elsewhere since.
-        if here is not None and hasattr(here.music_player, "can_be_carried_on") and here.music_player.can_be_carried_on():
-            return here
-    return _music_source(room, everyone)
+    return ((None if playing else _heard_last(spoken_at, everyone))
+            or _music_source(brain.room_sessions(spoken_at), everyone))
 
 
 def _skipped_message(skipped: List[Dict], where: str) -> str:
@@ -1598,6 +1616,13 @@ class Brain:
 
     def _note_where_from(self, name: str) -> None:
         self.music_came_from = name
+        if self.session_for(name) is None:
+            # It went as its music did, so that was kept for it, and isn't to begin there as well once it's back.
+            self.music_resume.let_go(name)
+
+    def could_move_back(self) -> bool:
+        """Whether music has been moved and some plays now, so that "move it back" is about that."""
+        return self.music_came_from is not None and any(_is_playing(session) for session in self.connected_sessions())
 
     def move_music(self, spoken_at: str, said: str, source_said: Optional[str] = None) -> Dict:
         """

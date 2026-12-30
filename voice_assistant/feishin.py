@@ -68,6 +68,11 @@ RESTART_AFTER = 3.0
 MOST_KEPT_SONGS = 1000
 RETRY_SONG_AFTER = 60.0
 
+# How long Feishin may take to be seen playing a phone's music once it was told to, and then to be quiet once it is given
+# back, in seconds - see _see_it_start.
+STARTS_WITHIN = 5.0
+QUIET_WITHIN = 2.0
+
 # Navidrome's error code for something which isn't there.
 NOT_FOUND = 70
 
@@ -407,7 +412,8 @@ class FeishinPlayer(NavidromeChooser):
         state = self._state()
         with self._lock:
             # Songs going in are as good as playing: kept paused until Nova has finished, then carried on.
-            playing = (state is not None and state["playing"]) or self._loading
+            # And so is a phone's music which was only just told to start.
+            playing = (state is not None and state["playing"]) or self._loading or self._give_back is not None
             if self._loading:
                 self._load_stopped = True
             self._talking = True
@@ -447,11 +453,44 @@ class FeishinPlayer(NavidromeChooser):
             problem = problem or self._ask("resume")
         if problem:
             logger.warning(f"Couldn't start Feishin again after Nova talked: {problem}")
+        self._see_it_start(failed=bool(problem))
+
+    def _see_it_start(self, failed: bool = False):
+        """
+        Has a phone's music given back to it unless Feishin is seen to play it, on a thread of its own: Feishin says only
+        that it was told to, and the phone has been paused by now. Nothing for any other music.
+
+        Args:
+            failed: Whether it's known already that it didn't start.
+        """
         with self._lock:
-            give_back, self._give_back = self._give_back, None
-        if problem and give_back is not None:
-            # On a thread of its own, as it's said here, which waits for this one.
-            threading.Thread(target=give_back, daemon=True, name="give-back").start()
+            give_back = self._give_back
+        if give_back is None:
+            return
+
+        def watch():
+            until = time.monotonic() + (0 if failed else STARTS_WITHIN)
+            while True:
+                # Seen to play, it's Feishin's (see _note), and so it is once he has said something else of it.
+                self._state()
+                with self._lock:
+                    if self._give_back is not give_back or self._talking:
+                        return
+                    if time.monotonic() >= until:
+                        self._give_back = None
+                        break
+                time.sleep(0.05)
+            # It may only be slow, and start all the same: so it's told to pause, which it does after.
+            self._ask("pause")
+            until = time.monotonic() + QUIET_WITHIN
+            while (state := self._state()) is not None and state["playing"]:
+                if time.monotonic() >= until:
+                    logger.warning("Feishin started a phone's music late, and keeps it")
+                    return
+                time.sleep(0.05)
+            give_back()
+
+        threading.Thread(target=watch, daemon=True, name="give-back").start()
 
     def hold_for_speech(self) -> bool:
         """
@@ -623,6 +662,17 @@ class FeishinPlayer(NavidromeChooser):
         with self._lock:
             return self._resume_after if self._talking else state["playing"]
 
+    def is_paused(self) -> bool:
+        """Whether Feishin says it has music which was paused - not once it, or its computer, has gone."""
+        state = self._state()
+        return state is not None and bool(state["length"]) and not self.goes_on()
+
+    def last_heard(self) -> Optional[float]:
+        """When Feishin was last heard playing, as NavidromePlayer.last_heard has it."""
+        playing = self.is_playing()
+        with self._lock:
+            return self._clock() if playing else self._last_played
+
     def let_go(self):
         """
         Pauses Feishin as another player has its music now. Its queue stays, but isn't found as music until it plays again.
@@ -643,7 +693,7 @@ class FeishinPlayer(NavidromeChooser):
 
         Args:
             state: What the other player's hand_over gave. One from a phone may have a "give_back", which is called if
-                Feishin then doesn't start it once the assistant has finished: the phone's is paused by then.
+                Feishin then isn't seen to start it: the phone's is paused by then.
 
         Returns:
             Dict with 'success' and a 'message'.
@@ -677,6 +727,15 @@ class FeishinPlayer(NavidromeChooser):
         problem = self._send_now(start, state.get("give_back"))
         if problem:
             return {"success": False, "message": problem}
+        if state.get("give_back") is not None:
+            now = self._state()
+            with self._lock:
+                # Neither while it waits for the assistant, after whom it's looked at, nor once he has said pause.
+                watched = not (self._waiting or self._cancelled or self._load_stopped or (now and now["playing"]))
+                if watched:
+                    self._give_back = state["give_back"]
+            if watched:
+                self._see_it_start()
         return {"success": True, "message": "Playing"}
 
     def close(self):
@@ -862,8 +921,9 @@ class FeishinPlayer(NavidromeChooser):
         with self._send_lock:
             with self._lock:
                 talking = self._talking
+                self._cancelled = False
                 if talking:
-                    self._sending, self._cancelled = True, False
+                    self._sending = True
                     self._kept, self._steps = None, []
                 self._give_back = None
             if not talking:

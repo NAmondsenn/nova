@@ -717,7 +717,8 @@ class Session:
                                     driving=lambda: brain.driving.on(satellite.name),
                                     at_phone=lambda: brain.rooms.machine(satellite.name) == "phone",
                                     goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way,
-                                    music_waits=lambda: self.actions.music_waits())
+                                    music_waits=lambda: self.actions.music_waits(),
+                                    moves_back=lambda: brain.could_move_back())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's

@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 GOES_ON_WITHIN = 2.0
 # How long a move to a phone which isn't there waits for Nova to be opened on it, in seconds.
 WAITS_FOR = 120
+# How long after a phone's music has gone elsewhere it may still be given back to it, in seconds.
+GIVES_BACK_WITHIN = 60
 
 NO_MUSIC_TO_MOVE = "There's no music to move."
 
@@ -117,18 +119,31 @@ class PhoneMoves:
         if state is None:
             return {"success": False, "message": NO_MUSIC_TO_MOVE, "nothing_to_move": True}
         given_back = threading.Event()
+        # When the phone was paused for it, and how often it had been used by then.
+        paused: Dict[str, float] = {}
 
         def give_back():
-            # Feishin has the music but couldn't be started once Nova had finished, and the phone is paused by now.
+            # Feishin has the music but wasn't seen to start it, and the phone is paused by now.
             given_back.set()
+            sentence = f"{there[:1].upper() + there[1:]} didn't start it"
             try:
-                problem = source.music_player.take_back()
+                # It may have connected afresh since.
+                phone = self._session_for(source.satellite.name)
+                if phone is not None and paused and phone.music_player.uses() != paused["uses"]:
+                    # He has done something else there since.
+                    return
+                if paused and time.monotonic() - paused["at"] > GIVES_BACK_WITHIN:
+                    sentence += "."
+                elif phone is None or phone.music_player.take_back():
+                    sentence += f", and I couldn't start it on {here} again."
+                else:
+                    sentence += f", so it's back on {here}."
             except Exception as e:
-                problem = type(e).__name__
-            logger.warning(f"The {target.satellite.name} satellite didn't start the phone's music, so the phone "
-                           + ("didn't either" if problem else "has it back"))
-            self._say(target.satellite.name, f"{there[:1].upper() + there[1:]} didn't start it, "
-                      + (f"and I couldn't start it on {here} again." if problem else f"so it's back on {here}."))
+                logger.warning(f"Couldn't give a phone's music back to it: {type(e).__name__}")
+                sentence += f", and I couldn't start it on {here} again."
+            logger.warning(f"The {target.satellite.name} satellite didn't start the music from the "
+                           f"{source.satellite.name} one")
+            self._say(target.satellite.name, sentence)
 
         try:
             taken = target.music_player.take_over({**state, "give_back": give_back})
@@ -139,6 +154,7 @@ class PhoneMoves:
             # Nothing was done to the phone's yet, so it goes on.
             return stays
         said = f"Moved to {there}." if self._stopped(source) else f"It's on {there} now, but I couldn't stop it on {here}."
+        paused.update(at=time.monotonic(), uses=source.music_player.uses())
         self._moved(source, target)
         return {"success": True, "message": f"{said} {state['say']}" if state.get("say") else said}
 
@@ -222,8 +238,9 @@ class PhoneMoves:
             if taken["message"]:
                 self._say(spoken_at, taken["message"])
             return
-        if played and not player.goes_on():
-            # He has said pause there since, or pressed it: it's to be quiet, and stays where it was.
+        if played and player.is_paused():
+            # He has said pause there since, or pressed it: it's to be quiet, and stays where it was. One which has gone,
+            # as a laptop does which is shut, hasn't been paused.
             target.music_player.pause()
             return
         if not self._stopped(source):

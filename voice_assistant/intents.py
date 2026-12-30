@@ -130,7 +130,7 @@ MOVE_THEIRS = rf"{MOVE_VERB} (?:the |my )?{MOVE_FROM}'s (?:music|song|playlist) 
 SEND_ON = rf"(?:send|put|get) (?P<thing>this|{MUSIC_SAID}) (?:to|on|onto)"
 MOVE_HERE = (rf"(?:{MOVE_VERB}|play|send|get) (?:it|this|that|{MUSIC_SAID})(?: (?:from|off|on) {MOVE_FROM})?"
              r"(?: back| over)? here")
-MOVE_BACK = rf"(?:(?:move|switch) (?:it|this|that)|(?:move|switch|take|bring|put|send) {MUSIC_SAID}) back(?: again)?"
+MOVE_BACK = rf"(?:(?:move|switch) (?P<thing>it|this|that)|(?:move|switch|take|bring|put|send) {MUSIC_SAID}) back(?: again)?"
 CARRY_ON_THERE = (rf"(?:carry on|continue|keep going|keep on)(?: playing| listening)?(?: with)?(?: (?:it|this|that|{MUSIC_SAID}))?"
                   r" (?:on|at)")
 # What a phone's name and a computer's may be heard as in a car. Taken for them only at a phone, and only as the whole of
@@ -579,7 +579,7 @@ class LocalIntents:
                  article=None, can_snooze: Optional[Callable[[], bool]] = None,
                  driving: Optional[Callable[[], bool]] = None, at_phone: Optional[Callable[[], bool]] = None,
                  goes_places: Optional[Callable[[], bool]] = None, usual_way: Callable[[], str] = lambda: "driving",
-                 music_waits: Optional[Callable[[], bool]] = None):
+                 music_waits: Optional[Callable[[], bool]] = None, moves_back: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -638,6 +638,8 @@ class LocalIntents:
             usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way.
             music_waits: Says whether there is music paused where the user is - ActionExecutor.music_waits - so "carry
                 on" at a phone is only taken for it then, and otherwise left to Claude. Without it, never.
+            moves_back: Says whether music was moved and some plays - Brain.could_move_back - so "move it back" is only
+                taken for that then, and otherwise left to Claude. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -662,6 +664,7 @@ class LocalIntents:
         self.goes_places = goes_places
         self.usual_way = usual_way
         self.music_waits = music_waits
+        self.moves_back = moves_back
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
         # When the day's article was last said here, by time.monotonic - see article_given. None once anything
@@ -1172,8 +1175,11 @@ class LocalIntents:
         return None if self.names_satellite is None else self._moved_from({"to": "here"}, found["source"])
 
     def _move_back(self, found) -> Optional[Dict]:
-        # Not without satellites to move it between, when it's about something else.
-        return None if self.names_satellite is None else self._result("Okay.", [Action("move_music", {"to": "back"})])
+        # Not without satellites to move it between. And "it" may be a light or something in the calendar, so that's the
+        # music only while some plays which was moved.
+        if self.names_satellite is None or (found["thing"] and not (self.moves_back is not None and self.moves_back())):
+            return None
+        return self._result("Okay.", [Action("move_music", {"to": "back"})])
 
     def _at_the_phone(self) -> bool:
         return self.at_phone is not None and self.at_phone()
