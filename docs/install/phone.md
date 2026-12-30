@@ -33,7 +33,7 @@ Do these on the phone.
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Hands-free doesn't start. |
 | Location | To work out a journey from where you are. Asked only as [the first one](#journeys) needs it. | Journeys start from where Home Assistant has you. |
 | Appearing on top | To show you [a glow](#over-your-other-apps) while you talk to Nova with another app in front, and to open Waze or Maps for you there. Nova asks once, the first time you start hands-free away from your car. Android's page also opens once if she couldn't open a map, the next time you open Nova. | There is no glow. The map waits in a notification to be tapped. |
-| Notification access | To see what plays on the phone, so that Nova can move your music to and from it. Android gives that away only together with your notifications, and Nova reads none of them. Nova asks once, the first time music on the phone is spoken of, and never in hands-free. | Nova can't see what plays there, start a playlist or move your music. "Pause" and "skip" still work, for whichever app has the buttons. |
+| Notification access | To see what plays on the phone, so that Nova can move your music to and from it. Android gives that away only together with your notifications, and Nova reads none of them. Nova asks the first time music on the phone is spoken of, and never in hands-free. | Nova can't see what plays there, start a playlist or move your music. "Pause" and "skip" still work, for whichever app has the buttons. |
 | Making and managing phone calls | To [call a number](#calling) you have said yes to. Asked only at the first one, with Nova in front. Nova sees neither your calls nor your contacts. | The number waits in your phone app or in a notification, for you to press. |
 | Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End hands-free while that is on. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
 | Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
@@ -79,7 +79,7 @@ With a map or any other app in front, the edge of the whole screen glows while y
 - It comes for whatever she says by herself too, such as an alert or the daily article.
 - It isn't there on Nova's own screen, on the lock screen, in a phone call or without a link to the brain.
 - With Android's animations switched off it stands still.
-- It needs "Appear on top". If you said no, open Android's Settings, Apps, Special access, Appear on top, and switch Nova on. All else works without it.
+- It needs "Appear on top". If you said no, open Android's Settings, Apps, Special access, Appear on top, and switch Nova on. If the switch is grey, see [If something stops you](#if-something-stops-you). All else works without it.
 
 ## Timers and alarms
 
@@ -313,7 +313,8 @@ Android usually lets one app hear at a time, and gives another only silence. To 
 - **"Nova doesn't know this phone. Add it again in settings."** Press the gear, then the button at the top of the page.
 - **"This Nova has no address for its app."** The `repository` setting on the brain is not a web address: see [Settings reference](../configuration.md).
 - **Something on the hands-free screen says that all is not well.** [Troubleshooting](../troubleshooting.md#hands-free) has each line.
-- **"Restricted setting", or Nova's switch for notification access is grey.** Android does that to any app which was installed from a file. Press the switch once, so that Android says so. Then open the phone's Settings, Apps, Nova, press the three dots at the top, and "Allow restricted settings". Go back and press the switch again. If you said "Not now" to Nova's question, the switch is in the phone's Settings: search for "notification access".
+- **"Restricted setting", or Nova's switch is grey.** This is about two switches: "Notification access" and "Appear on top". Android locks both for an app installed from a file. Press the switch once, so that Android says so. Then open the phone's Settings, Apps, Nova. Press the three dots at the top, then "Allow restricted settings". Go back and press the switch again.
+- **You said "Not now" to Nova's question about the music.** She doesn't ask again. Open the phone's Settings and search for "notification access". Switch Nova on there.
 - **Android won't install it.** On a Samsung phone, switch Auto Blocker off, as in step 2, and open the file again. If that isn't it, the phone has an Android older than 15, or another kind of processor.
 
 ## A second phone
@@ -350,7 +351,23 @@ The phone's row on the settings page, under Updates, says the same: "New app to 
 
 ## Your music
 
-Nova plays music on the phone in [Symfonium](https://symfonium.app), from the same Navidrome server as everywhere else. You need Symfonium on the phone, signed in to that server as the user Nova has, version 8 or later of Nova's app, and notification access, which Nova asks for the first time you speak of music there.
+Nova plays music on the phone in [Symfonium](https://symfonium.app), from the same Navidrome server as everywhere else. You need Symfonium on the phone, signed in to that server as the user Nova has.
+
+**To set it up**, once:
+
+1. Update Nova's app to version 8 or later: see [Updating](#updating).
+2. Open Nova on the phone. Tap the orb and ask "What's this song?"
+3. Nova asks "Let Nova see what's playing?" Press "Open settings".
+4. Press the switch for Nova. The first time, Android refuses it. That is normal.
+5. Open the phone's Settings, Apps, Nova. Press the three dots at the top.
+6. Press "Allow restricted settings".
+7. Still in Settings, search for "notification access". Switch Nova on there.
+
+Stopped half way? Close Nova and open it again. She asks once more.
+
+**How to tell it worked:** play something in Symfonium, and ask Nova "What's this song?" She says its name.
+
+**What you can say**
 
 - **At the phone**, "play my Gym playlist", "play Dreams by Fleetwood Mac", "skip", "go back", "pause", "carry on" and "what's this?" are about the phone's music. It begins once Nova has finished speaking. From anywhere else, say "play Gym on my phone".
 - **"Move this to my PC"** carries the same song on there, from the same second. What comes after is what you were playing: Nova works out which playlist or album it is, or that you shuffle your whole library, and puts what you have just heard last. If she can't tell, she says so and carries on with songs like it.
