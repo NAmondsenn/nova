@@ -1,6 +1,6 @@
 # 0059: Music on the phone
 
-30 December 2026 · Status: In use · Agreed with the user in chat (being built: the phone's side is there, and nothing in the brain asks it yet)
+30 December 2026 · Status: In use · Agreed with the user in chat
 
 **Context.** The user plays music on his phone with Symfonium, from his own Navidrome server, mostly playlists on shuffle. He wants to move what plays between the phone and his PC, his Mac and the Raspberry Pi, with the same song at the same second, as he already can between those ([0032](0032-music-that-moves-and-notes-on-the-computer.md)). He keeps Symfonium: Nova gets no player of her own on the phone.
 
@@ -17,6 +17,13 @@ A try on his phone showed what Symfonium 16 does. Its media session gives the so
    Symfonium may do as it was told up to four seconds later, when all of this is over. So it is looked at for five seconds after it was last told to play: a playlist which was dropped meanwhile is paused as it comes, and a song which plays already and begins once more is sought to where it was.
 7. **The volume is never touched.** A crash in the middle of it would leave the phone silent.
 
+8. **To the phone, by one playlist of Nova's.** "From Nova" is made once and changed after, found by the id kept as it was made and never by its name, as the user may have one of that name. It is private and has a mark in its comment, set before any song is put in it, by which it is left out wherever playlists are listed, played, or looked at for what the user listens to. It holds the song and what follows, 200 at most.
+9. **The giver stops last.** Music goes on where it is until the phone says that it plays, and its queue is kept. It is said first ("Moving it to your phone."), and nothing is said on the phone while it is on its way, as the music takes the sound for good. "No" over that leaves it. Whatever goes wrong leaves the music where it was, and is said where he asked. Another move meanwhile drops the one to the phone.
+10. **From the phone, what follows is worked out.** What Nova sent there goes on in its own order if the songs played since fit it. Else, by Navidrome's list of the songs played last: an album, if the two songs before this one there were the last two played; or the smallest playlist which has this song and the last ten, down to the last five, but for one. Shuffled, without the last 25. Else songs like it, and she says so.
+11. **The phone is right about the song.** Navidrome's word of what plays may be a song behind. It is only taken where the title and the length agree, and otherwise the library is searched for what the phone shows.
+12. **Which music is meant** with some in several places, one of them a phone: the one where he is speaking, else the only one which isn't already where it is to go, else he is asked. Without a phone it is as before ([0032](0032-music-that-moves-and-notes-on-the-computer.md)).
+13. **A phone which isn't linked** is waited for, for two minutes: the music moves as Nova is opened there, if it still plays.
+
 **Rejected.**
 
 - *Pressing play to wake it, and pausing.* It is what was tried and works, but plays up to a second of the last song each time.
@@ -24,9 +31,14 @@ A try on his phone showed what Symfonium 16 does. Its media session gives the so
 - *Turning the music down meanwhile*: see 7.
 - *Going by Navidrome's word of what plays.* It names the song but not the second, and knows nothing of other apps.
 
-**The designer's calls, not the user's.** All the times above. That his question about the access isn't asked again after "Not now". That a pause or another request in the middle of it drops a playlist which is just beginning. That Symfonium is told to fetch from its first five servers, as it alone shows the user which number is his. That it is told not to shuffle, as the song asked for has to come first.
+**The designer's calls, not the user's.** All the times above. The wait of two minutes. That a playlist all of which he has just heard begins again, with the longest ago first. That what apps other than Symfonium play is shown neither on the page nor in Home Assistant, which keeps it. That his question about the access isn't asked again after "Not now". That a pause or another request in the middle of it drops a playlist which is just beginning. That Symfonium is told to fetch from its first five servers, as it alone shows the user which number is his. That it is told not to shuffle, as the song asked for has to come first.
 
 **Known and left.**
+
+- Navidrome's list of the songs played last is of all that plays from it, not of the phone alone, and has no song which was skipped early. So music which played elsewhere just before may have it be songs like it, and so has a playlist which was only begun.
+- A computer's Feishin says 100 songs of its queue. The rest is taken from the copy Feishin keeps in Navidrome, if that has the same songs there.
+- A playlist Symfonium still has an older copy of, which begins with the same song, can't be told from the new one.
+- The phone's volume can't be changed by voice, as the app has no say over it.
 
 - The start of the song is heard for a fifth of a second or so, before it is sought. The device which gives the music plays on until the phone says that it plays, so both are heard for a moment.
 - An app which was closed half a minute ago or less is still linked but may no longer begin to play by itself, nor can it then lend that to Symfonium. If nobody has just spoken to it, a playlist sent to it in that time isn't taken, unless Symfonium's session is gone and the button is its own.

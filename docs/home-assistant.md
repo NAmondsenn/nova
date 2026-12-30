@@ -73,7 +73,7 @@ Each satellite can be a device in Home Assistant, with controls for dashboards a
 
 ### The controls
 
-Status, Volume, Alarm volume, Music volume, Next alarm, Timers, Stop, Restart this satellite, Speak, Brain, Microphone muted, Conversation, Ask Nova, Say on Nova, Add timer and Add alarm. With music set up there are also Playing, Cover, Play or pause, Next song, Previous song and Playlist, and on a satellite with a wake word a button and a cover for each of your first twelve playlists.
+Status, Volume, Alarm volume, Music volume, Next alarm, Timers, Stop, Restart this satellite, Speak, Brain, Microphone muted, Conversation, Ask Nova, Say on Nova, Add timer and Add alarm. With music set up there are also Playing, Cover, Play or pause, Next song, Previous song and Playlist, and on a satellite with a wake word a button and a cover for each of your first twelve playlists. A phone has the music ones too, for what Symfonium plays there, while Nova is linked to it: with the app closed the whole device is unavailable. Its Music volume can't be changed.
 
 - **Ask Nova** is a box to type a request in. It is answered out loud at that satellite as if you had said it.
 - **Say on Nova** says whatever is typed, word for word. **Speak** does the same for automations, with a sound first.

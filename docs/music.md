@@ -20,6 +20,7 @@ A new install has no music player. Until you choose one, asking for music gets "
 | "Turn the music down" | Either player |
 | "Like this", "add this to Gym", "take this off Gym", "make a playlist called Chill" | Navidrome |
 | "Move this to the PC", "play it on the Pi" | Navidrome, and two satellites |
+| "Bring it to my phone", "move the music from my phone to the PC" | Navidrome, and Symfonium on the phone |
 | "Download Dreams by Fleetwood Mac", "download the album Rumours by Fleetwood Mac", "what's downloading?" | Navidrome and SoulSync |
 | "Find me something new", "what's new this week?" | Navidrome |
 | "Who have I listened to most this month?", "what are my top songs this year?" | Navidrome and SoulSync |
@@ -30,7 +31,7 @@ A new install has no music player. Until you choose one, asking for music gets "
 |---|---|---|
 | The music | Your own files, on your own server | Spotify's catalogue |
 | What it needs | A Navidrome server | Spotify Premium, a Spotify app of your own, and two sign-ins |
-| Where it plays | Through Nova, on every satellite but a phone | On a Spotify Connect speaker: a Pi with raspotify, or the Spotify app on a computer |
+| Where it plays | Through Nova, on every satellite, and in Symfonium on a phone | On a Spotify Connect speaker: a Pi with raspotify, or the Spotify app on a computer |
 | With the internet down | Still plays | Does not play |
 | Playlists changed by voice, music moved between satellites | Yes | No |
 | Downloads, Find music, clean songs, Feishin, listening stats, new music | Yes | No |
@@ -178,6 +179,18 @@ On the PC and the Mac, Nova's music can play in [Feishin](https://github.com/jef
 If the row then says "Feishin needs its remote control turned on and its password in Nova's .env on that computer.", the password is not in the file, or Nova was not restarted after it went in.
 
 While a computer is set to Feishin, music asked for there plays in Feishin's queue and never in Nova itself, Feishin is opened if it is closed, and whatever Feishin is playing counts as that computer's music for "pause", "skip", "like this" and the rest. Talking to Nova pauses it. If Feishin can't be reached Nova says why in a short line and plays nothing. Set the row back to Nova to return to Nova's own player.
+
+## Music on the phone
+
+On an Android phone Nova's music plays in Symfonium, not in Nova itself: [An Android phone](install/phone.md#your-music) says what it needs and what to say. How it works, and what to expect:
+
+- **From the phone** the song and its place are what the phone shows. What comes after isn't shown by Symfonium, so Nova works it out. If she sent the music there herself and that still plays, the same order goes on. Otherwise she looks at the last ten songs you played: an album heard in its order goes on, or else it's the smallest playlist with all of them on it, down to the last five, where one may be from elsewhere. Your liked songs count as a playlist. That plays shuffled, without the last 25 you heard.
+- **To the phone** go the song and what follows it, at most 200, in the queue's own order. Nova puts them in a playlist of her own called "From Nova", which Symfonium then fetches. It is private, is left out of your playlists wherever Nova lists or plays them, and is the only one she changes for this.
+- **It takes some seconds.** The music plays on where it was until it plays in the new place, and both may be heard for a moment. If the phone doesn't take it, it simply goes on where it was, and Nova says so.
+- **With music in two places**, it's the one where you are speaking which moves. Speaking somewhere else, you are asked: "Which music, the PC's or your phone's?" You can also say it: "move the music from my phone to the PC".
+- **From a computer on Feishin**, all of a long queue goes only if Feishin keeps it on the server. Otherwise it is up to 75 songs.
+
+[Decision 0059](decisions/0059-music-on-the-phone.md) has the reasons.
 
 ## Listening stats and the Wrapped
 

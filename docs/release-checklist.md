@@ -74,6 +74,8 @@ With Navidrome as the player. The download checks need SoulSync, and the playlis
 - **M7.** If clean songs are kept out: on the settings page, under Music, press Check the library. The block counts up from "Checking 1 of" the songs to check, nothing is said aloud, and Stop ends it after the song it's on. Run it again: only new or changed songs are checked.
 - **M8.** **Sound** If Feishin is set up on a computer: set its "Play music in" to Feishin under Satellites, and ask for music at it. The music plays in Feishin, Nova's own player stays silent, and the pause key pauses Feishin. Set it back to Nova afterwards.
 - **M9.** **Sound** If listening stats are set up and a Wrapped has been made: on a phone, under Music, Open your Wrapped. It opens on its first card and waits; a tap starts the story, and each card's song plays.
+- **M10.** **Sound** With Symfonium on the phone, and five songs or more into a playlist on shuffle there: "move this to my PC" at the phone. The PC goes on with the same song at the same place, the phone is quiet, and the next songs are of that playlist and none you have just heard. Then "move this to my phone" at the PC: "Moving it to your phone." The PC plays on for some seconds, and then the phone has it at the same place, with both heard for a moment at most. Again with the phone locked, and in the car by "Hey Nova".
+- **M11.** **Sound** At the phone, "play" a playlist by its name: Nova finishes speaking before it starts. "Skip", "what's this?", "pause" and "carry on" do what they say. With the app closed, "move this to my phone" at the PC: "Open Nova on your phone and I'll move it.", and it comes as you open it.
 
 ## Home and day
 

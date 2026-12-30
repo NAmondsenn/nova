@@ -33,7 +33,7 @@ Do these on the phone.
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Hands-free doesn't start. |
 | Location | To work out a journey from where you are. Asked only as [the first one](#journeys) needs it. | Journeys start from where Home Assistant has you. |
 | Appearing on top | To show you [a glow](#over-your-other-apps) while you talk to Nova with another app in front, and to open Waze or Maps for you there. Nova asks once, the first time you start hands-free away from your car. Android's page also opens once if she couldn't open a map, the next time you open Nova. | There is no glow. The map waits in a notification to be tapped. |
-| Notification access | To see what plays on the phone, so that Nova can move your music to and from it. Android gives that away only together with your notifications, and Nova reads none of them. Nova asks once, the first time music on the phone is spoken of, and never in hands-free. | Nova can't see what plays there or start a playlist. "Pause" and "skip" still work, for whichever app has the buttons. |
+| Notification access | To see what plays on the phone, so that Nova can move your music to and from it. Android gives that away only together with your notifications, and Nova reads none of them. Nova asks once, the first time music on the phone is spoken of, and never in hands-free. | Nova can't see what plays there, start a playlist or move your music. "Pause" and "skip" still work, for whichever app has the buttons. |
 | Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End hands-free while that is on. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
 | Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
 
@@ -332,10 +332,22 @@ The phone's row on the settings page, under Updates, says the same: "New app to 
 1. Uninstall Nova on the phone, as you would any other app.
 2. On the settings page, under Satellites, press Remove beside the phone. Until you do, the brain goes on letting its password in.
 
+## Your music
+
+Nova plays music on the phone in [Symfonium](https://symfonium.app), from the same Navidrome server as everywhere else. You need Symfonium on the phone, signed in to that server as the user Nova has, version 8 or later of Nova's app, and notification access, which Nova asks for the first time you speak of music there.
+
+- **At the phone**, "play my Gym playlist", "play Dreams by Fleetwood Mac", "skip", "go back", "pause", "carry on" and "what's this?" are about the phone's music. It begins once Nova has finished speaking. From anywhere else, say "play Gym on my phone".
+- **"Move this to my PC"** carries the same song on there, from the same second. What comes after is what you were playing: Nova works out which playlist or album it is, shuffles it, and leaves out what you have just heard. If she can't tell, she says so and carries on with songs like it.
+- **"Move this to my phone"**, at the PC, the Mac or the Pi, or "bring it here" at the phone. The song goes on there after a few seconds, with the queue that was coming up. The PC plays on until the phone does.
+- **Nova has to be open on the phone**, or in hands-free. With the app closed she says "Open Nova on your phone and I'll move it.", and does so if you open it within two minutes.
+
+In your Navidrome there is then a playlist called "From Nova". It is Nova's own and private, and she changes it each time music goes to the phone. Leave it be: if you delete it, she makes another. [Music](../music.md#music-on-the-phone) has the rest.
+
 ## What it can't do yet
 
 - **Hear "Hey Nova" anywhere but in the car.** At home you tap instead, and on a walk you press your headphones.
-- **Play music on the phone.** Asked to, Nova says "I can't play music on the phone yet."
+- **Change how loud the phone's music is.** The buttons on its side do that. "Louder" with no music playing is Nova's own voice.
+- **Play music in any app but Symfonium.** [Your music](#your-music) says what it needs.
 - **Open apps or save notes on the phone.** Those are for [a computer](../what-it-can-do.md#at-a-computer). The one thing Nova opens is Waze or Google Maps, [for a journey](#journeys).
 
 ## Good to know
