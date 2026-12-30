@@ -450,6 +450,7 @@ class Conversation:
         # What's big may be read back for a yes only to someone who said it aloud and hears that - see
         # ActionExecutor.asked_aloud. A routine's steps, in the middle of such a turn, weren't said.
         before = getattr(self.actions, "asked_aloud_on", None)
+        self.actions.his_words = text
         self.actions.asked_aloud_on = None if in_routine or typed else threading.get_ident()
         try:
             return self._handle(text, follow_up=follow_up, timeline=timeline, in_routine=in_routine, typed=typed)
@@ -782,6 +783,10 @@ class Conversation:
             action_results = self._run(actions, in_routine=in_routine)
         if claude_answered and not in_routine:
             result, actions, action_results = self._looked_further(text, result, actions, action_results)
+        # What else he asked, where Claude gave it with the call and not in words of its own.
+        beside = next((a.params["answer"] for a in actions if a.tool in CALL_ASKERS and a.params.get("answer")), None)
+        if beside and (not result.get("answers") or bare_acknowledgement(result["response"])):
+            result = {**result, "response": str(beside), "answers": True}
         response_text = result["response"]
         action_results = self._without_offer(action_results, answered=bool(result.get("answers")))
         if actions:
@@ -1007,7 +1012,9 @@ class Conversation:
             note = ASK_CALL_PLACE
         elif (nothing_found(action_results) and len(actions) == 1 and self.llm.history
               and (not result.get("answers") or bare_acknowledgement(result["response"]))):
-            note = LOOK_FURTHER.format(place=actions[0].params.get("place") or "", said=action_results[0].say)
+            told = action_results[0].look_further
+            note = told if isinstance(told, str) else LOOK_FURTHER.format(
+                place=actions[0].params.get("place") or "", said=action_results[0].say)
         else:
             return result, actions, without(result, action_results)
         logger.info("No number was found for the place, so Claude is asked to look further")

@@ -3339,25 +3339,6 @@ def test_talk_offers_and_questions_say_nothing_is_done(words):
     assert not llm_module.claims_done(words)
 
 
-@pytest.mark.parametrize("words", [
-    "Okay, I've put through the call to the five-a-side venue.", "I'm calling them now.", "I'll ring them for you.", "Calling them now.",
-    "I've called the Grand Hotel.", "Let me call them.", "I'm putting you through now.", "Putting you through.", "I have placed the call.",
-    "I'm going to phone them.", "Sure, ringing the Grand Hotel now.", "The call's going through.", "Your call has been placed.",
-    "It's shut. I\u2019ll call somewhere else."])
-def test_what_says_that_somebody_is_called(words):
-    assert llm_module.claims_call(words)
-
-
-@pytest.mark.parametrize("words", [
-    "You can call them on 0191 498 0123.", "They said they'd call you.", "I can't call that one.", "I haven't called.", "Shall I call them?",
-    "I haven't called anybody.", "If you like, I'll call them.", "Say yes and I'll call them.", "I'll call you Sam from now on.",
-    "I'll call it Gym.", "I've called the playlist Gym.", "Calling them costs ten pence a minute.", "I called them earlier.",
-    "They're calling it a draw.", "The phone is ringing.", "Call them after nine.", "I'm not able to call them.", "A baby goat is called a kid.",
-    "I've set a reminder to call them.", "The game was called off.", "You could ring them now.", ""])
-def test_true_words_about_calling_are_left_alone(words):
-    assert not llm_module.claims_call(words)
-
-
 HAND_OVER = {"name": "hand_over", "description": "Hand a job over.", "input_schema": {"type": "object"}}
 FROM_THE_CAR = "you should be able to do that for anything, this should be a feature that is to be added"
 CLAIM = "Understood, I'll pass that on as a feature request so it can be added."

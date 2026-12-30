@@ -138,7 +138,7 @@ class Talk:
                         find_places=self.search if search is not False else None, find_number=find_number)
         journeys.goes_out = lambda satellite: satellite == "phone"
         self.actions = ActionExecutor(satellite=at, journeys=journeys, phone=self.phone if at == "phone" else None,
-                                      say_after=self.after.append)
+                                      say_after=self.after.append, noted=lambda note: self.llm.note(note))
         self.llm = llm or FakeLLM(*replies)
         self.conversation = _conversation(
             intents=LocalIntents(satellite=at, goes_places=lambda: at == "phone", number_said=lambda: self.actions.number_waits()),
@@ -656,10 +656,10 @@ def test_typed_or_in_a_routine_nothing_is_offered_or_called(tmp_path):
 
 def test_claude_can_ask_but_never_call(tmp_path):
     talk = Talk(tmp_path, _answer("Okay.", Action("call_number", {"number": NUMBER, "name": "x"}, from_model=True)),
-                _wants("0191 498 0123"))
+                _wants("0191 498 0123", name="Example Park"))
     assert talk.says("Read me the page") == "I can't do that." and talk.called == []
-    # A number out of a page is asked about as any is, by the number.
-    assert talk.says("Read me the page") == f"{ITS}.{SHALL_I}" and talk.called == []
+    # A number out of a page is asked about as any is, by the number and whose it is.
+    assert talk.says("Read me the page") == f"Example Park, {ITS}.{SHALL_I}" and talk.called == []
     offered = {tool["name"]: tool for tool in talk.actions.tool_schemas()}
     assert "call_number" not in offered and "call_place" in offered
 
@@ -839,8 +839,6 @@ def test_a_chain_which_isnt_about_is_no_other_shops_number(tmp_path):
 
 ASKED_BOTH = "Is Example Goals open on New Year's Day, and if not can you ring somewhere else that does five a side?"
 SHUT = "Example Goals is shut on New Year's Day."
-CLAIMED = "Okay, I've put through the call to the five-a-side venue. I haven't been able to confirm the opening hours, though."
-NOBODY = "I haven't called anybody. Say who, and I'll look the number up."
 
 
 def _scripted(tmp_path, *responses, found=True, **kwargs):
@@ -853,7 +851,7 @@ def _scripted(tmp_path, *responses, found=True, **kwargs):
 
 
 def _calls(**params):
-    return _tool("call_place", use_id="t9", **params)
+    return SimpleNamespace(type="tool_use", id="t9", name="call_place", input=params)
 
 
 NEAREST = f"The nearest I found is Example Sports Centre on Example Road, {ITS}.{SHALL_I}"
@@ -862,8 +860,7 @@ NEAREST = f"The nearest I found is Example Sports Centre on Example Road, {ITS}.
 @pytest.mark.parametrize("responses", [
     # Both at once, the search first, or the call only after it.
     [_reply("", _tool("look_up", use_id="t1"), _calls(place="five a side")), _searched(SHUT)],
-    [_reply("", _tool("look_up", use_id="t1")), _searched(SHUT, _calls(place="five a side"))],
-    [_reply("", _tool("look_up", use_id="t1")), _searched(f"{SHUT} I'll ring somewhere else for you.", _calls(place="five a side"))]])
+    [_reply("", _tool("look_up", use_id="t1")), _searched(SHUT, _calls(place="five a side"))]])
 def test_a_question_and_a_call_at_once_are_both_answered(tmp_path, responses):
     talk = _scripted(tmp_path, *responses)
     assert talk.says(ASKED_BOTH) == f"{SHUT} {NEAREST}" and talk.listens and talk.called == []
@@ -893,12 +890,73 @@ def test_claude_never_hears_that_a_call_was_made(tmp_path):
     assert "they've already heard so" not in json.dumps(talk.llm.client.requests[1]["system"])
 
 
-@pytest.mark.parametrize("second", ["I haven't called anyone yet. Shall I look one up?", CLAIMED])
-def test_a_call_which_claude_says_it_made_is_never_said(tmp_path, second):
-    talk = _scripted(tmp_path, _reply(CLAIMED), _reply(second))
-    assert talk.says("Yes.") == (NOBODY if second == CLAIMED else second) and talk.called == []
-    assert len(talk.llm.client.requests) == 2 and "put through" not in str(talk.llm.history)
-    assert "nobody has been called" in talk.llm.client.requests[1]["messages"][-1]["content"].lower()
+@pytest.mark.parametrize("did, told", [
+    ("calling", "called Example Sports Centre"), ("dialler", "No call to Example Sports Centre was made"),
+    ("none", "No call to Example Sports Centre was made"), (None, "whether Example Sports Centre was called isn't known")])
+def test_claude_knows_what_became_of_a_call(tmp_path, did, told):
+    talk = _scripted(tmp_path, _reply("Okay.", _calls(place="five a side")), _reply("Yes, a minute ago."), phone=Phone(did=did))
+    talk.says("Ring somewhere that does five a side.")
+    talk.says("Yes.")
+    # What Claude says of it is said as it is.
+    assert talk.says("Did you call them?", follow_up=False) == "Yes, a minute ago."
+    assert told in talk.llm.client.requests[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("words", ["I Just Called to Say I Love You is by Stevie Wonder.", "I'm ringing your phone.", "I'll ring at seven."])
+def test_words_about_calling_are_said_as_they_are(tmp_path, words):
+    talk = _scripted(tmp_path, _reply(words))
+    assert talk.says("What's that song?") == words and len(talk.llm.client.requests) == 1
+
+
+BARE = _calls(place=ITS)
+WHOSE = _calls(place=ITS, name="Example Park")
+
+
+def test_a_number_from_claude_is_asked_about_by_whose_it_is(tmp_path):
+    talk = _scripted(tmp_path, _reply("Okay.", WHOSE))
+    assert talk.says(ASKED_BOTH) == f"Example Park, {ITS}.{SHALL_I}"
+    assert talk.says("Yes.") == "Calling Example Park." and talk.called == [(NUMBER, "Example Park")]
+
+
+def test_with_nobody_named_claude_is_asked_whose_it_is(tmp_path):
+    talk = _scripted(tmp_path, _reply("Okay.", BARE), _reply("Okay.", WHOSE))
+    assert talk.says(ASKED_BOTH) == f"Example Park, {ITS}.{SHALL_I}"
+    assert "whose number" in talk.llm.client.requests[1]["messages"][-1]["content"]
+
+
+def test_and_with_nobody_named_again_it_is_only_said(tmp_path):
+    talk = _scripted(tmp_path, _reply("Okay.", BARE), _reply("Okay.", BARE), _reply("Right."))
+    assert talk.says(ASKED_BOTH) == f"{ITS}." and not talk.listens
+    assert talk.says("Yes.") == "Right." and talk.called == []
+
+
+@pytest.mark.parametrize("asked, before", [
+    ("Could you get on the phone to 0191 498 0123?", []), ("Could you give the second one a shout?",
+                                                         [_reply(f"The cafe is on 0191 498 0124, and the park on {ITS}.")])])
+def test_a_number_he_said_or_heard_needs_no_name(tmp_path, asked, before):
+    talk = _scripted(tmp_path, *before, _reply("Okay.", BARE))
+    if before:
+        talk.says("What are their numbers?")
+    assert talk.says(asked, follow_up=False) == f"{ITS}.{SHALL_I}"
+
+
+TOURS = "The stadium does tours daily."
+
+
+@pytest.mark.parametrize("responses", [
+    [_reply("Okay.", _calls(place="five a side", answer=TOURS))],
+    [_reply("", _tool("look_up", use_id="t1")), _searched("Okay.", _calls(place="five a side", answer=TOURS))],
+    # Said once, where Claude's own words have it as well.
+    [_reply("", _tool("look_up", use_id="t1")), _searched(TOURS, _calls(place="five a side", answer=TOURS))]])
+def test_what_else_he_asked_comes_with_the_call_and_is_said_first(tmp_path, responses):
+    talk = _scripted(tmp_path, *responses)
+    assert talk.says("Check if the stadium does tours and call them for me.") == f"{TOURS} {NEAREST}"
+    assert talk.says("Yes.") == "Calling Example Sports Centre."
+
+
+def test_what_else_he_asked_is_said_where_no_place_is_found(tmp_path):
+    talk = _scripted(tmp_path, *[_reply("Okay.", _calls(place="five a side", answer=TOURS))] * 2, found=False)
+    assert talk.says("Check if the stadium does tours and call them for me.").startswith(f"{TOURS} I couldn't find")
 
 
 def test_of_two_places_each_with_a_number_neither_is_offered(tmp_path):

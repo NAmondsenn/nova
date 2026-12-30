@@ -158,6 +158,10 @@ CALL_CAME_TO = {
     "notification": "I can't call by myself yet. The number's in your notifications, to tap and call.",
     "late": "That took too long to reach your phone, so I haven't called.",
     "refused": f"Your phone won't let me call that number, {DIAL_IT}"}
+# What Claude is told where it gave a number and not whose it is.
+WHOSE_NUMBER = ("You gave call_place a number for this just now without saying whose number it is, which the user has to hear before "
+                "they are asked. They haven't heard anything yet. Call it again with that as the name, and what else they asked "
+                "as the answer.")
 ONLY_PLACES_CALLED = "I only have the numbers of places, not of people. Say what a place is called and I'll look it up."
 WHICH_TO_CALL = "Which place shall I call?"
 # People, whose name for him is no place's. Claude says so of any other.
@@ -501,7 +505,7 @@ class ActionResult:
             to sleep, so "Putting your PC to sleep." is heard - or None. Gives {"success",
             "message"} (see Reply.after).
         look_further: Whether what was asked for wasn't found, and Claude may find it on the web, so that it is asked
-            once more before this is said (see Conversation._looked_further).
+            once more before this is said (see Conversation._looked_further) - or what else Claude is to be told then.
         if_heard: Whether that is let go of if the user talks over the reply, as opening a map app is: "stop" said
             over it means that too.
     """
@@ -517,7 +521,7 @@ class ActionResult:
     question: str = ""
     after_said: Optional[Callable[[], Dict]] = None
     if_heard: bool = False
-    look_further: bool = False
+    look_further: Union[bool, str] = False
 
     @classmethod
     def from_reply(cls, reply: Dict) -> "ActionResult":
@@ -538,7 +542,7 @@ class ActionResult:
         kept = {"private": bool(reply.get("private")), "told_claude": reply.get("told_claude"),
                 "ask_first": reply.get("ask_first"), "question": reply.get("question") or "",
                 "after_said": reply.get("after_said"), "if_heard": bool(reply.get("if_heard")),
-                "look_further": bool(reply.get("look_further"))}
+                "look_further": reply.get("look_further") or False}
         if ok and reply.get("later"):
             return cls(ok, say, confirm="later", **kept)
         if ok and reply.get("silent"):
@@ -982,6 +986,8 @@ class ActionExecutor:
         self._numbers: List[str] = []
         self._numbers_of = ""
         self._numbers_at = 0.0
+        # What he said this turn, set by the Conversation.
+        self.his_words = ""
         # Whether "Let me check." has been said in this turn.
         self._checked = False
         # The thread answering something the user said aloud here, while it is: not a routine's step, nor
@@ -4340,9 +4346,13 @@ class ActionExecutor:
         place={"type": "string", "description": "The place, as the user said it, with any 'nearest' or 'closest' - and with "
                "the town after a comma, only if they said which. Or the number itself, if they say one or choose one of "
                "several you've said."},
+        name={"type": "string", "description": "With a number as the place: whose it is, as the user should hear it."},
+        answer={"type": "string", "description": "Whatever else they asked in the same breath, answered in a sentence or two: "
+                "it is said first. Left out if they only want a call."},
         person={"type": "boolean", "description": "True if it's a person they want to call, and not a place or a business."},
     )
-    def call_place(self, place=None, person=None):
+    def call_place(self, place=None, name=None, answer=None, person=None, from_model=False):
+        # The answer is the Conversation's to say, as it comes before whatever is said here.
         words = " ".join(str(place or "").split())
         # Before anything else, as whoever needs 999 is to be told at once, wherever he asks.
         if re.fullmatch(rf"(?:(?:for|me|us) )*{phone_numbers.EMERGENCY}", words.lower().rstrip(".!")):
@@ -4358,8 +4368,13 @@ class ActionExecutor:
         if not phone.knows_calls:
             return {"success": False, "message": CALL_NEEDS_THE_APP}
         if number is not None:
-            return self._ask_to_call(f"{phone_numbers.spoken(number)}.", number,
-                                     self._numbers_of if self._numbers == [number] else "")
+            whose = " ".join(str(name or "").split()) or (self._numbers_of if self._numbers == [number] else "")
+            said = f"{phone_numbers.spoken(number)}."
+            heard = self.number_waits() and number in self._numbers or number in phone_numbers.said_by_him(self.his_words)
+            if from_model and not whose and not heard:
+                # A yes would be to a number of nobody he has heard of.
+                return {"success": True, "message": said, "look_further": WHOSE_NUMBER}
+            return self._ask_to_call(f"{whose[0].upper()}{whose[1:]}, {said}" if whose else said, number, whose)
         if person or FAMILY.fullmatch(words):
             return {"success": False, "message": ONLY_PLACES_CALLED}
         if not words:
@@ -4448,6 +4463,12 @@ class ActionExecutor:
             Dict with 'success' and the 'message', which is never the number.
         """
         did = phone.call(number, name)
+        if self.noted is not None:
+            # Her "Calling them." is all Claude has of it, which says neither whom nor whether it began.
+            who = name or phone_numbers.spoken(number)
+            self.noted(f"On the user's yes Nova called {who} just before this." if did == "calling"
+                       else f"The phone didn't answer, so whether {who} was called isn't known." if did is None
+                       else f"No call to {who} was made just before this, though they said yes: it came to \"{did}\".")
         message = NO_ANSWER_TO_CALL if did is None else CALL_CAME_TO.get(did, CANT_CALL)
         if message:
             self.say_after(message)
