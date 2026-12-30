@@ -224,6 +224,12 @@ class PhoneRoom(context: Context, private val mode: CallMode, private val attrib
      */
     @Volatile var own: () -> Int = { 0 }
 
+    /** Whether other apps are being asked to be quiet. */
+    val holds get() = held != null
+
+    /** Called when that has changed, and as it begins just before they are asked. It may come from any thread, and mustn't wait. */
+    @Volatile var onHeld: () -> Unit = {}
+
     // Whether the map is watched for, and the other apps, and whether Android tells of what plays for either.
     @Volatile private var watchesMap = false
     @Volatile private var watchesOthers = false
@@ -354,13 +360,18 @@ class PhoneRoom(context: Context, private val mode: CallMode, private val attrib
             .build()
         // Before it is asked for, as it can be lost again before the answer has been looked at.
         held = request
-        if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_FAILED) held = null
+        onHeld()
+        if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
+            held = null
+            onHeld()
+        }
     }
 
     override fun letOthersPlay() {
         val request = held ?: return
         held = null
         audio.abandonAudioFocusRequest(request)
+        onHeld()
     }
 
     // As an alarm's, or Android keeps it from an app which isn't in front, and from a phone on silent.
@@ -381,6 +392,7 @@ class PhoneRoom(context: Context, private val mode: CallMode, private val attrib
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> onInterrupted(true)
             AudioManager.AUDIOFOCUS_LOSS -> {
                 held = null
+                onHeld()
                 onTaken()
             }
         }

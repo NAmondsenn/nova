@@ -43,6 +43,8 @@ import nova.phone.link.Hello
 import nova.phone.link.Link
 import nova.phone.link.dial
 import nova.phone.link.watchNetwork
+import nova.phone.music.PhonePlayers
+import nova.phone.music.Player
 import nova.phone.screen.DriveActivity
 import nova.phone.screen.MainActivity
 import nova.phone.screen.OverScreen
@@ -116,6 +118,11 @@ class NovaApp : Application() {
         get() = getSharedPreferences("journeys", MODE_PRIVATE).getBoolean("wants top", false)
         private set(yes) = getSharedPreferences("journeys", MODE_PRIVATE).edit().putBoolean("wants top", yes).apply()
 
+    /** The same of music on the phone, which Nova was to see or begin and may not see. */
+    var wantsPlayers: Boolean
+        get() = getSharedPreferences("music", MODE_PRIVATE).getBoolean("wants access", false)
+        private set(yes) = getSharedPreferences("music", MODE_PRIVATE).edit().putBoolean("wants access", yes).apply()
+
     // Whether one of the two screens which ask for a fingerprint is in front.
     @Volatile private var inFront = false
 
@@ -126,6 +133,10 @@ class NovaApp : Application() {
     // Tells the brain where the phone is, on a thread of its own.
     private lateinit var locating: Locating
     private lateinit var journeys: (Long, () -> Unit) -> Unit
+
+    // The music on the phone, on a thread of its own as well.
+    private lateinit var player: Player
+    private lateinit var music: (Long, () -> Unit) -> Unit
 
     /** Keeps the phone from sleeping while something rings, or is about to. */
     val awake: PowerManager.WakeLock by lazy {
@@ -187,6 +198,7 @@ class NovaApp : Application() {
         ringer.set()
         joinDrives { user.isUserUnlocked }
         joinJourneys()
+        joinMusic(bellsRoom)
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)
         registerActivityLifecycleCallbacks(Fronts())
@@ -248,6 +260,32 @@ class NovaApp : Application() {
             }
         }
     }
+
+    /** Joins what the brain asks and says of the music on the phone to Android's own of that. */
+    private fun joinMusic(bellsRoom: PhoneRoom) {
+        music = worker("music")
+        player = Player(PhonePlayers(this), music, SystemClock::elapsedRealtime,
+            // As with the place, and he may be about to drive off.
+            mayAsk = { firstScreen != null && !switchboard.drive.on && !carConnected },
+            ask = {
+                // Until he has answered.
+                wantsPlayers = true
+                firstScreen?.askForPlayers()
+            },
+            wants = { wantsPlayers = true }, onStarts = switchboard::startsMusic)
+        switchboard.onPlayer = { message, answer -> music(0) { player.take(message, answer) } }
+        switchboard.onLost = { music(0) { player.lost() } }
+        // Either of the two pauses what plays.
+        val held = {
+            val on = room.holds || bellsRoom.holds
+            music(0) { player.hold(on) }
+        }
+        room.onHeld = held
+        bellsRoom.onHeld = held
+    }
+
+    /** The user may have been to Android's page with the switch for what plays. */
+    fun lookAtPlayers() = music(0) { player.look() }
 
     /** The user has said whether the app may read where the phone is. */
     fun placeAnswered() = journeys(0) { locating.answered() }

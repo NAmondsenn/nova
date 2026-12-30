@@ -121,6 +121,25 @@ def test_the_app_asks_for_all_a_ring_needs():
     assert {"USE_FULL_SCREEN_INTENT", "VIBRATE", "USE_EXACT_ALARM"} <= asked
 
 
+def test_what_is_given_notification_access_is_never_started_and_reads_no_notification():
+    service, = (one for one in _application() if one.get(f"{ANDROID}name") == ".music.PlayerAccess")
+    # Only Android may hold on to it.
+    assert service.get(f"{ANDROID}permission") == "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+    said = {one.get(f"{ANDROID}name").rsplit(".", 1)[1]: one.get(f"{ANDROID}value") for one in service.findall("meta-data")}
+    assert said == {"default_autobind_listenerservice": "false",
+                    "disabled_filter_types": "conversations|alerting|ongoing|silent"}
+    code = "".join(one.read_text(encoding="utf-8") for one in (APP / "src/main/kotlin").rglob("*.kt"))
+    # There is nothing in it, and nobody has Android start it after all.
+    assert re.search(r"^class PlayerAccess : NotificationListenerService\(\)$", code, re.MULTILINE)
+    assert not re.search(r"requestRebind|onNotificationPosted|activeNotifications|StatusBarNotification", code)
+
+
+def test_the_app_never_touches_how_loud_the_phones_music_is():
+    # A crash would leave it so.
+    code = "".join(one.read_text(encoding="utf-8") for one in (APP / "src/main/kotlin").rglob("*.kt"))
+    assert not re.search(r"setStreamVolume|adjustStreamVolume|adjustVolume|adjustSuggestedStreamVolume|setStreamMute", code)
+
+
 def test_every_thickness_the_app_asks_of_its_letters_is_in_its_font():
     # Android takes the nearest there is for one which isn't, and says nothing.
     code = "".join(one.read_text(encoding="utf-8") for one in (APP / "src/main/kotlin").rglob("*.kt"))

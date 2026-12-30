@@ -35,8 +35,10 @@
     <!-- To buzz when one goes off in a phone call, where it makes no sound. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- The two apps a journey is opened in, to know which of them the phone has. -->
+    <!-- The two apps a journey is opened in, to know which of them the phone has, and the player music is moved to, which
+         could be told nothing otherwise. -->
     <queries>
+        <package android:name="app.symfonik.music.player" />
         <package android:name="com.waze" />
         <package android:name="com.google.android.apps.maps" />
     </queries>
@@ -97,6 +99,18 @@
 
         <service android:name=".drive.DriveService" android:exported="false" android:foregroundServiceType="microphone|location" />
         <receiver android:name=".drive.DriveReceiver" android:exported="false" />
+
+        <!-- Only there for the user to give it notification access, without which Android lets no app see what plays. Android
+             doesn't start it by itself, and nothing in the app does. If it ever did, no kind of notification would come. -->
+        <service android:name=".music.PlayerAccess" android:exported="false" android:label="Nova, to see what's playing"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data android:name="android.service.notification.default_autobind_listenerservice" android:value="false" />
+            <meta-data android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|ongoing|silent" />
+        </service>
 
         <!-- These two and the ring's screen alone run before the phone's first unlock since it was turned on, so
              that a phone which restarts in the night still rings in the morning. The type is one Android keeps for

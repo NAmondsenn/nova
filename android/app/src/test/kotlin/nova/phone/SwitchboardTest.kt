@@ -2242,6 +2242,35 @@ class SwitchboardTest {
         assertEquals(1, line.types().count { it == "here" })
     }
 
+    @Test fun `what the brain says of the music is passed on, its answer goes to whoever asked, and the loss of the link is said`() {
+        begin()
+        val asked = mutableListOf<Pair<Message, (String, Map<String, Any?>) -> Unit>>()
+        var lost = 0
+        switchboard.onPlayer = { message, answer -> asked += message to answer }
+        switchboard.onLost = { lost++ }
+        say("player_ask", "id" to "player-1")
+        say("player_do", "id" to "player-2", "do" to "pause")
+        say("quiet", "on" to true)
+        assertEquals(listOf("player_ask", "player_do"), asked.map { it.first.type })
+        val (_, answer) = asked.first()
+        answer("player", mapOf("access" to false))
+        pass()
+        assertEquals(mapOf<String, Any?>("access" to false), line.sent.last { it.type == "player" }.fields)
+        assertEquals(0, lost)
+        lose()
+        assertTrue(lost > 0)
+        connect()
+        // What plays goes to nobody who hasn't asked.
+        answer("player", mapOf("access" to false))
+        pass()
+        assertEquals(1, line.types().count { it == "player" })
+        lost = 0
+        // Nor is there a word of it once the app has been left.
+        front(false)
+        pass(AFTER)
+        assertTrue(lost > 0)
+    }
+
     /** Each time he was said to speak to Nova, and whether he only began to. */
     private fun spoken() = mutableListOf<Boolean>().also { heard -> switchboard.onSpeaks = { heard += it } }
 

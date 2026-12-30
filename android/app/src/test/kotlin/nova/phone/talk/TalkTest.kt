@@ -1029,6 +1029,30 @@ class TalkTest {
         assertTrue(room.quiet)
     }
 
+    @Test fun `music which Nova has begun herself waits for the reply which comes after`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        talk.startsMusic()
+        room.quiet = false
+        room.onTaken()
+        pass()
+        // Not before there is something to say, or it would never be seen to play.
+        assertFalse(room.quiet)
+        reply("15")
+        assertTrue(room.quiet)
+        finish("15")
+        take("allow", "kind" to "announcement")
+        assertFalse(room.quiet)
+        // Whatever takes the sound another time is the user's own doing.
+        tap()
+        take("stop_listening", "recording" to "wake-2")
+        room.quiet = false
+        room.onTaken()
+        reply("16")
+        assertFalse(room.quiet)
+    }
+
     @Test fun `quit ends a tap's recording`() {
         connect()
         tap()

@@ -46,7 +46,7 @@ private const val BYTES_A_SECOND = 32_000
  * What plays is kept account of in [Sounds], and the rest is here.
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
- * [tap], [woken], [take], [linked], [stopRing], [driving], [lastWords] and [quit] are called on that thread, and
+ * [tap], [woken], [take], [linked], [stopRing], [startsMusic], [driving], [lastWords] and [quit] are called on that thread, and
  * [inTurn], [muted] and [hearsWake] are asked there. [take] and [linked] are called in the order the link said them.
  * [later] runs something on it after so many milliseconds, and with 0 as soon as whatever is running, and
  * whatever was handed over before, is done. The ear, the mouth and the room may call back from any thread and at any moment, as
@@ -142,6 +142,10 @@ class Talk(
 
     // Whether other apps have been asked to be quiet.
     private var quieting = false
+
+    // Whether Nova has had another app's music begin since then, and whether that has taken the sound from her.
+    private var startsMusic = false
+    private var musicTook = false
 
     // What the brain was last told of the headphones, and whether of a microphone which gave nothing.
     private var unheard: Boolean? = null
@@ -322,6 +326,13 @@ class Talk(
     fun stopRing() {
         sounds.stop { it.kind == "announcement" }
         settle()
+    }
+
+    /**
+     * Nova is about to have another app's music begin, by the user's word, and that takes the sound for good. Then a reply
+     * which comes after it asks for the sound again, so that the music waits for that one as for any other.
+     */
+    fun startsMusic() {
     }
 
     /**
@@ -691,11 +702,14 @@ class Talk(
             room.letOthersPlay()
         }
         quieting = true
+        musicTook = false
         room.quietOthers()
     }
 
     /** Another app has the sound for good: a video the user started, say. */
     private fun soundTaken() {
+        musicTook = startsMusic
+        startsMusic = false
         sounds.stop { it.kind == "reply" }
         sounds.interrupt(false)
         borrowed = false
@@ -711,9 +725,11 @@ class Talk(
         // over. And music which came back as the headphones change over could come from the phone's own speaker.
         val quiet = !inCall && (inTurn || (turning && quieting) ||
             sounds.any { it.kind == "reply" || ((driving || parting) && it.kind == "announcement") })
-        if (quiet && !quieting) quietOthers()
+        if (quiet && (!quieting || (musicTook && sounds.any { it.kind == "reply" && !it.stopped }))) quietOthers()
         if (!quiet && quieting) {
             quieting = false
+            startsMusic = false
+            musicTook = false
             // Nobody says when the map has finished once the sound isn't asked for.
             sounds.interrupt(false)
             borrowed = false

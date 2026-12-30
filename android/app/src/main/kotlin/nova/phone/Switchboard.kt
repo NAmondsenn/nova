@@ -245,6 +245,12 @@ class Switchboard(
      */
     @Volatile var onJourney: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
 
+    /** The same for what the brain asks and says of the music on the phone. */
+    @Volatile var onPlayer: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
+
+    /** Called as a connection is gone, from any thread, and maybe once more with none since. It mustn't wait. */
+    @Volatile var onLost: () -> Unit = {}
+
     /**
      * Called as the user speaks to Nova, by a tap, a press or the wake word, on Talk's thread: with true as he begins to,
      * and with false as a tap or a press ends what he says. It mustn't wait.
@@ -364,6 +370,9 @@ class Switchboard(
 
     /** Gives the brain the devices the phone is paired with, as Cars has them. False if there is no connection. */
     fun tellPaired(list: ByteArray): Boolean = send(up, "bluetooth", emptyMap(), list)
+
+    /** Nova is about to have another app's music begin, which takes the sound from her. */
+    fun startsMusic() = onTalk { talk.startsMusic() }
 
     // From the app and its screen
 
@@ -660,6 +669,7 @@ class Switchboard(
         }
         wakeFiles?.take(message)
         if (message.type == "where" || message.type == "open_journey") onJourney(message) { type, fields -> send(on, type, fields) }
+        if (message.type.startsWith("player")) onPlayer(message) { type, fields -> send(on, type, fields) }
         if (message.type.startsWith("drive")) later(0) { if (on != null && on === up && on === drivesOn) drive.take(message) }
         // Nothing starts for a connection which is gone already, only to end again at once.
         onTalk { if (on === up) talk.take(message, refused) }
@@ -686,6 +696,7 @@ class Switchboard(
         sending.withLock {}
         ringer.lost()
         whereabouts.lost()
+        onLost()
         later(0) {
             if (drivesOn != null && drivesOn !== up) {
                 drivesOn = null

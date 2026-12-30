@@ -82,4 +82,13 @@ class MainActivityTest {
         // He may be about to drive off, and is taken there another time.
         assertFalse(leadsToTop(wants = true, on = false, quiet = true, led = false, car = true))
     }
+
+    @Test fun `he is asked to let Nova see what plays once it is wanted, until he answers, and never in the middle of anything`() {
+        assertTrue(asksForPlayers(wants = true, on = false, quiet = true, answered = false, car = false))
+        assertFalse(asksForPlayers(wants = false, on = false, quiet = true, answered = false, car = false))
+        assertFalse(asksForPlayers(wants = true, on = true, quiet = true, answered = false, car = false))
+        assertFalse(asksForPlayers(wants = true, on = false, quiet = false, answered = false, car = false))
+        assertFalse(asksForPlayers(wants = true, on = false, quiet = true, answered = true, car = false))
+        assertFalse(asksForPlayers(wants = true, on = false, quiet = true, answered = false, car = true))
+    }
 }
