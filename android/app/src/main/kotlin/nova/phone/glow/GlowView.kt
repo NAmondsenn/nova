@@ -134,7 +134,12 @@ class GlowView(context: Context) : ViewGroup(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        // To be built.
+        val reach = px(PATCH_WIDE).toFloat()
+        canvas.save()
+        canvas.translate(width / 2f, height - px(PATCH_UP).toFloat())
+        canvas.scale(1f, PATCH_HIGH / PATCH_WIDE)
+        canvas.drawRect(-reach, -reach, reach, reach, patch)
+        canvas.restore()
     }
 }
 
@@ -247,7 +252,17 @@ private class Edge(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        // To be built.
+        if (width == 0 || height == 0) return
+        val now = drawingTime
+        // As it comes it is at once what it is to be.
+        val step = if (!drawn || !ValueAnimator.areAnimatorsEnabled()) 1f else if (last == 0L) 0f else (now - last) / CHANGES
+        drawn = true
+        last = now
+        for ((of, look) in looks) {
+            look.strength = (look.strength + if (of == face) step else -step).coerceIn(0f, 1f)
+            if (look.strength > 0) draw(canvas, look)
+        }
+        if (looks.getValue(face).strength < 1 || looks.values.count { it.strength > 0 } > 1) postInvalidateOnAnimation()
     }
 
     private fun draw(canvas: Canvas, look: Painted) {

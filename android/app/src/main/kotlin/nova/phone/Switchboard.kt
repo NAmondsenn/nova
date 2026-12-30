@@ -464,10 +464,10 @@ class Switchboard(
      * A tap on the orb over another app: as on Nova's own screen it stops her while she speaks, and she listens. At any
      * other time it is to [open] that screen, on Talk's thread.
      */
-    fun tapOver(open: () -> Unit) = onTalk { open() }
+    fun tapOver(open: () -> Unit) = onTalk { if (talk.speaks) tapped { open() } else open() }
 
     /** Has [onGlow] told once more, if Nova still hears or speaks. What she thinks about for long may never come. */
-    fun askGlow() = onTalk {  }
+    fun askGlow() = onTalk { if (face == Face.LISTENING || talk.speaks) glow?.let(onGlow) }
 
     /** The user was asked for the microphone and said no. */
     fun refused() = onTalk { refused = true }
@@ -770,7 +770,19 @@ class Switchboard(
 
     /** What the glow over other apps is to show in a [phase]. It is for a talk alone: a stop, a call and no link have none. */
     private fun glowFor(phase: Phase): Face? {
-        return null
+        val shows = when {
+            // Without a link there may not even be a Talk yet.
+            !linked || phase == Phase.STOPPED -> null
+            talk.speaks -> Face.SPEAKING
+            face == Face.LISTENING || face == Face.THINKING -> face
+            // Between two turns, in which she is about to listen again.
+            talk.conversing -> Face.LISTENING
+            // Between two things she says, and from the last until the brain ends the turn.
+            talk.inTurn -> glow
+            else -> null
+        }
+        // Only then, as it asks Android.
+        return shows?.takeUnless { room.inCall }
     }
 
     private fun show() {

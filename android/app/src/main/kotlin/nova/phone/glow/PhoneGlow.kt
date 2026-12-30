@@ -54,7 +54,14 @@ class PhonePane(
     private var coming = false
 
     override fun show(face: Face): Boolean {
-        return add()
+        if (there.isEmpty() && !add()) return false
+        glow?.face = face
+        orb?.face = face
+        if (!coming) {
+            coming = true
+            for (each in there) each.animate().alpha(1f).setDuration(COMES)
+        }
+        return true
     }
 
     private fun add(): Boolean = try {
@@ -81,8 +88,18 @@ class PhonePane(
     }
 
     override fun remove() {
+        val were = there
         glow = null
         orb = null
+        coming = false
+        for (each in were) {
+            each.animate().cancel()
+            try {
+                windows.removeView(each)
+            } catch (e: RuntimeException) {
+                // Android has taken it away already. The other one has to go all the same.
+            }
+        }
     }
 }
 
@@ -90,6 +107,7 @@ class PhonePane(
 internal fun glowPlace(limit: Float) = place(MATCH_PARENT, LayoutParams.FLAG_NOT_TOUCHABLE).apply {
     gravity = Gravity.TOP or Gravity.LEFT
     // Of the window and not of what is in it, as that is all Android goes by.
+    alpha = min(SEEN, limit)
     title = "Nova's glow"
 }
 
@@ -107,4 +125,6 @@ internal fun orbPlace(density: Float) = place((ORB_TOUCH * density).roundToInt()
 private fun place(size: Int, flags: Int) = LayoutParams(size, size, LayoutParams.TYPE_APPLICATION_OVERLAY,
     flags or LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or
         LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT).apply {
+    layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    fitInsetsTypes = 0
 }

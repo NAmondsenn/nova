@@ -71,8 +71,12 @@ class Glowing(
 
     /** What Nova does, which is one of the three, or null once the talk is over. */
     fun say(new: Face?) {
+        if (new == null && face == null) return
+        if (face == null) around.watch(::changed)
         face = new
         said = running()
+        look()
+        if (new == null) around.watch(null)
     }
 
     /** Something [around] may have changed. */
@@ -84,7 +88,19 @@ class Glowing(
     }
 
     private fun look() {
-        // To be built.
+        val now = face
+        val counts = now == null || running() - said < COUNTS
+        when {
+            !counts || around.own || around.rings || !around.lit || !around.allowed -> gone()
+            now == null -> if (state == State.THERE) go()
+            !pane.show(now) -> gone()
+            state != State.THERE -> {
+                state = State.THERE
+                val glow = Any()
+                current = glow
+                lookAgain(glow)
+            }
+        }
     }
 
     private fun lookAgain(glow: Any): Unit = later(ASKS) {

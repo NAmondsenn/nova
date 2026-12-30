@@ -60,7 +60,7 @@ private const val ASKED_FOR_GLOW = "asked for glow"
  * Whether to ask the user to let Nova appear on top as he starts hands-free, for the glow over his map: the first time,
  * unless it is [on]. Not with his [car] connected, as he may be about to drive off, and is [asked] another time.
  */
-fun asksForGlow(on: Boolean, asked: Boolean, car: Boolean) = false
+fun asksForGlow(on: Boolean, asked: Boolean, car: Boolean) = !on && !asked && !car
 
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {
