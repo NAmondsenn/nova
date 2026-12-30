@@ -43,7 +43,8 @@ Some things only a website can say, at the moment you ask: whether a five-a-side
 
 Many websites ask where you are, so Nova sends the helper a town with such a job, and with no other:
 
-- **Asked at your phone, the town the phone is in**, which Nova asks the phone for at that moment, if you allow the app location. If the phone can't say, or its app is too old to, no town is sent. It is never the town you live in instead, as you may be anywhere.
+- **Asked at your phone, the town the phone is in**, which Nova asks the phone for at that moment, if you allow the app location. If the phone can't say, or its app is too old to, no town is sent. It is never the town you live in instead, as you may be anywhere. If that is because location is switched off or not allowed, Nova tells you so, once a day at most.
+- **Asked at a computer which is away from home, no town.** A Mac says whether it is on your home network. For one which doesn't say but [travels with you](calendar-and-journeys.md#travels-with-me), Nova goes by whether Home Assistant has you at home.
 - **Asked anywhere else, "Your town"**, under Journeys on the settings page.
 - **The first half of your postcode**, if you gave it under Helper, but only while that town is the one under "Your town", spelt the same.
 

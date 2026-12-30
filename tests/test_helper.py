@@ -3029,6 +3029,38 @@ def test_that_websites_are_switched_off_is_said_also_before_the_helper_has_been_
     second.close()
 
 
+class Allows:
+    """Journeys, as far as a job for websites goes by them: who is at home, and what was said today already."""
+
+    def __init__(self):
+        self.told = set()
+
+    def at_home(self, satellite, said=None):
+        return said is not False
+
+    def once_a_day(self, satellite, hint):
+        new = (satellite, hint) not in self.told
+        self.told.add((satellite, hint))
+        return hint if new else ""
+
+
+@pytest.mark.parametrize("problem, hint", [
+    ("off", "Location is switched off on your phone, so I can't look near you."),
+    ("refused", "Allow location in the Nova app and I can look near you."), ("none", None), (None, None)])
+def test_he_is_told_why_the_phone_cant_say_where_he_is_once_a_day(helper, server, settings, problem, hint):
+    takes_web(helper, server)
+    phone = Phone({"problem": problem} if problem else None)
+    executor = tools_at(helper, settings, phone=phone, journeys=Allows())
+    # Not used up by a job which the helper wouldn't take.
+    server.post = 429
+    assert ask(executor).say == "I've got enough to look into already. Ask me again in a few minutes."
+    assert ask(executor).say == ("I'll look into it." if hint is None else f"I'll look into it. {hint}")
+    assert ask(executor).say == "I'll look into it."
+    assert server.posts()[-1]["json"]["web"] == {"town": "", "postcode": ""}
+    # With no Home Assistant there are no journeys, and nothing which knows what was said today.
+    assert ask(tools_at(helper, settings, phone=phone)).say == "I'll look into it."
+
+
 @pytest.mark.parametrize("more", [{"kind": "change"}, {"websites": False}, {"websites": "true"}, {"websites": None}])
 def test_only_a_look_which_is_said_to_be_for_websites_is_one(helper, server, settings, more):
     takes_web(helper, server, may=["look", "change"])

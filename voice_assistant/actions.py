@@ -125,6 +125,9 @@ WHERE_TROUBLE = {"off": "Location is switched off on your phone.",
                  "none": "I can't tell where you are right now."}
 WHERE_NO_NAME = "I couldn't find a name for where you are."
 WHERE_ROUGH = "I only know roughly where you are."
+# And of a job for websites which goes without the town he is in, as the phone can't tell it.
+NO_TOWN = {"off": "Location is switched off on your phone, so I can't look near you.",
+           "refused": "Allow location in the Nova app and I can look near you."}
 # How far out a phone's place may be, in metres, for its street to be said.
 ROUGH_PLACE = 300
 NOT_FOUND_HERE = "I couldn't tell where you are."
@@ -733,6 +736,7 @@ class ActionExecutor:
                  no_music: Optional[Callable[[], str]] = None, helper=None, article=None, settings=None,
                  driving=None, tell_phone: Callable[..., None] = lambda kind, **fields: None, phone=None,
                  at_phone: Callable[[], bool] = lambda: False,
+                 at_home: Callable[[], Optional[bool]] = lambda: None,
                  say_after: Callable[[str], None] = lambda message: None,
                  usual_way: Callable[[], str] = lambda: "driving"):
         """
@@ -849,6 +853,7 @@ class ActionExecutor:
             phone: The RemoteSatellite the user is at, if it's a phone whose app can say where it is and open a
                 journey in a map app (see RemoteSatellite.knows_journeys), or None.
             at_phone: Whether the satellite spoken at is a phone, whatever its app can say. Never, by default.
+            at_home: Whether the satellite spoken at says that it's at home, or None for one which doesn't say.
             say_after: Says something here outside a reply, and returns once it is said: what came of opening a
                 journey, and "Let me check." while one is worked out.
             usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way. By car, by
@@ -931,6 +936,7 @@ class ActionExecutor:
         self.tell_phone = tell_phone
         self.phone = phone
         self.at_phone = at_phone
+        self.at_home = at_home
         self.usual_way = usual_way
         self.say_after = say_after
         # Whether "Let me check." has been said in this turn.
@@ -4465,25 +4471,42 @@ class ActionExecutor:
             return {"success": False, "message": WHATS_WRONG}
         # The phone is only asked where it is for a job which that goes with.
         for_websites = websites is True and kind == "look" and self._helper_uses_websites(handing_over=True)
-        return self.helper.hand_over(job, about, kind, background, self.satellite,
-                                     understood=understood if isinstance(understood, str) else "",
-                                     quoted=self._her_log() if about_nova is True else "",
-                                     web=self._where_he_is() if for_websites else None)
+        place, trouble = self._where_he_is() if for_websites else (None, None)
+        result = self.helper.hand_over(job, about, kind, background, self.satellite,
+                                       understood=understood if isinstance(understood, str) else "",
+                                       quoted=self._her_log() if about_nova is True else "", web=place)
+        if trouble in NO_TOWN and result["success"] and self.journeys is not None:
+            hint = self.journeys.once_a_day(self.satellite, NO_TOWN[trouble])
+            result = {**result, "message": f"{result['message']} {hint}".strip()}
+        return result
 
-    def _where_he_is(self) -> Dict[str, str]:
+    def _where_he_is(self) -> Tuple[Dict[str, str], Optional[str]]:
         """
         Where the user is, for a job for websites: the town, and the first half of the postcode with the town he
         lives in alone, each "" if it isn't known. At a phone the town is the one the phone gives and never the one
-        he lives in, as he may be anywhere. It's for the helper alone: never logged, and Claude isn't told it.
+        he lives in, as he may be anywhere, and at a computer he has taken out there is none. It's for the helper
+        alone: never logged, and Claude isn't told it.
+
+        Returns:
+            That, and why the phone couldn't tell, as protocol.WHERE_PROBLEMS has it, or None.
         """
         settings = self.config.section if self.config else lambda name: {}
         home = town = (settings("journeys").get("town") or "").strip()
+        here = None
         if self.phone is not None or self.at_phone():
             phone = self._phone_asked_at()
             here = self._said_if_slow(lambda: phone.ask_where(name=True)) if phone is not None else None
             town = ((here or {}).get("town") or "").strip()
+        elif not self._is_home():
+            town = ""
         lives_there = bool(home) and town.casefold() == home.casefold()
-        return {"town": town, "postcode": (settings("helper").get("outcode") or "") if lives_there else ""}
+        return ({"town": town, "postcode": (settings("helper").get("outcode") or "") if lives_there else ""},
+                (here or {}).get("problem"))
+
+    def _is_home(self) -> bool:
+        """Whether the user is at home as he speaks here, for anywhere but a phone - by the rule journeys go by."""
+        said = self.at_home()
+        return self.journeys.at_home(self.satellite, said) if self.journeys is not None else said is not False
 
     def _her_log(self) -> str:
         """

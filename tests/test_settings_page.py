@@ -3304,8 +3304,8 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
         "news.sites": ("Sites searched for a topic's news, separated by commas",
                        "Blank for any site; some, such as the BBC, don't allow it"),
         "journeys.town": ("Your town",
-                          "Told to Claude, to tell which place you mean. While Use websites is on, websites which ask "
-                          "may be told too. Your phone gives the town it's in itself."),
+                          "Told to Claude, to tell which place you mean. While Use websites is on, your helper may "
+                          "tell websites which ask. Your phone gives the town it's in itself."),
         "web_search.enabled": ("Search the web when it needs to", "About a penny a search"),
         "helper.url": ("The helper's address", "Blank for no helper"),
         "helper.code_pays": ("Who pays for code work",

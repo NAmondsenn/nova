@@ -22,6 +22,7 @@ from pathlib import Path
 from types import MethodType, SimpleNamespace
 
 import pytest
+import requests
 
 np = pytest.importorskip("numpy")
 pytest.importorskip("soxr")
@@ -45,6 +46,7 @@ from voice_assistant.devices import RangLately
 from voice_assistant.drive_messages import DriveMessages
 from voice_assistant.driving import Driving
 from voice_assistant.feishin import FeishinPlayer
+from voice_assistant.journeys import JOURNEY_DEFAULTS, Journeys
 from voice_assistant.lists import Lists
 from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant.media_watch import MediaWatcher
@@ -8987,10 +8989,52 @@ def test_a_session_gives_claude_the_helper_only_while_one_is_set_up(brain, conne
     assert "hand_over" not in session.llm._system_prompt()
 
 
+def _websites_helper(handed):
+    """A helper which takes jobs for websites, and keeps where he is as each was handed over."""
+    return SimpleNamespace(set_up=True, can="", uses_websites=True, sends_websites=True, takes=lambda: ["web"], hand_over=(
+        lambda *job, web=None, **more: handed.append(web) or {"success": True, "message": "I'll look into it."}))
+
+
+@pytest.mark.parametrize("person", ["home", "not_home", None])
+def test_a_job_for_websites_from_a_mac_has_the_town_he_lives_in_only_while_it_is_at_home(
+        brain, connect, make_session, tmp_path, person):
+    handed = []
+    brain.helper = _websites_helper(handed)
+    brain.config.apply({("journeys", "town"): "Sometown", ("helper", "outcode"): "AB1"})
+
+    def people():
+        if person is None:
+            raise requests.ConnectionError()
+        return [{"id": "person.sam", "state": person}]
+
+    # By what Home Assistant says as well, where there is one, but the Mac's own word goes before that.
+    brain.journeys = Journeys(SimpleNamespace(people=people), None, None, ChoiceStore(
+        str(tmp_path / "journeys.json"), JOURNEY_DEFAULTS), lambda: {}, goes_out=lambda name: name == "mac")
+    satellite, pi = connect("mac", "mac.local", machine="mac")
+    session = make_session(satellite)
+
+    def goes_with():
+        assert session.actions.execute(Action("hand_over", {"job": "a pitch", "kind": "look", "websites": True})).ok
+        return handed[-1]
+
+    home, nowhere = {"town": "Sometown", "postcode": "AB1"}, {"town": "", "postcode": ""}
+    # One which never says goes by where Home Assistant has him, as a journey from it does.
+    assert goes_with() == (home if person == "home" else nowhere)
+    for journeys in (brain.journeys, None):
+        session.actions.journeys = journeys
+        pi.say("at_home", home=False)
+        assert wait_for(lambda: satellite.away) and goes_with() == nowhere
+        pi.say("at_home", home=True)
+        assert wait_for(lambda: satellite.said_home) and goes_with() == home
+    # And one which stays in the house, such as a Pi, is at home whatever he does.
+    other, _ = connect("kitchen", "kitchen-pi.local")
+    session = make_session(other)
+    assert goes_with() == home
+
+
 def test_a_job_for_websites_from_a_phone_never_has_the_town_he_lives_in_for_where_he_is(brain, connect, make_session):
     handed = []
-    brain.helper = SimpleNamespace(set_up=True, can="", uses_websites=True, sends_websites=True, takes=lambda: ["web"], hand_over=(
-        lambda *job, web=None, **more: handed.append(web) or {"success": True, "message": "I'll look into it."}))
+    brain.helper = _websites_helper(handed)
     brain.config.apply({("journeys", "town"): "Sometown"})
     # The second has an app from before one could say where it is.
     satellites = [connect(name, hostname=f"{name}.local", machine=machine, **more)[0] for name, machine, more in (
