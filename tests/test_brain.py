@@ -1378,16 +1378,42 @@ def moving(named):
     return Moving(named)
 
 
-@pytest.mark.parametrize("connected", [True, False])
-def test_music_moved_to_a_phone_says_it_cant_play_there_and_stays_playing(moving, passwords, connected):
+def test_music_moved_to_a_phone_with_an_older_app_says_it_cant_play_there_and_stays_playing(moving, passwords):
     passwords.add("phone", "the-phones-password")
     moving.brain.rooms.seen("phone", True, "phone")
     playing = moving.add("bedroom", music=True, playing=True)
-    if connected:
-        moving.add("phone")
+    moving.add("phone")
     assert moving.brain.move_music("bedroom", "my phone") == {"success": False, "message": PHONE_MUSIC}
     # Nothing was paused, handed over or looked for: it goes on playing where it is.
     assert moving.moved() == [] and playing.playing
+
+
+def test_music_moved_to_a_phone_which_isnt_there_waits_for_nova_to_be_opened_on_it(moving, passwords):
+    passwords.add("phone", "the-phones-password")
+    moving.brain.rooms.seen("phone", True, "phone")
+    playing = moving.add("bedroom", music=True, playing=True)
+    assert moving.brain.move_music("bedroom", "my phone") == {
+        "success": True, "message": "Open Nova on your phone and I'll move it."}
+    assert moving.moved() == [] and playing.playing
+
+
+def test_a_phone_is_asked_what_plays_on_it_as_it_connects_and_no_other_satellite_is(brain, connect, passwords, monkeypatch):
+    # Its player in Nova is what asks, which nothing but a phone with an app which knows how has.
+    linked, made = [], FakeSession.__init__
+
+    def with_a_player(session, *args):
+        made(session, *args)
+        if session.satellite.machine == "phone":
+            session.music_player = SimpleNamespace(begin=lambda: None)
+
+    monkeypatch.setattr(FakeSession, "__init__", with_a_player)
+    brain.phone_moves.linked = lambda session: linked.append(session.satellite.name)
+    passwords.add("phone", "the-phones-password")
+    serving(brain)
+    connect(brain)
+    connect(brain, "phone", "the-phones-password", push_to_talk=True, machine="phone")
+    connected(brain), connected(brain, "phone")
+    assert wait_for(lambda: linked == ["phone"])
 
 
 def test_move_from_the_satellite_spoken_to(moving):

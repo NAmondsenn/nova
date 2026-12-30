@@ -117,6 +117,31 @@ MAC_CANT_WAKE = "I can't turn the Mac on."
 MOVED_THING = r"(?:(?:it|this|that|the music|music|the song|this song) )?"
 MOVE_TO = rf"(?:(?:move|switch|change|swap|transfer|take|play) {MOVED_THING}(?:to|onto|over to)|play {MOVED_THING}on)"
 MOVE_WHERE = r"(?P<where>[a-z0-9']+(?: [a-z0-9']+){0,3})"
+# More ways of saying it, which came with music on the phone: "bring it to my phone", "move the music from my phone to the
+# PC", "move it back to the Mac". "Movie to my PC" is how "move it to my PC" may be heard. Where from is taken as where to is.
+MUSIC_SAID = r"(?:the music|music|my music|the song|this song|what's playing|the playlist|this playlist|my playlist)"
+MOVE_VERB = r"(?:move|switch|change|swap|transfer|take|bring|shift|carry)"
+MOVE_FROM = r"(?P<source>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
+MOVE_ON = (rf"(?:movie|{MOVE_VERB}(?: (?:it|this|that|{MUSIC_SAID}))?)(?: (?:from|off|on) {MOVE_FROM})?"
+           r"(?: back| over| across)? (?:to|too|two|onto|on to|over to)")
+MOVE_THEIRS = rf"{MOVE_VERB} (?:the |my )?{MOVE_FROM}'s (?:music|song|playlist) (?:to|onto|over to)"
+# "Send" and "put" send words to a device, unless it's the music which is named, or "this" while some plays.
+SEND_ON = rf"(?:send|put|get) (?P<thing>this|{MUSIC_SAID}) (?:to|on|onto)"
+MOVE_HERE = (rf"(?:{MOVE_VERB}|play|send|get) (?:it|this|that|{MUSIC_SAID})(?: (?:from|off|on) {MOVE_FROM})?"
+             r"(?: back| over)? here")
+MOVE_BACK = rf"(?:move|switch|take|bring|put|send) (?:it|this|that|{MUSIC_SAID}) back(?: again)?"
+CARRY_ON_THERE = (rf"(?:carry on|continue|keep going|keep on)(?: playing| listening)?(?: with)?(?: (?:it|this|that|{MUSIC_SAID}))?"
+                  r" (?:on|at)")
+# What a phone's name and a computer's may be heard as in a car. Taken for them only at a phone, and only as the whole of
+# where music goes.
+HEARD_AS = {"fone": "phone", "phones": "phone", "foam": "phone", "phoned": "phone", "p c": "pc", "pcs": "pc",
+            "p sea": "pc", "p see": "pc", "pee see": "pc", "piece": "pc", "peace": "pc", "pieces": "pc", "bc": "pc",
+            "mack": "mac", "max": "mac", "macs": "mac"}
+# The music carried on by words which may be Claude's as well, so only with some paused; and what's playing, asked at a phone.
+CARRY_ON = rf"(?:carry on|continue|keep going|play on)(?: (?:with )?(?:it|{MUSIC_SAID}))?(?: again)?"
+WHATS_THIS = (r"what(?:'s| is) (?:this|that|playing|this (?:song|track|one|called)|that (?:song|track)|the song|"
+              r"(?:the name of )?this (?:song|track))(?: called| playing| now)?|what (?:song|track) is (?:this|that|playing)|"
+              r"who(?:'s| is) (?:this|singing|singing this|it by|this by)|who sings (?:this|it)|what am i listening to")
 
 # The whole of what starts an open conversation, and what ends one - see OpenConversation. Never
 # "bye" alone: the speech-to-text blanks a lone "bye" as a word imagined in noise.
@@ -552,7 +577,8 @@ class LocalIntents:
                  music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None,
                  article=None, can_snooze: Optional[Callable[[], bool]] = None,
                  driving: Optional[Callable[[], bool]] = None, at_phone: Optional[Callable[[], bool]] = None,
-                 goes_places: Optional[Callable[[], bool]] = None, usual_way: Callable[[], str] = lambda: "driving"):
+                 goes_places: Optional[Callable[[], bool]] = None, usual_way: Callable[[], str] = lambda: "driving",
+                 music_waits: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -609,6 +635,8 @@ class LocalIntents:
                 RemoteSatellite.knows_journeys - so "take me to work" and "where am I?" are only taken there.
                 Without it, never.
             usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way.
+            music_waits: Says whether there is music paused where the user is - ActionExecutor.music_waits - so "carry
+                on" at a phone is only taken for it then, and otherwise left to Claude. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -632,6 +660,7 @@ class LocalIntents:
         self.at_phone = at_phone
         self.goes_places = goes_places
         self.usual_way = usual_way
+        self.music_waits = music_waits
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
         # When the day's article was last said here, by time.monotonic - see article_given. None once anything
@@ -818,6 +847,14 @@ class LocalIntents:
             # The music, moved to a satellite he names - before the sending of a reply to a device
             # below, whose "put it on my Mac" is the Mac's, not a satellite's.
             (rf"{MOVE_TO} {MOVE_WHERE}", self._move_music),
+            (rf"{MOVE_ON} {MOVE_WHERE}", self._move_music),
+            (rf"{MOVE_THEIRS} {MOVE_WHERE}", self._move_music),
+            (rf"{SEND_ON} {MOVE_WHERE}", self._send_music),
+            (rf"{CARRY_ON_THERE} {MOVE_WHERE}", self._move_music),
+            (MOVE_HERE, self._move_here),
+            (MOVE_BACK, self._move_back),
+            (CARRY_ON, self._carry_on),
+            (WHATS_THIS, self._whats_this),
             (r"(?:send|text) (?:that|it|this) to (?:my phone|me)|text me (?:that|it)"
              r"|(?:send|put) (?:that|it|this) on my phone", self._send_to_phone),
             # The Mac or the tablet, through the Home Assistant app - only the device itself, said
@@ -1100,11 +1137,56 @@ class LocalIntents:
         # A play with nothing named carries on with whatever was playing.
         return self._result("Okay.", [Action("play_music")])
 
+    def _place_of_music(self, said: Optional[str]) -> Optional[str]:
+        """The words for a satellite, as said or as what they were heard as stands for - None if they name none."""
+        if said is None or self.names_satellite is None:
+            return None
+        heard = HEARD_AS.get(re.sub(r"^(?:my|the|this) ", "", said)) if self._at_the_phone() else None
+        return next((words for words in (said, heard) if words and self.names_satellite(words)), None)
+
     def _move_music(self, found) -> Optional[Dict]:
         # Not a move at all unless the words name a satellite: "change it to 50" goes on to Claude.
-        if self.names_satellite is None or not self.names_satellite(found["where"]):
+        where, source = self._place_of_music(found["where"]), found.groupdict().get("source")
+        if where is None:
             return None
-        return self._result("Okay.", [Action("move_music", {"to": found["where"]})])
+        return self._moved_from({"to": where}, source)
+
+    def _moved_from(self, to: Dict, source: Optional[str]) -> Optional[Dict]:
+        """A move, from where he said if he did - None if that names no satellite, which leaves it to Claude."""
+        if source is not None and source != "here":
+            source = self._place_of_music(source)
+            if source is None:
+                return None
+        return self._result("Okay.", [Action("move_music", {**to, **({"source": source} if source else {})})])
+
+    def _send_music(self, found) -> Optional[Dict]:
+        # "Send this to my Mac" is the words just said, unless music plays, which is what "this" is then.
+        if found["thing"] == "this" and not (self.music_playing is not None and self.music_playing()):
+            return None
+        return self._move_music(found)
+
+    def _move_here(self, found) -> Optional[Dict]:
+        return None if self.names_satellite is None else self._moved_from({"to": "here"}, found["source"])
+
+    def _move_back(self, found) -> Optional[Dict]:
+        # At a phone alone, as elsewhere Claude is told where the music was.
+        return self._result("Okay.", [Action("move_music", {"to": "back"})]) if self._at_the_phone() else None
+
+    def _at_the_phone(self) -> bool:
+        return self.at_phone is not None and self.at_phone()
+
+    def _carry_on(self, found) -> Optional[Dict]:
+        # The phone's music alone: "carry on" anywhere else, or with none paused, is about what Claude was saying.
+        in_conversation = self.conversation is not None and self.conversation.on_at(self.satellite)
+        if not self._at_the_phone() or in_conversation or self.music_waits is None or not self.music_waits():
+            return None
+        return self._result("Okay.", [Action("play_music")])
+
+    def _whats_this(self, found) -> Optional[Dict]:
+        # In a car it's asked with no signal as well. Without music it may be about anything.
+        if not self._at_the_phone() or self.music_playing is None or not self.music_playing():
+            return None
+        return self._playback("current")(found)
 
     def _volume(self, change: Dict) -> Dict:
         # Which volume is left to the executor, which turns the music down if it's

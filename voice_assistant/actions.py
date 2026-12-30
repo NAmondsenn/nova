@@ -716,7 +716,7 @@ class ActionExecutor:
                  lambda said, here: (here, None),
                  room_of: Callable[[str], List[str]] = lambda name: [name],
                  room_players: Optional[Callable[[], List]] = None, last_change: Optional[LastChange] = None,
-                 mover: Optional[Callable[[str], Dict]] = None,
+                 mover: Optional[Callable[..., Dict]] = None,
                  elsewhere: Optional[Callable[[str], Tuple[Optional["ActionExecutor"], Optional[str]]]] = None,
                  spoken_name: Callable[[str], str] = lambda name: name,
                  settled: Optional[Callable[[], None]] = None,
@@ -789,7 +789,8 @@ class ActionExecutor:
                 Pausing and resuming act on the room's music; its volume is this one's own.
             last_change: The LastChange "undo that" takes from, which the brain gives every satellite's
                 executor so there's one for the whole house, or None for one of its own.
-            mover: Moves the music to the satellite the words name, e.g. "the PC" - given them,
+            mover: Moves the music to the satellite the words name, e.g. "the PC" - given them, and the
+                words for where from if he said that,
                 gives what the brain says of it - or None if the music can't be moved from here.
             elsewhere: Given the words for a satellite, gives the executor of that satellite -
                 this one's own, if it's the one named - and None; or None and what to say, when
@@ -1560,6 +1561,11 @@ class ActionExecutor:
         playing = [player for player in [self.music] + others if player and player.was_playing()]
         return playing or [self.music]
 
+    def music_waits(self) -> bool:
+        """Whether this satellite's own music is paused and could be carried on, and wasn't playing as the user spoke."""
+        return (self.music is not None and hasattr(self.music, "has_music") and self.music.has_music()
+                and not self.music.was_playing())
+
     def music_playing(self) -> bool:
         """Whether any of Nova's music in the user's room was playing as they spoke - see _playing_in_room."""
         return any(player and player.was_playing() for player in [self.music] + self._others_in_room())
@@ -1938,19 +1944,26 @@ class ActionExecutor:
         return self._music_offline() or self.music.shuffle(bool(enabled))
 
     @tool(
-        "Move the music to another satellite, such as the Pi, the PC or the Mac, so it carries on from the same "
-        "place with the same queue, repeat and shuffle, and stops where it was. Use it for 'play it on my Pi', "
-        "'move this to the PC' or 'switch the music to the Mac'. For something new to play there, use play_music "
+        "Move the music to another satellite, such as the Pi, the PC, the Mac or the user's phone, so it carries on "
+        "from the same place and stops where it was. Use it for 'play it on my Pi', "
+        "'move this to the PC', 'switch the music to the Mac', 'bring it to my phone', 'move it here' or 'carry on "
+        "on the PC'. On the phone it plays in the user's own player, and what's asked of the music at the phone, or "
+        "with 'on', is that one's. In a car 'phone' and 'PC' may be written as other words which sound like them. "
+        "For something new to play there, use play_music "
         "or play_playlist with 'on' instead. It only works with Navidrome.",
         needs=("music", "mover"),
         required=["to"],
-        to={"type": "string", "description": "Where to, as the user said it, e.g. 'the PC' or 'my Pi'."},
+        to={"type": "string", "description": (
+            "Where to, as the user said it, e.g. 'the PC' or 'my Pi' - 'here' for where they are talking, or 'back' for "
+            "where the music last came from.")},
+        source={"type": "string", "description": (
+            "Where from, only if the user said it, e.g. 'my phone' in 'move the music on my phone to the PC'.")},
     )
-    def move_music(self, to: str = ""):
+    def move_music(self, to: str = "", source: Optional[str] = None):
         if self.mover is None:
             return {"success": False, "message": self._no_music()}
         try:
-            return self.mover(to or "")
+            return self.mover(to or "", source) if source else self.mover(to or "")
         except Exception as e:
             # The other end is the brain's, and another satellite's: never the end of this request.
             logger.warning(f"Couldn't move the music: {e}")
@@ -2734,6 +2747,8 @@ class ActionExecutor:
         offline = self._music_offline()
         if offline:
             return offline
+        if hasattr(self.music, "no_volume"):
+            return {"success": False, "message": self.music.no_volume}
         if mute:
             current = self.music.get_volume()
             # Muted twice, it's still the level before the first which comes back. One not known (Feishin's,
@@ -2803,6 +2818,8 @@ class ActionExecutor:
         offline = self._music_offline()
         if offline:
             return offline
+        if hasattr(self.music, "no_volume"):
+            return {"success": False, "message": self.music.no_volume}
         current = self.music.get_volume()
 
         if level is not None:

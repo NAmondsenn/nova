@@ -1122,14 +1122,14 @@ def test_move_during_a_reply_waits_for_it_and_the_source_stays_quiet(brain, conn
     assert len(pi_speaker.started) == 1 and pi_speaker.started[0].stopped
 
 
-@pytest.mark.parametrize("connected", [True, False])
-def test_playing_on_a_phone_says_it_cant_yet_whether_or_not_it_is_connected(brain, connect, make_session, connected):
+@pytest.mark.parametrize("connected, said", [(True, music.PHONE_MUSIC), (False, music.OPEN_ON_PHONE)])
+def test_playing_on_a_phone_which_cant_yet_or_isnt_there_says_so(brain, connect, make_session, connected, said):
     pi = make_session(connect("bedroom")[0])
     phone = make_session(connect("phone")[0])
     brain.rooms.seen("phone", True, "phone")
     brain.find_satellite = lambda said, here=None: ("phone", None)
     brain.session_for = {"bedroom": pi, **({"phone": phone} if connected else {})}.get
-    assert pi.actions.elsewhere("my phone") == (None, music.PHONE_MUSIC)
+    assert pi.actions.elsewhere("my phone") == (None, said)
 
 
 def test_elsewhere_gives_the_named_sessions_executor(brain, connect, make_session):
@@ -2921,6 +2921,27 @@ def test_a_phone_has_no_player_and_its_answer_for_music_is_its_own(make_session,
     assert phone.music_player is None
     assert phone.actions.no_music() == music.PHONE_MUSIC
     assert pi.actions.no_music() != music.PHONE_MUSIC
+
+
+@pytest.mark.parametrize("app, machine, given", [(8, "phone", True), (7, "phone", False), (None, "pc", False)])
+def test_only_a_phone_whose_app_knows_how_is_given_the_playlist_music_goes_there_in(
+        make_session, connect, brain, monkeypatch, app, machine, given):
+    asked = []
+    monkeypatch.setattr(session_module, "make_player", lambda *args, **kwargs: asked.append(kwargs))
+    brain.from_nova = object()
+    brain.rooms.seen("bedroom", True, machine)
+    make_session(connect(machine=machine, push_to_talk=True, **({"app": app} if app else {}))[0])
+    assert ("from_nova" in asked[0]) is given and (not given or asked[0]["from_nova"] is brain.from_nova)
+
+
+def test_a_phone_isnt_asked_what_plays_to_tell_what_plays_in_a_room(make_session, connect, brain):
+    # That is asked at every state sent, and a phone which may not see what plays would ask him for it each time.
+    brain.from_nova = None
+    brain.rooms.seen("phone", True, "phone")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True, app=8)[0])
+    asked = []
+    phone.music_player = SimpleNamespace(current_track=lambda: asked.append("asked"), close=lambda: None)
+    assert phone._own_song() is None and asked == []
 
 
 @pytest.fixture

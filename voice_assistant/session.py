@@ -48,7 +48,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
-from voice_assistant.music import PHONE_MUSIC, MusicHold, in_feishin, make_player, why_no_music
+from voice_assistant.music import OPEN_ON_PHONE, PHONE_MUSIC, MusicHold, in_feishin, make_player, why_no_music
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.pc import own_devices
@@ -636,7 +636,9 @@ class Session:
         self._in_feishin = in_feishin(config, machine, music_in, push_to_talk)
         self.music_player = make_player(config, self.speaker, self.volume, spotify_speaker=satellite.speaker_name,
                                         satellite=satellite, music_in=music_in, machine=machine,
-                                        push_to_talk=push_to_talk)
+                                        push_to_talk=push_to_talk,
+                                        # For a phone whose app can say what plays there, and do as it's told.
+                                        **({"from_nova": brain.from_nova} if satellite.knows_player else {}))
         self._hear_when_stopped(self.music_player)
 
         # Keeps the music paused while there's something to say - see MusicHold.
@@ -662,7 +664,7 @@ class Session:
                                       ring_choices=brain.ring_choices, ring_place=brain.ring_place,
                                       room_of=brain.room_of, room_players=self._room_players,
                                       last_change=brain.last_change,
-                                      mover=lambda said: brain.move_music(self.satellite.name, said),
+                                      mover=lambda *said: brain.move_music(self.satellite.name, *said),
                                       elsewhere=self._elsewhere,
                                       spoken_name=lambda name: brain.spoken_name(name),
                                       approvals=brain.approvals,
@@ -714,7 +716,8 @@ class Session:
                                     article=brain.article, can_snooze=lambda: self.actions.can_snooze(),
                                     driving=lambda: brain.driving.on(satellite.name),
                                     at_phone=lambda: brain.rooms.machine(satellite.name) == "phone",
-                                    goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way)
+                                    goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way,
+                                    music_waits=lambda: self.actions.music_waits())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
@@ -1080,10 +1083,11 @@ class Session:
 
         Returns:
             The title, or None with no song - and for Spotify, which would have to be asked
-            over the internet each time: Home Assistant's Spotify player shows its song instead.
+            over the internet each time: Home Assistant's Spotify player shows its song instead. Nor for a
+            phone, which is no media player there, and would have to be asked, and may ask him, each time.
         """
         player = self.music_player
-        if player is None or isinstance(player, SpotifyController):
+        if player is None or isinstance(player, SpotifyController) or self.satellite.knows_player:
             return None
         try:
             found = player.current_track()
@@ -1925,10 +1929,9 @@ class Session:
         name, problem = self.brain.find_satellite(said, here=self.satellite.name)
         if name is None:
             return None, problem
-        if self.brain.rooms.machine(name) == "phone":
-            # Whether or not it is connected, as nothing there plays music yet.
-            return None, PHONE_MUSIC
         session = self.brain.session_for(name)
+        if self.brain.rooms.machine(name) == "phone" and (session is None or session.music_player is None):
+            return None, OPEN_ON_PHONE if session is None else PHONE_MUSIC
         if session is None:
             away = self.brain.spoken_name(name)
             return None, f"{away[:1].upper() + away[1:]} isn't connected."
