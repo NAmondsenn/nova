@@ -74,7 +74,7 @@ Next: [What it can do](../what-it-can-do.md).
 
 With a map or any other app in front, the edge of the whole screen glows while you talk to Nova, and her orb is at the bottom. It is purple while she listens, fainter and blue while she thinks, and at its strongest while she speaks. A few moments after the talk it is gone.
 
-- **Everything under it still takes your touch**, but for the orb itself. Tap the orb while Nova speaks to stop her, and she listens. At any other time a tap opens Nova.
+- **Everything under it still takes your touch**, but for the orb itself. Tap the orb while Nova speaks to stop her, and she listens. At any other time a tap opens Nova. For a second after her last word it does nothing, in case you meant to stop her.
 - It comes for whatever she says by herself too, such as an alert or the daily article.
 - It isn't there on Nova's own screen, on the lock screen, in a phone call or without a link to the brain.
 - With Android's animations switched off it stands still.
