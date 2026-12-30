@@ -53,9 +53,6 @@ private const val GRAIN = 4f
 /** The softest of it is gone after so many of its own measures, which [Shade.reach] goes by. */
 private const val FADED = 2.5f
 
-/** The least change in strength which is drawn, as each has the whole screen put together afresh. */
-private const val STEPS = 128f
-
 /** How long it takes from one face's look to the next, in milliseconds. */
 private const val CHANGES = 400f
 
@@ -70,20 +67,24 @@ private class Shade(blur: Float, val spread: Float, val colour: Int) {
     val reach = spread + FADED * sigma
 }
 
-/** How the edge looks for a face: what is soft, the widest first, and the colour of the hairline at the very edge, or 0 for none. */
-private class Style(val line: Int, vararg val soft: Shade) {
+/**
+ * How the edge looks for a face: what is soft, the widest first, and the colour of the hairline at the very edge, or 0 for
+ * none. Its strength changes by one of so many [steps] at least, as each change has nearly the whole screen put together
+ * afresh. The slower the breath, the smaller they have to be for none to be seen.
+ */
+private class Style(val steps: Float, val line: Int, vararg val soft: Shade) {
     val reach = soft.maxOf { it.reach }
 }
 
 /** The picture's three: purple as she listens, fainter and blue as she thinks, and the strongest, nearly pink, as she speaks. */
 private val STYLES = mapOf(
-    Face.LISTENING to Style(0xCCE1C8FF.toInt(), Shade(74f, 14f, 0x6B465AFF), Shade(26f, 5f, 0xBF965FFF.toInt())),
-    Face.THINKING to Style(0, Shade(58f, 9f, 0x47465AFF), Shade(20f, 3f, 0x8C6E6EFF.toInt())),
-    Face.SPEAKING to Style(0xE6F0D7FF.toInt(), Shade(96f, 22f, 0x805A50FF.toInt()), Shade(34f, 8f, 0xD9BE64FF.toInt())),
+    Face.LISTENING to Style(128f, 0xCCE1C8FF.toInt(), Shade(74f, 14f, 0x6B465AFF), Shade(26f, 5f, 0xBF965FFF.toInt())),
+    Face.THINKING to Style(64f, 0, Shade(58f, 9f, 0x47465AFF), Shade(20f, 3f, 0x8C6E6EFF.toInt())),
+    Face.SPEAKING to Style(32f, 0xE6F0D7FF.toInt(), Shade(96f, 22f, 0x805A50FF.toInt()), Shade(34f, 8f, 0xD9BE64FF.toInt())),
 )
 
 /** How strong the edge is drawn for a [face], with so much of the orb's [breath]. */
-internal fun strengthFor(face: Face, breath: Float) = (breath * STEPS).roundToInt() / STEPS
+internal fun strengthFor(face: Face, breath: Float) = STYLES.getValue(face).steps.let { (breath * it).roundToInt() / it }
 
 /**
  * All of the large window, which is as large as the screen and takes no touch: a soft dark patch, the glow round the edge
