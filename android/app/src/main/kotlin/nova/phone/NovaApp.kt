@@ -23,6 +23,9 @@ import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.makeChannels
 import nova.phone.alarms.showMissed
 import nova.phone.alarms.wakeAt
+import nova.phone.calls.Caller
+import nova.phone.calls.PhoneHandset
+import nova.phone.calls.makeCallChannel
 import nova.phone.drive.Cars
 import nova.phone.drive.DriveService
 import nova.phone.drive.Fingerprint
@@ -162,6 +165,9 @@ class NovaApp : Application() {
     private lateinit var locating: Locating
     private lateinit var journeys: (Long, () -> Unit) -> Unit
 
+    // Calls a number for him, on the same thread.
+    private lateinit var caller: Caller
+
     // The music on the phone, on a thread of its own as well.
     private lateinit var player: Player
     private lateinit var music: (Long, () -> Unit) -> Unit
@@ -178,6 +184,7 @@ class NovaApp : Application() {
         makeTalkChannel(this)
         makeDriveChannel(this)
         makeJourneyChannel(this)
+        makeCallChannel(this)
         val user = getSystemService(UserManager::class.java)
         accounts = Accounts(File(filesDir, "account.json"), { user.isUserUnlocked }, ::phoneKey)
         // The Switchboard says what runs on each of these.
@@ -226,6 +233,7 @@ class NovaApp : Application() {
         ringer.set()
         joinDrives { user.isUserUnlocked }
         joinJourneys()
+        joinCalls()
         joinMusic(bellsRoom)
         joinGlow()
         watchAddresses(this, switchboard.whereabouts::moved)
@@ -273,7 +281,12 @@ class NovaApp : Application() {
         val opener = Opener(PhoneDesk(this) { seen }, wantsTop = { wantsTop = true })
         // It was looked for a moment ago, for the journey's time, so there is a fresh one.
         val placing = Placing(PhoneNames(this), journeys, near = { if (finder.allowed && finder.now) finder.fresh() else null })
-        switchboard.onSpeaks = { begins -> journeys(0) { placing.callOff(begins) } }
+        switchboard.onSpeaks = { begins ->
+            journeys(0) {
+                placing.callOff(begins)
+                caller.callOff(begins)
+            }
+        }
         switchboard.onJourney = { message, answer ->
             val id = message.fields.text("id")
             if (id != null) journeys(0) {
@@ -290,6 +303,17 @@ class NovaApp : Application() {
         }
     }
 
+    /** Joins the numbers the brain asks to have called, each once the user has said yes to it, to Android's own calling. */
+    private fun joinCalls() {
+        // As with the place.
+        caller = Caller(PhoneHandset(this, front = { seen }, busy = { room.inCall }), journeys,
+            mayAsk = { firstScreen != null && !switchboard.drive.on }, ask = { firstScreen?.askForCalls() })
+        switchboard.onCall = { message, answer ->
+            val id = message.fields.text("id")
+            if (id != null) journeys(0) { caller.take(message.fields) { answer("call_done", mapOf("id" to id, "did" to it)) } }
+        }
+    }
+
     /** Joins what the brain asks and says of the music on the phone to Android's own of that. */
     private fun joinMusic(bellsRoom: PhoneRoom) {
         music = worker("music")
@@ -303,7 +327,10 @@ class NovaApp : Application() {
             },
             wants = { wantsPlayers = true }, onStarts = switchboard::startsMusic)
         switchboard.onPlayer = { message, answer -> music(0) { player.take(message, answer) } }
-        switchboard.onLost = { music(0) { player.lost() } }
+        switchboard.onLost = {
+            music(0) { player.lost() }
+            journeys(0) { caller.lost() }
+        }
         // Either of the two pauses what plays.
         val held = {
             val voice = room.holds
@@ -334,6 +361,9 @@ class NovaApp : Application() {
 
     /** The user has said whether the app may read where the phone is. */
     fun placeAnswered() = journeys(0) { locating.answered() }
+
+    /** The user has said whether the app may call. */
+    fun callsAnswered() = journeys(0) { caller.answered() }
 
     /** Starts a drive, for which the app has to be in front. False if Android won't have its service, and there is none then. */
     fun startDrive(): Boolean {

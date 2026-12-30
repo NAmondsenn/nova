@@ -129,10 +129,11 @@ fun firstLine(refused: Boolean, off: Boolean, pick: Boolean, failed: Boolean): S
     else -> null
 }
 
-// What the three questions for permissions are known by: a tap's, that of "Hands-free mode", and a journey's.
+// What the four questions for permissions are known by: a tap's, that of "Hands-free mode", a journey's and a call's.
 private const val FOR_TAP = 0
 private const val FOR_DRIVE = 1
 private const val FOR_PLACE = 2
+private const val FOR_CALLS = 3
 
 /**
  * The app's first screen, which shows what the switchboard says and passes on the taps. [Stage] has its look.
@@ -308,6 +309,9 @@ class MainActivity : Activity() {
     /** Asks for where the phone is, as a journey needs it. */
     fun askForPlace() = runOnUiThread { if (!isFinishing) requestPermissions(PLACE_PERMISSIONS, FOR_PLACE) }
 
+    /** Asks to call by itself, as the first number is to be. */
+    fun askForCalls() = runOnUiThread { if (!isFinishing) requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), FOR_CALLS) }
+
     private val answeredOfPlayers get() = getPreferences(MODE_PRIVATE).getBoolean(ASKED_OF_PLAYERS, false)
 
     /**
@@ -341,6 +345,11 @@ class MainActivity : Activity() {
         if (requestCode == FOR_PLACE) {
             // There is no answer either if he was interrupted, and the journey is worked out without.
             if (permissions.isNotEmpty()) nova.placeAnswered()
+            return
+        }
+        if (requestCode == FOR_CALLS) {
+            // The same, and then nothing is called.
+            if (permissions.isNotEmpty()) nova.callsAnswered()
             return
         }
         // There is no answer if the user was interrupted, and the next tap asks again. Allowed, it takes

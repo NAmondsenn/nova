@@ -134,6 +134,15 @@ def test_what_is_given_notification_access_is_never_started_and_reads_no_notific
     assert not re.search(r"requestRebind|onNotificationPosted|activeNotifications|StatusBarNotification", code)
 
 
+def test_the_app_calls_from_one_place_alone_past_its_own_look_at_the_number():
+    # What is asked for by the brain goes through Caller.take, which CallsTest.kt holds to refusing what is never called.
+    code = {one.name: re.sub(r"/\*.*?\*/|//[^\n]*", "", one.read_text(encoding="utf-8"), flags=re.DOTALL)
+            for one in (APP / "src/main/kotlin").rglob("*.kt")}
+    assert {name for name, text in code.items() if re.search(r"placeCall|ACTION_CALL|ACTION_DIAL|\"tel\"|tel:", text)} == {"Calls.kt"}
+    assert code["Calls.kt"].count("placeCall(") == 1 and "ACTION_CALL" not in code["Calls.kt"]
+    assert re.search(r"when \{\s*number == null \|\| !mayCall\(number\) -> answer\(\"refused\"\)", code["Calls.kt"])
+
+
 def test_the_app_never_touches_how_loud_the_phones_music_is():
     # A crash would leave it so.
     code = "".join(one.read_text(encoding="utf-8") for one in (APP / "src/main/kotlin").rglob("*.kt"))

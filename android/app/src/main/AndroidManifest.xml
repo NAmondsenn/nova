@@ -21,6 +21,11 @@
          or speaks, if he lets Nova appear on top. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- To call a number the user has said yes to, asked for as the first one is. Without it the number waits in his own phone
+         app. A device which can't call is no reason to keep the app from it. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
     <!-- To see whether the phone is at home, and when it changes network. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 

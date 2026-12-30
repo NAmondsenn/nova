@@ -27,7 +27,10 @@ enum class Notice {
     DRIVE_OVER,
 
     /** The way to a place, to be tapped. */
-    JOURNEY;
+    JOURNEY,
+
+    /** A number to call, to be tapped. */
+    CALL;
 
     /** From 1, as no service can be kept going by a notification 0. */
     val number get() = ordinal + 1

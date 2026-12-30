@@ -2242,6 +2242,19 @@ class SwitchboardTest {
         assertEquals(1, line.types().count { it == "here" })
     }
 
+    @Test fun `a number to call is passed on, and what came of it goes to whoever asked`() {
+        begin()
+        val asked = mutableListOf<Pair<Message, (String, Map<String, Any?>) -> Unit>>()
+        switchboard.onCall = { message, answer -> asked += message to answer }
+        say("call", "id" to "call-1", "number" to "01914980123")
+        say("quiet", "on" to true)
+        val (question, answer) = asked.single()
+        assertEquals("01914980123", question.fields.getString("number"))
+        answer("call_done", mapOf("id" to "call-1", "did" to "calling"))
+        pass()
+        assertEquals(mapOf("id" to "call-1", "did" to "calling"), line.sent.last { it.type == "call_done" }.fields)
+    }
+
     @Test fun `what the brain says of the music is passed on, its answer goes to whoever asked, and the loss of the link is said`() {
         begin()
         val asked = mutableListOf<Pair<Message, (String, Map<String, Any?>) -> Unit>>()

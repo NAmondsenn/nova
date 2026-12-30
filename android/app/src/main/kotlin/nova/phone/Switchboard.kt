@@ -259,6 +259,9 @@ class Switchboard(
      */
     @Volatile var onJourney: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
 
+    /** The same for a number to call. */
+    @Volatile var onCall: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
+
     /** The same for what the brain asks and says of the music on the phone. */
     @Volatile var onPlayer: (Message, (String, Map<String, Any?>) -> Unit) -> Unit = { _, _ -> }
 
@@ -705,6 +708,7 @@ class Switchboard(
         }
         wakeFiles?.take(message)
         if (message.type == "where" || message.type == "open_journey") onJourney(message) { type, fields -> send(on, type, fields) }
+        if (message.type == "call") onCall(message) { type, fields -> send(on, type, fields) }
         if (message.type.startsWith("player")) onPlayer(message) { type, fields -> send(on, type, fields) }
         if (message.type.startsWith("drive")) later(0) { if (on != null && on === up && on === drivesOn) drive.take(message) }
         // Nothing starts for a connection which is gone already, only to end again at once.
