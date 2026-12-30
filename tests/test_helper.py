@@ -2786,12 +2786,13 @@ def test_asked_in_the_car_the_town_is_the_phones(helper, server, settings):
 
 
 def test_a_phone_which_takes_a_while_to_say_where_it_is_isnt_waited_for_in_silence(helper, server, settings, monkeypatch):
-    monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.05)
     takes_web(helper, server)
     phone, said, checked = Phone({**SPOT, "town": "Othertown"}), [], threading.Event()
     executor = tools_at(helper, settings, phone=phone,
                         say_after=lambda words: (said.append((words, len(server.posts()))), checked.set()))
     assert ask(executor).ok and said == []
+    # Only now, or a machine which halts for a moment would have it said of the quick one too.
+    monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.05)
     # Said while the phone is still asked, and once. The job goes with its town all the same.
     at_once = phone.ask_where
     phone.ask_where = lambda name=False: checked.wait(5) and at_once(name)

@@ -1007,6 +1007,17 @@ test("the picture of a look is under its answer", async () => {
   assert.equal(sees(page, "page-part"), false);
 });
 
+test("a look opened after another whose picture has the same name shows its own", async () => {
+  const page = standIn(helperAs(stateOf([ON_WEBSITES(), summary(OTHER, { pictures: ["answer.png"] })])), `#${ID}`);
+  await page.ready;
+  for (const id of [ID, OTHER, ID]) {
+    await hashTo(page, id);
+    assert.equal(sees(page, "page-part"), true);
+    assert.deepEqual(picturesOf(page).map((item) => [item.children[0].href, item.children[0].children[0].src]),
+      [[`/api/jobs/${id}/pictures/answer.png`, `/api/jobs/${id}/pictures/answer.png`]]);
+  }
+});
+
 test("a picture of a look which can't be had says so", async () => {
   const page = standIn(helperAs(stateOf([ON_WEBSITES()])), `#${ID}`);
   await page.ready;

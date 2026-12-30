@@ -1093,9 +1093,10 @@
     notice(byId("put-live-bad"), link ? "" : bad);
   }
 
-  // One picture, small, which opens by itself. One of a card's has what it is of under it, and the card's number `n` in
-  // its address, only so that the browser doesn't show the one it kept from the card before, which may have had the same
-  // name. One of the page an answer came from has neither: the heading over it says what it is of.
+  // One picture, which opens by itself. One of a card's is small, and has what it is of under it and the card's number
+  // `n` in its address, only so that the browser doesn't show the one it kept from the card before, which may have had
+  // the same name. One of the page an answer came from is as wide as the answer and has neither: the heading over it
+  // says what it is of.
   function pictureOf(id, name, n) {
     const item = make("li");
     const words = n ? pictureWords(name) : "";

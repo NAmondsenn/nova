@@ -11,7 +11,7 @@
 3. **`look_up` keeps facts and news.** While `websites` is offered, its description leaves what is free, in stock or for sale right now to `hand_over`. It goes by the tools offered beside it, so the two never disagree, and both stay the same from one request to the next.
 4. **A town goes with it, and where he is out it's the town he is in.** At a phone Nova asks the phone, as "where am I?" does, and says "Let me check." once if that takes over 2.5 seconds, as for a journey. If the phone can't say, or nobody spoke at it, or its app is too old to be asked, there is no town, and never the one he lives in in its place: a wrong town gives an answer which sounds right and isn't. Asked anywhere else it is "Your town". This changes [0058](0058-journeys-from-the-phone.md), where the phone was asked where it is for a journey and for "where am I?" and at no other time.
 5. **The first half of the postcode goes with the town he lives in alone**, and only if he gave it. A whole postcode tells a street, so the settings page doesn't take one.
-6. **Where he is goes to the helper alone.** It is in no log and Claude isn't told it. What the helper found does go to Claude when he asks about it, and may name the place. The town is kept with the job in `helper_jobs.json` only until the helper has that, so that one sent again after a restart is the same, wherever he is by then.
+6. **Where he is goes to the helper alone.** It is in no log and Claude isn't told it. What the helper found does go to Claude when he asks about it, and may name the place. The town is kept with the job in `helper_jobs.json` only until the helper has the job, so that one sent again after a restart is the same, wherever he is by then.
 
 **Turned down.**
 
