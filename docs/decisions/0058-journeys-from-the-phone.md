@@ -1,6 +1,6 @@
 # 0058: Journeys from the phone, and the way there opened
 
-28 December 2026 · Status: In use · Agreed with the user in chat
+28 December 2026 · Status: In use (changed by [0059](0059-jobs-for-websites.md)) · Agreed with the user in chat
 
 **Context.** Journeys ([0025](0025-leaving-time.md)) start from home, or from the user's person in Home Assistant at a satellite marked as travelling with him. On his first drive hands-free ([0057](0057-driving-mode.md)) he wanted to ask his phone "how long will it take me to get to ...?" from wherever he is, and to be asked whether to open it in Waze, or in Google Maps on foot and by public transport, already navigating there and not only the app. The same from his Mac, which moves with him, but with nothing opened there.
 

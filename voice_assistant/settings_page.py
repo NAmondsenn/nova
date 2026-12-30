@@ -352,6 +352,9 @@ EDITABLE = [
     ("helper", "code_pays", "Who pays for code work", "now"),
     ("helper", "code_job_limit", "Most one piece of code work may cost, in pounds", "now"),
     ("helper", "code_day_limit", "Most all code work may cost in a day, in pounds", "now"),
+    # Read as each job is handed over, with "Your town" under Journeys - see ActionExecutor._where_he_is.
+    ("helper", "websites", "Use websites", "now"),
+    ("helper", "outcode", "First half of your postcode", "now"),
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
     ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st", "now"),
@@ -384,6 +387,7 @@ HELP = {
                               "by use, within the two limits below."),
     ("helper", "code_job_limit"): "Work which gets there stops, and Nova tells you",
     ("helper", "code_day_limit"): "For every piece of code work that day together",
+    ("helper", "outcode"): "Told to websites which ask where you are, such as AB1. Never the whole postcode",
     ("web_search", "enabled"): "About a penny a search",
     ("thresholds", "voice_check"): "0 for no check",
     ("sounds", "chime_loudness"): "100 for the same; save a change before you press Hear it",
@@ -2561,6 +2565,8 @@ class SettingsPage:
                 problem = limit_problem(section, name, value)
                 if problem:
                     return {"success": False, "message": f"{label} {problem}."}
+                if (section, name) in LIMITS and LIMITS[(section, name)].form == "outcode":
+                    value = value.upper()
                 chosen[key] = value
                 # A section left empty ("thresholds:" and nothing under it) is read as None.
                 if settings.get(section) is None:

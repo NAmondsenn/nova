@@ -135,7 +135,7 @@ def test_a_setting_is_found_by_its_words_when_only_one_has_them(make):
     ("news.sites", "example.com"), ("mqtt.port", "1884"), ("display.port", "9000"), ("plans.key_file", "/etc/passwd"),
     ("plans.repository", "git@example.com:x.git"), ("settings_page.address", "http://x.test"), ("mqtt.username", "x"),
     ("computer.home_network", "10.0.0.0/8"), ("clean_check.music_folder", "/"), ("helper.url", "http://x.test"),
-    ("new_music.playlist", "Other"),
+    ("new_music.playlist", "Other"), ("helper.outcode", "AB1"),
 ])
 def test_what_has_to_be_typed_is_never_changed_by_voice(make, key, value):
     world = make()
@@ -152,7 +152,8 @@ def test_settings_not_on_the_page_cant_be_reached(make):
 
 def test_claude_reads_every_setting_with_what_it_is_and_may_be_but_no_value_which_was_typed(make):
     world = make()
-    world.page.save_settings({"navidrome.username": "a-private-name", "ntfy.phone": "a-private-topic"}, "you")
+    world.page.save_settings({"navidrome.username": "a-private-name", "ntfy.phone": "a-private-topic",
+                              "journeys.town": "Sometown", "helper.outcode": "AB1"}, "you")
     world.change("timers.snooze_minutes", "5")
     listed = world.actions.execute(Action("read_settings", from_model=True)).say
     assert "timers.snooze_minutes: Minutes a snooze lasts. Now 5. A whole number from 1 to 60." in listed
@@ -161,6 +162,7 @@ def test_claude_reads_every_setting_with_what_it_is_and_may_be_but_no_value_whic
     assert "ntfy.quiet_from: Quiet hours start at. Now 23:00. A time of day as HH:MM, 24-hour." in listed
     assert "usage.daily_limit: Daily spending alert, in pounds (0 for none). Now 0.25." in listed
     assert "Navidrome's address" in listed and "a-private" not in listed
+    assert "First half of your postcode" in listed and "AB1" not in listed and "Sometown" not in listed
     # Each is there, one way or the other.
     assert all(label in listed for _, _, label, _ in EDITABLE)
 

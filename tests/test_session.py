@@ -8987,6 +8987,21 @@ def test_a_session_gives_claude_the_helper_only_while_one_is_set_up(brain, conne
     assert "hand_over" not in session.llm._system_prompt()
 
 
+def test_a_job_for_websites_from_a_phone_never_has_the_town_he_lives_in_for_where_he_is(brain, connect, make_session):
+    handed = []
+    brain.helper = SimpleNamespace(set_up=True, can="", uses_websites=True, takes=lambda: ["web"], hand_over=(
+        lambda *job, web=None, **more: handed.append(web) or {"success": True, "message": "I'll look into it."}))
+    brain.config.apply({("journeys", "town"): "Sometown"})
+    # The second has an app from before one could say where it is.
+    satellites = [connect(name, hostname=f"{name}.local", machine=machine, **more)[0] for name, machine, more in (
+        ("kitchen", "pi", {}), ("phone", "phone", {}))]
+    for satellite in satellites:
+        brain.rooms.seen(satellite.name, satellite.machine == "phone", satellite.machine)
+        session = make_session(satellite)
+        assert session.actions.execute(Action("hand_over", {"job": "a pitch", "kind": "look", "websites": True})).ok
+    assert [web["town"] for web in handed] == ["Sometown", ""]
+
+
 # The day's article, said after the first reply - see article.py
 
 class FakeArticle:

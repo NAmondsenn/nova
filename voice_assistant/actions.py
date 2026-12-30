@@ -732,6 +732,7 @@ class ActionExecutor:
                  updater: Optional[Callable[[], Dict]] = None, plans=None,
                  no_music: Optional[Callable[[], str]] = None, helper=None, article=None, settings=None,
                  driving=None, tell_phone: Callable[..., None] = lambda kind, **fields: None, phone=None,
+                 at_phone: Callable[[], bool] = lambda: False,
                  say_after: Callable[[str], None] = lambda message: None,
                  usual_way: Callable[[], str] = lambda: "driving"):
         """
@@ -847,6 +848,7 @@ class ActionExecutor:
                 about a drive.
             phone: The RemoteSatellite the user is at, if it's a phone whose app can say where it is and open a
                 journey in a map app (see RemoteSatellite.knows_journeys), or None.
+            at_phone: Whether the satellite spoken at is a phone, whatever its app can say. Never, by default.
             say_after: Says something here outside a reply, and returns once it is said: what came of opening a
                 journey, and "Let me check." while one is worked out.
             usual_way: Gives how a journey is made of which nobody says how - see Session.usual_way. By car, by
@@ -928,6 +930,7 @@ class ActionExecutor:
         self.driving = driving
         self.tell_phone = tell_phone
         self.phone = phone
+        self.at_phone = at_phone
         self.usual_way = usual_way
         self.say_after = say_after
         # Whether "Let me check." has been said in this turn.
@@ -1141,17 +1144,29 @@ class ActionExecutor:
             logger.exception("Whether the helper makes changes couldn't be read for Claude")
             return False
 
+    def _helper_uses_websites(self) -> bool:
+        """Whether there's a helper which is given jobs for websites now. Never raises, as _helper_can_told."""
+        try:
+            return getattr(self.helper, "uses_websites", False) is True
+        except Exception:
+            logger.exception("Whether the helper uses websites couldn't be read for Claude")
+            return False
+
     def _hand_over_told(self) -> Dict:
-        """What Claude is told of hand_over, which goes by whether the helper only looks or makes changes as well."""
-        declared = type(self).hand_over.tool
+        """
+        What Claude is told of hand_over, which goes by whether the helper only looks or makes changes as well, and
+        by whether it uses websites.
+        """
+        told, left_out = type(self).hand_over.tool, () if self._helper_uses_websites() else ("websites",)
         if self._helper_changes():
-            return {**declared, "description": CHANGING_HAND_OVER["description"],
-                    "parameters": {**declared["parameters"], **CHANGING_HAND_OVER["parameters"]},
+            told = {**told, "description": CHANGING_HAND_OVER["description"],
+                    "parameters": {**told["parameters"], **CHANGING_HAND_OVER["parameters"]},
                     "required": CHANGING_HAND_OVER["required"]}
-        # Just after a start it isn't known yet, and a change handed over then is to be said back as well.
-        left_out = CHANGING_ONLY if self._helper_known() else ("about_nova",)
-        return {**declared, "parameters": {name: schema for name, schema in declared["parameters"].items()
-                                           if name not in left_out}}
+        else:
+            # Just after a start it isn't known yet, and a change handed over then is to be said back as well.
+            left_out += CHANGING_ONLY if self._helper_known() else ("about_nova",)
+        return {**told, "parameters": {name: schema for name, schema in told["parameters"].items()
+                                       if name not in left_out}}
 
     def _journey_told(self) -> Dict:
         """What Claude is told of journey: that it can open the way there only at a phone, where it can."""
@@ -4409,8 +4424,13 @@ class ActionExecutor:
                     "description": "true if it's about you, Nova: something you just got wrong, said twice or didn't "
                                    "hear, or can't do and they say you should. The last minutes of your log go with "
                                    "it."},
+        # Only offered while the helper uses websites, see _hand_over_told.
+        websites={"type": "boolean",
+                  "description": "true if it needs a website used right now: whether something is free, in stock or "
+                                 "on, or what it costs, at a place or shop. Then kind is look."},
     )
-    def hand_over(self, job=None, kind=None, about=None, background=None, understood=None, about_nova=None):
+    def hand_over(self, job=None, kind=None, about=None, background=None, understood=None, about_nova=None,
+                  websites=None):
         # Claude's own arguments, whatever their type: each is checked, as the helper's own limits are the contract's.
         if not isinstance(job, str) or not job.strip():
             return {"success": False, "message": "I didn't catch what to look into."}
@@ -4428,9 +4448,27 @@ class ActionExecutor:
         if kind == "change" and not background.strip() and _NAMES_NOTHING.fullmatch(job.strip()) \
                 and self._helper_changes():
             return {"success": False, "message": WHATS_WRONG}
+        # The phone is only asked where it is for a job which that goes with.
+        for_websites = websites is True and kind == "look" and self._helper_uses_websites()
         return self.helper.hand_over(job, about, kind, background, self.satellite,
                                      understood=understood if isinstance(understood, str) else "",
-                                     quoted=self._her_log() if about_nova is True else "")
+                                     quoted=self._her_log() if about_nova is True else "",
+                                     web=self._where_he_is() if for_websites else None)
+
+    def _where_he_is(self) -> Dict[str, str]:
+        """
+        Where the user is, for a job for websites: the town, and the first half of the postcode with the town he
+        lives in alone, each "" if it isn't known. At a phone the town is the one the phone gives and never the one
+        he lives in, as he may be anywhere. It's for the helper alone: never logged, and Claude isn't told it.
+        """
+        settings = self.config.section if self.config else lambda name: {}
+        home = town = (settings("journeys").get("town") or "").strip()
+        if self.phone is not None or self.at_phone():
+            phone = self._phone_asked_at()
+            here = phone.ask_where(name=True) if phone is not None else None
+            town = ((here or {}).get("town") or "").strip()
+        lives_there = bool(home) and town.casefold() == home.casefold()
+        return {"town": town, "postcode": (settings("helper").get("outcode") or "") if lives_there else ""}
 
     def _her_log(self) -> str:
         """

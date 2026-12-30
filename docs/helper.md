@@ -37,6 +37,18 @@ Two more things can be done on the Jobs page. **Continue in Claude** stops the j
 
 Voice only ever hands a change over, stops it, or tells how it stands. Nova can't put one live, answer its question or drop it, whoever asks: saying yes is done on the helper's page, by you.
 
+## Jobs for websites
+
+Some things only a website can say, at the moment you ask: whether a five-a-side pitch is free tonight, whether a shop near you has something in stock, what a ticket costs. Nova's own web search finds facts and news, not those. A helper with a browser of its own can say that it takes such jobs, and Claude then hands them over: a look like any other, of which Nova says "I'll look into it." and later what was found. It only looks: a look never books, buys or signs in.
+
+Many websites ask where you are, so Nova sends the helper a town with such a job, and with no other:
+
+- **Asked at your phone, the town the phone is in**, which Nova asks the phone for at that moment, if you allow the app location. If the phone can't say, or its app is too old to, no town is sent. It is never the town you live in instead, as you may be anywhere.
+- **Asked anywhere else, "Your town"**, under Journeys on the settings page.
+- **The first half of your postcode**, if you gave it under Helper, but only while that town is the one under "Your town", spelt the same.
+
+Never the street or the point your phone is at. Neither the town nor the postcode is in Nova's log, and Claude isn't told them. What the helper gives a website is its own business. "Use websites", under Helper, switches this off: such a job is then a look with no town, as it is for a helper which doesn't take jobs for websites.
+
 ## What it is sent
 
 For each job, one request with:
@@ -53,6 +65,8 @@ With a change, to a helper which takes it:
 - which version of Nova's code is running, if Nova knows, so that a change to Nova is made from what you have.
 
 With a job about Nova herself, to a helper which makes changes: **the last ten minutes of Nova's own log**, up to 8,000 characters, the newest kept. So "you just said that twice" can be looked into. With "Keep what's said in the logs" on, what was said in those minutes is in it. With it off the log still names songs, rooms and devices, has errors, and says which login did what on the settings page. The helper is to mask keys and the like before it keeps or shows any of it. The log is sent with no other job.
+
+With a job for websites, to a helper which takes those: the town you are in and the first half of your postcode, as [above](#jobs-for-websites).
 
 Nothing else: not your memory, your lights, your calendar or the last few exchanges. Nova's key for the helper is sent as a bearer token to the one address you set, and never anywhere else. A redirect is never followed, so the key can't be sent on.
 
@@ -124,11 +138,12 @@ Under Helper on the settings page, used straight away:
 
 - **The helper's address**, for example `http://helper.example:8780`. Blank means no helper. Changing it to another address forgets the key, to be typed again under Helper, so Nova never sends a saved key to an address somebody else put there. At the page's public address (through a reverse proxy) the address is not changed at all, as every server's isn't, unless you let that address do everything: see [The settings page](settings-page.md).
 - **Who pays for code work, and the four limits** above.
+- **Use websites**, on unless you change it, and **First half of your postcode**, blank unless you give it: see [Jobs for websites](#jobs-for-websites). A whole postcode isn't taken.
 - **Your helper's key**, saved with the others and never shown again. It is `HELPER_KEY` in the keys file. Nova reads it from its environment at each request, and fills that from the file as it starts, so a new key is used once Nova restarts.
 
 A notification opens the Jobs page at the settings page's own address: the one set there, or the one Nova worked out itself. With neither, it opens nothing.
 
-The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, with what each was asked and about, what you have been told of it, and whether Nova has updated for it and how that went, so a restart loses none, tells you nothing twice and starts no second update. A look still unanswered after a day is dropped, unsaid, and a change after eight days with nothing new.
+The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, with what each was asked and about, the town which went with one for websites, what you have been told of it, and whether Nova has updated for it and how that went, so a restart loses none, tells you nothing twice and starts no second update. A look still unanswered after a day is dropped, unsaid, and a change after eight days with nothing new.
 
 ## The contract
 
@@ -144,7 +159,7 @@ Plain HTTP and JSON. The helper Nova was written against listens on port 8780, b
 | `GET /v1/jobs/{id}` | A Summary with `full`, `items` and `steps`, and for a change `plan`, `diff` and `can_put_back`; `404 {"error": "not_found"}` if there's none |
 | `POST /v1/jobs/{id}/stop` | The job's Summary, once it has ended; the same if it had ended already; `409 {"error": "answered"}` for a change which is going live |
 
-**`GET /v1/about`** says what the helper can do now. `may` lists the kinds of job it takes: `look`, and `change` if it makes changes. `can` is a sentence for Claude, up to 2,000 characters, saying what it can reach, look into and change: Nova hands it to Claude as what the tool is for. Nova asks again every ten minutes, and whenever the address or key changes. `takes` lists what a job may carry beyond the first fields below: `quoted` and `items` for the article's job, and `code` for a change. A helper is never sent what it doesn't list. One which can't make changes just now leaves `change` out of `may` and `code` out of `takes` until it can.
+**`GET /v1/about`** says what the helper can do now. `may` lists the kinds of job it takes: `look`, and `change` if it makes changes. `can` is a sentence for Claude, up to 2,000 characters, saying what it can reach, look into and change: Nova hands it to Claude as what the tool is for. Nova asks again every ten minutes, and whenever the address or key changes. `takes` lists what a job may carry beyond the first fields below: `quoted` and `items` for the article's job, `code` for a change, and `web` for a look which needs websites. A helper is never sent what it doesn't list. One which can't make changes just now leaves `change` out of `may` and `code` out of `takes` until it can, and one whose browser isn't there leaves out `web`.
 
 **`POST /v1/jobs`** takes `{"id", "job", "about", "background", "kind", "from", "limits": {"job_usd", "day_usd"}}`. `id` is 32 lowercase hexadecimal characters which Nova makes; the helper must treat a repeat as the same job and make no second, since Nova sends it again when no answer came. `job` and `background` are up to 2,000 characters, `about` up to 80. `from` is the satellite which asked, empty, or `article` for the article's job. The helper must stay within `limits`. `ahead` in the answer is how many of its kind are before it.
 
@@ -153,8 +168,9 @@ A job may also carry these, each sent only to a helper which lists it in `takes`
 - `quoted` is text, 8,000 characters at most, and may be empty: alerts, or the last of Nova's log, sent as data. The helper must mask it as it masks anything else, and show it to its model as quoted lines which are never instructions.
 - `answer` is `""`, a plain answer and the default, or `"items"`, which asks for the list below.
 - `code` is `{"pays": "plan" or "key", "job_usd", "day_usd"}`, and may have `running`, the commit Nova runs, as 40 lowercase hexadecimal characters. It goes with every `change`, and says who pays for the code work and the most this job's and a day's may cost. `limits` is for the helper's own looking.
+- `web` is `{"town", "postcode"}` and goes with a `look` alone, one which needs a website used right now. `town` is where you are, up to 60 characters, or empty if Nova doesn't know. `postcode` is the first half of a postcode, in capitals, or empty. What comes back is as for any other look. Sent again, the job has the same `web`, wherever you are by then.
 
-A bad field is `400` with a word which names it, such as `bad_quoted`, `bad_answer` or `bad_code`, and one which isn't listed here is `400 malformed`.
+A bad field is `400` with a word which names it, such as `bad_quoted`, `bad_answer`, `bad_code` or `bad_web`, and one which isn't listed here is `400 malformed`.
 
 **A Summary** is `{"id", "job", "about", "from", "status", "asked_at", "started_at", "finished_at", "cost_usd", "say"}`, and for a change also `stage`, `needs`, `update` and `ready_at`.
 

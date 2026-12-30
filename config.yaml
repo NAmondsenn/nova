@@ -354,6 +354,12 @@ helper:
   code_pays: plan
   code_job_limit: 3
   code_day_limit: 10
+  # Whether a helper which can use websites is given jobs for them: what is free, in stock or on right
+  # now, and what it costs. It is told the town you are in, which at home is the one under journeys.
+  websites: true
+  # The first half of your postcode, e.g. "AB1", which goes with that town for a website which asks where
+  # you are. Never the whole postcode. Empty means the town alone.
+  outcode: ""
 
 # The news Nova tells when asked "what's the news". The outlets are read from their own
 # published feeds when asked, and a story is left out once it is 48 hours old; a topic is

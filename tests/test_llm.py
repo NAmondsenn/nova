@@ -1085,6 +1085,22 @@ def test_claude_is_told_when_to_look_something_up(llm):
     assert "required" not in look_up["input_schema"]
 
 
+def test_look_up_leaves_what_is_free_or_in_stock_to_the_helper_only_while_it_takes_websites(llm):
+    hand_over = {"name": "hand_over", "description": "Hand a job over.", "input_schema": {"type": "object", "properties": {
+        "job": {"type": "string"}}}}
+    websites = {**hand_over, "input_schema": {"type": "object", "properties": {
+        "job": {"type": "string"}, "websites": {"type": "boolean"}}}}
+    told = []
+    for tools in ([], [hand_over], [websites], [websites]):
+        llm.tools, llm.client = tools, FakeClient(_reply("Okay."))
+        llm.process_query("is there a pitch free tonight")
+        told.append(next(tool for tool in llm.client.requests[0]["tools"] if tool["name"] == "look_up"))
+    assert told[0] == told[1] == llm_module.LOOK_UP and told[2] == told[3] != told[0]
+    assert told[2] == {**llm_module.LOOK_UP, "description": llm_module.LOOK_UP["description"].replace(
+        " Say nothing with it", " Nor for whether something is free, in stock or for sale right now at a place or shop, "
+                                "or what it costs there: that's hand_over's, with websites. Say nothing with it")}
+
+
 def test_what_was_called_beside_a_look_up_is_held_and_run_once(llm):
     # Dropped and asked for again, only the first of what was asked for was ever done: the music paused, and no search.
     llm.client = FakeClient([

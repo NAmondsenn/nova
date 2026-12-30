@@ -152,6 +152,12 @@ LOOK_UP = {
     }},
 }
 
+# The same while hand_over takes jobs for websites: a search finds what a page said when it was last read, not what is
+# free or in stock now.
+LOOK_UP_BESIDE_WEBSITES = {**LOOK_UP, "description": LOOK_UP["description"].replace(
+    " Say nothing with it", " Nor for whether something is free, in stock or for sale right now at a place or shop, or "
+                            "what it costs there: that's hand_over's, with websites. Say nothing with it")}
+
 # What Claude is told, after the instructions it is always given, once the search is attached - a block of
 # its own, so those are the same with and without it. They still aren't read from the API's cache: it keeps
 # them after the tools, which the search, in look_up's place, has changed.
@@ -1069,6 +1075,13 @@ class LLMHandler:
             system_prompt += " " + (HELPER_CHANGES_PROMPT if changes else HELPER_PROMPT) + self._services_told()
         return system_prompt
 
+    @staticmethod
+    def _look_up_told(offered: Sequence[Dict]) -> Dict:
+        """look_up as it's offered beside these tools, by what hand_over takes there, so the two never disagree."""
+        hand_over = next((tool for tool in offered if tool["name"] == "hand_over"), {})
+        takes = hand_over.get("input_schema", {}).get("properties", {})
+        return LOOK_UP_BESIDE_WEBSITES if "websites" in takes else LOOK_UP
+
     def _services_told(self) -> str:
         """
         What Claude is told of the services and apps which run in the home, or "" with none. The names come in order and
@@ -1253,7 +1266,7 @@ class LLMHandler:
             # What moves a conversation up is only offered to one which can still, whatever the tools
             # given were made for - the turn which moved it up asks again with the same ones.
             offered = [tool for tool in self.tools if can_move_up or tool["name"] != THINK_HARDER]
-            offered += [NOT_FOR_ME, LOOK_UP]
+            offered += [NOT_FOR_ME, self._look_up_told(offered)]
             # Everything one request is made of. The rounds below add to it - see _as_it_stands.
             request = {"model": model, "messages": messages, "max_tokens": self._most_tokens(model), "tools": offered,
                        "thinking": {"type": "adaptive"}, "output_config": {"effort": self.effort}}

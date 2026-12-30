@@ -3313,6 +3313,8 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
                                   "Work which gets there stops, and Nova tells you"),
         "helper.code_day_limit": ("Most all code work may cost in a day, in pounds",
                                   "For every piece of code work that day together"),
+        "helper.outcode": ("First half of your postcode",
+                           "Told to websites which ask where you are, such as AB1. Never the whole postcode"),
         "updates.follow": ("Updates follow", "Every change brings work in progress too"),
         "usage.daily_limit": ("Daily spending alert, in pounds", "0 for none"),
         "wrapped.yearly_month": ("Month the yearly one is ready, on the 1st", "12 for December"),
@@ -8874,7 +8876,23 @@ def test_the_helpers_address_is_refused_through_the_proxy_and_its_key_is_a_tile(
     assert [setting["label"] for setting in npm.state()["settings"] if setting["key"].startswith("helper.")] == [
         "The helper's address", "Most one job may cost, in pounds", "Most your helper may spend in a day, in pounds",
         "Who pays for code work", "Most one piece of code work may cost, in pounds",
-        "Most all code work may cost in a day, in pounds"]
+        "Most all code work may cost in a day, in pounds", "Use websites", "First half of your postcode"]
+
+
+def test_the_first_half_of_the_postcode_is_kept_in_capitals_and_a_whole_one_is_not_taken(files, caplog):
+    page, running = _running(files)
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    assert (shown["helper.websites"]["value"], shown["helper.outcode"]["value"]) == (True, "")
+    assert shown["helper.websites"]["used"] == shown["helper.outcode"]["used"] == NOW
+    for whole in ("AB1 2CD", "ab12cd", "1 Example Road"):
+        assert page.save_settings({"helper.outcode": whole}, LOGIN) == {"success": False, "message": (
+            "First half of your postcode should be the first half of a postcode, such as AB1, or blank.")}
+    with caplog.at_level(logging.DEBUG):
+        assert page.save_settings({"helper.outcode": " ab1 "}, LOGIN)["message"] == "Saved. It's used straight away."
+    assert running.section("helper")["outcode"] == "AB1" and "outcode: AB1\n" in (files / "config.yaml").read_text()
+    assert "helper.outcode" in caplog.text and "ab1" not in caplog.text.casefold()
+    assert page.save_settings({"helper.outcode": "", "helper.websites": False}, LOGIN)["success"]
+    assert (running.section("helper")["outcode"], running.section("helper")["websites"]) == ("", False)
 
 
 def test_the_helpers_limits_are_in_pounds_and_start_at_80p_and_four(files):

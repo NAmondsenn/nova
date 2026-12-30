@@ -89,6 +89,7 @@ import urllib3
 
 from voice_assistant import helper_changes as changes
 from voice_assistant import storage
+from voice_assistant.config import limit_problem
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +127,8 @@ MOST_QUOTED = 8000
 # The helper refuses a request body over 64 KB; kept clear of it with room to spare.
 MOST_BODY = 60_000
 ARTICLE_FROM = "article"
+# What a helper which can use websites takes, and what a job for them carries: where the user is.
+WEB = "web"
 
 LOOKING = "I'll look into it."
 LOOKING_LATER = "I'll look into it once I've finished the last one."
@@ -318,6 +321,18 @@ def _room_for(body: Dict, text: str, newest: bool = False) -> str:
     return "".join(reversed(kept) if newest else kept)
 
 
+def _place(web: Any) -> Optional[Dict[str, str]]:
+    """
+    Where the user is, as a job for websites carries it: a town and the first half of a postcode, each "" if it's
+    anything else, as the helper refuses a job with more than that. None for a job which isn't for websites.
+    """
+    if not isinstance(web, dict):
+        return None
+    town, postcode = web.get("town"), web.get("postcode")
+    return {"town": town.strip() if limit_problem("journeys", "town", town) is None else "",
+            "postcode": postcode.strip().upper() if limit_problem("helper", "outcode", postcode) is None else ""}
+
+
 def _turned_down(status: int, kind: str) -> str:
     """What to say of a job the helper wouldn't take, from its answer's status and the job's kind."""
     if status == 409:
@@ -347,6 +362,8 @@ class _Job:
     # who pays goes with the job: settled as it's handed over, so that sending it again sends the same.
     quoted: str = ""
     coded: bool = False
+    # Where he was as he asked for something of websites, see _place. Settled then as well, wherever he is by now.
+    web: Optional[Dict[str, str]] = None
     # Of what a change came to need: the highest number seen, when that was, the highest he was told of, and the
     # highest which was only said aloud, as his phone couldn't be reached.
     seen: int = 0
@@ -381,7 +398,7 @@ class _Job:
 
 _KEPT = ("id", "asked", "job", "about", "background", "kind", "satellite", "stands", "to_stop", "still_said", "say",
          "answered")
-_KEPT_IF_ANY = ("quoted", "coded", "seen", "moved", "told", "spoken", "his_end", "foreign", "update_run",
+_KEPT_IF_ANY = ("quoted", "coded", "web", "seen", "moved", "told", "spoken", "his_end", "foreign", "update_run",
                 "update_end", "update_why", "update_told")
 
 
@@ -399,8 +416,8 @@ class Helper:
                  running: Callable[[], Optional[str]] = lambda: None, update=None):
         """
         Args:
-            settings: Returns the helper's settings as they are now: url, code_pays, and job_limit and
-                day_limit, code_job_limit and code_day_limit, in pounds; with pounds_per_dollar, the rate
+            settings: Returns the helper's settings as they are now: url, code_pays, websites, and job_limit
+                and day_limit, code_job_limit and code_day_limit, in pounds; with pounds_per_dollar, the rate
                 they're turned into dollars at.
             key: Returns the key as it is now, or None.
             say: Says a message where a job was asked for: (satellite, message, about). About is
@@ -485,6 +502,11 @@ class Helper:
         """Whether the helper last said that it makes changes, and doesn't only look. Refreshed as `can` is."""
         self.can
         return changes.CHANGE in self._may
+
+    @property
+    def uses_websites(self) -> bool:
+        """Whether a look may be for websites: the helper last said that it takes those, and he hasn't switched it off."""
+        return WEB in self.takes() and (self._settings() or {}).get("websites", True) is True
 
     def _look_at_settings(self) -> None:
         """Asks what the helper can do again after the address or key changes, and forgets jobs with no address."""
@@ -648,6 +670,8 @@ class Helper:
                 "from": job.satellite or "", "limits": self._limits()}
             if job.coded:
                 body["code"] = self._code()
+            if job.web is not None:
+                body[WEB] = job.web
             if job.quoted:
                 body["quoted"] = _room_for(body, job.quoted, newest=True)
         try:
@@ -752,7 +776,7 @@ class Helper:
     # Handing a job over
 
     def hand_over(self, job: str, about: str, kind: str, background: str, satellite: Optional[str],
-                  understood: str = "", quoted: str = "") -> Dict:
+                  understood: str = "", quoted: str = "", web: Optional[Dict] = None) -> Dict:
         """
         Hands a job to the helper.
 
@@ -765,6 +789,8 @@ class Helper:
             satellite: Where it was asked, where the answer is said.
             understood: What was understood of a change, whose first sentence is said back as it's handed over.
             quoted: The last of Nova's own log, for a job about her. Sent only to a helper which makes changes.
+            web: For a look which needs websites, where the user is: {"town", "postcode"}, each "" if it isn't known.
+                Sent only while uses_websites. It is the helper's alone, so never logged.
 
         Returns:
             {"success", "message"}, the message being what to say.
@@ -785,7 +811,8 @@ class Helper:
         handed = _Job(id=uuid.uuid4().hex, asked=self._now(), job=_text(job)[:MOST_JOB],
                       about=one_line(about, MOST_ABOUT), background=_text(background)[:MOST_JOB], kind=kind,
                       satellite=satellite, taken=True, coded=changing and coded,
-                      quoted=_text(quoted)[-MOST_QUOTED:] if coded and "quoted" in self._takes else "")
+                      quoted=_text(quoted)[-MOST_QUOTED:] if coded and "quoted" in self._takes else "",
+                      web=_place(web) if kind == "look" and self.uses_websites else None)
         said_back = changes.first_sentence(one_line(understood, changes.MOST_UNDERSTOOD)) if changing else ""
         if changing and not said_back:
             # Claude can leave it out, though it's told not to. What the job is about says at least which it took it for.
@@ -919,7 +946,8 @@ class Helper:
                     still_said=entry.get("still_said") is True, say=say, answered=entry.get("answered") is True,
                     # Whoever asked for the stop may have been told it's done.
                     promised=to_stop, quoted=_text(entry.get("quoted"))[-MOST_QUOTED:],
-                    coded=entry.get("coded") is True, seen=int(_num(entry.get("seen"))), moved=moved,
+                    coded=entry.get("coded") is True, web=_place(entry.get("web")),
+                    seen=int(_num(entry.get("seen"))), moved=moved,
                     told=int(_num(entry.get("told"))), spoken=int(_num(entry.get("spoken"))),
                     his_end=entry.get("his_end") is True, foreign=entry.get("foreign") is True,
                     update_run=update_run if _ID.fullmatch(update_run) else "",

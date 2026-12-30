@@ -692,6 +692,7 @@ class Session:
                                       driving=brain.driving, tell_phone=satellite.send,
                                       # Where he is and the map apps, only of a phone whose app knows of them.
                                       phone=satellite if satellite.knows_journeys else None,
+                                      at_phone=lambda: brain.rooms.machine(satellite.name) == "phone",
                                       say_after=lambda message: self._say_first(message), usual_way=self.usual_way)
 
         # The everyday commands handled without Claude - see intents.py. The activities are

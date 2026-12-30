@@ -7,17 +7,20 @@ said once, and told of once it can't be followed - and the key never leaves for 
 
 import http.server
 import json
+import logging
 import os
 import random
 import re
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
 import urllib3
 
 from voice_assistant import helper as helper_module
+from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.helper import Helper
 
 ABOUT = "the backup sync"
@@ -2695,3 +2698,247 @@ def test_ask_quietly_stops_looking_once_closed(helper, server):
     assert helper.ask_quietly("look", "lab", "x", 10_000) is None
     gets = [call for call in server.calls if call["method"] == "GET" and call["path"].startswith("/v1/jobs/")]
     assert len(gets) == 1 and len(stops(server)) == 1
+
+
+# Jobs for websites - see docs/decisions/0059
+
+PITCH = {"job": "is there a five-a-side pitch free tonight", "kind": "look", "about": "a pitch tonight",
+         "websites": True}
+SPOT = {"latitude": 55.5, "longitude": 3.25, "accuracy": 20.0, "age": 1.0}
+
+
+class Phone:
+    """A phone which can say where it is, as RemoteSatellite.ask_where gives it: None if it doesn't answer in time."""
+
+    def __init__(self, here):
+        self.here = here
+        self.asked = []
+
+    def ask_where(self, name=False):
+        self.asked.append(name)
+        return self.here
+
+
+def takes_web(helper, server, **more):
+    server.about = dict(server.about, takes=["quoted", "items", "web"], **more)
+    knows_it_may(helper)
+
+
+def tools_at(helper, settings, home="Sometown", phone=None, aloud=True, **more):
+    """The tools as somebody at a satellite or at a phone has them, with the settings as they are at each use."""
+    sections = {"helper": settings, "journeys": {"town": home}}
+    executor = ActionExecutor(satellite="phone" if phone else "kitchen", helper=helper, phone=phone,
+                              config=SimpleNamespace(section=sections.__getitem__), **more)
+    executor.asked_aloud_on = threading.get_ident() if aloud else None
+    return executor
+
+
+def ask(executor, **more):
+    return executor.execute(Action("hand_over", {**PITCH, **more}, from_model=True))
+
+
+def offered(executor):
+    return {tool["name"]: tool for tool in executor.tool_schemas()}["hand_over"]
+
+
+def test_a_pitch_tonight_goes_to_the_helper_as_a_job_for_websites(helper, server, settings, said):
+    takes_web(helper, server)
+    settings["outcode"] = "ab1"
+    executor = tools_at(helper, settings)
+    assert offered(executor)["input_schema"]["properties"]["websites"] == {"type": "boolean", "description": (
+        "true if it needs a website used right now: whether something is free, in stock or on, or what it costs, at a "
+        "place or shop. Then kind is look.")}
+    result = ask(executor)
+    assert (result.ok, result.say) == (True, "I'll look into it.")
+    body = server.posts()[0]["json"]
+    assert body["web"] == {"town": "Sometown", "postcode": "AB1"}
+    # Beside what goes with every other look.
+    assert set(body) == {"id", "job", "about", "background", "kind", "from", "limits", "web"} and body["kind"] == "look"
+    server.finish(body["id"], "There are two free at 8.")
+    helper._look()
+    assert said == [("kitchen", "About a pitch tonight: There are two free at 8.", "a pitch tonight")]
+
+
+def test_an_older_helper_is_sent_what_it_was_before(helper, server, settings):
+    takes_quoted(helper, server)
+    phone = Phone({**SPOT, "town": "Othertown"})
+    executor = tools_at(helper, settings, phone=phone)
+    assert "websites" not in offered(executor)["input_schema"]["properties"]
+    # Nor if Claude says it all the same, and the phone isn't asked for nothing.
+    assert ask(executor).ok
+    helper.hand_over("is it in stock", "the shop", "look", "", "kitchen", web={"town": "Sometown", "postcode": "AB1"})
+    assert len(server.posts()) == 2 and all("web" not in post["json"] for post in server.posts())
+    assert phone.asked == [] and all("web" not in job for job in kept(helper))
+
+
+def test_asked_in_the_car_the_town_is_the_phones(helper, server, settings):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    phone = Phone({**SPOT, "place": "1 Example Road, Othertown", "town": "Othertown"})
+    assert ask(tools_at(helper, settings, phone=phone)).say == "I'll look into it."
+    # The town and nothing closer: neither the street nor the point.
+    assert server.posts()[0]["json"]["web"] == {"town": "Othertown", "postcode": ""} and phone.asked == [True]
+    assert "Example Road" not in json.dumps(server.posts()[0]["json"]) + json.dumps(kept(helper))
+
+
+@pytest.mark.parametrize("here", [
+    None, {"problem": "off"}, {"problem": "refused"}, {"problem": "none"}, SPOT, {**SPOT, "place": "Example Road"},
+    # What is no town's name, which the helper wouldn't take.
+    {**SPOT, "town": "1 Example Road"}, {**SPOT, "town": "AB1 2CD"}, {**SPOT, "town": "Some" * 16}])
+def test_a_phone_which_cannot_say_gives_no_town(helper, server, settings, here):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    for home in ("Sometown", ""):
+        result = ask(tools_at(helper, settings, home=home, phone=Phone(here)))
+        # It's handed over all the same.
+        assert (result.ok, result.say) == (True, "I'll look into it.")
+        assert server.posts()[-1]["json"]["web"] == {"town": "", "postcode": ""}
+
+
+def test_a_phone_nobody_spoke_at_or_whose_app_is_older_isnt_taken_for_home(helper, server, settings):
+    # He may be anywhere with it, as when it can't say.
+    takes_web(helper, server)
+    phone = Phone({**SPOT, "town": "Othertown"})
+    ask(tools_at(helper, settings, phone=phone, aloud=False))
+    ask(tools_at(helper, settings, at_phone=lambda: True))
+    assert [post["json"]["web"]["town"] for post in server.posts()] == ["", ""] and phone.asked == []
+
+
+@pytest.mark.parametrize("home, town, goes", [
+    ("Sometown", "Sometown", True), ("Sometown", "sometown", True), ("Sometown", "Othertown", False),
+    ("Sometown", "Sometown Green", False), ("", "Othertown", False)])
+def test_the_postcode_goes_with_the_home_town_alone(helper, server, settings, home, town, goes):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    ask(tools_at(helper, settings, home=home, phone=Phone({**SPOT, "town": town})))
+    assert server.posts()[0]["json"]["web"] == {"town": town, "postcode": "AB1" if goes else ""}
+    # At any other satellite he is at home, and with no town to go with there is no postcode.
+    ask(tools_at(helper, settings, home=home))
+    assert server.posts()[1]["json"]["web"] == {"town": home, "postcode": "AB1" if home else ""}
+
+
+def test_with_no_postcode_set_the_town_goes_alone(helper, server, settings):
+    takes_web(helper, server)
+    for outcode in ("", None):
+        settings["outcode"] = outcode
+        ask(tools_at(helper, settings))
+        assert server.posts()[-1]["json"]["web"] == {"town": "Sometown", "postcode": ""}
+
+
+def test_switched_off_it_is_not_offered(helper, server, settings):
+    takes_web(helper, server)
+    executor = tools_at(helper, settings)
+    on = offered(executor)
+    settings["websites"] = False
+    off = offered(executor)
+    assert "websites" in on["input_schema"]["properties"] and "websites" not in off["input_schema"]["properties"]
+    # The rest is as it was, and nothing goes for a website though Claude says so.
+    del on["input_schema"]["properties"]["websites"]
+    assert on == off
+    assert ask(executor).say == "I'll look into it." and "web" not in server.posts()[0]["json"]
+    settings["websites"] = True
+    assert "websites" in offered(executor)["input_schema"]["properties"]
+
+
+def test_websites_come_and_go_with_what_the_helper_takes(helper, server, settings, clock):
+    executor = tools_at(helper, settings)
+    assert helper.uses_websites is False
+    knows_it_may(helper)
+    server.about = dict(server.about, takes=["quoted", "items", "web"])
+    for takes in (["web"], ["quoted"]):
+        server.about = dict(server.about, takes=takes)
+        clock.at += helper_module.ABOUT_EVERY
+        knows_it_may(helper)
+        assert helper.uses_websites is ("web" in takes)
+        assert ("websites" in offered(executor)["input_schema"]["properties"]) is ("web" in takes)
+    # While it can't be asked, what it last said stands, so what Claude is offered doesn't change to and fro.
+    server.down = True
+    before = json.dumps(offered(executor))
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    assert json.dumps(offered(executor)) == before
+
+
+@pytest.mark.parametrize("more", [{"kind": "change"}, {"websites": False}, {"websites": "true"}, {"websites": None}])
+def test_only_a_look_which_is_said_to_be_for_websites_is_one(helper, server, settings, more):
+    takes_web(helper, server, may=["look", "change"])
+    phone = Phone({**SPOT, "town": "Othertown"})
+    assert ask(tools_at(helper, settings, phone=phone), **more).ok
+    assert "web" not in server.posts()[0]["json"] and phone.asked == []
+    # Nor is a change made one by who calls the helper.
+    helper.hand_over("x", "x", "change", "", "kitchen", web={"town": "Sometown", "postcode": ""})
+    assert "web" not in server.posts()[1]["json"]
+
+
+def test_a_job_for_websites_sent_again_after_a_restart_is_the_same_wherever_he_is_by_then(
+        tmp_path, server, said, clock, settings):
+    first = make(tmp_path, server, said, clock, settings)
+    takes_web(first, server)
+    phone = Phone({**SPOT, "town": "Othertown"})
+    server.post = requests.ReadTimeout()
+    ask(tools_at(first, settings, phone=phone))
+    assert kept(first)[0]["web"] == {"town": "Othertown", "postcode": ""}
+    phone.here = {**SPOT, "town": "Sometown"}
+    # Before the helper has said again what it takes, and with the setting off by now.
+    settings["websites"] = False
+    server.down = True
+    second = make(tmp_path, server, said, clock, settings)
+    second.start()
+    second._about_thread.join(5)
+    server.down = False
+    second._look()
+    one, two = (post["json"] for post in server.posts())
+    assert one == two and two["web"] == {"town": "Othertown", "postcode": ""} and phone.asked == [True]
+
+
+@pytest.mark.parametrize("web, sent", [
+    ({"town": "Sometown", "postcode": "AB1"}, {"town": "Sometown", "postcode": "AB1"}),
+    ({"town": "1 Example Road", "postcode": "AB1 2CD"}, {"town": "", "postcode": ""}),
+    ({"town": ["x"], "postcode": 5, "street": "Example Road"}, {"town": "", "postcode": ""}),
+    ({}, {"town": "", "postcode": ""}), ("Sometown", None), (["Sometown"], None), (None, None)])
+def test_a_kept_place_is_only_ever_a_town_and_the_first_half_of_a_postcode(
+        tmp_path, server, said, clock, settings, web, sent):
+    (tmp_path / "jobs.json").write_text(json.dumps(
+        [{"id": ID, "asked": clock.at, "job": "a pitch", "about": "a pitch", "stands": "unsure", "web": web}]))
+    helper = make(tmp_path, server, said, clock, settings)
+    helper.start()
+    helper._look()
+    assert server.posts()[0]["json"].get("web") == sent
+
+
+def test_a_whole_postcode_is_not_taken(helper, server, settings):
+    takes_web(helper, server)
+    for whole in ("AB1 2CD", "AB12CD", "ab1 2cd"):
+        settings["outcode"] = whole
+        ask(tools_at(helper, settings))
+        assert server.posts()[-1]["json"]["web"] == {"town": "Sometown", "postcode": ""}
+
+
+def test_the_town_is_in_no_log(helper, server, settings, caplog, clock):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    with caplog.at_level(logging.DEBUG):
+        for phone in (None, Phone({**SPOT, "place": "Example Road, Othertown", "town": "Othertown"})):
+            for post in (None, 400, 500, requests.ReadTimeout()):
+                server.post = post
+                result = ask(tools_at(helper, settings, phone=phone))
+                # Nor is Claude told it.
+                assert result.say in ("I'll look into it.", "I can't reach my helper right now.") and not result.told_claude
+                clock.at += 10
+                helper._look()
+    logger = logging.getLogger("test")
+    with caplog.at_level(logging.DEBUG):
+        logger.info(Action("hand_over", PITCH).for_log())
+    assert {post["json"]["web"]["town"] for post in server.posts()} == {"Sometown", "Othertown"}
+    assert "asked to send a job" in caplog.text
+    for words in ("Sometown", "Othertown", "AB1", "Example Road", "55.5", "3.25"):
+        assert words not in caplog.text
+
+
+def test_a_helper_which_makes_changes_is_offered_websites_too(helper, server, settings):
+    executor = tools_at(helper, settings)
+    takes_web(helper, server, may=["look", "change"])
+    both = offered(executor)["input_schema"]
+    assert list(both["properties"]) == ["job", "kind", "about", "background", "understood", "about_nova", "websites"]
+    assert both["required"] == ["job", "kind", "understood"]
+    assert "Then kind is look." in both["properties"]["websites"]["description"]
