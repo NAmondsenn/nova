@@ -277,8 +277,9 @@ class NovaApp : Application() {
         switchboard.onLost = { music(0) { player.lost() } }
         // Either of the two pauses what plays.
         val held = {
-            val on = room.holds || bellsRoom.holds
-            music(0) { player.hold(on) }
+            val voice = room.holds
+            val on = voice || bellsRoom.holds
+            music(0) { player.hold(on, rings = !voice) }
         }
         room.onHeld = held
         bellsRoom.onHeld = held

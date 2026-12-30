@@ -16,9 +16,15 @@ const val GIVE_UP = 12_000L
 /** How often the player is looked at meanwhile. What plays by mistake is heard for about this long. */
 private const val LOOK = 100L
 
-/** How long after it was told to fetch its playlists it is told to play one, and then again if it hasn't. */
+/**
+ * How long after it was told to fetch its playlists it is told to play one, and then again if it hasn't. It was seen to take
+ * 2.3 seconds with one which had changed, and 3.8 with a new one.
+ */
 private const val FETCHING = 1500L
-private const val AGAIN = 2000L
+private const val AGAIN = 3000L
+
+/** For how long after it was told to play a playlist it may still begin it. */
+private const val LANDS = 5000L
 
 /** How long it is given to wake from a press on play, and until when it is told to play, so that it doesn't begin once that is given up. */
 private const val WAKING = 1000L
@@ -28,10 +34,13 @@ private const val LAST_TRY = 10_000L
 private const val NEAR = 750L
 private const val SEEKING = 1000L
 
+/** How often in a row the song has to be seen paused to have been paused by somebody. */
+private const val PAUSED_LOOKS = 3
+
 /** How long before the end of a song it is begun at the latest. The next one then comes by itself. */
 private const val LEFT = 500L
 
-/** For how long after it was given up the playlist is kept from beginning all the same. */
+/** For how long after it was given up the song is kept from beginning all the same. */
 private const val LATE = 10_000L
 
 /** How long the changes of a player are left to settle, as a new song comes as several. */
@@ -149,13 +158,16 @@ class Player(
     // The app which plays, or last did.
     private var last: String? = null
 
-    // Whether Nova has the sound, and the app which paused for that and goes on by itself.
+    // Whether Nova has the sound, and the app which paused for that and goes on by itself. That one's time to do so is known
+    // by the third, until when what is paused needn't have been paused by the user.
     private var held = false
     private var hushed: String? = null
+    private var coming: Any? = null
 
     private var starting: Start? = null
 
-    // What a playlist which was given up is known by while it is kept from beginning.
+    // The last one while it may still begin, or begin once more, and what the looks at that are known by.
+    private var after: Start? = null
     private var late: Any? = null
 
     init {
@@ -183,27 +195,41 @@ class Player(
         tell = null
         told = null
         players.watch(false)
-        drop(quiet = true)
+        val old = starting ?: return
+        old.end(done(old.id, "dropped"))
+        old.keepOut(quiet = true)
     }
 
-    /** Whether Nova has the sound, which pauses other apps. It is said just before she asks for it. */
+    /**
+     * Whether Nova has the sound, which pauses other apps. It is said just before she asks for it, and [rings] is that it is
+     * only for a ring, of which nobody asks what plays unless there is a link.
+     */
     fun hold(on: Boolean, rings: Boolean = false) {
         if (on == held) return
         held = on
         starting?.cutIn = on
         if (on) {
-            // Another look, as it may not be watched for yet.
-            hushed = playing()?.app ?: hushed
+            coming = null
+            if (rings && tell == null) return
+            // Another look, as it may not be watched for yet. It may have been quicker to pause than this to look.
+            hushed = playing()?.app ?: lastSaidToPlay() ?: hushed
         } else {
-            val app = hushed ?: return
+            val wait = Any()
+            coming = wait
             later(COMES_BACK) {
-                if (!held && hushed == app) {
-                    hushed = null
-                    changed()
+                if (coming === wait) {
+                    coming = null
+                    if (hushed != null) {
+                        hushed = null
+                        changed()
+                    }
                 }
             }
         }
     }
+
+    /** The app the brain was last told plays. As a playlist begins that is no longer so, and isn't said. */
+    private fun lastSaidToPlay() = told?.takeIf { it["playing"] == true && starting == null }?.get("app") as? String
 
     /** The user may have given access, or taken it back. */
     fun look() {
@@ -281,8 +307,9 @@ class Player(
         val to = fields.number("to")?.toLong()?.coerceAtLeast(0)
         if (press == null && (word != "seek" || to == null)) return end("refused")
         // Whatever he wants now, it isn't that a playlist takes the place of it in a moment.
-        if (press != Press.PAUSE) late = null
-        val dropped = drop(quiet = press == Press.PAUSE)
+        val dropped = starting
+        dropped?.let { it.end(done(it.id, "dropped")) }
+        (dropped ?: after)?.heed(press, to, fresh = dropped != null, here = current()?.app == SYMFONIUM)
         if (!players.access) {
             wantAccess()
             if (press == null) return end("not_allowed")
@@ -301,7 +328,7 @@ class Player(
                 if (now != null) players.press(now.app, press) else players.button(press)
             }
             // A playlist which was just beginning needn't have a session yet.
-            now == null -> return end(if (dropped && press == Press.PAUSE) null else "no_player")
+            now == null -> return end(if (dropped != null && press == Press.PAUSE) null else "no_player")
             else -> {
                 if (press == Press.PAUSE) hushed = null
                 players.press(now.app, press)
@@ -322,51 +349,66 @@ class Player(
             wantAccess()
             return cannot("not_allowed")
         }
-        drop(quiet = false)
-        late = null
+        // It pauses whatever the one before still brings.
+        starting?.let { it.end(done(it.id, "dropped")) }
+        letBe()
         val song = Song(title, said.text("artist"), said.text("album"), said.number("duration")?.toLong()?.takeIf { it > 0 })
-        val at = fields.number("at")?.let { it.toLong() + (fields.number("age")?.toLong() ?: 0).coerceAtLeast(0) }
-        starting = Start(id, playlist, song, at, answer).also { it.begin() }
+        // An older brain never says so, and means music which plays on.
+        val still = fields.opt("still") == true
+        val age = if (still) 0L else (fields.number("age")?.toLong() ?: 0L).coerceAtLeast(0)
+        val at = fields.number("at")?.let { it.toLong() + age }
+        starting = Start(id, playlist, song, at, still, answer).also { it.begin() }
     }
 
-    /**
-     * Gives a playlist up which is just beginning, as something else is wanted, and says whether there was one. If it is to
-     * be [quiet] it is kept from beginning later.
-     */
-    private fun drop(quiet: Boolean): Boolean {
-        val old = starting ?: return false
-        old.end(done(old.id, "dropped"))
-        if (quiet) old.silence()
-        return true
+    /** Nothing is looked at any more for the last playlist's sake. */
+    private fun letBe() {
+        after = null
+        late = null
     }
 
     /**
      * A playlist which begins with [song], [at] so many milliseconds in it as the message came, or from its start for null.
+     * Where it comes from the song plays on meanwhile, unless it stands [still] there.
      *
      * It is told to play only once it has been told to be quiet, so that nothing of what it had last is heard, and again as
-     * long as the song hasn't come, as it may not have the playlist yet. Whatever else it plays by then is paused at once.
+     * long as the song hasn't come, as it may not have the playlist yet. Whatever else it plays by then is paused at once. Once
+     * the song has come it isn't told again, and what is done to it then is the user's doing.
+     *
+     * It may do as it was told only seconds later, when this is long over. So it is looked at for as long as that may be: by
+     * [keepOut] where the playlist isn't wanted any more, and by [keepOn] where it plays already and would begin anew.
      */
     private inner class Start(
         val id: String, private val playlist: String, private val song: Song, private val at: Long?,
-        private val answer: (String, Map<String, Any?>) -> Unit,
+        private val still: Boolean, private val answer: (String, Map<String, Any?>) -> Unit,
     ) {
         private val began = running()
         private var letGo: () -> Unit = {}
         private var ready = false
 
-        // When it is next told to play, and how often it was.
+        // When it is next told to play, how often it was, and when it was last and first, leaving out what came to nothing.
         private var next = 0L
         private var starts = 0
+        private var sent = 0L
+        private var since = 0L
 
         // Whether it was since its play was last pressed, before which all it plays is what it had last.
         private var asked = false
         private var pressed = false
 
-        // Whether it has played anything at all, and whether it is paused for playing something else.
+        // Whether it has played anything at all, whether the song has, and whether it is paused for playing something else.
         private var played = false
+        private var came = false
         private var wrong = false
 
-        // Where the song was as it was first seen to play.
+        // How often in a row the song was seen paused after that.
+        private var rests = 0
+
+        // Whether it has said that it plays, and where it was as it was last looked at since.
+        private var settled = false
+        private var place = 0L
+        private var placeAt = 0L
+
+        // Where the song was as it was last seen to play.
         private var from: Long? = null
         private var sought = 0L
         private var seeks = 0
@@ -400,17 +442,28 @@ class Player(
             val shown = shown()
             val right = shown != null && isSong(shown, song)
             val plays = shown?.state == State.PLAYING
+            // By a press on play what it had last goes on where it was, and that may be the very song.
+            val itsLast = right && pressed && seeks == 0 && !came && !fromStart(shown!!)
             if (gone >= GIVE_UP) {
                 // Only its place in the song is missing.
-                if (asked && right && plays && seeks > 0) return arrived(shown!!)
+                if (asked && right && plays && came && seeks > 0) return arrived(shown!!)
                 return giveUp(if (played) "not_seen" else "refused")
             }
             when {
-                !asked -> if (plays) players.press(SYMFONIUM, Press.PAUSE)
+                !asked || itsLast -> if (plays) players.press(SYMFONIUM, Press.PAUSE)
                 right && plays -> {
                     played = true
+                    came = true
+                    rests = 0
                     wrong = false
                     if (inPlace(shown!!)) return arrived(shown)
+                }
+                // He went on to another.
+                came && plays -> return hisOwn()
+                came -> {
+                    val his = shown?.state == State.PAUSED && !held && coming == null
+                    rests = if (his) rests + 1 else 0
+                    if (rests == PAUSED_LOOKS) return hisOwn()
                 }
                 plays -> {
                     played = true
@@ -424,13 +477,14 @@ class Player(
                     players.press(SYMFONIUM, Press.PLAY)
                 }
             }
-            if (!cutIn && running() >= next && gone <= LAST_TRY && !(asked && right && shown?.state != State.PAUSED)) tryAgain(shown)
+            val onItsWay = asked && right && shown?.state != State.PAUSED
+            if (!cutIn && !came && !onItsWay && running() >= next && gone <= LAST_TRY) tryAgain(shown)
             later(LOOK) { step() }
         }
 
         private fun tryAgain(shown: Shown?) {
             onStarts()
-            if (starts == 2 && !played && !pressed) {
+            if (starts == 2 && !played && !pressed && gone <= LAST_TRY - WAKING) {
                 // Android may not have let it begin by itself. A press on play does, and what it plays then is paused.
                 pressed = true
                 asked = false
@@ -445,20 +499,31 @@ class Player(
             if (pressed && !asked) players.fetch()
             players.start(playlist)
             starts++
+            sent = running()
+            if (!asked) since = sent
             asked = true
             wrong = false
-            next = running() + AGAIN
+            from = null
+            seeks = 0
+            next = sent + AGAIN
         }
 
-        /** Whether the song plays where it should. It has to be seen to move first, and is then sought. */
+        /** Whether what it shows can have begun with a playlist it was told to play, as that begins at the start of its song. */
+        private fun fromStart(shown: Shown) = shown.position <= running() - since + NEAR
+
+        /**
+         * Whether the song plays where it should. It has to be seen to move first, which it does as soon as its session says
+         * that it plays, and at a speed. Then it is sought. Begun once more, that is done anew.
+         */
         private fun inPlace(shown: Shown): Boolean {
-            val first = from
-            if (first == null || (seeks == 0 && shown.position <= first)) {
-                from = shown.position
-                return false
-            }
+            val before = from
+            from = shown.position
+            if (before != null && shown.position < before) seeks = 0
+            if (before == null || (seeks == 0 && shown.position <= before)) return false
             val length = shown.duration ?: song.duration
-            val to = at?.let { it + gone }?.let { if (length != null) it.coerceAtMost(length - LEFT) else it }?.coerceAtLeast(0) ?: return true
+            // One which stood still goes on only from when it was sought.
+            val playedOn: Long = if (!still) gone else if (seeks > 0) running() - sought else 0L
+            val to = at?.let { it + playedOn }?.let { if (length != null) it.coerceAtMost(length - LEFT) else it }?.coerceAtLeast(0) ?: return true
             if (abs(shown.position - to) <= NEAR) return true
             if (seeks > 0 && running() - sought < SEEKING) return false
             // It plays, and twice is enough to be told.
@@ -472,11 +537,19 @@ class Player(
         private fun arrived(shown: Shown) {
             last = SYMFONIUM
             end(done(id, null) + ("position" to shown.position))
+            settled = true
+            if (starts > 1) keepOn(shown)
         }
 
         private fun giveUp(problem: String) {
             end(done(id, problem))
-            silence()
+            keepOut(quiet = true)
+        }
+
+        /** The user has paused the song, or gone on to another, which is left as it is. He may also have it go on again. */
+        private fun hisOwn() {
+            end(done(id, "dropped"))
+            keepOut(quiet = false, skips = true)
         }
 
         /** Ends it with that answer. */
@@ -487,19 +560,91 @@ class Player(
             changed()
         }
 
-        /** Has the player paused, and for a while the song as well if it begins all the same. */
-        fun silence() {
-            players.press(SYMFONIUM, Press.PAUSE)
+        /**
+         * What the user wants now, by a [press] or, for null, by a seek [to] a place, while this one may still begin. It is
+         * [fresh] if it was only just dropped for that, and [here] is whether it is done to Symfonium.
+         */
+        fun heed(press: Press?, to: Long?, fresh: Boolean, here: Boolean) {
+            val skips = here && (press == Press.NEXT || press == Press.PREVIOUS)
+            when {
+                !settled || press == Press.PAUSE -> keepOut(quiet = press == Press.PAUSE, fresh, skips, to.takeIf { here && press == null })
+                // Begun once more it would be at the first song again, and nothing would tell where he had got to.
+                skips -> letBe()
+                press == null && to != null && here -> {
+                    place = to
+                    placeAt = running()
+                }
+            }
+        }
+
+        /** Looks at Symfonium as [look] does, until that says that it is over or the time comes. */
+        private fun lookOn(until: Long, look: (Shown?) -> Boolean) {
             val wait = Any()
             late = wait
-            val until = running() + LATE
-            fun watch() {
+            after = this
+            fun again() {
                 if (late !== wait) return
-                val shown = shown()
-                if (shown != null && shown.state == State.PLAYING && isSong(shown, song)) players.press(SYMFONIUM, Press.PAUSE)
-                if (running() < until) later(LOOK) { watch() } else late = null
+                if (running() < until && look(shown())) later(LOOK) { again() } else letBe()
             }
-            watch()
+            again()
+        }
+
+        /**
+         * Keeps the playlist from beginning. If the user wants it [quiet] the player is paused, and for a while so is the song,
+         * and any other which begins by itself. Otherwise what he has it do goes on, and only what comes of the playlist is
+         * paused, also if that was playing already as this was [fresh]. As he [skips] any song but its first may be the one he
+         * skipped to, and he may have sought the one which is there [to] another place.
+         */
+        fun keepOut(quiet: Boolean, fresh: Boolean = false, skips: Boolean = false, to: Long? = null) {
+            val shown = shown()
+            // What was paused for being the wrong one may come again just so.
+            val was = shown?.takeUnless { quiet && wrong }?.let { if (to != null) it.copy(position = minOf(it.position, to)) else it }
+            if (quiet) {
+                settled = false
+                // It is no longer only Nova who has it wait.
+                if (hushed == SYMFONIUM) hushed = null
+                players.press(SYMFONIUM, Press.PAUSE)
+            } else if (fresh && asked && shown != null && shown.state != State.PAUSED) {
+                players.press(SYMFONIUM, Press.PAUSE)
+            }
+            if (starts == 0) return letBe()
+            val lands = sent + LANDS
+            lookOn(if (quiet) maxOf(lands, running() + LATE) else lands) { now ->
+                if (now?.state == State.PLAYING) {
+                    val right = isSong(now, song)
+                    val goesOn = was != null && now.copy(position = 0, state = was.state) == was.copy(position = 0) && now.position >= was.position
+                    val brought = running() < lands && !goesOn && fromStart(now) && (right || !skips)
+                    if (brought || (quiet && right)) players.press(SYMFONIUM, Press.PAUSE)
+                }
+                true
+            }
+        }
+
+        /** Has the song go on where it was if it begins once more, as it was told to more than once. */
+        private fun keepOn(shown: Shown) {
+            place = shown.position
+            placeAt = running()
+            var back = 0L
+            lookOn(sent + LANDS) { now ->
+                when {
+                    now == null -> true
+                    // He has gone on to another.
+                    !isSong(now, song) -> false
+                    now.position < place - SOUGHT && now.position <= running() - sent + NEAR -> {
+                        if (now.state == State.PLAYING && running() - back >= SEEKING) {
+                            back = running()
+                            val to = place + running() - placeAt
+                            players.seek(SYMFONIUM, (now.duration ?: song.duration)?.let { to.coerceAtMost(it - LEFT) } ?: to)
+                        }
+                        true
+                    }
+                    else -> {
+                        place = now.position
+                        placeAt = running()
+                        true
+                    }
+                }
+            }
         }
     }
 }

@@ -60,11 +60,12 @@ internal fun stateOf(state: PlaybackState?): State = when (state?.state) {
     else -> State.PAUSED
 }
 
-/** Of each app the one session which counts. */
-internal fun <T> oneEach(all: List<T>, app: (T) -> String, plays: (T) -> Boolean): List<T> = all
+/** Of each app the one session which counts, as it may have several: the one which plays, or else its first. */
+internal fun <T> oneEach(all: List<T>, app: (T) -> String, plays: (T) -> Boolean): List<T> =
+    all.groupBy(app).values.map { own -> own.firstOrNull(plays) ?: own.first() }
 
-/** Whether what a session plays comes from the phone. */
-internal fun playsHere(kind: Int?) = true
+/** Whether what a session plays comes from the phone, by Android's [kind] for that, and not from a television, say, it was sent to. */
+internal fun playsHere(kind: Int?) = kind != MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
 
 /** Android's own. */
 class PhonePlayers(private val context: Context) : Players {
@@ -132,9 +133,13 @@ class PhonePlayers(private val context: Context) : Players {
 
     private fun controllers(): List<MediaController> = allowed(emptyList()) { sessions.getActiveSessions(playerAccess(context)) }
 
-    private fun controller(app: String) = controllers().firstOrNull { it.packageName == app }
+    /** The one of each app but Nova which is shown, and which is then told what to do. */
+    private fun chosen() = oneEach(controllers().filter { it.packageName != context.packageName && playsHere(it.playbackInfo?.playbackType) },
+        { it.packageName }, { stateOf(it.playbackState) == State.PLAYING })
 
-    override fun all(): List<Shown> = controllers().filter { it.packageName != context.packageName }.map { each ->
+    private fun controller(app: String) = chosen().firstOrNull { it.packageName == app }
+
+    override fun all(): List<Shown> = chosen().map { each ->
         val about = each.metadata
         val state = each.playbackState
         Shown(each.packageName, about?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: about?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
