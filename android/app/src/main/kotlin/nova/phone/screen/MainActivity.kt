@@ -44,7 +44,11 @@ fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on 
  */
 fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean, car: Boolean) = wants && !on && quiet && !led && !car
 
-/** Under which it keeps that the user has answered Nova's question about the music on the phone, which is asked until then. */
+/** What to do about a switch of Android's which it locks for an app installed from a file. */
+private const val IF_GREY = "Is the switch grey? In the phone's Settings, open Apps, then Nova. Press the three dots at the top, " +
+    "then \"Allow restricted settings\"."
+
+/** Under which it keeps that the user has said "Not now" to Nova's question about the music on the phone, which is asked until then. */
 private const val ASKED_OF_PLAYERS = "asked of players"
 
 /**
@@ -59,6 +63,8 @@ fun asksForPlayers(wants: Boolean, on: Boolean, quiet: Boolean, answered: Boolea
  */
 class OnceAnOpening {
     var asked = false
+
+    // Whether he is on that page, which has the app go out of sight as well.
     private var away = false
 
     fun led() {
@@ -66,7 +72,10 @@ class OnceAnOpening {
     }
 
     /** The app is no longer seen. */
-    fun left() {}
+    fun left() {
+        if (!away) asked = false
+        away = false
+    }
 }
 
 /**
@@ -75,11 +84,9 @@ class OnceAnOpening {
 internal fun askOfPlayers(context: Context, notNow: () -> Unit, lead: () -> Unit): AlertDialog =
     AlertDialog.Builder(context).setTitle("Let Nova see what's playing?")
         .setMessage("Then she can move your music to and from this phone. Android calls it notification access. " +
-            "Nova reads none of your notifications.")
-        .setPositiveButton("Open settings") { _, _ ->
-            notNow()
-            lead()
-        }
+            "Nova reads none of your notifications.\n\n$IF_GREY")
+        // That is no answer yet: for an app installed from a file Android's switch is locked at first.
+        .setPositiveButton("Open settings") { _, _ -> lead() }
         .setNegativeButton("Not now") { _, _ -> notNow() }
         .show()
 
@@ -99,7 +106,7 @@ fun asksForGlow(on: Boolean, answered: Boolean, car: Boolean) = !on && !answered
 internal fun askOfGlow(context: Context, answered: () -> Unit, lead: () -> Boolean, goOn: () -> Unit): AlertDialog {
     return AlertDialog.Builder(context).setTitle("Let Nova show over your map?")
         .setMessage("A glow round the screen then shows when she listens, thinks or speaks, whichever app you're in. " +
-            "Android calls it appearing on top.")
+            "Android calls it appearing on top.\n\n$IF_GREY")
         // First of all, as the drive which goes on would ask again.
         .setPositiveButton("Open settings") { _, _ ->
             answered()
@@ -191,6 +198,7 @@ class MainActivity : Activity() {
 
     // The question about the music, or for the glow, while it is there.
     private var question: AlertDialog? = null
+    private val playersOnce = OnceAnOpening()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -216,7 +224,7 @@ class MainActivity : Activity() {
         asking = false
         draw()
         if (switchboard.drive.on) openDrive() else if (!leadToLight() && !leadToTop() && asksForPlayers(nova.wantsPlayers,
-                seesPlayers(this), switchboard.quiet, answeredOfPlayers, nova.carConnected)) askForPlayers()
+                seesPlayers(this), switchboard.quiet, answeredOfPlayers || playersOnce.asked, nova.carConnected)) askForPlayers()
     }
 
     override fun onResume() {
@@ -234,6 +242,7 @@ class MainActivity : Activity() {
         // It isn't to be there over a drive, and is asked again if he hasn't answered it.
         question?.dismiss()
         question = null
+        playersOnce.left()
         // Another screen of the app has started before this one stops, and may have put its own there.
         if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
@@ -346,29 +355,22 @@ class MainActivity : Activity() {
 
     /**
      * Asks the user to let Nova see what plays on the phone, which Android has on a page of its own, and says why first: that
-     * page speaks of notifications. Once he has answered he isn't asked again.
+     * page speaks of notifications. After "Not now" he isn't asked again, and else once each time he opens the app.
      */
     fun askForPlayers() = runOnUiThread {
         // A drive may have begun since it was wanted.
-        if (isFinishing || switchboard.drive.on || question != null || answeredOfPlayers || seesPlayers(this)) return@runOnUiThread
-        fun answered() = getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_OF_PLAYERS, true).apply()
-        question = AlertDialog.Builder(this).setTitle("Let Nova see what's playing?")
-            .setMessage("Then she can move your music to and from this phone. Android calls it notification access. " +
-                "Nova reads none of your notifications.")
-            .setPositiveButton("Open settings") { _, _ ->
-                answered()
-                openPlayers()
-            }
-            .setNegativeButton("Not now") { _, _ -> answered() }
-            .setOnDismissListener { question = null }
-            .show()
+        if (isFinishing || switchboard.drive.on || question != null || answeredOfPlayers || playersOnce.asked || seesPlayers(this))
+            return@runOnUiThread
+        playersOnce.asked = true
+        question = askOfPlayers(this, notNow = { getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_OF_PLAYERS, true).apply() },
+            lead = ::openPlayers).apply { setOnDismissListener { question = null } }
     }
 
     /** Opens Nova's own page of Android's notification access or, on a phone without that, the list of all apps with it. */
     private fun openPlayers() {
         val own = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
             .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, playerAccess(this).flattenToString())
-        for (page in listOf(own, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) if (opened(page)) return
+        for (page in listOf(own, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) if (opened(page)) return playersOnce.led()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
