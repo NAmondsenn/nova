@@ -42,6 +42,12 @@ private const val MARGIN = 100L
 /** How long nothing is heard on a drive before that is said, as a microphone and the models take a moment to begin. */
 private const val DEAF = 3000L
 
+/**
+ * For how long after Nova's last word a tap on the orb over another app doesn't open her screen, in milliseconds. Whoever
+ * taps then most likely meant to stop her and was a moment late, and while he drives her screen would cover his map.
+ */
+private const val JUST_SPOKE = 1000L
+
 /** How sure the wake word may have to be, as satellite.py has it: near 0 any noise wakes it, and at 1 nothing does. */
 private val BARS = 0.05..0.99
 
@@ -174,6 +180,10 @@ class Switchboard(
     // What the glow over other apps was last to show, or null, and Nova's face then.
     private var glow: Face? = null
     private var glowsFace = Face.IDLE
+
+    // Whether Nova spoke as that was last looked at, and when she was last heard to end, or null if she hasn't been.
+    private var spoke = false
+    private var spokeUntil: Long? = null
 
     /** Whether the phone has been added to Nova, from any thread. As it turns out not to have been, [look] changes too. */
     @Volatile var added = Added.UNREAD
@@ -465,10 +475,12 @@ class Switchboard(
      * listens or thinks it is to [open] that screen, on Talk's thread.
      *
      * It goes by what the glow shows, as he does. She may just have finished, and her screen over the map is the last
-     * thing he meant then. With no glow any more the tap was on its way as that ended, and is nothing.
+     * thing he meant then: so for [JUST_SPOKE] a tap does nothing where it would open that. With no glow any more the tap
+     * was on its way as that ended, and is nothing either.
      */
     fun tapOver(open: () -> Unit) = onTalk {
-        if (glow == Face.SPEAKING || talk.speaks) tapped { open() } else if (glow != null) open()
+        val late = spokeUntil.let { it != null && running() - it < JUST_SPOKE }
+        if (glow == Face.SPEAKING || talk.speaks) tapped { open() } else if (glow != null && !late) open()
     }
 
     /** Has [onGlow] told once more, if Nova still hears or speaks. What she thinks about for long may never come. */
@@ -802,6 +814,9 @@ class Switchboard(
             shownLinked = on
             onDrive()
         }
+        val speaks = on && talk.speaks
+        if (spoke && !speaks) spokeUntil = running()
+        spoke = speaks
         val glows = glowFor(phase)
         if (glows != glow || face != glowsFace) {
             glow = glows
