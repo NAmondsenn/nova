@@ -251,7 +251,8 @@ Start on the settings page, under Music: with something missing, the section say
 - **"I can't see what plays on your phone yet."** Nova has no notification access there. Open Nova on the phone and ask for the music once more: it asks you. If the switch is grey, or you said "Not now", see [An Android phone](install/phone.md#if-something-stops-you).
 - **"I couldn't tell which playlist it was, so I'll carry on with songs like it."** Nova goes by the songs you heard last, so it takes three songs of a playlist before she can tell. It is also said when Navidrome isn't told what you play: that is a setting for each server in Symfonium. A playlist Nova started herself she knows from the first song.
 - **"I couldn't tell in time which playlist it was, so I'll carry on with anything from your library."** Navidrome took more than six seconds to say what is on your playlists. Ask again: she has kept what she read.
-- **"The PC didn't start it, so it's back on your phone."** Feishin had the songs but didn't play them. Press play in Feishin once and see what it says.
+- **"The PC didn't start it, so it's back on your phone."** Feishin had the songs but didn't play them within five seconds. Press play in Feishin once and see what it says.
+- **"I couldn't find anything to go on with, so it's only this song."** Navidrome gave no songs in time, or has nothing like this one and no liked songs. Ask for something else to play.
 - **On a computer set to Feishin**, Nova says what is wrong in a line: "Feishin's remote control is off. Turn it on in Feishin's settings, under Window.", "Feishin isn't signed in to Navidrome.", or "Feishin turned me down. Check the remote control's user and password in Nova's .env on this computer." The last also comes when the user line is missing from that file. [Feishin on a computer](music.md#feishin-on-a-computer) has the steps.
 
 ## A song won't play in the Wrapped

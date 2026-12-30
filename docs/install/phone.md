@@ -337,7 +337,7 @@ The phone's row on the settings page, under Updates, says the same: "New app to 
 Nova plays music on the phone in [Symfonium](https://symfonium.app), from the same Navidrome server as everywhere else. You need Symfonium on the phone, signed in to that server as the user Nova has, version 8 or later of Nova's app, and notification access, which Nova asks for the first time you speak of music there.
 
 - **At the phone**, "play my Gym playlist", "play Dreams by Fleetwood Mac", "skip", "go back", "pause", "carry on" and "what's this?" are about the phone's music. It begins once Nova has finished speaking. From anywhere else, say "play Gym on my phone".
-- **"Move this to my PC"** carries the same song on there, from the same second. What comes after is what you were playing: Nova works out which playlist or album it is, or that you shuffle your whole library, and leaves out what you have just heard. If she can't tell, she says so and carries on with songs like it.
+- **"Move this to my PC"** carries the same song on there, from the same second. What comes after is what you were playing: Nova works out which playlist or album it is, or that you shuffle your whole library, and puts what you have just heard last. If she can't tell, she says so and carries on with songs like it.
 - **"Move this to my phone"**, at the PC, the Mac or the Pi, or "bring it here" at the phone. The song goes on there after a few seconds, with the queue that was coming up. The PC plays on until the phone does.
 - **Nova has to be open on the phone**, or in hands-free. With the app closed she says "Open Nova on your phone and I'll move it.", and does so if you open it within two minutes.
 
