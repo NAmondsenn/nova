@@ -1937,7 +1937,8 @@ class Session:
             return None, problem
         session = self.brain.session_for(name)
         if self.brain.rooms.machine(name) == "phone" and (session is None or session.music_player is None):
-            return None, OPEN_ON_PHONE if session is None else session.actions.no_music()
+            return None, (OPEN_ON_PHONE if session is None
+                          else why_no_music(self.config, "phone", session.satellite.knows_player))
         if session is None:
             away = self.brain.spoken_name(name)
             return None, f"{away[:1].upper() + away[1:]} isn't connected."
