@@ -2530,3 +2530,99 @@ def test_a_journey_is_opened_on_a_phone_which_says_what_came_of_it(journey_phone
     fake.say("journey_opened", id=asked["id"], **said)
     thread.join(5)
     assert results == [given]
+
+
+# The music on a phone - see docs/decisions/0059. Nobody has made the song.
+PLAYS = {"access": True, "app": "app.symfonik.music.player", "symfonium": True, "title": "Example Song",
+         "artist": "The Examples", "album": "Made Up", "duration": 240000, "position": 61250, "playing": True}
+
+
+@pytest.fixture
+def music_phone():
+    made = connect(machine="phone", app=8)
+    yield made
+    disconnect(*made)
+
+
+@pytest.mark.parametrize("hello, knows", [
+    ({"machine": "phone", "app": 8}, True), ({"machine": "phone", "app": 9}, True), ({"machine": "phone", "app": 7}, False),
+    ({"machine": "phone"}, False), ({"machine": "mac", "app": 8}, False), ({}, False)])
+def test_only_a_phone_with_an_app_which_knows_of_players_is_asked_about_them(hello, knows):
+    made = connect(**hello)
+    try:
+        assert made[0].knows_player is knows
+        assert made[0].player is None
+    finally:
+        disconnect(*made)
+
+
+def test_a_phone_says_what_plays_as_it_is_asked_and_at_each_change_and_none_of_it_is_logged(music_phone, caplog):
+    satellite, fake, serving = music_phone
+    heard = []
+    satellite.on_player = lambda name, player: heard.append((name, player))
+    with caplog.at_level(logging.DEBUG):
+        thread, results = _asked(satellite.ask_player, wait=5)
+        assert wait_for(lambda: fake.messages("player_ask"))
+        [asked] = fake.messages("player_ask")
+        assert set(asked) == {"type", "id"}
+        # A change which crosses the question isn't its answer.
+        fake.say("player", **{**PLAYS, "title": "Example Before"})
+        fake.say("player", id=asked["id"], **PLAYS)
+        thread.join(5)
+        [answer] = results
+        assert {key: value for key, value in answer.items() if key != "said"} == {**PLAYS, "hushed": False}
+        assert abs(answer["said"] - time.monotonic()) < 5
+        fake.say("player", **{**PLAYS, "title": "Example After", "playing": False})
+        assert wait_for(lambda: len(heard) == 3)
+    assert [player["title"] for _, player in heard] == ["Example Before", "Example Song", "Example After"]
+    assert satellite.player is heard[-1][1] and heard[-1][0] == "bedroom"
+    assert "Example" not in caplog.text and "Made Up" not in caplog.text
+    # Spoken of by the user, the phone may ask him for the access.
+    assert satellite.ask_player(wanted=True, wait=0) is None
+    assert wait_for(lambda: len(fake.messages("player_ask")) == 2)
+    assert fake.messages("player_ask")[1]["wanted"] is True
+
+
+def test_only_a_phone_is_heard_on_what_plays(pair, caplog):
+    satellite, fake, _ = pair
+    fake.say("player", **PLAYS)
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert satellite.player is None
+    assert "isn't a phone" in caplog.text and "Example" not in caplog.text
+
+
+@pytest.mark.parametrize("said, given", [
+    ({"ok": True}, {"ok": True}), ({"ok": True, "position": 64400}, {"ok": True, "position": 64400}),
+    ({"ok": True, "position": -1}, {"ok": True}), ({"ok": False, "problem": "not_seen"}, {"ok": False, "problem": "not_seen"}),
+    ({"ok": False, "problem": "asleep"}, {"ok": False, "problem": "refused"}), ({}, {"ok": False, "problem": "refused"})])
+def test_a_phones_player_is_told_what_to_do_and_what_came_of_it_is_given(music_phone, said, given):
+    satellite, fake, serving = music_phone
+    thread, results = _asked(satellite.tell_player, "seek", to=61250, wait=5)
+    assert wait_for(lambda: fake.messages("player_do"))
+    [asked] = fake.messages("player_do")
+    assert asked == {"type": "player_do", "id": asked["id"], "do": "seek", "to": 61250}
+    fake.say("player_done", id=asked["id"], **said)
+    thread.join(5)
+    assert results == [given]
+
+
+def test_a_playlist_is_waited_for_longer_than_the_phone_tries_and_its_names_always_fit(music_phone):
+    satellite, fake, serving = music_phone
+    assert protocol.PLAYLIST_WAIT > 12
+    long = "\U0001F3B5" * 500
+    song = {"title": long, "artist": long, "album": None, "duration": None}
+    thread, results = _asked(satellite.play_playlist, long, {**song, "album": long}, at=10**9, age=10**6, wait=5)
+    assert wait_for(lambda: fake.messages("player_play"))
+    [asked] = fake.messages("player_play")
+    assert len(json.dumps(asked)) < protocol.MAX_LINE
+    assert asked["song"]["title"] == long[:80] and (asked["at"], asked["age"]) == (10**9, 10**6)
+    fake.say("player_done", id=asked["id"], ok=True, position=5)
+    thread.join(5)
+    assert results == [{"ok": True, "position": 5}]
+    # From the start of the song nothing is said of a place.
+    assert satellite.play_playlist("From Nova", song, wait=0) is None
+    assert wait_for(lambda: len(fake.messages("player_play")) == 2)
+    asked = fake.messages("player_play")[1]
+    assert "at" not in asked and "age" not in asked
+    assert asked["song"]["album"] == "" and asked["song"]["duration"] is None
