@@ -159,7 +159,8 @@ class PlayerTest {
                     later(showsLateBy) { which.set(which.state, song) }
                 } else {
                     which.set(State.WAITING, song, 0)
-                    later(200) { which.set(State.PLAYING) }
+                    // Not on the beat of the looks at it, or what plays by mistake would never be heard.
+                    later(250) { which.set(State.PLAYING) }
                 }
             }
         }
