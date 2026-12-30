@@ -380,7 +380,8 @@ EDITABLE = [
 HELP = {
     ("clean_check", "enabled"): "Sends each song's artist and title to Deezer and LRCLIB",
     ("computer", "home_network"): "Blank for the brain's own",
-    ("journeys", "town"): "Told to Claude, to tell which place you mean; your phone gives the town it's in itself",
+    ("journeys", "town"): ("Told to Claude, to tell which place you mean, and to websites which ask, while Use websites "
+                           "is on; your phone gives the town it's in itself"),
     ("news", "sites"): "Blank for any site; some, such as the BBC, don't allow it",
     ("helper", "url"): "Blank for no helper",
     ("helper", "code_pays"): ("Your Claude plan costs nothing extra but can run out for a few hours. Your key is paid "

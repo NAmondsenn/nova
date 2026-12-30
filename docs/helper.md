@@ -47,7 +47,7 @@ Many websites ask where you are, so Nova sends the helper a town with such a job
 - **Asked anywhere else, "Your town"**, under Journeys on the settings page.
 - **The first half of your postcode**, if you gave it under Helper, but only while that town is the one under "Your town", spelt the same.
 
-Never the street or the point your phone is at. Neither the town nor the postcode is in Nova's log, and Claude isn't told them. What the helper gives a website is its own business. "Use websites", under Helper, switches this off: such a job is then a look with no town, as it is for a helper which doesn't take jobs for websites.
+Never the street or the point your phone is at. Neither the town nor the postcode is in Nova's log, and Claude isn't told them. What the helper found does go to Claude when you ask about it, and may name the place. What the helper gives a website is its own business. "Use websites", under Helper, switches this off: such a job is then a look with no town, as it is for a helper which doesn't take jobs for websites.
 
 ## What it is sent
 
@@ -143,7 +143,7 @@ Under Helper on the settings page, used straight away:
 
 A notification opens the Jobs page at the settings page's own address: the one set there, or the one Nova worked out itself. With neither, it opens nothing.
 
-The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, with what each was asked and about, the town which went with one for websites, what you have been told of it, and whether Nova has updated for it and how that went, so a restart loses none, tells you nothing twice and starts no second update. A look still unanswered after a day is dropped, unsaid, and a change after eight days with nothing new.
+The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, with what each was asked and about, what you have been told of it, and whether Nova has updated for it and how that went, so a restart loses none, tells you nothing twice and starts no second update. The town which goes with a job for websites is kept there only until the helper has the job, for sending the same again. A look still unanswered after a day is dropped, unsaid, and a change after eight days with nothing new.
 
 ## The contract
 

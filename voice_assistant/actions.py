@@ -195,8 +195,8 @@ PLAY_WHEN_DONE = "I'll play it when we're done."
 # asked again of a slower model, so the wait isn't silence.
 QUICK_ANSWERS = "Okay, quick answers."
 LET_ME_THINK = "Let me think about that."
-# Said before a search, which takes several seconds, and in the middle of working out a journey which has taken this
-# many already.
+# Said before a search, which takes several seconds, and in the middle of working out a journey, or of a phone saying
+# where it is for the helper, which has taken this many already.
 LET_ME_CHECK = "Let me check."
 SLOW_JOURNEY = 2.5
 # The most seconds a journey is worked out for, as he has long given up by then.
@@ -4108,8 +4108,9 @@ class ActionExecutor:
 
     def _said_if_slow(self, work_out: Callable[[], Dict]) -> Dict:
         """
-        Works out a journey, saying "Let me check." once in the turn if that takes over SLOW_JOURNEY. It goes on while that is said,
-        on a thread of its own, as this one is what may speak. For what wasn't asked aloud nothing is said.
+        Works out a journey, or asks the phone where it is for the helper, saying "Let me check." once in the turn if
+        that takes over SLOW_JOURNEY. It goes on while that is said, on a thread of its own, as this one is what may
+        speak. For what wasn't asked aloud nothing is said.
 
         Args:
             work_out: Works it out.
@@ -4465,7 +4466,7 @@ class ActionExecutor:
         home = town = (settings("journeys").get("town") or "").strip()
         if self.phone is not None or self.at_phone():
             phone = self._phone_asked_at()
-            here = phone.ask_where(name=True) if phone is not None else None
+            here = self._said_if_slow(lambda: phone.ask_where(name=True)) if phone is not None else None
             town = ((here or {}).get("town") or "").strip()
         lives_there = bool(home) and town.casefold() == home.casefold()
         return {"town": town, "postcode": (settings("helper").get("outcode") or "") if lives_there else ""}

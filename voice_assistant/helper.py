@@ -362,7 +362,8 @@ class _Job:
     # who pays goes with the job: settled as it's handed over, so that sending it again sends the same.
     quoted: str = ""
     coded: bool = False
-    # Where he was as he asked for something of websites, see _place. Settled then as well, wherever he is by now.
+    # Where he was as he asked for something of websites, see _place, until the helper has it. Settled then as well,
+    # wherever he is by now.
     web: Optional[Dict[str, str]] = None
     # Of what a change came to need: the highest number seen, when that was, the highest he was told of, and the
     # highest which was only said aloud, as his phone couldn't be reached.
@@ -711,8 +712,8 @@ class Helper:
             # What it made is in place, so he's to hear of it, whoever was told that it's stopped.
             job.to_stop = job.promised = False
         if brought in OPEN:
-            # Her log is only kept until the helper has it.
-            job.stands, job.trouble_since, job.quoted = SENT, None, ""
+            # Her log, and where he was, are only kept until the helper has them, as the job isn't sent again.
+            job.stands, job.trouble_since, job.quoted, job.web = SENT, None, "", None
             if job.kind == changes.CHANGE:
                 job.waiting, job.need = brought == changes.WAITING, changes.need_of(found)
                 job.wants_update = (found or {}).get("update") is True
@@ -758,6 +759,7 @@ class Helper:
             self._let_go(job)
         else:
             job.stands, job.say, job.answered = ENDED, say, answered
+            job.quoted, job.web = "", None
             if job.kind == changes.CHANGE:
                 job.moved, job.tell_after, job.waiting, job.need = self._now(), 0, False, None
 

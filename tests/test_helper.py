@@ -19,6 +19,7 @@ import pytest
 import requests
 import urllib3
 
+from voice_assistant import actions as actions_module
 from voice_assistant import helper as helper_module
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.helper import Helper
@@ -2781,6 +2782,20 @@ def test_asked_in_the_car_the_town_is_the_phones(helper, server, settings):
     assert "Example Road" not in json.dumps(server.posts()[0]["json"]) + json.dumps(kept(helper))
 
 
+def test_a_phone_which_takes_a_while_to_say_where_it_is_isnt_waited_for_in_silence(helper, server, settings, monkeypatch):
+    monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.05)
+    takes_web(helper, server)
+    phone, said, checked = Phone({**SPOT, "town": "Othertown"}), [], threading.Event()
+    executor = tools_at(helper, settings, phone=phone,
+                        say_after=lambda words: (said.append((words, len(server.posts()))), checked.set()))
+    assert ask(executor).ok and said == []
+    # Said while the phone is still asked, and once. The job goes with its town all the same.
+    at_once = phone.ask_where
+    phone.ask_where = lambda name=False: checked.wait(5) and at_once(name)
+    assert ask(executor).say == "I'll look into it."
+    assert said == [("Let me check.", 1)] and server.posts()[1]["json"]["web"]["town"] == "Othertown"
+
+
 @pytest.mark.parametrize("here", [
     None, {"problem": "off"}, {"problem": "refused"}, {"problem": "none"}, SPOT, {**SPOT, "place": "Example Road"},
     # What is no town's name, which the helper wouldn't take.
@@ -2889,6 +2904,49 @@ def test_a_job_for_websites_sent_again_after_a_restart_is_the_same_wherever_he_i
     second._look()
     one, two = (post["json"] for post in server.posts())
     assert one == two and two["web"] == {"town": "Othertown", "postcode": ""} and phone.asked == [True]
+
+
+def test_where_he_was_is_kept_only_until_the_helper_has_the_job(helper, server, settings, clock):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    executor = tools_at(helper, settings)
+    here = {"town": "Sometown", "postcode": "AB1"}
+    ask(executor)
+    assert server.posts()[0]["json"]["web"] == here and "web" not in kept(helper)[0]
+    # One which may still be sent again keeps it, however often that is.
+    for outcome in (requests.ReadTimeout(), 500, 500):
+        server.post = outcome
+        if outcome != 500:
+            ask(executor)
+        else:
+            clock.at += 10
+            helper._look()
+        assert kept(helper)[1]["web"] == here
+    clock.at += 10
+    helper._look()
+    assert server.posts()[-1]["json"]["web"] == here and [job.get("web") for job in kept(helper)] == [None, None]
+
+
+@pytest.mark.parametrize("ends", ["done", "refused", "lost"])
+def test_where_he_was_isnt_kept_with_a_job_which_only_waits_to_be_told_of(helper, server, settings, clock, ends):
+    takes_web(helper, server)
+    server.post = requests.ReadTimeout()
+    ask(tools_at(helper, settings))
+    # Nothing can be said for now, so the job is still there once it's over.
+    helper._say = lambda *said: False
+    if ends == "done":
+        # It had got there after all, and has been done by the time it's sent again.
+        job = server.posts()[0]["json"]
+        server.post = Answer(200, {"job": {"id": job["id"], "status": "done", "say": "Two are free."}, "ahead": 0})
+    elif ends == "refused":
+        server.post = 400
+    else:
+        server.down = True
+    for _ in range(2):
+        clock.at += helper_module.LOST_TOUCH_AFTER
+        helper._look()
+    (job,) = kept(helper)
+    assert job["stands"] == "ended" and "web" not in job
 
 
 @pytest.mark.parametrize("web, sent", [

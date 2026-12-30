@@ -633,6 +633,7 @@ journeys:
   distance_unit: miles
   # The town you live in, e.g. "Leeds", by which Claude tells which place you mean when you ask for a
   # journey at home. Your phone gives the town it is in itself. Empty tells Claude your country alone.
+  # A helper which can use websites is told the town too, and may tell them, unless helper.websites is off.
   town: ""
   # The model which tells which place you mean: right 28 times in 28 on badly heard names, where llm.model
   # was right about half the time on the worst of them. A fraction of a penny each. Empty is llm.model.
