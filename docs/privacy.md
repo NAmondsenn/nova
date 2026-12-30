@@ -77,6 +77,8 @@ All of it is in `~/.local/share/nova`, in the home of the user Nova runs as.
 
 Android shows its green mark at the top of the screen for as long as the microphone is open.
 
+**What Nova draws over your other apps** is a glow round the edge of the screen and her orb, while she listens, thinks or speaks, and only if you let her appear on top. No word of what is said is in it. It sees nothing of the app below, and none of your touches but those on the orb.
+
 **In hands-free, in the car, the phone listens for "Hey Nova" itself.** No sound leaves it before it has heard that. It holds the last few seconds of sound in its memory and writes none of it down. After "Hey Nova" it sends your brain what you say until you have finished, and about a third of a second before. If you say it while Nova speaks, or within three seconds after, it sends the whole second before, with Nova's own voice taken out. While a map gives a direction it sends silence. With hands-free off, and on a walk, it listens for no wake word.
 
 **What else the brain is told**

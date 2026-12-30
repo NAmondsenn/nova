@@ -32,7 +32,7 @@ Do these on the phone.
 | The microphone | To hear you, once you have tapped or pressed, and in the car for as long as hands-free is on. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Hands-free doesn't start. |
 | Location | To work out a journey from where you are. Asked only as [the first one](#journeys) needs it. | Journeys start from where Home Assistant has you. |
-| Appearing on top | To open Waze or Maps for you with another app in front. Shown once, the next time you open Nova after she couldn't. | It waits in a notification to be tapped. |
+| Appearing on top | To show you [a glow](#over-your-other-apps) while you talk to Nova with another app in front, and to open Waze or Maps for you there. Nova asks once, the first time you start hands-free away from your car. Android's page also opens once if she couldn't open a map, the next time you open Nova. | There is no glow. The map waits in a notification to be tapped. |
 | Notification access | To see what plays on the phone, so that Nova can move your music to and from it. Android gives that away only together with your notifications, and Nova reads none of them. Nova asks once, the first time music on the phone is spoken of, and never in hands-free. | Nova can't see what plays there or start a playlist. "Pause" and "skip" still work, for whichever app has the buttons. |
 | Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End hands-free while that is on. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
 | Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
@@ -69,6 +69,16 @@ Next: [What it can do](../what-it-can-do.md).
 **The settings.** The small gear in the corner opens Nova's settings inside the app. Passkeys, your Wrapped, and signing in to Google or Spotify open in the phone's browser instead.
 
 **The app closed.** Half a minute after you leave the app, it lets go of the brain. Then nothing runs and nothing listens, unless hands-free is on. An answer which comes later goes to the phone's ntfy notifications, if you have [set them up](../notifications-and-approvals.md).
+
+### Over your other apps
+
+With a map or any other app in front, the edge of the whole screen glows while you talk to Nova, and her orb is at the bottom. It is purple while she listens, fainter and blue while she thinks, and at its strongest while she speaks. A few moments after the talk it is gone.
+
+- **Everything under it still takes your touch**, but for the orb itself. Tap the orb while Nova speaks to stop her, and she listens. At any other time a tap opens Nova.
+- It comes for whatever she says by herself too, such as an alert or the daily article.
+- It isn't there on Nova's own screen, on the lock screen, in a phone call or without a link to the brain.
+- With Android's animations switched off it stands still.
+- It needs "Appear on top". If you said no, open Android's Settings, Apps, Special access, Appear on top, and switch Nova on. All else works without it.
 
 ## Timers and alarms
 
@@ -121,7 +131,7 @@ This needs [journeys](../calendar-and-journeys.md#journeys-and-leaving-time) set
 
 With another app in front, Android lets Nova open Waze only if she may appear on top. Until then "Open Waze: to Work" is among your notifications for ten minutes, to be tapped, and so it is with the phone locked. The next time you open Nova after that, away from your car, Android's page for it opens, once: pick Nova and switch it on.
 
-In [hands-free](#hands-free) all of this works by voice, and Android asks you nothing on the way. To have your journeys start from where you are with the map in front, allow location before you set off: ask Nova for a journey once with hands-free off. She draws nothing over other apps, and [Privacy](../privacy.md#on-an-android-phone) says what is done with where you are.
+In [hands-free](#hands-free) all of this works by voice, and Android asks you nothing on the way. To have your journeys start from where you are with the map in front, allow location before you set off: ask Nova for a journey once with hands-free off. [Privacy](../privacy.md#on-an-android-phone) says what is done with where you are.
 
 ## Hands-free
 
@@ -182,7 +192,7 @@ If you don't approve it in time, tap "Full access" to be asked again. Until you 
 - **The map comes first.** While it gives a direction Nova waits, and doesn't take its words for yours.
 - **During a phone call** Nova is silent and doesn't listen. It listens again by itself afterwards.
 - **"Hey Nova, stop"** or "snooze" does that to a timer or an alarm, with the phone locked too. With no signal, "Hey Nova" alone stops it.
-- **The app can be away.** Go back to your map, turn the screen off, or swipe the app away: hands-free goes on. With its screen in front, the phone's screen stays lit.
+- **The app can be away.** Go back to your map, turn the screen off, or swipe the app away: hands-free goes on. Over your map [a glow round the screen](#over-your-other-apps) shows when Nova hears you. With its screen in front, the phone's screen stays lit.
 - **The phone stays awake for all of it**, which uses more of its battery. Charge it on a long drive.
 
 ### What the notification says
