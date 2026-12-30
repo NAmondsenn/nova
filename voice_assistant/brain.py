@@ -312,6 +312,10 @@ def _music_to_move(brain: "Brain", spoken_at: str, to: str, to_said: str, said: 
         session = next((each for each in everyone if each.satellite.name == name), None)
         if session is None:
             return {"success": False, "message": problem or brain.not_connected(name)}
+        if session.music_player is None:
+            return {"success": False, "message": f"There's no music on {brain.spoken_name(name)} to move."}
+        if not hasattr(session.music_player, "hand_over"):
+            return {"success": False, "message": MOVING_NEEDS_NAVIDROME}
         return session
     playing = [session for session in everyone if _is_playing(session)]
     phones = [session for session in playing if brain.rooms.machine(session.satellite.name) == "phone"]
@@ -321,12 +325,19 @@ def _music_to_move(brain: "Brain", spoken_at: str, to: str, to_said: str, said: 
         if here is not None or len(others) == 1:
             return here or others[0]
         return brain.phone_moves.which(others, brain._named_satellites(), to_said)
+    room = brain.room_sessions(spoken_at)
+    if not playing and brain.rooms.machine(to) == "phone":
+        # What the phone itself had last isn't what is to come to it, if another has some.
+        found = _music_source([session for session in room if session.satellite.name != to],
+                              [session for session in everyone if session.satellite.name != to])
+        if found is not None:
+            return found
     if not playing and brain.rooms.machine(spoken_at) == "phone":
         here = next((session for session in everyone if session.satellite.name == spoken_at), None)
-        # Paused on the phone in his hand, however long ago: that isn't known of a phone which has just connected.
-        if here is not None and here.music_player is not None and here.music_player.now_playing():
+        # Paused on the phone in his hand, however long ago, unless it has gone on elsewhere since.
+        if here is not None and hasattr(here.music_player, "can_be_carried_on") and here.music_player.can_be_carried_on():
             return here
-    return _music_source(brain.room_sessions(spoken_at), everyone)
+    return _music_source(room, everyone)
 
 
 def _skipped_message(skipped: List[Dict], where: str) -> str:
@@ -639,7 +650,9 @@ class Brain:
         # The playlist Nova sends music to a phone in, and moving music to a phone and from it - see phone_music.py. It
         # outlasts a phone's connections, of which there are many.
         self.from_nova = FromNova(os.path.join(paths.DATA_DIR, "from_nova.json"))
-        self.phone_moves = PhoneMoves(self.session_for, self.spoken_name, self._say_of_move)
+        self.phone_moves = PhoneMoves(self.session_for, self.spoken_name, self._say_of_move, self._note_where_from)
+        # The satellite music was last moved from, for "move it back".
+        self.music_came_from: Optional[str] = None
         # What "undo that" takes back, one for the whole house: the last playlist or calendar change by voice
         # at any satellite, which anything else done at any other satellite since leaves as it is.
         self.last_change = LastChange()
@@ -1583,6 +1596,9 @@ class Brain:
         """Says what came of moving music to a phone, on the satellite it was asked for at."""
         self._announce_late(satellite, message, "What came of moving the music")
 
+    def _note_where_from(self, name: str) -> None:
+        self.music_came_from = name
+
     def move_music(self, spoken_at: str, said: str, source_said: Optional[str] = None) -> Dict:
         """
         Moves the music to the satellite some words name, as the user asked at spoken_at -
@@ -1604,7 +1620,7 @@ class Brain:
             play on another satellite to start some there instead - without reading the message.
         """
         if said.strip().lower() == "back":
-            name = self.phone_moves.came_from
+            name = self.music_came_from
             problem = "I don't know where it was before. Tell me where to move it."
         else:
             name, problem = self.find_satellite(said, here=spoken_at)
@@ -1682,6 +1698,7 @@ class Brain:
             except Exception as e:
                 logger.warning(f"The {source.satellite.name} satellite couldn't take its music back: {e}")
             return stays
+        self.music_came_from = source.satellite.name
         logger.info(f"Moved the music from the {source.satellite.name} satellite to the {name} one")
         return {"success": True, "message": f"Moved to {there}."}
 

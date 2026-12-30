@@ -21,7 +21,7 @@ from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.intents import LocalIntents
 from voice_assistant.music import PHONE_MUSIC, MusicHold, make_player
 from voice_assistant.navidrome import FOR_THE_PHONE, NavidromePlayer
-from voice_assistant.phone_music import (CANT_SEE, FROM_NOVA, LIKE_IT, NO_SYMFONIUM, NO_VOLUME, NOT_IN_LIBRARY, NOT_TAKEN,
+from voice_assistant.phone_music import (ANY_SONG, CANT_SEE, FROM_NOVA, LIKE_IT, NO_SYMFONIUM, NO_VOLUME, NOT_IN_LIBRARY, NOT_TAKEN,
                                          STILL_CANT_SEE, FromNova, PhonePlayer)
 from voice_assistant.protocol import parse_feishin_state
 from voice_assistant.satellite_rooms import SatelliteRooms
@@ -70,6 +70,8 @@ class PretendNavidrome:
         # What was played, the last one first, as (id, seconds ago), and what Symfonium said that it plays.
         self.played, self.playing = [], []
         self.asked, self.down = [], False
+        # What it gives by chance, and how many it was asked for.
+        self.by_chance, self.sizes = [], []
         # What happens while a playlist is filled.
         self.filling = lambda: None
         self.writes = []
@@ -157,7 +159,8 @@ class PretendNavidrome:
         return {"album": {"song": [each for each in self.songs.values() if each["albumId"] == params["id"]]}}
 
     def _getRandomSongs(self, params):
-        return {}
+        self.sizes.append(params["size"])
+        return {"randomSongs": {"song": self._entries(self.by_chance)}}
 
     def _search3(self, params):
         words = set(params["query"].lower().split())
@@ -358,8 +361,10 @@ class House:
             self.rooms.seen(name, push_to_talk, machine)
         self.sessions, self.said = {}, []
         self.from_nova = FromNova(str(folder / "from_nova.json"))
+        self.music_came_from = None
         self.phone_moves = phone_moves.PhoneMoves(self.session_for, self.spoken_name,
-                                                  lambda name, message: self.said.append((name, message)))
+                                                  lambda name, message: self.said.append((name, message)),
+                                                  lambda name: setattr(self, "music_came_from", name))
 
     def satellites(self):
         return ["bedroom", "pc", "mac", "phone"]
@@ -459,8 +464,9 @@ class House:
 
 
 @pytest.fixture
-def house(tmp_path):
+def house(tmp_path, monkeypatch):
     made = House(tmp_path)
+    monkeypatch.setattr(phone_music, "_sleep", lambda seconds: setattr(made.now, "now", made.now.now + seconds))
     yield made
     for session in made.sessions.values():
         session.music_player.close()
@@ -546,16 +552,71 @@ def test_of_two_recordings_of_a_song_it_is_the_one_which_plays(house, gym):
     assert pc.song == "s31"
 
 
+def _shows_a_strange_song(house, phone):
+    """The phone plays one the library hasn't got."""
+    house.navidrome.songs["pod"] = {**song(700), "id": "pod", "title": "Episode 9"}
+    phone.plays(["pod"])
+    phone.shown = lambda said={key: value for key, value in phone.player.items() if key != "said"}: said
+    del house.navidrome.songs["pod"]
+
+
 def test_a_song_which_isnt_in_the_library_stays_and_says_why(house, gym):
     pc = house.pc()
-    house.navidrome.songs["pod"] = {**song(700), "id": "pod", "title": "Episode 9"}
-    gym.plays(["pod"])
-    gym.app = "com.example.podcasts"
-    gym.say()
-    del house.navidrome.songs["pod"]
-    gym.shown = lambda said=dict(gym.player): said
+    _shows_a_strange_song(house, gym)
     assert house.says("phone", "Move this to my PC.") == NOT_IN_LIBRARY
     assert pc.queue == [] and gym.playing
+
+
+def test_what_another_app_plays_is_no_music_to_move(house, gym):
+    pc = house.pc()
+    pc.plays(ids(200, 201))
+    gym.app = "com.example.podcasts"
+    gym.say()
+    # The PC's is the only music, so nothing is asked, and it's the PC's which comes.
+    assert house.says("phone", "Move the music here.") == MOVING
+    assert house.sounding() == ["phone"] and gym.queue == ids(200, 201)
+    gym.app = "com.example.podcasts"
+    gym.say()
+    assert house.says("phone", "Move this to my PC.") == "There's no music to move."
+
+
+def test_a_song_whose_length_is_said_late_is_still_the_song(house, gym):
+    pc = house.pc()
+    shown = gym.shown
+    gym.shown = lambda: {**shown(), "duration": None, "album": None}
+
+    def later():
+        gym.shown = shown
+        gym.say()
+
+    pc.meanwhile = later
+    house.says("pc", "Move it here.")
+    assert pc.song == "s31" and pc.place() == pytest.approx(64.0, abs=0.5)
+
+
+def test_titles_in_another_script_are_told_apart(house):
+    songs = house.navidrome.songs
+    songs["one"] = {**song(1), "id": "one", "title": "\u611b"}
+    songs["two"] = {**song(1), "id": "two", "title": "\u5922"}
+    phone, pc = house.phone(), house.pc()
+    phone.plays(["two"])
+    house.says("phone", "Move this to my PC.")
+    assert pc.song == "two"
+
+
+def test_navidrome_down_isnt_asked_for_the_song_at_every_look_but_is_as_he_asks(house, gym):
+    house.pc()
+    house.navidrome.down = True
+    player, looked = house.player("phone"), []
+    player.playing_on = lambda client: looked.append(client) or (_ for _ in ()).throw(requests.ConnectionError())
+    for _ in range(5):
+        assert player.now_playing()["cover"] is None
+    assert len(looked) == 1
+    # Not that it isn't in his library.
+    assert house.says("phone", "Move this to my PC.") == "I can't reach Navidrome right now." and len(looked) == 2
+    house.now.now += 61
+    player.now_playing()
+    assert len(looked) == 3
 
 
 def test_an_album_heard_in_its_order_goes_on_in_its_order(house):
@@ -583,7 +644,9 @@ def test_songs_of_one_album_heard_out_of_order_are_a_playlists(house):
 @pytest.mark.parametrize("heard, known", [
     # Six of Gym before it, then eight, one of which is from elsewhere, and then too few to say.
     ([200, 201, 202, 203, 204, 1, 2, 3, 4, 5, 6], True), ([1, 2, 3, 4, 201, 5, 6, 7], True),
-    ([200, 201, 202, 203, 204, 205, 1, 2, 3], False), ([1, 2, 3], False)])
+    ([200, 201, 202, 203, 204, 205, 1, 2, 3], False), ([1], False),
+    # The first songs of it, all of which have to be on it.
+    ([1, 2, 3], True), ([1, 2], True), ([1, 2, 200], False)])
 def test_the_playlist_is_told_by_the_last_songs_but_for_one(house, heard, known):
     house.navidrome.playlist("Gym", ids(*range(1, 61)))
     house.navidrome.liked = ids(300, 301)
@@ -624,9 +687,77 @@ def test_with_navidromes_history_out_of_reach_it_is_songs_like_it(house, gym, mo
     assert pc.queue[:3] == ids(31, 301, 302)
 
 
-def test_playlists_which_take_too_long_to_read_are_given_up_on(house, gym, monkeypatch):
+def test_with_a_navidrome_which_takes_too_long_it_is_anything_from_the_library(house, gym, monkeypatch):
+    pc, slow = house.pc(), threading.Event()
+    monkeypatch.setattr(phone_music, "LONGEST_LOOK", 0.2)
+    monkeypatch.setattr(PhonePlayer, "_his_playlists", lambda self: slow.wait(20) and [])
+    house.navidrome.by_chance = ids(500, 31, 501)
+    assert house.says("phone", "Move this to my PC.") == f"Moved to the PC. {ANY_SONG}"
+    assert pc.queue == ids(31, 500, 501)
+    slow.set()
+
+
+def _everything_shuffled(house, heard=range(1, 61), artists=60):
+    """He shuffles his whole library, of which some songs are on his playlists: as many artists as that among those heard."""
+    songs = house.navidrome.songs
+    for n in range(1, 601):
+        songs[f"s{n}"] = song(n, artist=f"Artist {n % artists}")
+    house.navidrome.liked = ids(*range(1, 601, 3))
+    house.navidrome.play(*ids(*heard))
+    songs["clean"] = {**song(590, artist="Somebody"), "id": "clean", "title": "Example 590 (Clean)"}
+    songs["again"] = {**songs["s502"], "id": "again", "album": "The Best Of"}
+    songs["heard again"] = {**songs["s60"], "id": "heard again", "album": "The Best Of"}
+    house.navidrome.by_chance = ids(500, 60, 501, 80, 502) + ["clean", "again", "heard again"] + ids(503)
+
+
+def test_his_whole_library_shuffled_goes_on_as_that_and_nothing_is_said_of_it(house):
+    _everything_shuffled(house)
+    phone, pc = house.phone(), house.pc()
+    phone.plays(ids(80))
+    assert house.says("phone", "Move this to my PC.") == "Moved to the PC."
+    # None he has just heard or which plays, no clean one, and no song twice.
+    assert pc.queue == ids(80, 500, 501, 502, 503) and house.navidrome.sizes == [500]
+
+
+def test_songs_by_few_artists_on_no_playlist_are_no_shuffle_of_everything(house):
+    _everything_shuffled(house, artists=4)
+    phone, pc = house.phone(), house.pc()
+    phone.plays(ids(80))
+    assert house.says("phone", "Move this to my PC.") == f"Moved to the PC. {LIKE_IT}"
+    assert "s500" not in pc.queue and len(pc.queue) > 1
+
+
+@pytest.mark.parametrize("before, usual", [(range(1, 61), True), (range(1, 16), False)])
+def test_just_begun_it_is_the_whole_library_if_he_usually_shuffles_that(house, before, usual):
+    _everything_shuffled(house, before)
+    # That was yesterday. Now he has heard one song, which is on no playlist, nor is this one.
+    house.navidrome.played = [(song_id, at - 80_000) for song_id, at in house.navidrome.played]
+    house.navidrome.play("s200")
+    phone, pc = house.phone(), house.pc()
+    phone.plays(ids(80), at=10.0)
+    reply = house.says("phone", "Move this to my PC.")
+    assert reply == ("Moved to the PC." if usual else f"Moved to the PC. {LIKE_IT}")
+    assert ("s500" in pc.queue) is usual
+
+
+def test_three_songs_into_a_playlist_it_is_told_from_the_library_he_usually_shuffles(house):
+    _everything_shuffled(house)
+    house.navidrome.playlist("Gym", ids(200, 203, 206, 209, 212))
+    house.navidrome.played = [(song_id, at - 80_000) for song_id, at in house.navidrome.played]
+    house.navidrome.play(*ids(200, 206))
+    phone, pc = house.phone(), house.pc()
+    phone.plays(ids(209), at=10.0)
+    assert house.says("phone", "Move this to my PC.") == "Moved to the PC."
+    assert sorted(pc.queue) == ids(203, 209, 212)
+
+
+def test_a_playlist_which_cant_be_read_isnt_taken_for_the_whole_library(house, monkeypatch):
+    _everything_shuffled(house)
+    monkeypatch.setattr(PhonePlayer, "playlist_entries", lambda self, playlist_id: (_ for _ in ()).throw(requests.Timeout()))
+    house.navidrome.playlist("Gym", ids(1, 2, 3, 4))
+    phone = house.phone()
     house.pc()
-    monkeypatch.setattr(phone_music, "LONGEST_LOOK", -1)
+    phone.plays(ids(80))
     assert house.says("phone", "Move this to my PC.") == f"Moved to the PC. {LIKE_IT}"
 
 
@@ -674,7 +805,9 @@ def test_from_the_pi_whose_queue_is_kept(house, monkeypatch):
     speaker.started[0].position = 48000 * 20
     assert house.says("bedroom", "Move it to my phone.") == MOVING
     assert phone.queue == ids(2, 3, 4) and speaker.started[0].paused
-    assert house.player("bedroom").has_music() and house.sounding() == ["phone"]
+    # Its queue is there for a "play", but it's no longer the music of the house.
+    assert not house.player("bedroom").has_music() and house.sounding() == ["phone"]
+    assert house.player("bedroom").play()["success"] and house.player("bedroom").now_at()[0] == "s2"
 
 
 def test_a_queue_of_five_hundred_goes_as_two_hundred_and_all_of_it_comes_back(house):
@@ -823,6 +956,32 @@ def test_told_to_leave_it_while_it_is_on_its_way(house):
     assert house.sounding() == ["pc"] and house.said == []
 
 
+@pytest.mark.parametrize("name", ["phone", "pc"])
+def test_pause_while_it_is_on_its_way_stops_the_move(house, name):
+    pc, phone = house.pc(), house.phone()
+    pc.plays(ids(1, 2, 3), at=30.0)
+    pause = Action("control_playback", {"action": "pause"})
+    phone.meanwhile = lambda: house.sessions[name].actions.execute(pause)
+    house.says("pc", "Move this to my phone.")
+    # At the phone it stops the move, and the PC plays on. At the PC it's to be quiet, and stays the one with the music.
+    assert house.sounding() == (["pc"] if name == "phone" else []) and not phone.playing and house.said == []
+    assert pc.song == "s1" and house.player("pc").has_music()
+
+
+def test_there_and_back_and_there_within_seconds_waits_until_the_first_is_over(house):
+    pc, phone = house.pc(), house.phone()
+    pc.takes = 0.5
+    pc.plays(ids(1, 2, 3), at=30.0)
+    house.says("pc", "Move this to my phone.")
+    over = house.now.now + phone_music.LANDS
+    assert house.says("pc", "Move it here.") == "Moved to the PC."
+    begun = []
+    phone.meanwhile = lambda: begun.append(house.now.now - phone.takes)
+    assert house.says("pc", "Move this to my phone.") == MOVING
+    # And the time it waited is in the place.
+    assert begun[0] >= over - 0.01 and house.sounding() == ["phone"] and phone.place() == pytest.approx(45.5, abs=0.6)
+
+
 def test_a_phone_which_isnt_there_has_the_music_as_nova_is_opened_on_it(house):
     pc = house.pc()
     pc.plays(ids(1, 2, 3), at=30.0)
@@ -923,6 +1082,118 @@ def test_what_nova_sent_doesnt_count_if_other_songs_were_played_while_nobody_loo
     assert not set(pc.queue) & set(ids(201, 202))
 
 
+# Paused music, and which of it is meant
+
+def _on_the_pi(house, monkeypatch, *numbers):
+    """The Pi plays these, each as long as a test wants."""
+    speaker = house.pi(monkeypatch)
+    house.player("bedroom")._start([song(n) for n in numbers])
+    _until(lambda: speaker.started)
+    return speaker
+
+
+def _until(check):
+    deadline = time.monotonic() + 3
+    while not check():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("linked_again", [False, True])
+def test_home_again_the_phones_paused_music_comes_to_the_pi_which_had_it_before(house, monkeypatch, linked_again):
+    speaker = _on_the_pi(house, monkeypatch, *range(1, 11))
+    phone = house.phone()
+    assert house.says("bedroom", "Move this to my phone.") == MOVING
+    # Six songs on, on his walk, he pauses it, and comes home.
+    for _ in range(6):
+        phone.set(index=phone.index + 1, at=0.0)
+        house.navidrome.play(phone.queue[phone.index - 1], every=1)
+    phone.set(playing=False, at=70.0)
+    if linked_again:
+        # The phone leaves the mobile network for the one at home.
+        queue, index = phone.queue, phone.index
+        house.sessions["phone"].music_player.close()
+        phone = house.phone()
+        phone.plays(queue, index, 70.0, playing=False)
+    before = len(speaker.started)
+    assert house.says("bedroom", "Move it to the Pi.") == "Moved to the Pi."
+    _until(lambda: len(speaker.started) > before)
+    assert speaker.started[-1].song == (song(7), pytest.approx(70.0, abs=0.5)) and not speaker.started[-1].paused
+
+
+def test_the_pis_own_queue_is_still_there_for_a_bare_play(house, monkeypatch):
+    speaker = _on_the_pi(house, monkeypatch, 1, 2, 3)
+    phone = house.phone()
+    house.says("bedroom", "Move this to my phone.")
+    phone.set(playing=False)
+    assert house.player("bedroom").play()["success"] and not speaker.started[-1].paused
+    # Playing again it's the Pi's music, to move as any.
+    pc = house.pc()
+    assert house.says("bedroom", "Move it to the PC.") == "Moved to the PC."
+    assert pc.queue == ids(1, 2, 3)
+
+
+def test_the_pcs_paused_music_comes_to_the_phone_and_not_the_phones_own_old_one(house):
+    pc, phone = house.pc(), house.phone()
+    phone.plays(ids(200, 201), at=12.0)
+    phone.set(playing=False)
+    pc.plays(ids(1, 2, 3), at=30.0)
+    pc.set(playing=False)
+    assert house.says("phone", "Move it to my phone.") == MOVING
+    assert phone.queue == ids(1, 2, 3) and phone.playing and phone.place() == pytest.approx(30.0, abs=0.1)
+
+
+def test_music_which_went_from_the_phone_to_the_pc_isnt_moved_from_the_phone_again(house, gym):
+    pc = house.pc()
+    house.says("phone", "Move this to my PC.")
+    first = list(pc.queue)
+    pc.set(index=3, at=5.0)
+    pc.set(playing=False)
+    # It is on the PC, paused, wherever the phone was left.
+    assert house.says("phone", "Move it to my phone.") == MOVING
+    assert gym.queue == first[3:] and gym.place() == pytest.approx(5.0, abs=0.1)
+
+
+def test_feishin_which_doesnt_start_after_the_reply_gives_the_music_back_and_says_so(house, gym):
+    pc = house.pc()
+    pc.refuses = ("resume",)
+    assert house.says("pc", "Move it here.") == "Moved to the PC."
+    _until(lambda: house.said)
+    assert house.said == [("pc", "The PC didn't start it, so it's back on your phone.")]
+    assert gym.playing and gym.song == "s31" and house.sounding() == ["phone"]
+
+
+@pytest.mark.parametrize("meanwhile", ["pause", "plays"])
+def test_the_music_isnt_given_back_once_the_pc_has_played_it_or_he_has_said_pause(house, gym, meanwhile):
+    pc = house.pc()
+    session = house.sessions["pc"]
+    if meanwhile == "plays":
+        house.says("pc", "Move it here.")
+    session.music.hold()
+    session.music.wait()
+    if meanwhile == "pause":
+        session.actions.execute(Action("move_music", {"to": "here"}))
+        session.actions.execute(Action("control_playback", {"action": "pause"}))
+    pc.refuses = ("resume",)
+    session.music.release()
+    session.music.wait()
+    house.settle()
+    assert not gym.playing and house.said == []
+
+
+@pytest.mark.parametrize("name, said, words", [
+    ("pc", "Send this to my phone.", True), ("pc", "Put this on my phone.", True), ("bedroom", "Send this to my Mac.", True),
+    ("pc", "Send the music to my phone.", False), ("pc", "Put this song on my phone.", False),
+    ("pc", "Move this to my phone.", False), ("phone", "Send this to my Mac.", False), ("phone", "Send this to my phone.", True)])
+def test_send_this_is_the_words_she_said_but_at_a_phone(house, gym, monkeypatch, name, said, words):
+    house.pc().plays(ids(1, 2))
+    _on_the_pi(house, monkeypatch, 3)
+    house.player(name).pause_for_speech()
+    house.sessions[name].rules.ntfy = house.sessions[name].rules.home = object()
+    [action] = house.sessions[name].rules.match(said)["actions"]
+    assert action.tool == ("send_to_phone" if words else "move_music")
+
+
 # Which music
 
 def test_the_one_where_he_speaks_is_moved_if_it_plays(house, gym, monkeypatch):
@@ -965,6 +1236,25 @@ def test_music_which_plays_where_it_is_to_go_isnt_what_is_meant(house, gym):
     pc.plays(ids(200, 201))
     assert house.says("phone", "Move it to the PC.") == "Moved to the PC."
     assert pc.song == "s31"
+
+
+@pytest.mark.parametrize("player, said", [
+    (None, "There's no music on the Mac to move."), (SimpleNamespace(name="Spotify"), "Moving music only works with Navidrome.")])
+def test_music_from_a_place_which_has_none_to_give_is_answered(house, gym, player, said):
+    house.pc()
+    house.sessions["mac"] = SimpleNamespace(satellite=SimpleNamespace(name="mac", machine="mac", connected=True),
+                                            music_player=player, music=MusicHold(None))
+    assert house.move_music("phone", "the PC", "the Mac") == {"success": False, "message": said}
+    del house.sessions["mac"]
+
+
+def test_move_it_back_goes_where_it_came_from_between_computers_too(house, monkeypatch):
+    speaker = _on_the_pi(house, monkeypatch, 1, 2, 3)
+    pc = house.pc()
+    assert house.says("bedroom", "Move this to the PC.") == "Moved to the PC."
+    assert house.says("pc", "Move it back.") == "Moved to the Pi."
+    _until(lambda: len(speaker.started) > 1)
+    assert not pc.playing and house.sounding() == ["bedroom"]
 
 
 def test_already_there(house, gym):

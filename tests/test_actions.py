@@ -593,6 +593,15 @@ def test_move_music_tool_calls_the_mover(pair):
     assert result.ok is False and result.say
 
 
+def test_a_move_which_a_word_over_the_reply_would_stop_is_made_in_a_routine_too(pair):
+    # Nobody asked it aloud, so nobody hears the reply out.
+    pair.pi.mover = lambda said: {"success": True, "message": "Moving it.", "after_said": dict, "if_heard": True}
+    move = Action("move_music", {"to": "my phone"})
+    assert pair.pi.execute(move).if_heard is False
+    pair.pi.asked_aloud_on = threading.get_ident()
+    assert pair.pi.execute(move).if_heard is True
+
+
 def test_move_music_is_offered_with_the_satellite_to_name(pair, make_executor):
     schemas = {schema["name"]: schema for schema in pair.pi.tool_schemas()}
     assert schemas["move_music"]["input_schema"]["required"] == ["to"]

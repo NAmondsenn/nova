@@ -125,6 +125,9 @@ class FeishinPlayer(NavidromeChooser):
         self._cancelled = False
         # Skips and goings back asked for meanwhile, as (action, fields), done in turn after it.
         self._steps: List[Tuple[str, Dict]] = []
+        # What gives music back to the phone it came from, while it waits here to be started: the phone has been paused by
+        # then - see take_over.
+        self._give_back: Optional[Callable[[], None]] = None
         # Whether songs are going into Feishin (see _send_queue), and whether it was paused meanwhile - by
         # the user, or for Nova to talk - so it isn't carried on once they're in.
         self._loading = False
@@ -444,6 +447,11 @@ class FeishinPlayer(NavidromeChooser):
             problem = problem or self._ask("resume")
         if problem:
             logger.warning(f"Couldn't start Feishin again after Nova talked: {problem}")
+        with self._lock:
+            give_back, self._give_back = self._give_back, None
+        if problem and give_back is not None:
+            # On a thread of its own, as it's said here, which waits for this one.
+            threading.Thread(target=give_back, daemon=True, name="give-back").start()
 
     def hold_for_speech(self) -> bool:
         """
@@ -475,7 +483,7 @@ class FeishinPlayer(NavidromeChooser):
         with self._lock:
             self._resume_after = self._waiting = False
             self._cancelled = True
-            self._kept = None
+            self._kept = self._give_back = None
             self._steps = []
 
     def was_playing(self) -> bool:
@@ -553,7 +561,7 @@ class FeishinPlayer(NavidromeChooser):
         # Nothing's left here to carry on after the reply, to have been playing, or to have been asked for.
         self._resume_after = self._interrupted = self._waiting = False
         self._cancelled = True
-        self._kept = None
+        self._kept = self._give_back = None
         self._steps = []
 
     def handing_over(self) -> Optional[Dict]:
@@ -607,6 +615,14 @@ class FeishinPlayer(NavidromeChooser):
         with self._lock:
             return state["song"]["id"], self._place(state), state["playing"]
 
+    def goes_on(self) -> bool:
+        """Whether Feishin plays, or will once the assistant has finished talking - as NavidromePlayer.goes_on."""
+        state = self._state()
+        if state is None:
+            return False
+        with self._lock:
+            return self._resume_after if self._talking else state["playing"]
+
     def let_go(self):
         """
         Pauses Feishin as another player has its music now. Its queue stays, but isn't found as music until it plays again.
@@ -626,7 +642,8 @@ class FeishinPlayer(NavidromeChooser):
         shuffle - put in now, and started once the assistant has finished talking, if it's talking now.
 
         Args:
-            state: What the other player's hand_over gave.
+            state: What the other player's hand_over gave. One from a phone may have a "give_back", which is called if
+                Feishin then doesn't start it once the assistant has finished: the phone's is paused by then.
 
         Returns:
             Dict with 'success' and a 'message'.
@@ -657,7 +674,7 @@ class FeishinPlayer(NavidromeChooser):
                 logger.warning("Couldn't set Feishin's shuffle to the music's")
             return None
 
-        problem = self._send_now(start)
+        problem = self._send_now(start, state.get("give_back"))
         if problem:
             return {"success": False, "message": problem}
         return {"success": True, "message": "Playing"}
@@ -693,6 +710,8 @@ class FeishinPlayer(NavidromeChooser):
             self._last_played = now
         if playing and not was_playing:
             self._moved_away = False
+        if playing:
+            self._give_back = None
         self._latest, self._heard_at = state, now
         # A state with no volume yet leaves one set here as it was.
         if state is not None and state["volume"] is not None:
@@ -824,7 +843,8 @@ class FeishinPlayer(NavidromeChooser):
         """The reply, if Feishin did it, else what went wrong."""
         return {"success": False, "message": problem} if problem else reply
 
-    def _send_now(self, send: Callable[[bool], Optional[str]]) -> Optional[str]:
+    def _send_now(self, send: Callable[[bool], Optional[str]], give_back: Optional[Callable[[], None]] = None
+                  ) -> Optional[str]:
         """
         Puts songs in Feishin at once, so what the assistant says is what Feishin did, never that it's
         playing when Feishin couldn't. While the assistant talks they go in paused, and are started by
@@ -834,6 +854,7 @@ class FeishinPlayer(NavidromeChooser):
 
         Args:
             send: Puts the songs in, left paused if it's given True; says what went wrong, or None.
+            give_back: Gives the songs back to where they came from, if they are in and then can't be started.
 
         Returns:
             What went wrong, or None once the songs are in.
@@ -844,6 +865,7 @@ class FeishinPlayer(NavidromeChooser):
                 if talking:
                     self._sending, self._cancelled = True, False
                     self._kept, self._steps = None, []
+                self._give_back = None
             if not talking:
                 return send(False)
             try:
@@ -865,6 +887,7 @@ class FeishinPlayer(NavidromeChooser):
                     return None
                 if self._talking:
                     self._waiting = self._resume_after = True
+                    self._give_back = give_back
                     return None
                 steps, self._steps = self._steps, []
             # The assistant finished while they went in, so nothing else will start them.
@@ -876,6 +899,7 @@ class FeishinPlayer(NavidromeChooser):
                 if self._talking:
                     # Talking again already: started once that has finished instead.
                     self._waiting = self._resume_after = True
+                    self._give_back = give_back
                     return problem
             return problem or self._ask("resume")
 

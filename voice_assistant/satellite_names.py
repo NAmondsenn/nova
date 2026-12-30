@@ -89,6 +89,11 @@ def is_phone(name: str, machine: Optional[str]) -> bool:
     return machine == "phone" or (machine is None and _PHONE.fullmatch(name) is not None)
 
 
+def names_a_phone(said: str) -> bool:
+    """Whether words are those for a phone as such, e.g. "my phone", rather than a name one was given."""
+    return plain(said) in MACHINE_WORDS["phone"]
+
+
 def matching(said: str, satellites: Dict[str, Tuple[Optional[str], List[str]]]) -> List[str]:
     """
     Finds the satellites some words name.

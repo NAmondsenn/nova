@@ -1963,7 +1963,9 @@ class ActionExecutor:
         if self.mover is None:
             return {"success": False, "message": self._no_music()}
         try:
-            return self.mover(to or "", source) if source else self.mover(to or "")
+            moved = self.mover(to or "", source) if source else self.mover(to or "")
+            # A routine's step is heard by nobody who could stop it by a word over the reply, so it isn't left for that.
+            return moved if self.asked_aloud() or "if_heard" not in moved else {**moved, "if_heard": False}
         except Exception as e:
             # The other end is the brain's, and another satellite's: never the end of this request.
             logger.warning(f"Couldn't move the music: {e}")

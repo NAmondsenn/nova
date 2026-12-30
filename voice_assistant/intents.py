@@ -30,6 +30,7 @@ from voice_assistant.lists import names_list
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.ntfy import TELL_MORE_WITHIN
 from voice_assistant.open_conversation import OpenConversation
+from voice_assistant.satellite_names import names_a_phone
 from voice_assistant.wake_phrase import DEFAULT_WAKE_WORD
 
 # Logger setup
@@ -125,11 +126,11 @@ MOVE_FROM = r"(?P<source>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
 MOVE_ON = (rf"(?:movie|{MOVE_VERB}(?: (?:it|this|that|{MUSIC_SAID}))?)(?: (?:from|off|on) {MOVE_FROM})?"
            r"(?: back| over| across)? (?:to|too|two|onto|on to|over to)")
 MOVE_THEIRS = rf"{MOVE_VERB} (?:the |my )?{MOVE_FROM}'s (?:music|song|playlist) (?:to|onto|over to)"
-# "Send" and "put" send words to a device, unless it's the music which is named, or "this" while some plays.
+# "Send" and "put" send words to a device, unless it's the music which is named - or "this" at a phone while some plays.
 SEND_ON = rf"(?:send|put|get) (?P<thing>this|{MUSIC_SAID}) (?:to|on|onto)"
 MOVE_HERE = (rf"(?:{MOVE_VERB}|play|send|get) (?:it|this|that|{MUSIC_SAID})(?: (?:from|off|on) {MOVE_FROM})?"
              r"(?: back| over)? here")
-MOVE_BACK = rf"(?:move|switch|take|bring|put|send) (?:it|this|that|{MUSIC_SAID}) back(?: again)?"
+MOVE_BACK = rf"(?:(?:move|switch) (?:it|this|that)|(?:move|switch|take|bring|put|send) {MUSIC_SAID}) back(?: again)?"
 CARRY_ON_THERE = (rf"(?:carry on|continue|keep going|keep on)(?: playing| listening)?(?: with)?(?: (?:it|this|that|{MUSIC_SAID}))?"
                   r" (?:on|at)")
 # What a phone's name and a computer's may be heard as in a car. Taken for them only at a phone, and only as the whole of
@@ -1160,8 +1161,10 @@ class LocalIntents:
         return self._result("Okay.", [Action("move_music", {**to, **({"source": source} if source else {})})])
 
     def _send_music(self, found) -> Optional[Dict]:
-        # "Send this to my Mac" is the words just said, unless music plays, which is what "this" is then.
-        if found["thing"] == "this" and not (self.music_playing is not None and self.music_playing()):
+        # "Send this to my Mac" is the words just said. Only at a phone is it the music which plays there, and never to
+        # that phone itself.
+        if found["thing"] == "this" and not (self._at_the_phone() and self.music_playing is not None
+                                             and self.music_playing() and not names_a_phone(found["where"])):
             return None
         return self._move_music(found)
 
@@ -1169,8 +1172,8 @@ class LocalIntents:
         return None if self.names_satellite is None else self._moved_from({"to": "here"}, found["source"])
 
     def _move_back(self, found) -> Optional[Dict]:
-        # At a phone alone, as elsewhere Claude is told where the music was.
-        return self._result("Okay.", [Action("move_music", {"to": "back"})]) if self._at_the_phone() else None
+        # Not without satellites to move it between, when it's about something else.
+        return None if self.names_satellite is None else self._result("Okay.", [Action("move_music", {"to": "back"})])
 
     def _at_the_phone(self) -> bool:
         return self.at_phone is not None and self.at_phone()

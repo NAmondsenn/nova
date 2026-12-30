@@ -72,19 +72,19 @@ class PhoneMoves:
     """Moves music to phones and from them, for the brain."""
 
     def __init__(self, session_for: Callable[[str], object], spoken_name: Callable[[str], str],
-                 say: Callable[[str, str], None]):
+                 say: Callable[[str, str], None], came_from: Callable[[str], None]):
         """
         Args:
             session_for: Gives a satellite's session, or None if it isn't connected - Brain.session_for.
             spoken_name: What a satellite is called in a reply - Brain.spoken_name.
             say: Says a sentence by itself on the satellite named, for what is known only later.
+            came_from: Told which satellite the music came from, once it has moved - for "move it back".
         """
         self._session_for = session_for
         self._spoken_name = spoken_name
         self._say = say
+        self._came_from = came_from
         self._waiting: Optional[_Waiting] = None
-        # Where the music last came from, for "move it back".
-        self.came_from: Optional[str] = None
 
     def which(self, sessions: List, places: Dict[str, Tuple[Optional[str], List[str]]], to: str) -> Dict:
         """Asks which music is meant, of the sessions which play."""
@@ -116,12 +116,26 @@ class PhoneMoves:
             return stays
         if state is None:
             return {"success": False, "message": NO_MUSIC_TO_MOVE, "nothing_to_move": True}
+        given_back = threading.Event()
+
+        def give_back():
+            # Feishin has the music but couldn't be started once Nova had finished, and the phone is paused by now.
+            given_back.set()
+            try:
+                problem = source.music_player.take_back()
+            except Exception as e:
+                problem = type(e).__name__
+            logger.warning(f"The {target.satellite.name} satellite didn't start the phone's music, so the phone "
+                           + ("didn't either" if problem else "has it back"))
+            self._say(target.satellite.name, f"{there[:1].upper() + there[1:]} didn't start it, "
+                      + (f"and I couldn't start it on {here} again." if problem else f"so it's back on {here}."))
+
         try:
-            taken = target.music_player.take_over(state)
+            taken = target.music_player.take_over({**state, "give_back": give_back})
         except Exception as e:
             logger.warning(f"The {target.satellite.name} satellite couldn't take the music over: {type(e).__name__}")
             taken = None
-        if not (isinstance(taken, dict) and taken.get("success")):
+        if not (isinstance(taken, dict) and taken.get("success")) or given_back.is_set():
             # Nothing was done to the phone's yet, so it goes on.
             return stays
         said = f"Moved to {there}." if self._stopped(source) else f"It's on {there} now, but I couldn't stop it on {here}."
@@ -194,6 +208,7 @@ class PhoneMoves:
         """Has a phone take the music, then stops it where it was. What goes wrong is said, and leaves it there."""
         player, name = source.music_player, target.satellite.name
         try:
+            played = player.goes_on()
             self._let_it_go_on(player)
             state = player.handing_over()
             if state is None:
@@ -206,6 +221,10 @@ class PhoneMoves:
         if not taken["success"]:
             if taken["message"]:
                 self._say(spoken_at, taken["message"])
+            return
+        if played and not player.goes_on():
+            # He has said pause there since, or pressed it: it's to be quiet, and stays where it was.
+            target.music_player.pause()
             return
         if not self._stopped(source):
             self._say(spoken_at, f"It's on {self._spoken_name(name)} now, but I couldn't stop it on "
@@ -233,5 +252,5 @@ class PhoneMoves:
             return False
 
     def _moved(self, source, target):
-        self.came_from = source.satellite.name
+        self._came_from(source.satellite.name)
         logger.info(f"Moved the music from the {source.satellite.name} satellite to the {target.satellite.name} one")

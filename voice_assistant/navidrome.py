@@ -1560,6 +1560,9 @@ class NavidromePlayer(NavidromeChooser):
         self._share = 1.0
         self._repeat = "off"
         self._shuffle = False
+        # Set as another player has its music now (let_go), until it plays again: the queue is kept, but it's no
+        # longer the music of the house - see has_music.
+        self._moved_away = False
         # The last cover fetched, by its id, so the settings page only has it fetched
         # once a song - see _cover_art.
         self._cover: Optional[Tuple[str, Tuple[bytes, str]]] = None
@@ -1864,9 +1867,12 @@ class NavidromePlayer(NavidromeChooser):
     # Moving the music to another player, and taking it from one
 
     def has_music(self) -> bool:
-        """Whether there's a song to play, now or when it's carried on - playing or paused."""
+        """
+        Whether there's a song to play, now or when it's carried on - playing or paused. Not one whose music has gone on
+        elsewhere since: only a "play" here has that queue go on again.
+        """
         with self._lock:
-            return self._index < len(self._queue)
+            return self._index < len(self._queue) and not self._moved_away
 
     def is_playing(self) -> bool:
         """
@@ -1920,6 +1926,12 @@ class NavidromePlayer(NavidromeChooser):
         with self._lock:
             self._resume_after = self._interrupted = self._asked_while_talking = False
             self._set_paused(True)
+            self._moved_away = True
+
+    def goes_on(self) -> bool:
+        """Whether the music plays, or will once the assistant has finished talking - not once it was asked to pause."""
+        with self._lock:
+            return self.has_music() and (self._resume_after if self._talking else not self._paused)
 
     def take_over(self, state: Dict) -> Dict:
         """
@@ -1949,6 +1961,8 @@ class NavidromePlayer(NavidromeChooser):
 
     def _set_paused(self, paused: bool):
         self._paused = paused
+        if not paused:
+            self._moved_away = False
         if self._playback is not None:
             self._playback.paused = paused
         if not paused and self._stopped:
@@ -1982,6 +1996,7 @@ class NavidromePlayer(NavidromeChooser):
         with self._lock:
             self._unshuffled = list(songs if unshuffled is None else unshuffled)
             self._queue = list(songs)
+            self._moved_away = False
             self._paused = self._talking
             if self._talking:
                 self._resume_after = self._asked_while_talking = True
