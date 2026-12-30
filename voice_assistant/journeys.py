@@ -169,6 +169,8 @@ SMALL_WORDS = {"the", "a", "an", "of", "on", "in", "and", "at", "upon", "under",
 STREETS = {"Rd": "Road", "St": "Street", "Ln": "Lane", "Ave": "Avenue", "Dr": "Drive", "Cl": "Close", "Pl": "Place",
            "Sq": "Square", "Ct": "Court", "Cres": "Crescent", "Blvd": "Boulevard", "Pkwy": "Parkway"}
 STREET_ENDS = {*STREETS.values(), "Way", "Row", "Hill", "Parade", "Terrace"}
+# How Google shortens which end of a street: "High St W".
+COMPASS = {"N": "North", "E": "East", "S": "South", "W": "West"}
 # A whole address: a number, a street and what comes after it, which is its town.
 ADDRESS = re.compile(rf"[0-9]+[a-z]?,? .+ (?:{'|'.join([*STREET_ENDS, *STREETS])})\b,? (?!.*\b(?:{'|'.join([*STREET_ENDS, *STREETS])})$)(?P<town>[a-z].*)",
                      re.IGNORECASE)
@@ -377,6 +379,8 @@ class _End:
         smaller: The small shop of the chain's which is a lot nearer than this big one, for him to say which. None if
             there is none, and once he has.
         google_id: What Google knows it by, or "".
+        its_name: What Google calls it, or "" if it wasn't found.
+        kind: Whether it is whatever was found for a kind of place, and not one by name or of a chain.
     """
     kept: str
     said: str = ""
@@ -396,6 +400,8 @@ class _End:
     sort: str = ""
     smaller: Optional["_End"] = None
     google_id: str = ""
+    its_name: str = ""
+    kind: bool = False
 
     @property
     def called(self) -> str:
@@ -669,6 +675,29 @@ def _where(address: str, name: str = "") -> Tuple[str, str, str]:
     return f" {'on' if street.split()[-1] in STREET_ENDS else 'at'} {street}", street, town
 
 
+def _said_in_full(text: str) -> str:
+    """
+    What is said of a place with its street in full, for a call: "on High Street West" for Google's "at High St W". "St James
+    Park" stays as it is.
+    """
+    ends = "|".join([*STREETS, *sorted(STREET_ENDS)])
+    text = re.sub(rf"\b({ends})(?: ([NESW]))?(?=[,.]|$| in )", lambda found: " ".join(filter(None, (
+        STREETS.get(found[1], found[1]), COMPASS.get(found[2])))), text)
+    whole = rf"(?:{'|'.join(sorted(STREET_ENDS))})(?: (?:{'|'.join(COMPASS.values())}))?"
+    return re.sub(rf" at (?=[^,.]* {whole}(?:[,.]|$| in ))", " on ", text)
+
+
+def _plain_name(name: str, town: str) -> str:
+    """
+    A place's name without the parts between dashes which say nothing of it but its town: "Domino's Pizza" for "Domino's
+    Pizza - Leeds - Central". "Example Police - Hitch Lane Police Station" has both of its, with a comma.
+    """
+    nothing = TELLS_NOTHING | set(_town_words(town)) | {"branch", "store"}
+    parts = [part.strip() for part in re.split(r"\s+[-\u2013\u2014|]\s+", name) if part.strip()]
+    telling = [part for part in parts if not set(re.findall(r"\w+", part.casefold())) <= nothing]
+    return ", ".join(telling or parts[:1]) or name
+
+
 def _station_name(name: str) -> str:
     """A station's name with the word, where Google has it by its town's alone: "Newcastle station"."""
     return name if re.search(r"\b(?:station|interchange)\b", name, re.IGNORECASE) else f"{name} station"
@@ -939,20 +968,40 @@ class Journeys:
 
         Returns:
             Dict with 'success' and the 'message' to say, and if it may be called 'number', the number in its one form,
-            and 'name', what the place is called. Or with 'ask_first', the answers to "Which one?".
+            and 'name', what the place is called. Or with 'ask_first', the answers to "Which one?". 'look_further' is True
+            where there was no number to be had here and the web may have it.
         """
         try:
-            trip = known if known is not None else self._to_call(place, satellite, phone)
+            to = known.to if known is not None else self._named_to_call(place)
+        except _Refused as refused:
+            return refused.answer
+        try:
+            trip = known if known is not None else self._found_to_call(to, satellite, phone)
             to = trip.to
             if known is None and to.smaller is not None and to.found:
                 raise self._which_one(trip, "driving", None)
-            written = self._number(to.google_id) if to.google_id else None
+            # A sort of place, "football pitches", is whatever has a word of it, unless he wants the closest one. Nor is one
+            # which was found instead of what he named asked about.
+            is_one = to.google_id and to.found is not False and not (to.kind and _closest_of(to.activity) is None)
+            written = self._number(to.google_id) if is_one else None
         except _Refused as refused:
-            return refused.answer
-        name = to.said.removesuffix(f", {to.town}") if to.town else to.said
+            answer = refused.answer
+            return ({**answer, "message": _said_in_full(answer["message"])} if answer.get("ask_first")
+                    else {**answer, "look_further": True})
+        # As somebody would say it, which Google's name with the branch and the town in it isn't.
+        plain = _plain_name(to.its_name, to.town) if to.its_name else ""
+        in_his_town = to.closest and _same_town(to.town, trip.town)
+        if plain and (to.its_name in to.said or plain != to.its_name):
+            # One he calls by the first part alone is said whole, as which police station it is matters.
+            to = replace(to, said=_said_in_full(to.said.replace(to.its_name, plain) if to.its_name in to.said else plain))
+        if to.closest and not to.its_name.casefold().startswith("the "):
+            to = replace(to, said=to.said.removeprefix("the "))
+        name = plain if to.closest else to.said.removesuffix(f", {to.town}") if to.town else to.said
         if not written:
-            return {"success": False, "message": f"I couldn't find a number for {name}."}
-        called = to.with_town
+            return {"success": False, "message": f"I couldn't find a number for {name if is_one else to.activity}.",
+                    "look_further": True}
+        sure = known is not None or _is_sure(to.activity, to, None, self._agreed.get(self._agreement(to)) == date.today())
+        called = to.said if in_his_town and sure else to.with_town
         if to.town and called.endswith(f", {to.town}"):
             called = f"{called.removesuffix(f', {to.town}')} in {to.town}"
         sentence = called[0].upper() + called[1:]
@@ -960,27 +1009,35 @@ class Journeys:
         if not may_call(number):
             said = written.strip() if number.startswith("+") else spoken(number)
             return {"success": False, "message": f"{sentence} is on {said}. I can't call that one, {DIAL_IT}"}
-        agreed = self._agreed.get(self._agreement(to)) == date.today()
-        if known is None and not _is_sure(to.activity, to, None, agreed):
+        if not sure:
             sentence = f"The nearest I found is {called}"
         return {"success": True, "message": f"{sentence}, {spoken(number)}.", "number": number, "name": name}
 
-    def _to_call(self, place: str, satellite: Optional[str], phone) -> _Trip:
+    def _named_to_call(self, place: str) -> _End:
         """
-        The place he wants called, found round where he is. Args as number_of's.
+        The place he wants called, still to be found.
 
         Raises:
-            _Refused: If it can't be, or if it is none of Google's, as "my dentist" and a zone of his aren't.
+            _Refused: If it is none which could be, as "my dentist" and a zone of his aren't.
         """
-        if self.find_places is None:
-            raise _Refused(NEEDS_PLACES_TO_CALL)
         to = self._place(place, WHICH_TO_CALL, NOT_CAUGHT_PLACE, unknown=lambda words: ONLY_PLACES_CALLED)
         if not to.named:
             raise _Refused(f"I don't have a number for {to.said}. Say what the place is called and I'll look it up.")
+        return to
+
+    def _found_to_call(self, to: _End, satellite: Optional[str], phone) -> _Trip:
+        """
+        That place, found round where he is.
+
+        Raises:
+            _Refused: If it can't be.
+        """
+        if self.find_places is None:
+            raise _Refused(NEEDS_PLACES_TO_CALL)
         here = phone.ask_where(name=True) if self.travels(satellite) else None
         town, near = self._round_here(satellite, phone, here)
         begin, to = self._put_right(_End(FROM_THE_PHONE), to, town, near)
-        return _Trip(begin, to, town, asked={"place": place}, tool="call_there")
+        return _Trip(begin, to, town, asked={"place": to.activity}, tool="call_there")
 
     def _number(self, place: str) -> Optional[str]:
         """
@@ -1568,7 +1625,7 @@ class Journeys:
                 # It goes by the town it is in, whichever Claude took that to be.
                 end = replace(end, kept=_clean(f"{place.name}, {there}"))
             end = replace(end, said=_capitals(_clean(its_name)) or end.said, town=there, parts=tuple(_parts(one.address)),
-                          point=one.spot, google_id=one.id,
+                          point=one.spot, google_id=one.id, its_name=_clean(one.name),
                           is_town=end.is_town or one.is_town and same_name(place.name, one.name),
                           away=_apart(start, one.spot) if start else None)
         end = replace(end, found=one is not None if looked else None)
@@ -1645,7 +1702,7 @@ class Journeys:
             if part and (by is not None or place.town) and not _same_town(part, town) and part not in where:
                 said += f", {part}"
             return replace(end, kept=_clean(", ".join(filter(None, (name, street, part)))), said=said, point=each.spot,
-                           google_id=each.id, closest=True, short=_clean(place.name), town=part, parts=tuple(_parts(each.address)), found=fits and sure_of_by,
+                           google_id=each.id, its_name=name, kind=place.what == "kind", closest=True, short=_clean(place.name), town=part, parts=tuple(_parts(each.address)), found=fits and sure_of_by,
                            away=_apart(start, each.spot) if start else None)
 
         if small is None:

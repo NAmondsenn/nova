@@ -150,6 +150,12 @@ CLAUDE_ASKS = re.compile(r"[\s,;]*(?:and |so )?(?:shall|should|can) i (?:call|ri
 OPEN_IT = (r"(?:(?:yes|yeah|yep|sure|okay|ok) )*(?:(?:open|start) (?:it|that)(?: up)?(?: in (?:google )?{app})?|open (?:google )?{app}|"
            r"take me there)")
 
+# What Claude is told as it is asked once more, once call_place found no number for what it gave it.
+LOOK_FURTHER = (
+    "You gave call_place \"{place}\" for this just now, and Google has no number for that: {said} The user hasn't heard so. If "
+    "it is a sort of place and not one by name, or Google hasn't got it, look it up on the web, and tell them a place or two "
+    "by name with the number of the one which suits, or that you found none. Don't give call_place the same again.")
+
 # What a question's answer may go on to with a question of its own: the time to the one he said, or whether to call it.
 GOES_ON = ("journey_there", "call_there", "call_place")
 
@@ -757,6 +763,8 @@ class Conversation:
                 return self._not_for_me(result["playing"], timeline, in_routine, result.get("unwoken", False))
             actions = result.get("actions", [])
             action_results = self._run(actions, in_routine=in_routine)
+        if claude_answered and not in_routine:
+            result, actions, action_results = self._looked_further(text, result, actions, action_results)
         response_text = result["response"]
         action_results = self._without_offer(action_results, answered=bool(result.get("answers")))
         if actions:
@@ -942,6 +950,42 @@ class Conversation:
             if not last.by_itself or isinstance(asked_first, Action) and asked_first.tool == "walk_longer":
                 self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
         return Reply(say=last.words, listen_again=listen, told=SAID_AGAIN)
+
+    def _looked_further(self, text: str, result: Dict, actions: List[Action],
+                        action_results: List[ActionResult]) -> Tuple[Dict, List[Action], List[ActionResult]]:
+        """
+        A turn in which Claude asked for the number of a place and none was found, once Claude was asked once more to look for
+        it on the web. Only where that is all the turn did, as anything else would be done twice.
+
+        Args:
+            text: What the user said.
+            result: Claude's answer.
+            actions: What it asked for.
+            action_results: What came of each.
+
+        Returns:
+            All three as they came the second time - or as they were, if nothing is to be looked for, or Claude had no answer.
+        """
+        def nothing_found(some: List[ActionResult]) -> bool:
+            return bool(some) and all(each.look_further for each in some)
+
+        def without(answer: Dict, some: List[ActionResult]) -> List[ActionResult]:
+            # Claude has told him by itself, so that nothing was found isn't said after it.
+            return [replace(each, say="") if each.look_further else each for each in some] if answer.get("answers") else some
+
+        if not nothing_found(action_results) or result.get("answers") or len(actions) > 1 or not self.llm.history:
+            return result, actions, without(result, action_results)
+        logger.info("No number was found for the place, so Claude is asked to look further")
+        earlier = self.llm.take_back()
+        note = LOOK_FURTHER.format(place=actions[0].params.get("place") or "", said=action_results[0].say)
+        self.llm.note(note)
+        again = self._ask_claude(text)
+        if not again.get("success") or again.get("not_for_me"):
+            self.llm.unnote(note)
+            self.llm.put_back(earlier)
+            return result, actions, action_results
+        actions = again.get("actions", [])
+        return again, actions, without(again, self._run(actions))
 
     def _call_stands(self, asked: Action) -> bool:
         """

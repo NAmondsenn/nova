@@ -491,6 +491,8 @@ class ActionResult:
         after_said: Something to do once the reply has been said, not before - putting the PC
             to sleep, so "Putting your PC to sleep." is heard - or None. Gives {"success",
             "message"} (see Reply.after).
+        look_further: Whether what was asked for wasn't found, and Claude may find it on the web, so that it is asked
+            once more before this is said (see Conversation._looked_further).
         if_heard: Whether that is let go of if the user talks over the reply, as opening a map app is: "stop" said
             over it means that too.
     """
@@ -506,6 +508,7 @@ class ActionResult:
     question: str = ""
     after_said: Optional[Callable[[], Dict]] = None
     if_heard: bool = False
+    look_further: bool = False
 
     @classmethod
     def from_reply(cls, reply: Dict) -> "ActionResult":
@@ -525,7 +528,8 @@ class ActionResult:
         say = reply.get("message") or ""
         kept = {"private": bool(reply.get("private")), "told_claude": reply.get("told_claude"),
                 "ask_first": reply.get("ask_first"), "question": reply.get("question") or "",
-                "after_said": reply.get("after_said"), "if_heard": bool(reply.get("if_heard"))}
+                "after_said": reply.get("after_said"), "if_heard": bool(reply.get("if_heard")),
+                "look_further": bool(reply.get("look_further"))}
         if ok and reply.get("later"):
             return cls(ok, say, confirm="later", **kept)
         if ok and reply.get("silent"):
@@ -4308,7 +4312,11 @@ class ActionExecutor:
     # which isn't said first, nor say that a call is made.
     @tool(
         "Find the phone number of a place or a business and ask the user whether to call it: 'call the Grand Hotel', 'ring "
-        "the garage on Example Road', 'can you phone the nearest Asda?'. It only ever asks: nothing is called before they "
+        "the garage on Example Road', 'ring the closest Domino's'. Only for a place which they or you have named, or the "
+        "closest of a chain or a kind they want called now: never give it a sort of place, 'football pitches', which has no "
+        "number. For 'are there any pitches I can book?', 'where can I get a tyre changed?' or 'who does boiler repairs?', "
+        "with 'and what's their number' too, look it up on the web first, and tell them a place or two by name, with the "
+        "number of the one which suits. It only ever asks: nothing is called before they "
         "say yes to it, which is heard for you. What's found is said for you, so just reply 'Okay.' Give the place as they "
         "said it, and leave it out for 'call them' and 'ring that number', about a number you've just said. If they then "
         "say which place they meant, call this again with that one. Not for 'call me at seven', which is an alarm, nor for "
