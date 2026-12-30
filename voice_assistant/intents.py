@@ -30,6 +30,7 @@ from voice_assistant.lists import names_list
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.ntfy import TELL_MORE_WITHIN
 from voice_assistant.open_conversation import OpenConversation
+from voice_assistant.phone_numbers import heard as heard_number
 from voice_assistant.satellite_names import names_a_phone
 from voice_assistant.wake_phrase import DEFAULT_WAKE_WORD
 
@@ -99,6 +100,14 @@ FOUND_DEVICE = "phone|tablet|mac|laptop"
 # so "ring my mum" and "where's my phone charger" are left alone. As few words as will do,
 # so "stop my phone ringing" is the phone.
 NAMED_DEVICE = r"(?P<device>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
+# Calling, at the phone - see ActionExecutor.call_place. A number she has just said, by a word for it; one he says himself, in
+# digits or words, which phone_numbers.heard reads; and whoever comes on 999, for whom nobody may be made to wait. A place is
+# Claude's, who can tell "call the garage" from "call it a day".
+CALL = r"(?:(?:ok|okay|yes|yeah|right|hey nova|nova) )*(?:please )?(?:call|ring|phone|dial)(?: up)?"
+CALL_THEM = (rf"{CALL} (?:them|him|her|that|that one|(?:that|this|the) number)(?: up| back| now| for me)*|"
+             r"give (?:them|him|her) a (?:call|ring|bell)")
+CALL_999 = rf"{CALL} (?:(?:for )?an ambulance|the police|the fire (?:brigade|service)|(?:the )?emergency services)(?: now)?"
+CALL_NUMBER = rf"{CALL} (?P<number>[a-z0-9 ]+?)(?: now| for me)?"
 # The PC, as ha_guard.PC_LOCK has it - see pc.py.
 PC = r"(?:my |the )?(?:pc|computer)"
 # The Mac, whose power words it does itself, only when said at it - see computers.py.
@@ -579,7 +588,8 @@ class LocalIntents:
                  article=None, can_snooze: Optional[Callable[[], bool]] = None,
                  driving: Optional[Callable[[], bool]] = None, at_phone: Optional[Callable[[], bool]] = None,
                  goes_places: Optional[Callable[[], bool]] = None, usual_way: Callable[[], str] = lambda: "driving",
-                 music_waits: Optional[Callable[[], bool]] = None, moves_back: Optional[Callable[[], bool]] = None):
+                 music_waits: Optional[Callable[[], bool]] = None, moves_back: Optional[Callable[[], bool]] = None,
+                 number_said: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -640,6 +650,8 @@ class LocalIntents:
                 on" at a phone is only taken for it then, and otherwise left to Claude. Without it, never.
             moves_back: Says whether music was moved and some plays - Brain.could_move_back - so "move it back" is only
                 taken for that then, and otherwise left to Claude. Without it, never.
+            number_said: Says whether Nova said a phone number at this phone a moment ago - ActionExecutor.number_waits -
+                so "call them" is only taken for that then, and otherwise left to Claude. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -665,6 +677,7 @@ class LocalIntents:
         self.usual_way = usual_way
         self.music_waits = music_waits
         self.moves_back = moves_back
+        self.number_said = number_said
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
         # When the day's article was last said here, by time.monotonic - see article_given. None once anything
@@ -836,6 +849,10 @@ class LocalIntents:
              self._batteries),
             (r"(?:what(?:'s| are| is) (?:the |my )?)?battery levels?|how are (?:all )?my batteries(?: doing)?",
              self._batteries),
+            # Calling a number. Before "ring my phone" below, which is no number.
+            (CALL_THEM, self._call_them),
+            (CALL_999, lambda found: self._result("Okay.", [Action("call_place", {"place": "999"})])),
+            (CALL_NUMBER, self._call_number),
             # Where the phone is, and ringing it - see devices.py. Only the one word, as for a
             # battery, so "where's my phone charger?" is Claude's.
             (rf"where(?:'s| is) (?:my |the )(?P<device>{FOUND_DEVICE})", self._find_device(False)),
@@ -1130,6 +1147,17 @@ class LocalIntents:
         how = JOURNEY_HOW.get(found["how"]) or ("driving" if by_car else self.usual_way())
         return self._result("Okay.", [Action("journey", {"place": found["place"], "mode": how, "leave": False,
                                                          "open_in": found["app"] or "best"})])
+
+    def _call_them(self, found) -> Optional[Dict]:
+        # With none said a moment ago it's Claude's, who may know whom he means.
+        if self.number_said is None or not self.number_said():
+            return None
+        return self._result("Okay.", [Action("call_place")])
+
+    def _call_number(self, found) -> Optional[Dict]:
+        # Anywhere, as 999 has to be answered at once wherever he asks. The tool says where it can be called from.
+        number = heard_number(found["number"])
+        return self._result("Okay.", [Action("call_place", {"place": number})]) if number is not None else None
 
     def _where_am_i(self, found) -> Optional[Dict]:
         # Such a phone says where it is. Anywhere else it's Claude's, as it always was.

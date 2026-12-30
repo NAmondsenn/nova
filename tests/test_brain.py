@@ -4278,6 +4278,15 @@ def test_places_are_searched_for_only_with_a_key_of_their_own(make_brain, home_a
     make_brain(home_assistant=HOME_ASSISTANT).use_places_key("made-up")
 
 
+def test_a_places_phone_number_is_asked_for_with_the_key_there_is_now(make_brain, home_assistant_token, monkeypatch):
+    monkeypatch.setenv("GOOGLE_PLACES_KEY", "made-up-places-key")
+    brain = make_brain(home_assistant=HOME_ASSISTANT)
+    monkeypatch.setattr(brain_module.google_places, "phone_number", lambda *args: args)
+    assert brain.journeys.find_number("ChIJ-example_centre") == ("made-up-places-key", "ChIJ-example_centre")
+    brain.use_places_key("another-made-up-key")
+    assert brain.journeys.find_number("ChIJ-example_centre")[0] == "another-made-up-key"
+
+
 def test_a_phone_and_a_mac_go_out_with_the_user_and_nothing_else_does(make_brain, home_assistant_token):
     brain = make_brain(home_assistant=HOME_ASSISTANT)
     for name, machine in (("mac", "mac"), ("mobile", "phone"), ("pc", "pc"), ("kitchen", "pi")):

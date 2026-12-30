@@ -716,7 +716,8 @@ class Brain:
                                   lambda: self.config.section("journeys"), goes_out=self._goes_out,
                                   places_meant=self._places_meant,
                                   # One saved on the settings page later is used at once - see use_places_key.
-                                  find_places=self._find_places if self._places_key else None)
+                                  find_places=self._find_places if self._places_key else None,
+                                  find_number=lambda place: google_places.phone_number(self._places_key, place))
                          if self.home else None)
         # What looks at the traffic while a reminder to leave waits, and moves it. Started by run().
         self.journey_watcher = (JourneyWatcher(self.journeys, say=self._say_journey,

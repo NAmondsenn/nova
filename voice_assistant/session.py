@@ -718,7 +718,8 @@ class Session:
                                     at_phone=lambda: brain.rooms.machine(satellite.name) == "phone",
                                     goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way,
                                     music_waits=lambda: self.actions.music_waits(),
-                                    moves_back=lambda: brain.could_move_back())
+                                    moves_back=lambda: brain.could_move_back(),
+                                    number_said=lambda: self.actions.number_waits())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
@@ -756,7 +757,8 @@ class Session:
                                          playing=self.playing_here, progress=self._moved,
                                          room=self.actions.stop_reaches, here=self._here,
                                          conversing=self._conversation_here, say_first=self._say_first,
-                                         in_car=lambda: satellite.drive == "car", said_last=self._said_last)
+                                         in_car=lambda: satellite.drive == "car", said_last=self._said_last,
+                                         calls=self.actions.number_said)
 
     @property
     def thresholds(self) -> Dict:

@@ -9964,3 +9964,42 @@ def test_claude_is_told_what_runs_in_the_home_as_it_was_last_read(brain, make_se
     assert "Navidrome" in session.llm._system_prompt()
     brain.helper.set_up = False
     assert "Navidrome" not in session.llm._system_prompt()
+
+
+# A number called from the phone - see docs/decisions/0060. It is Ofcom's for drama.
+
+def _yes_to_a_call(connect, make_session, monkeypatch, app=8, **hello):
+    """A phone at which she has just offered to call the number Claude found, with its session."""
+    satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=app, **hello)
+    session = make_session(satellite)
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: {**_claude("Their number is 0191 498 0123."), "answers": True})
+    session._reply_to("What's their number?", follow_up=False, timeline=FakeTimeline())
+    return session, satellite, phone
+
+
+def test_a_call_begins_once_she_has_said_so_and_what_else_came_of_it_is_said(brain, make_session, connect, monkeypatch):
+    session, satellite, phone = _yes_to_a_call(connect, make_session, monkeypatch)
+    assert brain.tts.said == ["Their number is 0191 498 0123. Shall I call them?"]
+    said_by_then, ask = [], satellite.call
+    monkeypatch.setattr(satellite, "call", lambda number, name="": said_by_then.append(list(brain.tts.said)) or ask(number, name, wait=5))
+    answers = threading.Thread(target=lambda: (wait_for(lambda: phone.messages("call")), phone.say(
+        "call_done", id=phone.messages("call")[0]["id"], did="dialler")), daemon=True)
+    answers.start()
+    session._reply_to("Yes.", follow_up=True, timeline=FakeTimeline())
+    assert said_by_then == [["Their number is 0191 498 0123. Shall I call them?", "Calling them."]]
+    [asked] = phone.messages("call")
+    assert asked["number"] == "01914980123"
+    assert brain.tts.said[2:] == ["I can't call by myself yet. The number's in your phone app, ready to call."]
+
+
+@pytest.mark.parametrize("over", [{"talked_over": True}, {"cut_in": "voice", "talked_over": True}])
+def test_talked_over_nothing_is_called(brain, make_session, connect, monkeypatch, over):
+    session, satellite, phone = _yes_to_a_call(connect, make_session, monkeypatch)
+    monkeypatch.setattr(session, "_say", lambda message, timeline=None, listen=False: over if listen else None)
+    assert session._reply_to("Yes.", follow_up=True, timeline=FakeTimeline())[0] == over
+    assert not phone.messages("call")
+
+
+def test_a_phone_with_an_older_app_is_only_told_the_number(brain, make_session, connect, monkeypatch):
+    session, satellite, phone = _yes_to_a_call(connect, make_session, monkeypatch, app=7)
+    assert brain.tts.said == ["Their number is 0191 498 0123."] and not phone.messages("call")
