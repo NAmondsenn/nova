@@ -275,7 +275,8 @@ class MainActivity : Activity() {
      * page speaks of notifications. Once he has answered he isn't asked again.
      */
     fun askForPlayers() = runOnUiThread {
-        if (isFinishing || question != null || answeredOfPlayers || seesPlayers(this)) return@runOnUiThread
+        // A drive may have begun since it was wanted.
+        if (isFinishing || switchboard.drive.on || question != null || answeredOfPlayers || seesPlayers(this)) return@runOnUiThread
         fun answered() = getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_OF_PLAYERS, true).apply()
         question = AlertDialog.Builder(this).setTitle("Let Nova see what's playing?")
             .setMessage("Then she can move your music to and from this phone. Android calls it notification access. " +
