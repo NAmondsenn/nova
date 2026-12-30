@@ -622,7 +622,7 @@ class Player(
             lookOn(if (quiet) maxOf(lands, running() + LATE) else lands) { now ->
                 if (now?.state == State.PLAYING) {
                     val right = isSong(now, song)
-                    val goesOn = was != null && now.copy(position = 0, state = was.state) == was.copy(position = 0) && now.position >= was.position
+                    val goesOn = was != null && now.copy(position = was.position, state = was.state, paused = was.paused) == was && now.position >= was.position
                     val brought = running() < lands && !goesOn && fromStart(now) && (right || !skips)
                     if (brought || (quiet && right)) players.press(SYMFONIUM, Press.PAUSE)
                 }
