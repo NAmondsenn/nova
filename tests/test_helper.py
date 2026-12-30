@@ -2748,7 +2748,10 @@ def test_a_pitch_tonight_goes_to_the_helper_as_a_job_for_websites(helper, server
     executor = tools_at(helper, settings)
     assert offered(executor)["input_schema"]["properties"]["websites"] == {"type": "boolean", "description": (
         "true if it needs a website used right now: whether something is free, in stock or on, or what it costs, at a "
-        "place or shop. Then kind is look.")}
+        "place or shop. Then kind is look, for 'can I get a table?' as well: it finds out, and never books or buys. The "
+        "helper is told which town the user is in and finds a place itself if they name none, so never ask them for "
+        "either or look that up first. Everything they said about it has to stand in job, as nothing else is passed on "
+        "for these.")}
     result = ask(executor)
     assert (result.ok, result.say) == (True, "I'll look into it.")
     body = server.posts()[0]["json"]
@@ -2872,6 +2875,64 @@ def test_websites_come_and_go_with_what_the_helper_takes(helper, server, setting
     clock.at += helper_module.ABOUT_EVERY
     knows_it_may(helper)
     assert json.dumps(offered(executor)) == before
+
+
+CAN_WEB = "Use websites in a browser of its own, only looking"
+
+
+def test_what_the_helper_can_do_on_websites_is_told_after_what_else_it_can(helper, server, settings, clock):
+    takes_web(helper, server, can_web=CAN_WEB)
+    executor = tools_at(helper, settings)
+    assert f" What it can do now: look at logs. {CAN_WEB}. Before you tell the user" in offered(executor)["description"]
+    # The same with each request, once the helper has said it again and while it can't be asked.
+    before = json.dumps(executor.tool_schemas())
+    for server.down in (False, True):
+        clock.at += helper_module.ABOUT_EVERY
+        knows_it_may(helper)
+        assert json.dumps(executor.tool_schemas()) == before
+    server.down = False
+    # And of one which makes changes, and one which has nothing else to say of itself.
+    for more, words in (({"may": ["look", "change"]}, "look at logs."), ({"can": ""}, "look into things."),
+                        ({"may": ["look", "change"], "can": ""}, "look into things and change them.")):
+        server.about = dict(server.about, **{"may": ["look"], "can": "look at logs", **more})
+        clock.at += helper_module.ABOUT_EVERY
+        knows_it_may(helper)
+        assert f" What it can do now: {words} {CAN_WEB}. Before you tell" in offered(executor)["description"]
+
+
+@pytest.mark.parametrize("takes, on", [(["quoted", "items", "web"], False), (["quoted", "items"], True), (None, True)])
+def test_what_it_can_do_on_websites_isnt_told_while_nova_uses_none(helper, server, settings, clock, takes, on):
+    server.about = dict(server.about, takes=takes)
+    settings["websites"] = on
+    executor = tools_at(helper, settings)
+    knows_it_may(helper)
+    before = json.dumps(executor.tool_schemas())
+    server.about = dict(server.about, can_web=CAN_WEB)
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    assert helper.can_web == CAN_WEB and json.dumps(executor.tool_schemas()) == before
+
+
+@pytest.mark.parametrize("odd", [None, 5, True, ["x"], {"x": "y"}, "", " \n "])
+def test_a_helper_which_says_nothing_of_websites_or_something_odd_is_told_of_as_before(
+        helper, server, settings, clock, odd):
+    takes_web(helper, server)
+    executor = tools_at(helper, settings)
+    before = json.dumps(executor.tool_schemas())
+    assert helper.can_web == "" and " What it can do now: look at logs. Before" in offered(executor)["description"]
+    server.about = dict(server.about, can_web=odd)
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    assert helper.can_web == "" and json.dumps(executor.tool_schemas()) == before
+
+
+def test_what_it_can_do_on_websites_is_kept_as_what_else_it_can_is(helper, server, settings, clock):
+    takes_web(helper, server, can_web="Use\nwebsites **now**\x07 " + "word " * 1000)
+    assert helper.can_web.startswith("Use websites now word word") and 1990 < len(helper.can_web) <= 2000
+    # Another helper has to say so itself.
+    server.down = True
+    settings["url"] = "http://helper.test:9000"
+    assert helper.can_web == ""
 
 
 @pytest.mark.parametrize("more", [{"kind": "change"}, {"websites": False}, {"websites": "true"}, {"websites": None}])
@@ -2999,4 +3060,4 @@ def test_a_helper_which_makes_changes_is_offered_websites_too(helper, server, se
     both = offered(executor)["input_schema"]
     assert list(both["properties"]) == ["job", "kind", "about", "background", "understood", "about_nova", "websites"]
     assert both["required"] == ["job", "kind", "understood"]
-    assert "Then kind is look." in both["properties"]["websites"]["description"]
+    assert "Then kind is look, for 'can I get a table?' as well" in both["properties"]["websites"]["description"]

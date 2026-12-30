@@ -124,6 +124,8 @@ MOST_SAID = 400
 MOST_JOB = 2000
 MOST_ABOUT = 80
 MOST_QUOTED = 8000
+# And of each of its two sentences on what it can do.
+MOST_CAN = 2000
 # The helper refuses a request body over 64 KB; kept clear of it with room to spare.
 MOST_BODY = 60_000
 ARTICLE_FROM = "article"
@@ -470,6 +472,7 @@ class Helper:
         self._may: List[str] = ["look"]
         self._takes: List[str] = []
         self._can = ""
+        self._can_web = ""
         self._about_tried: Optional[float] = None
         self._about_for: Optional[Tuple[str, str]] = None
         self._started = clock()
@@ -492,6 +495,12 @@ class Helper:
         if self.set_up and self._about_tried is not None and self._clock() - self._about_tried >= ABOUT_EVERY:
             self._ask_about_later()
         return self._can
+
+    @property
+    def can_web(self) -> str:
+        """What the helper last said it can do on websites, or "" if it says nothing of that. Refreshed as `can` is."""
+        self.can
+        return self._can_web
 
     def takes(self) -> List[str]:
         """What extra the helper takes in a job, or [] before it has said. Refreshed as `can` is."""
@@ -518,7 +527,7 @@ class Helper:
         with self._lock:
             if not mark[0]:
                 self._jobs = []
-            self._may, self._takes, self._can = ["look"], [], ""
+            self._may, self._takes, self._can, self._can_web = ["look"], [], "", ""
             # What an earlier try is still waiting for is thrown away when it comes, with or without an address.
             self._about_number += 1
         self._save()
@@ -558,7 +567,8 @@ class Helper:
             self._takes = [item for item in takes if isinstance(item, str)] if isinstance(takes, list) else []
             if isinstance(may, list):
                 self._may = [kind for kind in may if isinstance(kind, str)]
-            self._can = one_line(data.get("can"), 2000)
+            self._can = one_line(data.get("can"), MOST_CAN)
+            self._can_web = one_line(data.get("can_web"), MOST_CAN)
 
     # Requests
 

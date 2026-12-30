@@ -1191,19 +1191,26 @@ class ActionExecutor:
     def _helper_can_told(self) -> str:
         """
         What the helper can do now, for hand_over's description, as it last said - or, before it has answered,
-        that it looks into things and nothing else, unless it's known to make changes. The helper's text is
-        kept as it is while it doesn't change, so the tools, and the API's cache of them, don't change from
-        one request to the next. Never raises, as it's read with every request to Claude.
+        that it looks into things and nothing else, unless it's known to make changes. What it can do on websites
+        comes after that, and only while it's given jobs for them, or Claude would hand one over as any other look.
+        The helper's text is kept as it is while it doesn't change, so the tools, and the API's cache of them, don't
+        change from one request to the next. Never raises, as it's read with every request to Claude.
         """
+        can, web = self._said_by_helper("can"), self._said_by_helper("can_web") if self._helper_uses_websites() else ""
+        if not can:
+            can = "look into things" + (" and change them." if self._helper_changes() else
+                                        "." if web else ", and nothing else.")
+        return f"{can} {web}" if web else can
+
+    def _said_by_helper(self, name: str) -> str:
+        """A sentence of the helper's on what it can do, with its full stop, or "" for none. Never raises."""
         try:
-            can = self.helper.can
+            said = getattr(self.helper, name, "")
         except Exception:
             logger.exception("What the helper can do couldn't be read for Claude")
-            can = ""
-        can = can.strip() if isinstance(can, str) else ""
-        if not can:
-            return "look into things" + (" and change them." if self._helper_changes() else ", and nothing else.")
-        return can if can[-1] in ".!?" else can + "."
+            said = ""
+        said = said.strip() if isinstance(said, str) else ""
+        return said if not said or said[-1] in ".!?" else said + "."
 
     def _find_my_told(self) -> str:
         """
@@ -4428,7 +4435,11 @@ class ActionExecutor:
         # Only offered while the helper uses websites, see _hand_over_told.
         websites={"type": "boolean",
                   "description": "true if it needs a website used right now: whether something is free, in stock or "
-                                 "on, or what it costs, at a place or shop. Then kind is look."},
+                                 "on, or what it costs, at a place or shop. Then kind is look, for 'can I get a "
+                                 "table?' as well: it finds out, and never books or buys. The helper is told which "
+                                 "town the user is in and finds a place itself if they name none, so never ask them "
+                                 "for either or look that up first. Everything they said about it has to stand in "
+                                 "job, as nothing else is passed on for these."},
     )
     def hand_over(self, job=None, kind=None, about=None, background=None, understood=None, about_nova=None,
                   websites=None):

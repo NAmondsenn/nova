@@ -5563,6 +5563,18 @@ def test_a_fault_in_asking_whether_it_uses_websites_leaves_the_tools_as_they_wer
     assert helper.web == [None]
 
 
+def test_a_fault_in_reading_what_it_can_do_on_websites_leaves_the_rest_told(caplog):
+    class Broken(FakeHelper):
+        uses_websites = True
+        can_web = property(lambda self: 1 / 0)
+
+    # One from before there was such a thing has none to read.
+    plain = FakeHelper(can="Look at logs")
+    plain.uses_websites = True
+    assert _hand_over_tool(Broken(can="Look at logs")) == _hand_over_tool(plain) and "ZeroDivisionError" in caplog.text
+    assert "What it can do now: Look at logs. Before" in _hand_over_tool(plain)["description"]
+
+
 def test_a_job_for_websites_goes_without_a_town_where_there_are_no_settings():
     helper = FakeHelper()
     helper.uses_websites = True
