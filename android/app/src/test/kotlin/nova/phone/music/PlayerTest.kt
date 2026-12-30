@@ -186,9 +186,10 @@ class PlayerTest {
     private fun ask() = say("player_ask", "id" to "player-1")
     private fun act(what: String, vararg more: Pair<String, Any?>) = say("player_do", "id" to "player-2", "do" to what, *more)
 
-    private fun play(at: Long? = 60_000, age: Long? = 500, id: String = "player-3") = say("player_play", *listOfNotNull("id" to id,
-        "playlist" to "From Nova", "song" to mapOf("title" to WANTED.title, "artist" to WANTED.artist, "album" to WANTED.album,
-            "duration" to WANTED.duration), at?.let { "at" to it }, age?.let { "age" to it }).toTypedArray())
+    private fun play(at: Long? = 60_000, age: Long? = 500, id: String = "player-3", still: Boolean = false) =
+        say("player_play", *listOfNotNull("id" to id, "playlist" to "From Nova", "song" to mapOf("title" to WANTED.title,
+            "artist" to WANTED.artist, "album" to WANTED.album, "duration" to WANTED.duration), at?.let { "at" to it },
+            age?.let { "age" to it }, if (still) "still" to true else null).toTypedArray())
 
     private fun answers() = said.filter { it.first == "player_done" }.map { it.second }
     private fun told() = said.filter { it.first == "player" }.map { it.second }
@@ -466,6 +467,19 @@ class PlayerTest {
         pass(GIVE_UP)
         assertEquals(true, answers().single()["ok"])
         assertFalse(pretend.log.any { "seek" in it })
+    }
+
+    @Test fun `music which is paused where it comes from goes on from just there, whatever time has gone by`() {
+        app()
+        pretend.fetchTakes = 4000
+        play(at = 60_000, age = 500, still = true)
+        val since = time
+        while (answers().isEmpty() && time - since < GIVE_UP) pass(50)
+        assertEquals(true, answers().single()["ok"])
+        assertTrue(time - since > 4000)
+        assertEquals(60_400.0, symfonium.position.toDouble(), 400.0)
+        assertEquals(1, pretend.count("$SYMFONIUM seek 60000"))
+        assertEquals(1, pretend.log.count { "seek" in it })
     }
 
     @Test fun `a place past the end is the song's last moment, after which the next one comes`() {
