@@ -146,9 +146,9 @@ class PhoneGlowTest {
     // What is drawn
 
     private inner class Drawn(val width: Int, val height: Int, private val bitmap: Bitmap) {
-        /** So far across and down in dp, from the right and the bottom if less than 0, as it is seen through the window. */
+        /** So far across and down in dp or, if less than 0, just as far from the right and the bottom. */
         fun at(across: Float, down: Float): Int {
-            fun pixel(dp: Float, of: Int) = (if (dp < 0) of + dp * density else dp * density).toInt().coerceIn(0, of - 1)
+            fun pixel(dp: Float, of: Int) = (abs(dp) * density).toInt().coerceIn(0, of - 1).let { if (dp < 0) of - 1 - it else it }
             return bitmap.getPixel(pixel(across, width), pixel(down, height))
         }
 
