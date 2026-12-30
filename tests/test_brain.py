@@ -6497,6 +6497,13 @@ def test_one_whose_own_room_isnt_known_is_kept_quiet_by_any_conversation(brain, 
     assert wait_for(lambda: bedroom.messages("quiet") == [{"type": "quiet", "on": True}])
 
 
+def test_those_in_earshot_are_at_home_and_not_known_to_be_in_another_room(brain, connect, passwords):
+    in_two_rooms(brain, connect, passwords)
+    assert [session.satellite.name for session in brain.in_earshot("kitchen")] == ["bedroom"]
+    # With a conversation or without.
+    assert brain.open_conversation.satellite is None
+
+
 def a_phone_and_a_pi(named, connect, passwords, home):
     """The phone, given a room which isn't the Pi's, saying whether it's at home - it and the Pi to watch."""
     passwords.add("phone", "the-phones-password")
@@ -6522,6 +6529,13 @@ def test_a_conversation_on_a_phone_at_home_keeps_the_pi_quiet_whatever_room_it_w
     assert phone.messages("quiet") == []
     assert named.open_conversation.end("said")
     assert wait_for(lambda: pi.messages("quiet")[1:] == [{"type": "quiet", "on": False}])
+
+
+@pytest.mark.parametrize("home", [True, False])
+def test_a_phone_is_in_earshot_of_every_satellite_while_it_is_at_home(named, connect, passwords, home):
+    a_phone_and_a_pi(named, connect, passwords, home=home)
+    assert [session.satellite.name for session in named.in_earshot("phone")] == (["bedroom"] if home else [])
+    assert [session.satellite.name for session in named.in_earshot("bedroom")] == (["phone"] if home else [])
 
 
 def test_a_conversation_beside_a_phone_keeps_the_phone_quiet_whatever_room_it_was_given(named, connect, passwords):

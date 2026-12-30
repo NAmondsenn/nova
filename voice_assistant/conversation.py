@@ -25,10 +25,11 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from voice_assistant.actions import (CONVERSATION_ENDED, LEFT_IT, LET_ME_THINK, SHALL_I_CALL, Action, ActionExecutor,
                                      ActionResult, Choice, WhichOne, confirm)
+from voice_assistant import phone_numbers
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
-from voice_assistant.intents import (told_to_end, told_to_pause, told_to_repeat, told_to_snooze, told_to_stop,
+from voice_assistant.intents import (told_to_call_999, told_to_end, told_to_pause, told_to_repeat, told_to_snooze, told_to_stop,
                                      wants_a_plan)
 from voice_assistant.journeys import LEAVE_REMINDER_SET
 from voice_assistant.logging_setup import TRANSCRIPT
@@ -117,14 +118,22 @@ WHICH_ONE = "Okay. Which one did you mean?"
 # What says no to both of two shops, besides a plain no.
 NEITHER = r"(?:no )?(?:neither|none)(?: of (?:them|those|these))?(?: one)?(?: thanks| thank you)?"
 
-# What says yes to "Shall I call them?" besides a plain yes, as it names what is to be done, what says no besides a plain no,
-# and what's said to a yes which isn't clear enough. A call can't be taken back and rings at somebody else's, so with others
-# to be heard, in the car and in an open conversation, only CLEAR_YES or the first of these calls.
-_CALL_THEM = r"(?:call|ring|phone) (?:them|it|that|that one|(?:that|the) number)(?: up| now| nova| for me)*"
-CALL_THEM = rf"(?:(?:hey nova|yes|yeah|yep|ok|okay|please) )*{_CALL_THEM}"
+# What says yes to "Shall I call them?", in all the ways he says it at home: words which name the call, or a yes, with small
+# words round either. A call can't be taken back and rings at somebody else's, so with others to be heard, in the car and in
+# an open conversation, only one with a "yes" in it or the call named does: see _says_to_call.
+CALL_NAMED = (r"(?:(?:call|ring|phone) (?:them|it|that|that one|(?:that|the) number)|give (?:them|it) a (?:ring|call|bell|buzz))"
+              r"(?: up| back| for me)*")
+_YES = (r"(?:yes|yeah|yep|yup|sure|definitely|absolutely|of course|go on|go ahead|go for it|please do|do it|do that|"
+        r"(?:that's|that is|it's) (?:it|right|the one))")
+_SMALL = r"(?:hey nova|nova|um|uh|er|oh|well|ok|okay|please|thanks|thank you|now|then|and|(?:can|could|will|would) you)"
+YES_TO_CALL = rf"(?:{_SMALL} )*(?:{_YES}|{CALL_NAMED})(?: (?:{_SMALL}|{_YES}|{CALL_NAMED}))*"
+# What says no to it, besides a plain no, and what's said to a yes which isn't clear enough, and once he was asked twice.
 DONT_CALL = (r"(?:(?:no|nope|nah|oh|um|actually|sorry|wait|hang on|okay|ok) )*(?:no|nope|nah|not now|leave it|never mind|"
-             rf"don't(?: (?:do it|bother|{_CALL_THEM}))?|do not {_CALL_THEM})(?: thanks| thank you| nova)*")
+             rf"(?:don't|do not)(?: (?:do it|bother|{CALL_NAMED}))?)(?: thanks| thank you| nova)*")
 SAY_YES_TO_CALL = "Say yes and I'll call them."
+NO_YES_CAUGHT = "I didn't catch a yes, so I'll leave it."
+# How often in a row he is asked whether to call one number. Claude, given a yes she doesn't know for one, asks for it again.
+MOST_CALL_ASKS = 2
 # Claude's own question whether to call, at the end of what it says, though it's told not to ask: Nova asks in its place, as
 # a yes to Claude's would only have her ask again. Not one which asks something else as well: "or text it to you?".
 CLAUDE_ASKS = re.compile(r"[\s,;]*(?:and |so )?(?:shall|should|can) i (?:call|ring|phone|dial)\b(?![^.!?]*\bor\b)[^.!?]*\?\s*$|"
@@ -211,7 +220,8 @@ class Conversation:
                  conversing: Optional[Callable[[], bool]] = None,
                  say_first: Optional[Callable[[str], None]] = None, in_car: Callable[[], bool] = lambda: False,
                  said_last: Callable[[], Optional[Said]] = lambda: None,
-                 calls: Callable[[str, bool], Optional[Action]] = lambda words, offers: None):
+                 calls: Callable[[str, bool], Optional[Action]] = lambda words, offers: None,
+                 said_since: Callable[[float], bool] = lambda at: False):
         """
         Args:
             clock: The Clock, for what's ringing and for dismissing it.
@@ -255,6 +265,8 @@ class Conversation:
             calls: Told what is about to be said, and whether he may be asked something after it, and gives what a yes
                 to SHALL_I_CALL would do if a phone number in it is to be offered - ActionExecutor.number_said. None is,
                 by default.
+            said_since: Says whether anything else was said or rang since a moment, by time.monotonic(), which a yes may
+                be to instead - Session._said_since. Nothing was, by default.
         """
         self.clock = clock
         self.intents = intents
@@ -274,6 +286,7 @@ class Conversation:
         self.at_phone_in_car = in_car
         self.said_last = said_last
         self.calls = calls
+        self.said_since = said_since
         # The question which was last answered with SAY_YES, which a conversation says once of each.
         self._told_how: Optional[Action] = None
         self.start()
@@ -321,6 +334,8 @@ class Conversation:
         # Counted per conversation, not per question, so a long back and forth still
         # ends after the cap is reached.
         self.follow_ups = 0
+        # The number he was last asked about calling, and how often in a row.
+        self._call_asked: Tuple[str, int] = ("", 0)
         # A reminder is only offered up once per conversation, however many
         # follow-up questions it runs to. The answer to that offer is only expected
         # within the same conversation, so a question left unanswered doesn't colour
@@ -461,7 +476,7 @@ class Conversation:
             # A yes to something big on a drive is said, where the question was heard: one typed in Home
             # Assistant could be anyone's.
             answers = (follow_up and not (typed and (_big_aloud(asked_first) or _is_call(asked_first)))
-                       and not _too_late(asked_first))
+                       and (not _is_call(asked_first) or self._call_stands(asked_first)))
             in_car = self.at_phone_in_car() or _is_call(asked_first) and self.conversing()
             chosen, answer = _answer_to(asked_first, text, in_car) if answers else (None, None)
             which_one = answers and answer is None and isinstance(asked_first, WhichOne)
@@ -471,8 +486,16 @@ class Conversation:
                 return Reply(say=LEFT_IT)
             # A yes says neither of two.
             unclear = (asked_first.again if which_one and (agreed(text) or re.fullmatch(THE_ONE, _plain_answer(text)))
-                       else "" if not (answers and answer is None and in_car and _answer_to(asked_first, text)[1])
-                       else SAY_YES_TO_CALL if _is_call(asked_first) else SAY_YES)
+                       else SAY_YES if answers and answer is None and in_car and _answer_to(asked_first, text)[1] else "")
+            if unclear and _is_call(asked_first):
+                # Asked about once, and then left, never in silence.
+                timeline.note(outcome="unclear_yes")
+                said = SAY_YES_TO_CALL if self._may_ask_to_call(asked_first) and self._may_ask(own=True) else LEFT_IT
+                self.llm.remember(text, said)
+                if said == LEFT_IT:
+                    return Reply(say=LEFT_IT)
+                self.asked_first = asked_first
+                return Reply(say=said, listen_again=True)
             if unclear:
                 # As good as a yes anywhere else, so the question stands for a clear one. In a conversation he is only
                 # told so once, or a radio's "yeah" would be answered over and over.
@@ -522,6 +545,8 @@ class Conversation:
                 after = [result.after_said] if result.ok and result.after_said and not result.if_heard else []
                 after_heard = [result.after_said] if result.ok and result.after_said and result.if_heard else []
                 if asks:
+                    if _is_call(asks):
+                        self._may_ask_to_call(asks)
                     self.asked_first = asks
                     return Reply(say=" ".join(messages), sounds=sounds, listen_again=True, told=told)
                 if result.ok and _big_aloud(result.ask_first) and self._may_ask():
@@ -619,7 +644,9 @@ class Conversation:
         if follow_up:
             only = (ActionExecutor.private_tools() + ["end_driving_mode"]
                     + (CONVERSATION_TOOLS if self.conversing() else [])
-                    + (SNOOZE_TOOLS if told_to_snooze(text) else []))
+                    + (SNOOZE_TOOLS if told_to_snooze(text) else [])
+                    # Whoever needs 999 is told so at once, whatever was asked.
+                    + (["call_place"] if told_to_call_999(text) else []))
             result = self.intents.match(text, only=only)
         else:
             result = self.intents.match(text)
@@ -740,6 +767,14 @@ class Conversation:
         # nothing else would say. See confirm().
         sounds, messages = confirm(action_results, self.chime_enabled, fallback=response_text,
                                    answer=response_text if result.get("answers") else None)
+        if any(_is_call(r.ask_first) for r in action_results):
+            # "Shall I call them?" is only asked where a yes can't be to anything else: it's the one question, and its number
+            # the one number in all that's said. Otherwise that is only said, and "call them" asks which.
+            asked, reply = _only_question(" ".join(messages), action_results), " ".join(messages)
+            if not (_is_call(asked) and phone_numbers.found(reply) == [asked.params["number"]]):
+                action_results = [replace(r, question="", ask_first=None) if _is_call(r.ask_first) else r for r in action_results]
+                sounds, messages = confirm(action_results, self.chime_enabled, fallback=response_text,
+                                           answer=response_text if result.get("answers") else None)
         if action_results:
             response_text = " ".join(messages)
         after = [r.after_said for r in action_results if r.ok and r.after_said and not r.if_heard]
@@ -757,6 +792,16 @@ class Conversation:
         may_offer = (his and "?" not in without and (not asking or without != response_text)
                      and not any(r.ask_first for r in action_results))
         call = self.calls(without, may_offer and self._may_ask(count=False, own=True))
+        if call is not None and call.params["number"] in phone_numbers.said_by_him(text):
+            # "Who is 07700 900123?" He has it already.
+            call = None
+        asked = call or _only_question(response_text, action_results)
+        if not _is_call(asked):
+            self._call_asked = ("", 0)
+        elif not self._may_ask_to_call(asked):
+            call = asked = None
+            action_results = [replace(r, question="", ask_first=None) for r in action_results]
+            response_text, asking = NO_YES_CAUGHT, False
         if call is not None:
             asking = own = True
             without += "" if without.endswith((".", "!")) else "."
@@ -837,7 +882,7 @@ class Conversation:
             # nobody's listening for an answer to, nor one asked in a routine, whose next step
             # would be taken for the answer.
             if not in_routine:
-                self.asked_first = call or _only_question(response_text, action_results)
+                self.asked_first = asked
         return Reply(say=response_text, sounds=sounds, listen_again=listen_again, after=after, after_heard=after_heard,
                      told=None if recorded == response_text else recorded, claude_answered=claude_answered)
 
@@ -883,6 +928,22 @@ class Conversation:
             if not last.by_itself or isinstance(asked_first, Action) and asked_first.tool == "walk_longer":
                 self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
         return Reply(say=last.words, listen_again=listen, told=SAID_AGAIN)
+
+    def _call_stands(self, asked: Action) -> bool:
+        """
+        Whether a yes now can only be to "Shall I call them?": it was the very last thing she said, all of it was heard, and
+        nothing was said or rang since which he may be answering, not even at a satellite beside this one.
+        """
+        last = self.said_last()
+        return (last is not None and not last.by_itself and last.words.rstrip().endswith((SHALL_I_CALL, SAY_YES_TO_CALL))
+                and time.monotonic() <= asked.params["until"] and not self.said_since(last.at))
+
+    def _may_ask_to_call(self, asked: Action) -> bool:
+        """Whether he may be asked once more in a row whether to call a number, which is counted."""
+        number, times = self._call_asked
+        times = times + 1 if number == asked.params["number"] else 1
+        self._call_asked = (asked.params["number"], times)
+        return times <= MOST_CALL_ASKS
 
     def _without_offer(self, results: List[ActionResult], answered: bool) -> List[ActionResult]:
         """
@@ -1198,9 +1259,17 @@ def _is_call(asked: Union[Action, Choice, None]) -> bool:
     return isinstance(asked, Action) and asked.tool == "call_number"
 
 
-def _too_late(asked: Union[Action, Choice, None]) -> bool:
-    """Whether it was asked too long ago for a yes to be to it, which only that of a call ever is."""
-    return _is_call(asked) and time.monotonic() > asked.params["until"]
+def _says_to_call(said: str, careful: bool) -> bool:
+    """
+    Whether an answer, as _plain_answer has it, is a yes to "Shall I call them?".
+
+    Args:
+        said: The answer.
+        careful: Whether others may be heard as well, so that it takes a "yes", or the call named.
+    """
+    if not re.fullmatch(YES_TO_CALL, said):
+        return False
+    return not careful or re.search(rf"\byes\b|{CALL_NAMED}", said) is not None
 
 
 def _big_aloud(asked: Union[Action, Choice, None]) -> bool:
@@ -1291,7 +1360,7 @@ def _answer_to(asked: Union[Action, Choice], text: str, in_car: bool = False) ->
         if re.fullmatch(DONT_CALL, said) or re.fullmatch(NOT_THE_ONE, said):
             answer = False
         elif answer is not False:
-            answer = (clear if in_car else answer) or bool(re.fullmatch(CALL_THEM, said)) or None
+            answer = _says_to_call(said, careful=in_car) or None
     elif asked.tool == "open_journey" and answer is not False:
         if in_car:
             opens = re.fullmatch(CLEAR_OPEN, said)

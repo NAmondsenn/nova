@@ -471,6 +471,9 @@ class Session:
         # conversation's turn being heard - see _just_after_nova.
         self._spoke_at: Optional[float] = None
         self._begun_at = 0.0
+        # When something last broke in on what Nova says and asks here, by time.monotonic(): an announcement or a routine
+        # taking its turn, its sound alone too, or a reply stopped before its end. See _said_since.
+        self._broken_in = -math.inf
         # The last words said here, for "say that again" - see _said_last.
         self._last_said: Optional[Said] = None
         # What Claude was last noted of each change of the helper's told of here, by the job's id, for the brain to
@@ -758,7 +761,7 @@ class Session:
                                          room=self.actions.stop_reaches, here=self._here,
                                          conversing=self._conversation_here, say_first=self._say_first,
                                          in_car=lambda: satellite.drive == "car", said_last=self._said_last,
-                                         calls=self.actions.number_said)
+                                         calls=self.actions.number_said, said_since=self._said_since)
 
     @property
     def thresholds(self) -> Dict:
@@ -3282,6 +3285,8 @@ class Session:
         else:
             logger.info(f"Said a reply of {len(message)} characters on the {self.satellite.name} satellite")
         self._spoke_at = time.monotonic()
+        if getattr(playback, "cut", False):
+            self._broken_in = self._spoke_at
         if timeline:
             timeline.mark("playback_done")
             if talked_over:
@@ -3313,6 +3318,34 @@ class Session:
         ended = max(last.at, self._spoke_at or 0.0)
         over = time.monotonic() - ended > self.llm.history_max_age and not self._conversation_here()
         return None if over else last
+
+    def _said_since(self, at: float) -> bool:
+        """
+        Whether anything was said or rang since a moment which the user may answer instead of what was asked then: here, by
+        itself or as what was asked was stopped half way, or at another satellite he may hear, or which may hear him.
+
+        Args:
+            at: When, by time.monotonic().
+
+        Returns:
+            True if so, or if it can't be told.
+        """
+        if self._broken_in > at:
+            return True
+        # In the car or out on a walk he hears nothing of the house.
+        if self.satellite.drive is not None:
+            return False
+        try:
+            return any(other._spoke_since(at) for other in self.brain.in_earshot(self.satellite.name)
+                       if other is not self and other.satellite.drive is None)
+        except Exception as e:
+            logger.error(f"Couldn't tell what else was said beside the {self.satellite.name} satellite: {type(e).__name__}")
+            return True
+
+    def _spoke_since(self, at: float) -> bool:
+        """Whether Nova speaks here now, or anything was said or rang here since a moment, by time.monotonic()."""
+        last = self._last_said.at if self._last_said is not None else -math.inf
+        return self.satellite.speaker.speaking or max(last, self._spoke_at or -math.inf, self._broken_in) > at
 
     def _say_first(self, message: str) -> None:
         """
@@ -3874,6 +3907,8 @@ class Session:
             # Nor does it keep a gap it took.
             self._let_gap_go()
             return False
+        if gap is not None:
+            self._broken_in = time.monotonic()
         if gap == "words":
             # A yes after them may be to them, so something big read back on a drive just before is let go of.
             self.brain.driving.let_go(self.satellite.name)

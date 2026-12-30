@@ -30,6 +30,7 @@ from voice_assistant.lists import names_list
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.ntfy import TELL_MORE_WITHIN
 from voice_assistant.open_conversation import OpenConversation
+from voice_assistant.phone_numbers import EMERGENCY
 from voice_assistant.phone_numbers import heard as heard_number
 from voice_assistant.satellite_names import names_a_phone
 from voice_assistant.wake_phrase import DEFAULT_WAKE_WORD
@@ -106,7 +107,8 @@ NAMED_DEVICE = r"(?P<device>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
 CALL = r"(?:(?:ok|okay|yes|yeah|right|hey nova|nova) )*(?:please )?(?:call|ring|phone|dial)(?: up)?"
 CALL_THEM = (rf"{CALL} (?:them|him|her|that|that one|(?:that|this|the) number)(?: up| back| now| for me)*|"
              r"give (?:them|him|her) a (?:call|ring|bell)")
-CALL_999 = rf"{CALL} (?:(?:for )?an ambulance|the police|the fire (?:brigade|service)|(?:the )?emergency services)(?: now)?"
+CALL_999 = (rf"(?:(?:no|oh|god|help|quick|quickly|actually|hurry) )*(?:{CALL}|(?:i|we) (?:need|want)|(?:somebody |someone |just )*(?:get|send)|help) (?:(?:for|me|us) )*"
+            rf"(?:{EMERGENCY}|999|nine nine nine|112)(?: (?:now|quick|quickly|here|for me))*")
 CALL_NUMBER = rf"{CALL} (?P<number>[a-z0-9 ]+?)(?: now| for me)?"
 # The PC, as ha_guard.PC_LOCK has it - see pc.py.
 PC = r"(?:my |the )?(?:pc|computer)"
@@ -528,6 +530,18 @@ END_DRIVE = (rf"{DRIVE_LEAD_IN}(?:(?:end|stop|finish) (?:driving|walking|(?:the|
              r"and (?:driving mode|hands ?free(?: mode)?))(?: now)?")
 
 
+def told_to_call_999(text: str) -> bool:
+    """
+    Args:
+        text: What the user said.
+
+    Returns:
+        Whether it is only asking for 999, or for whoever comes on it - CALL_999, as the rules see it.
+    """
+    request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
+    return re.fullmatch(CALL_999, request) is not None
+
+
 def told_to_end(text: str) -> bool:
     """
     Args:
@@ -851,7 +865,7 @@ class LocalIntents:
              self._batteries),
             # Calling a number. Before "ring my phone" below, which is no number.
             (CALL_THEM, self._call_them),
-            (CALL_999, lambda found: self._result("Okay.", [Action("call_place", {"place": "999"})])),
+            (CALL_999, lambda found: self._result("Okay.", [Action("call_place", {"place": "112" if "112" in found.string else "999"})])),
             (CALL_NUMBER, self._call_number),
             # Where the phone is, and ringing it - see devices.py. Only the one word, as for a
             # battery, so "where's my phone charger?" is Claude's.

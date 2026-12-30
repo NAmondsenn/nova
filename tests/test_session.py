@@ -9970,7 +9970,7 @@ def test_claude_is_told_what_runs_in_the_home_as_it_was_last_read(brain, make_se
 
 def _yes_to_a_call(brain, connect, make_session, monkeypatch, app=8, **hello):
     """A phone at which she has just offered to call the number Claude found, with its session."""
-    brain.from_nova = None
+    brain.from_nova, brain.in_earshot = None, lambda name: []
     satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=app, **hello)
     session = make_session(satellite)
     monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: {**_claude("Their number is 0191 498 0123."), "answers": True})
@@ -10004,3 +10004,103 @@ def test_talked_over_nothing_is_called(brain, make_session, connect, monkeypatch
 def test_a_phone_with_an_older_app_is_only_told_the_number(brain, make_session, connect, monkeypatch):
     session, satellite, phone = _yes_to_a_call(brain, connect, make_session, monkeypatch, app=7)
     assert brain.tts.said == ["Their number is 0191 498 0123."] and not phone.messages("call")
+
+
+NUMBER_AND_QUESTION = "Their number is 0191 498 0123. Shall I call them?"
+
+
+def _asked_to_call_in_a_conversation(brain, connect, make_session, monkeypatch, *texts):
+    """
+    An open conversation at the phone in which she has just offered to call. What Claude is asked after that is kept, each
+    with whether it was an answer, and answered "Right."
+    """
+    brain.from_nova, brain.in_earshot = None, lambda name: []
+    brain.open_conversation = OpenConversation(lambda: {"enabled": True, "idle_minutes": 5})
+    satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=8, conversations=True)
+    session, asked = make_session(satellite), []
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(text) or (
+        {**_claude("Their number is 0191 498 0123."), "answers": True} if "number" in text else _claude("Right.")))
+    called = []
+    monkeypatch.setattr(satellite, "call", lambda number, name="": called.append(number) or "calling")
+    brain.stt.texts = ["Let's talk.", "What's their number?", *texts]
+    heard = _open_microphone(phone, after=1)
+    running(session)
+    phone.wake(said(), pressed=True)
+    assert wait_for(lambda: phone.messages("listen"), seconds=TURNS)
+    heard.put(said(before=0, after=2))
+    assert wait_for(lambda: NUMBER_AND_QUESTION in brain.tts.said and len(phone.messages("listen")) == 2, seconds=TURNS)
+    return session, phone, heard, asked, called
+
+
+def test_in_a_conversation_a_yes_to_the_call_calls(brain, connect, make_session, monkeypatch):
+    session, phone, heard, asked, called = _asked_to_call_in_a_conversation(brain, connect, make_session, monkeypatch, "Yes.")
+    heard.put(said(before=0, after=2))
+    assert wait_for(lambda: called, seconds=TURNS) and called == ["01914980123"]
+    _ended(session)
+
+
+@pytest.mark.parametrize("words, how", [
+    ("Your change is ready. Shall I put it in?", {}), ("Your reminder: take the bins out.", {"ringing": True}),
+    ("Homelab: the backup failed.", {}), ("Shall I restart the server?", {}), ("Shall I forget everything I know about you?", {}),
+    (None, {"sound": "alarm_sound.wav", "ringing": True})])
+def test_a_yes_after_anything_she_says_by_itself_isnt_to_the_call(brain, connect, make_session, monkeypatch, words, how):
+    session, phone, heard, asked, called = _asked_to_call_in_a_conversation(brain, connect, make_session, monkeypatch, "Yes.")
+    announcing, results = _announcing(session, words, **how)
+    announcing.join(TURNS)
+    assert results == [True] and called == []
+    time.sleep(0.6)
+    heard.put(said(before=0, after=2))
+    # It goes to whatever the announcement asked, by Claude, who was told of that.
+    assert wait_for(lambda: "Right." in brain.tts.said, seconds=TURNS)
+    assert asked[-1] == "Yes." and called == []
+    _ended(session)
+
+
+def test_a_yes_after_a_routine_ran_by_itself_isnt_to_the_call(brain, connect, make_session, monkeypatch):
+    session, phone, heard, asked, called = _asked_to_call_in_a_conversation(brain, connect, make_session, monkeypatch, "Yes.")
+    routine = threading.Thread(target=session.run_routine, args=({"name": "evening", "steps": ["is the oven off"]},), daemon=True)
+    routine.start()
+    routine.join(TURNS)
+    assert brain.tts.said[-1] == "Right."
+    time.sleep(0.6)
+    heard.put(said(before=0, after=2))
+    assert wait_for(lambda: asked[-1] == "Yes.", seconds=TURNS)
+    assert wait_for(lambda: brain.tts.said.count("Right.") == 2, seconds=TURNS) and called == []
+    _ended(session)
+
+
+def test_a_yes_to_a_question_which_was_stopped_half_way_calls_nothing(brain, make_session, connect, monkeypatch):
+    # By Stop in Home Assistant, or at the phone as another app took the sound: he may not have heard the number.
+    brain.from_nova, brain.in_earshot = None, lambda name: []
+    # Or none of it, as the phone says of what it won't play in a call.
+    for how in ("brain", "phone", "refused"):
+        satellite, phone = connect(name="phone", machine="phone", push_to_talk=True, app=8)
+        session = make_session(satellite)
+        monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: (
+            {**_claude("Their number is 0191 498 0123."), "answers": True} if "number" in text else _claude("Right.")))
+        phone.held = {1}
+
+        def stop():
+            wait_for(lambda: phone.messages("stream_end"))
+            if how == "brain":
+                session.stop_what_rings_and_speaks()
+            else:
+                phone.say("played", id=phone.messages("play_stream")[0]["id"], stopped=how == "phone",
+                          position=500 if how == "phone" else 0)
+        threading.Thread(target=stop, daemon=True).start()
+        session._reply_to("What's their number?", follow_up=False, timeline=FakeTimeline())
+        session._reply_to("Yes.", follow_up=True, timeline=FakeTimeline())
+        assert brain.tts.said[-1] == "Right." and not phone.messages("call")
+
+
+@pytest.mark.parametrize("drive, calls", [(None, False), ("car", True)])
+def test_a_yes_said_as_another_satellite_beside_it_speaks_may_be_to_that(brain, make_session, connect, monkeypatch, drive, calls):
+    session, satellite, phone = _yes_to_a_call(brain, connect, make_session, monkeypatch, **({"drive": drive} if drive else {}))
+    kitchen = make_session(connect("kitchen", "kitchen-pi.local")[0])
+    brain.in_earshot = lambda name: [session, kitchen]
+    monkeypatch.setattr(satellite, "call", lambda number, name="": called.append(number) or "calling")
+    called = []
+    kitchen._say("Shall I put the washing on?")
+    session._reply_to("Yes.", follow_up=True, timeline=FakeTimeline())
+    # Out on a drive it hears nothing of the house.
+    assert bool(called) is calls

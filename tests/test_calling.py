@@ -21,6 +21,7 @@ from voice_assistant import journeys as journeys_module
 from voice_assistant import phone_numbers
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.choices import ChoiceStore
+from voice_assistant.conversation import Said
 from voice_assistant.google_places import Found
 from voice_assistant.intents import LocalIntents
 from voice_assistant.journeys import JOURNEY_DEFAULTS
@@ -29,11 +30,11 @@ from voice_assistant.place_names import Meant
 NUMBERS = json.loads((Path(__file__).parent / "fixtures" / "protocol_examples.json").read_text(encoding="utf-8"))["numbers"]
 
 # In the North Sea, and near where the phone is.
-CENTRE = Found("Example Sports Centre", "1 Example Rd, Sunderland SR1 1AA, UK", 55.6, 3.3, id="ChIJ-example_centre")
-MEANT = Meant("Example Sports Centre", "Sunderland", "Tyne and Wear", "place")
+CENTRE = Found("Example Sports Centre", "1 Example Rd, Leeds LS1 1AA, UK", 55.6, 3.3, id="ChIJ-example_centre")
+MEANT = Meant("Example Sports Centre", "Leeds", "West Yorkshire", "place")
 NUMBER, ITS = "01914980123", "0191 498 0123"
 SHALL_I = " Shall I call them?"
-FOUND = f"Example Sports Centre in Sunderland, {ITS}.{SHALL_I}"
+FOUND = f"Example Sports Centre in Leeds, {ITS}.{SHALL_I}"
 ONLY_AT_THE_PHONE = "I can only call when you ask me on your phone."
 DIAL_IT = "so you'd have to dial it yourself."
 
@@ -71,6 +72,8 @@ def test_every_way_of_writing_one_comes_to_one_form(written, number):
     ("In an emergency ring 999, otherwise 0191 498 0123.", ["999", NUMBER]),
     ("The Berlin office is +49 30 1234567.", ["+49301234567"]),
     # Digits which run on into others are no number.
+    ("0191 498 0123 (24 hours)", [NUMBER]), ("+44 (0)191 498 0123 (9 to 5)", [NUMBER]), ("0191 498 0123 (0191 498 0124 after six)",
+                                                                                          [NUMBER, "01914980124"]),
     ("0191 498 0123 4567", ["019149801234567"]), ("Order AB0191 498 0123", []), ("0191 498 0123#1", []), ("*0191 498 0123", []),
     ("It opened on 12-10-2026 and holds 1,500.", []), ("It's 21 degrees, 1013 millibars.", []), ("The year 1999.", []), ("", [])])
 def test_the_numbers_in_what_is_said(text, numbers):
@@ -129,7 +132,7 @@ class Talk:
 
         self.search = Search([CENTRE]) if search is None else search
         journeys = make(self.store, home or PhoneHome({"seconds": 60, "clear_seconds": None, "metres": 900}),
-                        places_meant=claude or Claude({"example sports centre": MEANT, "Example Sports Centre, Sunderland": MEANT}),
+                        places_meant=claude or Claude({"example sports centre": MEANT, "Example Sports Centre, Leeds": MEANT}),
                         find_places=self.search if search is not False else None, find_number=find_number)
         journeys.goes_out = lambda satellite: satellite == "phone"
         self.actions = ActionExecutor(satellite=at, journeys=journeys, phone=self.phone if at == "phone" else None,
@@ -137,8 +140,11 @@ class Talk:
         self.llm = FakeLLM(*replies)
         self.conversation = _conversation(
             intents=LocalIntents(satellite=at, goes_places=lambda: at == "phone", number_said=lambda: self.actions.number_waits()),
-            llm=self.llm, actions=self.actions, calls=self.actions.number_said, **settings)
+            llm=self.llm, actions=self.actions, calls=self.actions.number_said, **{"said_last": lambda: self.last, "said_since": lambda at: self.since, **settings})
         self.listens = False
+        self.last = None
+        # What was said by anybody since her last words, as the session has it.
+        self.since = False
 
     def says(self, text, **kwargs):
         """What she says to it - heard with no wake word if she listened, and after one otherwise."""
@@ -147,6 +153,7 @@ class Talk:
             self.conversation.start()
         self.reply = reply = self.conversation.handle(text, follow_up=follow_up, **kwargs)
         self.listens = reply.listen_again
+        self.last = Said(reply.say, time.monotonic()) if reply.say else self.last
         # The phone is asked nothing until she has said it.
         before = list(self.phone.called)
         for each in reply.after_heard:
@@ -232,10 +239,10 @@ def test_a_no_calls_nothing(tmp_path, no):
 
 @pytest.mark.parametrize("wrong", ["No, that's not it.", "Wrong one.", "That's not the one."])
 def test_the_wrong_place_is_asked_about_and_the_right_one_looked_up(tmp_path, wrong):
-    talk = Talk(tmp_path, _wants("example sports centre"), _wants("Example Sports Centre, Sunderland"))
+    talk = Talk(tmp_path, _wants("example sports centre"), _wants("Example Sports Centre, Leeds"))
     talk.says("Call Example Sports Centre.")
     assert talk.says(wrong) == "Okay. Which one did you mean?" and talk.listens
-    assert talk.says("The one in Sunderland.") == FOUND and talk.called == []
+    assert talk.says("The one in Leeds.") == FOUND and talk.called == []
 
 
 @pytest.mark.parametrize("said", [
@@ -278,8 +285,14 @@ def test_a_number_said_too_long_ago_is_claudes_to_find(tmp_path, monkeypatch):
     assert talk.called == [] and len(talk.llm.asked) == 2
 
 
-@pytest.mark.parametrize("said", ["Call them.", "Yes, call them.", "Yeah, ring them.", "Please call them.", "Yes, call them now."])
-def test_saying_to_call_is_a_yes_to_the_question(tmp_path, said):
+NAMED = ["Call them.", "Yes, call them.", "Yeah, ring them.", "Please call them.", "Yes, call them now.", "Give them a ring.",
+         "Yes, give them a call.", "Yeah, give them a ring.", "Go on, give them a bell.", "Yeah, can you call them?"]
+CLEAR = ["Yes.", "Yes please.", "Yes, yes.", "Yes, Nova.", "Yes, do it.", "Um, yes.", "Yes, thanks.", "Oh yes, please.", "Yes, go on then."]
+CASUAL = ["Yeah.", "Yeah, go on.", "Go on then.", "Go for it.", "Yeah, sure.", "Sure.", "Please do.", "Yeah, that's the one.", "Go ahead."]
+
+
+@pytest.mark.parametrize("said", NAMED + CLEAR + CASUAL)
+def test_his_ordinary_yeses_call_at_home(tmp_path, said):
     talk = Talk(tmp_path, _looked_up(WEB))
     talk.says("What's their number?")
     # What "send that to my phone" sends is the answer, and not the question.
@@ -288,11 +301,35 @@ def test_saying_to_call_is_a_yes_to_the_question(tmp_path, said):
 
 
 @pytest.mark.parametrize("settings", [{"in_car": lambda: True}, {"conversing": lambda: True}])
-def test_where_others_are_heard_only_a_clear_yes_calls(tmp_path, settings):
+@pytest.mark.parametrize("said", NAMED + CLEAR)
+def test_a_clear_yes_calls_where_others_are_heard(tmp_path, said, settings):
     talk = Talk(tmp_path, _looked_up(WEB), **settings)
     talk.says("What's their number?")
-    assert talk.says("Yeah.") == "Say yes and I'll call them." and talk.listens and talk.called == []
+    assert talk.says(said) == "Calling them." and len(talk.called) == 1
+
+
+@pytest.mark.parametrize("settings", [{"in_car": lambda: True}, {"conversing": lambda: True}])
+@pytest.mark.parametrize("said", CASUAL)
+def test_where_others_are_heard_any_other_yes_is_asked_about_once_and_then_left(tmp_path, said, settings):
+    talk = Talk(tmp_path, _looked_up(WEB), _looked_up(WEB), **settings)
+    talk.says("What's their number?")
+    assert talk.says(said) == "Say yes and I'll call them." and talk.listens and talk.called == []
+    # Never silence, with the question gone.
+    assert talk.says(said) == "Okay, I'll leave it." and not talk.listens and not talk.reply.ignored
+    talk.says("What's their number?", follow_up=False)
+    talk.says(said)
     assert talk.says("Yes.") == "Calling them." and len(talk.called) == 1
+
+
+@pytest.mark.parametrize("conversing", [False, True])
+def test_the_same_question_is_never_asked_more_than_twice_in_a_row(tmp_path, conversing):
+    # As where he says yes in words she doesn't know, and Claude has her ask again.
+    talk = Talk(tmp_path, _looked_up(WEB), _wants(), _wants(), _wants(), conversing=lambda: conversing)
+    talk.says("What's their number?")
+    assert talk.says("That would be lovely.").endswith(SHALL_I)
+    assert talk.says("That would be lovely.") == "I didn't catch a yes, so I'll leave it." and not talk.listens
+    assert talk.called == []
+    assert talk.says("Call them.", follow_up=False).endswith(SHALL_I)
 
 
 def test_a_yeah_right_after_a_tap_at_home_is_one(tmp_path):
@@ -323,8 +360,7 @@ def test_a_yes_which_is_typed_or_after_a_new_wake_word_is_no_answer(tmp_path):
 
 
 def test_said_again_the_number_can_still_be_called(tmp_path):
-    from voice_assistant.conversation import Said
-    talk = Talk(tmp_path, _looked_up(WEB), said_last=lambda: Said(WEB + SHALL_I, 0.0))
+    talk = Talk(tmp_path, _looked_up(WEB))
     talk.says("What's their number?")
     assert talk.says("Say that again.") == WEB + SHALL_I and talk.listens
     assert talk.says("Yes.") == "Calling them." and talk.called == [(NUMBER, "")]
@@ -334,14 +370,14 @@ def test_the_link_lost_between_the_yes_and_the_call_calls_nothing_and_says_so(tm
     talk = Talk(tmp_path, _looked_up(WEB), phone=Phone(did=None))
     talk.says("What's their number?")
     talk.says("Yes.")
-    assert talk.after == ["I couldn't call from your phone."]
+    assert talk.after == ["Your phone didn't answer, so look whether it's calling."]
 
 
 @pytest.mark.parametrize("did, said", [
     ("dialler", "I can't call by myself yet. The number's in your phone app, ready to call."),
     ("notification", "I can't call by myself yet. The number's in your notifications, to tap and call."),
-    ("refused", f"Your phone won't let me call that number, {DIAL_IT}"), ("none", "I couldn't call from your phone."),
-    ("dropped", None)])
+    ("refused", f"Your phone won't let me call that number, {DIAL_IT}"), ("none", "The call didn't start."),
+    ("late", "That took too long to reach your phone, so I haven't called."), ("dropped", None)])
 def test_what_came_of_it_is_said_where_it_isnt_called(tmp_path, did, said):
     talk = Talk(tmp_path, _looked_up(WEB), phone=Phone(did=did))
     talk.says("What's their number?")
@@ -360,6 +396,76 @@ def test_two_numbers_in_one_answer_are_only_said_and_then_he_is_asked_which(tmp_
     assert talk.says("Yes.") == "Calling them." and talk.called == [("01914980124", "")]
 
 
+@pytest.mark.parametrize("kind", ["helper", "alert"])
+def test_a_yes_after_anything_else_was_said_isnt_to_the_call(tmp_path, kind):
+    talk = Talk(tmp_path, _looked_up(WEB), _answer("I'll put it in."))
+    talk.says("What's their number?")
+    if kind == "helper":
+        talk.last = Said("Your change is ready. Shall I put it in?", time.monotonic(), by_itself=True)
+    else:
+        talk.since = True
+    assert talk.says("Yes.") == "I'll put it in." and talk.called == []
+
+
+def test_with_no_word_of_what_she_said_last_nothing_is_called(tmp_path):
+    talk = Talk(tmp_path, _looked_up(WEB), _answer("Hm?"), said_last=lambda: None)
+    talk.says("What's their number?")
+    assert talk.says("Yes.") == "Hm?" and talk.called == []
+
+
+@pytest.mark.parametrize("first", ["The cafe is on 0191 498 0124.", "Did you mean the big one? It's open."])
+def test_the_question_goes_where_the_reply_has_more_in_it_than_its_number(tmp_path, first):
+    # Claude's own words are said between the place's number and the question.
+    talk = Talk(tmp_path, {**_wants("example sports centre"), "response": first, "answers": True}, _answer("Right."))
+    said = talk.says("Call the centre, and what's the cafe's number?")
+    assert ITS in said and "Shall I call them?" not in said and first in said
+    assert talk.says("Yes.") == "Right." and talk.called == []
+
+
+def test_two_numbers_apart_in_one_turn_are_told_apart_by_call_them(tmp_path):
+    talk = Talk(tmp_path, {**_wants("example sports centre"), "response": "The cafe is on 0191 498 0124.", "answers": True})
+    talk.says("Call the centre, and what's the cafe's number?")
+    talk.listens = False
+    assert talk.says("Call them.").endswith("Which one?") and talk.called == []
+
+
+def test_two_places_in_one_turn_are_only_said(tmp_path):
+    both = _answer("Okay.", Action("call_place", {"place": "example sports centre"}, from_model=True),
+                   Action("call_place", {"place": "0191 498 0124"}, from_model=True))
+    talk = Talk(tmp_path, both, _answer("Right."))
+    said = talk.says("Call the centre and the cafe.")
+    assert ITS in said and "0191 498 0124" in said and "Shall I" not in said and not talk.listens
+    assert talk.says("Yes.") == "Right." and talk.called == []
+
+
+@pytest.mark.parametrize("asked", ["Who is 07700 900123?", "Whose number is oh seven seven oh oh nine oh oh one two three?"])
+def test_a_number_he_said_himself_isnt_offered_back(tmp_path, asked):
+    text = "I can't find anything on 07700 900 123."
+    talk = Talk(tmp_path, _looked_up(text))
+    assert talk.says(asked) == text and not talk.listens
+
+
+@pytest.mark.parametrize("place", ["an ambulance", "ambulance", "the police", "Police", "the fire brigade", "fire service",
+                                   "the coastguard", "emergency services", "me an ambulance"])
+@pytest.mark.parametrize("at", ["phone", "bedroom"])
+def test_whoever_comes_on_999_is_his_to_dial_whatever_claude_makes_of_it(tmp_path, place, at):
+    talk = Talk(tmp_path, _wants(place, person=True), at=at)
+    assert talk.says("Somebody's hurt, get help") == "I can't call 999. Dial it yourself."
+    assert talk.search.asked == [] and talk.called == []
+
+
+def test_so_it_is_in_answer_to_a_question(tmp_path):
+    talk = Talk(tmp_path, _looked_up(WEB))
+    talk.says("What's their number?")
+    assert talk.says("No, call an ambulance!") == "I can't call 999. Dial it yourself." and len(talk.llm.asked) == 1
+
+
+@pytest.mark.parametrize("place", ["the Police Station, Leeds", "the Old Ambulance House"])
+def test_a_place_with_such_a_word_in_its_name_is_looked_up(tmp_path, place):
+    talk = Talk(tmp_path, _wants(place))
+    assert "999" not in talk.says("Call it") and talk.search.asked
+
+
 def test_a_question_before_the_number_keeps_a_yes_from_being_to_the_call(tmp_path):
     text = f"Did you mean the one on Mill Lane? {WEB} Shall I call them?"
     talk = Talk(tmp_path, _looked_up(text), _answer("That one, then."))
@@ -368,7 +474,7 @@ def test_a_question_before_the_number_keeps_a_yes_from_being_to_the_call(tmp_pat
 
 
 def test_a_place_with_another_number_in_its_name_is_only_said():
-    said = f"Example Taxis 0191 498 0999 in Sunderland, {ITS}."
+    said = f"Example Taxis 0191 498 0999 in Leeds, {ITS}."
     actions = ActionExecutor(satellite="phone", phone=Phone(), journeys=SimpleNamespace(
         number_of=lambda *args, **kwargs: {"success": True, "message": said, "number": NUMBER, "name": "Example Taxis 0191 498 0999"}))
     actions.asked_aloud_on = threading.get_ident()
@@ -388,11 +494,14 @@ def test_a_number_which_may_not_be_called_is_said_and_not_offered(tmp_path, text
 
 @pytest.mark.parametrize("said, number", [
     ("Call 999.", "999"), ("Ring nine nine nine!", "999"), ("Call an ambulance!", "999"), ("Phone the police.", "999"),
+    ("Call me an ambulance!", "999"), ("Call the ambulance.", "999"), ("I need an ambulance.", "999"),
+    ("Get me an ambulance, please!", "999"), ("We need the police.", "999"), ("I need the fire brigade!", "999"),
     ("Dial 112.", "112"), ("Call 111.", "111"), ("Call 0909 879 0123.", "0909 879 0123"), ("Ring 118 000.", "118000")])
 @pytest.mark.parametrize("at", ["phone", "bedroom"])
 def test_these_are_his_to_dial_wherever_he_asks(tmp_path, said, number, at):
     talk = Talk(tmp_path, at=at)
-    assert talk.says(said) == f"I can't call {number}, {DIAL_IT}"
+    assert talk.says(said) == (f"I can't call {number}. Dial it yourself." if number in ("999", "112")
+                               else f"I can't call {number}, {DIAL_IT}")
     assert not talk.listens and talk.called == [] and talk.llm.asked == []
 
 
@@ -407,7 +516,7 @@ def test_a_number_he_says_himself_is_asked_about_as_any_other(tmp_path):
 def test_a_place_with_a_number_which_may_not_be_called(tmp_path, number, said):
     talk = Talk(tmp_path, _wants("example sports centre"), number=number)
     assert talk.says("Call them for me") == (
-        f"Example Sports Centre in Sunderland is on {said}. I can't call that one, {DIAL_IT}")
+        f"Example Sports Centre in Leeds is on {said}. I can't call that one, {DIAL_IT}")
     assert not talk.listens
 
 

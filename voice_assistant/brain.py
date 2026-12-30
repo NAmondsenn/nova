@@ -2411,12 +2411,25 @@ class Brain:
             away from home, where the house's satellites can't hear it and others may want them.
         """
         conversing = self.open_conversation.satellite
-        if conversing is None or self.session_for(conversing) is None or self.away(conversing):
+        if conversing is None or self.session_for(conversing) is None:
             return set()
-        area = self._settled_area(conversing)
-        return {session.satellite for session in self.connected_sessions()
-                if session.satellite.name != conversing and not self.away(session.satellite.name)
-                and (area is None or self._settled_area(session.satellite.name) in (None, area))}
+        return {session.satellite for session in self.in_earshot(conversing)}
+
+    def in_earshot(self, name: str) -> List[Session]:
+        """
+        Args:
+            name: A satellite's name.
+
+        Returns:
+            The sessions of the satellites at home which may hear what is said at it, and it what is said at them: every
+            other one but for those known to be in another room. None while it is away from home itself.
+        """
+        if self.away(name):
+            return []
+        area = self._settled_area(name)
+        return [session for session in self.connected_sessions()
+                if session.satellite.name != name and not self.away(session.satellite.name)
+                and (area is None or self._settled_area(session.satellite.name) in (None, area))]
 
     def _settled_area(self, name: str) -> Optional[str]:
         """

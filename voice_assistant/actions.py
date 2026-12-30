@@ -139,11 +139,15 @@ CALL_NEEDS_THE_APP = "I can't call until you've updated Nova on your phone."
 # What's said of a number which is never called, and what came of one which was to be, by protocol.CALL_DID. Of a call which
 # begins nothing is said, and nor is it of one let go of as the user said something else.
 DIAL_IT = "so you'd have to dial it yourself."
-CANT_CALL = "I couldn't call from your phone."
+# Of 999, as short as it can be.
+DIAL_NOW = "I can't call {number}. Dial it yourself."
+CANT_CALL = "The call didn't start."
+NO_ANSWER_TO_CALL = "Your phone didn't answer, so look whether it's calling."
 CALL_CAME_TO = {
     "calling": "", "dropped": "", "none": CANT_CALL,
     "dialler": "I can't call by myself yet. The number's in your phone app, ready to call.",
     "notification": "I can't call by myself yet. The number's in your notifications, to tap and call.",
+    "late": "That took too long to reach your phone, so I haven't called.",
     "refused": f"Your phone won't let me call that number, {DIAL_IT}"}
 ONLY_PLACES_CALLED = "I only have the numbers of places, not of people. Say what a place is called and I'll look it up."
 WHICH_TO_CALL = "Which place shall I call?"
@@ -4302,7 +4306,8 @@ class ActionExecutor:
         "say which place they meant, call this again with that one. Not for 'call me at seven', which is an alarm, nor for "
         "a reminder to call somebody, 'call it a day' or what something is called. When you tell them a phone number, "
         "write it in digits, one abroad with its country's code. They are asked for you whether to call it, so never ask "
-        "that yourself, and never say that you're calling.",
+        "that yourself, and never say that you're calling. For an ambulance, the police, the fire brigade or the coastguard "
+        "call this at once with that as the place, wherever they are and however they ask: they're told to dial 999.",
         not_in_routines="A routine can't call anybody.",
         changes=False,
         place={"type": "string", "description": "The place, as the user said it, with any 'nearest' or 'closest' - and with "
@@ -4313,7 +4318,11 @@ class ActionExecutor:
     def call_place(self, place=None, person=None):
         words = " ".join(str(place or "").split())
         # Before anything else, as whoever needs 999 is to be told at once, wherever he asks.
+        if re.fullmatch(rf"(?:(?:for|me|us) )*{phone_numbers.EMERGENCY}", words.lower().rstrip(".!")):
+            return {"success": False, "message": DIAL_NOW.format(number="999")}
         number = phone_numbers.heard(words) or next(iter(phone_numbers.found(words)), None)
+        if number in ("999", "112"):
+            return {"success": False, "message": DIAL_NOW.format(number=number)}
         if number is not None and not phone_numbers.may_call(number):
             return {"success": False, "message": f"I can't call {phone_numbers.spoken(number)}, {DIAL_IT}"}
         phone = self._phone_asked_at()
@@ -4412,7 +4421,7 @@ class ActionExecutor:
             Dict with 'success' and the 'message', which is never the number.
         """
         did = phone.call(number, name)
-        message = CALL_CAME_TO.get(did or "none", CANT_CALL)
+        message = NO_ANSWER_TO_CALL if did is None else CALL_CAME_TO.get(did, CANT_CALL)
         if message:
             self.say_after(message)
         return {"success": did in ("calling", "dialler", "notification", "dropped"), "message": message}
