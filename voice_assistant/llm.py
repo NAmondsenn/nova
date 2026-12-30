@@ -27,7 +27,8 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 import anthropic
 from anthropic import Anthropic
-from voice_assistant.actions import LET_ME_CHECK, LET_ME_THINK, Action, ActionExecutor, bare_acknowledgement, said_in
+from voice_assistant.actions import (CALL_ASKERS, LET_ME_CHECK, LET_ME_THINK, NOBODY_CALLED, Action, ActionExecutor,
+                                     bare_acknowledgement, said_in)
 from voice_assistant.clock import spoken_clock_time
 from voice_assistant.downloads import OFFERS
 from voice_assistant.intents import not_a_list, points_back
@@ -175,6 +176,10 @@ NEWS_SEARCH_PROMPT = (
 # but it's done and said to be before its own words are, so Claude neither calls it again nor speaks of it.
 HELD = "The user has already been told that this is done."
 
+# But for call_place, which only finds a number and asks. Told that it was done, Claude said that it had put the call through.
+CALL_HELD = (f"{NOBODY_CALLED} What this finds is said for you after your words. So answer only what else they asked, and say "
+             "nothing of a call.")
+
 # But for what would use the answer before this one, as Claude called it without the words - see
 # ActionExecutor.last_answer_tools. It isn't held. That answer may be the one the user meant all the same: "send that to
 # my phone, and is the lamp on?"
@@ -237,6 +242,22 @@ NOTHING_CALLED = (
     "can't. If it was done in an earlier turn, say that it already was. Don't mention this check.]")
 # And what is said if it says so again.
 NOT_DONE = "Sorry, I can't do that myself, so it hasn't been done."
+
+# The same of a call, which no tool of Claude's ever makes: only a yes to Nova's own question does.
+_CALLS = (r"(?:(?:{0}) (?!you\b|it\b|that\b|(?:the|your|a|this) (?:\w+ )?(?:playlist|list|note|plan|event|reminder|timer|alarm|file)\b)"
+          r"|(?:{0})(?=$|[.,!])|(?:{1}) (?:(?:you|them|it|the call|that call|your call|a call) )?through\b|(?:{2}) (?:the|a|your|that) call\b)")
+_CALL_LATER = _CALLS.format("call|ring|phone|dial", "put", "place|make")
+_CALL_NOW = _CALLS.format("calling|ringing|phoning|diall?ing", "putting", "placing|making")
+_CALL_MADE = _CALLS.format("called|rung|rang|phoned|diall?ed", "put", "placed|made")
+SAYS_CALLED = re.compile(
+    rf"\b(?:i'll|i will|i shall|let me|(?:i'm|i am) (?:going to|gonna)) {_SO}{_CALL_LATER}|\b(?:i'm|i am) {_SO}{_CALL_NOW}|"
+    rf"\b(?:i've|i have|i) {_SO}{_CALL_MADE}|^{_SO}{_CALL_NOW}(?!.*\b(?:costs?|is|isn't|may|might|can|will|won't|would|needs?|takes?)\b)|"
+    r"\b(?:the|your) call(?:'s| is| has)(?: now| just| been| being)* (?:going |put )?(?:through|placed|made|connect(?:ed|ing))\b")
+CALLED_NOBODY = (
+    f"[Nova's own check, not the user: you said that somebody is or will be called. That isn't so. {NOBODY_CALLED} If they want "
+    "a place called, call call_place, which has Nova ask them. Else answer the user again without saying so. If your history "
+    "has Nova's own \"Calling ...\" for it in an earlier turn, say that it was then. Don't mention this check.]")
+NOT_CALLED = "I haven't called anybody. Say who, and I'll look the number up."
 
 # And after either, the names of what runs in the home, if Home Assistant has any. Speech-to-text takes no hints of such
 # names, so "start the jelly bean again" may be meant for Jellyfin, and would be said back and handed over as it was heard.
@@ -328,6 +349,9 @@ PLAN_BEING_WRITTEN = (
 )
 
 
+_SENTENCES = re.compile(r"(?<=[.!?])\s+")
+
+
 def claims_done(words: str, knows: bool = False) -> bool:
     """
     Whether Claude's words say that something was passed on, handed over, noted down, added, booked, sent or reported, or
@@ -355,6 +379,29 @@ def claims_done(words: str, knows: bool = False) -> bool:
                 and not WAITS_AFTER.search(said[claim.end():])):
             return True
     return False
+
+
+def _says_called(sentence: str) -> bool:
+    """Whether one sentence says that somebody is called, or will be, by Nova - as claims_call."""
+    plain = re.sub(r"[\"\u201c][^\"\u201d]*[\"\u201d]", "", sentence.replace("\u2019", "'")).casefold().strip()
+    if plain.endswith("?") or DONE_BEFORE.search(plain):
+        return False
+    said = OPENS_WITH.sub("", plain)
+    claim = SAYS_CALLED.search(said)
+    return bool(claim) and not WAITS_BEFORE.search(said[:claim.start()]) and not WAITS_AFTER.search(said[claim.end():])
+
+
+def claims_call(words: str) -> bool:
+    """
+    Whether Claude's words say that somebody has been called, is being, or will be: "I've put through the call", "calling them
+    now". Never true, as Claude calls nobody. True words about calling aren't meant: "you can call them on ...".
+    """
+    return any(map(_says_called, _SENTENCES.split(words.strip())))
+
+
+def _without_call_claims(words: str) -> str:
+    """Claude's words without the sentences which claim that, for those beside a call_place, which says what is so itself."""
+    return " ".join(each for each in _SENTENCES.split(words.strip()) if not _says_called(each)) or "Okay."
 
 
 class NoSites(Exception):
@@ -1377,7 +1424,7 @@ class LLMHandler:
                     logger.warning(f"Claude gave no reply (stop_reason={stop_reason})")
             elif self._only_claims(turn, response, uses):
                 logger.warning("Claude still said that something is or will be done and called nothing, so it isn't said")
-                response_text = NOT_DONE
+                response_text = NOT_CALLED if claims_call(words) else NOT_DONE
             elif stop_reason == "max_tokens":
                 logger.warning("Claude's reply was cut off by max_tokens, so it may end mid-sentence")
 
@@ -1389,6 +1436,8 @@ class LLMHandler:
             # Read before this exchange is in the history. That keeps Claude's own calls, as it made them: the
             # answer it's shown to one which was only offered is the question.
             asked_for = turn.held + called_last
+            if any(action.tool in CALL_ASKERS for action in asked_for) and claims_call(response_text):
+                response_text = words = _without_call_claims(response_text)
             actions = self._only_as_asked(text, asked_for, turn.heard_from_outside)
             if turn.asked_to_know and words and not bare_acknowledgement(words):
                 actions = [self._with_the_answer(action, words) for action in actions]
@@ -1457,16 +1506,23 @@ class LLMHandler:
                 or bool(called and self._waiting_search(response)))
 
     def _only_claims(self, turn: Turn, response, uses: Sequence) -> bool:
-        """Whether a response says that something is or will be done, with nothing called this turn which could do it."""
-        return (not uses and not turn.held and getattr(response, "stop_reason", None) == "end_turn"
-                and claims_done(self._words(response), turn.knows))
+        """
+        Whether a response says that something is or will be done, with nothing called this turn which could do it - or that
+        somebody is called, which nothing Claude calls does. Beside a call_place that is only left out: see process_query.
+        """
+        if uses or getattr(response, "stop_reason", None) != "end_turn":
+            return False
+        words = self._words(response) or ""
+        return (not turn.held and claims_done(words, turn.knows)
+                or claims_call(words) and not any(action.tool in CALL_ASKERS for action in turn.held))
 
     def _told_nothing_called(self, turn: Turn, request: Dict, response) -> Dict:
         """The request to make next for one which only claims: the same, with its answer and what's wrong with that."""
         turn.checked = turn.may_call = True
         request = {name: value for name, value in request.items() if name != "tool_choice"}
         request["messages"] = request["messages"] + [{"role": "assistant", "content": response.content},
-                                                     {"role": "user", "content": NOTHING_CALLED}]
+                                                     {"role": "user", "content": CALLED_NOBODY
+                                                      if claims_call(self._words(response)) else NOTHING_CALLED}]
         return self._as_it_stands(turn, request)
 
     @staticmethod
@@ -1555,7 +1611,8 @@ class LLMHandler:
         held = self._called(turn, [use for use in uses if use not in sent_later])
         answers = []
         for use in uses:
-            answer = {"type": "tool_result", "tool_use_id": use.id, "content": NOT_SENT if use in sent_later else HELD}
+            answer = {"type": "tool_result", "tool_use_id": use.id, "content": NOT_SENT if use in sent_later
+                      else CALL_HELD if use.name in CALL_ASKERS else HELD}
             if use.name == LOOK_UP["name"]:
                 answer.update(search_answer)
                 if not turn.can_look_up:
@@ -1674,7 +1731,7 @@ class LLMHandler:
             system.insert(1, {"type": "text", "text": told})
             # The search goes last, which is where _leave_out_refused finds it.
             tools = [tool for tool in tools if tool["name"] != LOOK_UP["name"]] + [turn.search]
-        if turn.held:
+        if any(action.tool not in CALL_ASKERS for action in turn.held):
             system.append({"type": "text", "text": HELD_PROMPT})
         same = system == request["system"] and tools == request["tools"]
         asked = {**request, "system": system, "tools": tools,

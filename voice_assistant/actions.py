@@ -140,6 +140,9 @@ NOT_FOUND_HERE = "I couldn't tell where you are."
 NUMBER_LASTS = 120
 CALL_ASKED_FOR = 60
 SHALL_I_CALL = "Shall I call them?"
+# The tools which only ask whether to call, and what Claude is given with whatever they say.
+CALL_ASKERS = ("call_place", "call_there")
+NOBODY_CALLED = "Nobody has been called, and you never call anybody: only the user's yes to Nova's own question does."
 CALL_FROM_THE_PHONE = "I can only call when you ask me on your phone."
 CALL_NEEDS_THE_APP = "I can't call until you've updated Nova on your phone."
 # What's said of a number which is never called, and what came of one which was to be, by protocol.CALL_DID. Of a call which

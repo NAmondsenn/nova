@@ -14,6 +14,7 @@ import pytest
 import requests
 
 from tests.test_conversation import FakeLLM, _answer, _conversation
+from tests.test_llm import FakeClient, _reply, _searched, _tool
 from tests.test_journeys import ASDA, BIG, IN_LEEDS, SMALL, ByRoad, Claude, FakePhone, PhoneHome, Search, make
 from voice_assistant import actions as actions_module
 from voice_assistant import conversation as conversation_module
@@ -25,6 +26,7 @@ from voice_assistant.conversation import Said
 from voice_assistant.google_places import Found
 from voice_assistant.intents import LocalIntents
 from voice_assistant.journeys import JOURNEY_DEFAULTS
+from voice_assistant.llm import LLMHandler
 from voice_assistant.place_names import Meant
 
 NUMBERS = json.loads((Path(__file__).parent / "fixtures" / "protocol_examples.json").read_text(encoding="utf-8"))["numbers"]
@@ -119,7 +121,7 @@ class Talk:
     """
 
     def __init__(self, tmp_path, *replies, phone=None, number="+44 191 498 0123", claude=None, search=None, home=None, at="phone",
-                 zones=None, **settings):
+                 llm=None, **settings):
         self.phone = Phone() if phone is None else phone
         self.store = ChoiceStore(str(tmp_path / "journeys.json"), JOURNEY_DEFAULTS)
         self.numbers, self.after = [], []
@@ -137,7 +139,7 @@ class Talk:
         journeys.goes_out = lambda satellite: satellite == "phone"
         self.actions = ActionExecutor(satellite=at, journeys=journeys, phone=self.phone if at == "phone" else None,
                                       say_after=self.after.append)
-        self.llm = FakeLLM(*replies)
+        self.llm = llm or FakeLLM(*replies)
         self.conversation = _conversation(
             intents=LocalIntents(satellite=at, goes_places=lambda: at == "phone", number_said=lambda: self.actions.number_waits()),
             llm=self.llm, actions=self.actions, calls=self.actions.number_said, **{"said_last": lambda: self.last, "said_since": lambda at: self.since, **settings})
@@ -833,6 +835,80 @@ def test_a_chain_which_isnt_about_is_no_other_shops_number(tmp_path):
     assert talk.says("Ring the closest Asda.") == "There's none near you." and talk.numbers == []
 
 
+# A question and a call at once, with the real handler and a scripted Claude - after the live try of c137c071
+
+ASKED_BOTH = "Is Example Goals open on New Year's Day, and if not can you ring somewhere else that does five a side?"
+SHUT = "Example Goals is shut on New Year's Day."
+CLAIMED = "Okay, I've put through the call to the five-a-side venue. I haven't been able to confirm the opening hours, though."
+NOBODY = "I haven't called anybody. Say who, and I'll look the number up."
+
+
+def _scripted(tmp_path, *responses, found=True, **kwargs):
+    """A talk with what Claude's API would give, one after another, and whether there is a pitch near him."""
+    llm = LLMHandler(api_key=None, satellite="phone")
+    llm.client = FakeClient(list(responses))
+    near = CENTRE._replace(latitude=55.51, longitude=3.25)
+    return Talk(tmp_path, llm=llm, search=Search([near] if found else []),
+                claude=lambda heard, town, remember: [Meant("five a side pitch", "", "", "kind") for _ in heard], **kwargs)
+
+
+def _calls(**params):
+    return _tool("call_place", use_id="t9", **params)
+
+
+NEAREST = f"The nearest I found is Example Sports Centre on Example Road, {ITS}.{SHALL_I}"
+
+
+@pytest.mark.parametrize("responses", [
+    # Both at once, the search first, or the call only after it.
+    [_reply("", _tool("look_up", use_id="t1"), _calls(place="five a side")), _searched(SHUT)],
+    [_reply("", _tool("look_up", use_id="t1")), _searched(SHUT, _calls(place="five a side"))],
+    [_reply("", _tool("look_up", use_id="t1")), _searched(f"{SHUT} I'll ring somewhere else for you.", _calls(place="five a side"))]])
+def test_a_question_and_a_call_at_once_are_both_answered(tmp_path, responses):
+    talk = _scripted(tmp_path, *responses)
+    assert talk.says(ASKED_BOTH) == f"{SHUT} {NEAREST}" and talk.listens and talk.called == []
+    assert talk.says("Yes.") == "Calling Example Sports Centre." and len(talk.called) == 1
+
+
+def test_an_answer_which_was_only_okay_is_asked_for_once_more(tmp_path):
+    talk = _scripted(tmp_path, _reply("", _tool("look_up", use_id="t1")), _searched("Okay.", _calls(place="five a side")),
+                     _reply("", _tool("look_up", use_id="t2")), _searched(f"{SHUT} Example Park is on {ITS}."), found=False)
+    assert talk.says(ASKED_BOTH) == f"{SHUT} Example Park is on {ITS}.{SHALL_I}"
+
+
+def test_where_none_is_found_both_are_still_said(tmp_path):
+    talk = _scripted(tmp_path, _reply("", _tool("look_up", use_id="t1"), _calls(place="five a side")), _searched(SHUT), found=False)
+    said = talk.says(ASKED_BOTH)
+    assert said.startswith(f"{SHUT} I couldn't find") and not talk.listens
+
+
+def test_claude_never_hears_that_a_call_was_made(tmp_path):
+    talk = _scripted(tmp_path, _reply("", _tool("look_up", use_id="t1"), _calls(place="five a side")), _searched(SHUT), _reply("It's shut."))
+    talk.says(ASKED_BOTH)
+    talk.listens = True
+    talk.says("Which one is that?")
+    during, after = (json.dumps(request["messages"], default=str) for request in talk.llm.client.requests[1:3])
+    for told in (during, after):
+        assert "Nobody has been called" in told and "is done." not in told and "Done." not in told
+    assert "they've already heard so" not in json.dumps(talk.llm.client.requests[1]["system"])
+
+
+@pytest.mark.parametrize("second", ["I haven't called anyone yet. Shall I look one up?", CLAIMED])
+def test_a_call_which_claude_says_it_made_is_never_said(tmp_path, second):
+    talk = _scripted(tmp_path, _reply(CLAIMED), _reply(second))
+    assert talk.says("Yes.") == (NOBODY if second == CLAIMED else second) and talk.called == []
+    assert len(talk.llm.client.requests) == 2 and "put through" not in str(talk.llm.history)
+    assert "nobody has been called" in talk.llm.client.requests[1]["messages"][-1]["content"].lower()
+
+
+def test_of_two_places_each_with_a_number_neither_is_offered(tmp_path):
+    both = f"The Grand is on 0191 498 0999. Shall I call the Station Hotel on {ITS}?"
+    talk = Talk(tmp_path, _looked_up(both), _answer("Right."))
+    assert talk.says("Call the Grand for me") == both
+    assert talk.says("Yes.") == "Right." and talk.called == []
+    assert talk.says("Call them.").endswith("Which one?")
+
+
 # How a place is said
 
 def test_a_long_name_goes_by_his_word_for_it_and_a_station_by_its_whole_name(tmp_path):
@@ -942,10 +1018,10 @@ def test_a_number_only_in_claudes_own_question_is_asked_about_as_ours(tmp_path):
     assert talk.says("Yes.") == "Calling them." and len(talk.called) == 1
 
 
-def test_a_place_found_by_name_is_named_where_other_words_come_after_it(tmp_path):
+def test_the_place_he_wants_called_comes_after_what_else_he_asked(tmp_path):
     talk = Talk(tmp_path, {**_wants("example sports centre"), "response": "Example Goals is shut today.", "answers": True})
     said = talk.says("Call the centre, and is Example Goals open?")
-    assert said == f"Example Sports Centre in Leeds, {ITS}. Example Goals is shut today. Shall I call Example Sports Centre?"
+    assert said == f"Example Goals is shut today. {FOUND}"
     assert talk.says("Yes.") == "Calling Example Sports Centre." and len(talk.called) == 1
 
 

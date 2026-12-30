@@ -23,8 +23,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
-from voice_assistant.actions import (CONVERSATION_ENDED, LEFT_IT, LET_ME_THINK, SHALL_I_CALL, Action, ActionExecutor,
-                                     ActionResult, Choice, WhichOne, confirm)
+from voice_assistant.actions import (CALL_ASKERS, CONVERSATION_ENDED, LEFT_IT, LET_ME_THINK, NOBODY_CALLED, SHALL_I_CALL,
+                                     Action, ActionExecutor, ActionResult, Choice, WhichOne, bare_acknowledgement, confirm)
 from voice_assistant import phone_numbers
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
@@ -811,6 +811,9 @@ class Conversation:
                 action_results = [replace(r, question="", ask_first=None) if _is_call(r.ask_first) else r for r in action_results]
                 sounds, messages = confirm(action_results, self.chime_enabled, fallback=response_text,
                                            answer=response_text if result.get("answers") else None)
+        # A place he wants called comes after whatever else he asked, and what is asked of him last.
+        places = [r.say for action, r in zip(actions, action_results) if action.tool in CALL_ASKERS]
+        messages.sort(key=lambda message: 2 if message.endswith("?") else message in places)
         if action_results:
             response_text = " ".join(messages)
         after = [r.after_said for r in action_results if r.ok and r.after_said and not r.if_heard]
@@ -991,8 +994,9 @@ class Conversation:
             return bool(some) and all(each.look_further for each in some)
 
         def without(answer: Dict, some: List[ActionResult]) -> List[ActionResult]:
-            # Claude has told him by itself, so that nothing was found isn't said after it.
-            return [replace(each, say="") if each.look_further else each for each in some] if answer.get("answers") else some
+            # Claude has told him of one by itself, so that none was found isn't said after it.
+            has_one = answer.get("answers") and phone_numbers.found(answer.get("response") or "")
+            return [replace(each, say="") if each.look_further else each for each in some] if has_one else some
 
         def lost(answer: Dict) -> bool:
             return KNOWS_NOT_WHERE.search((answer.get("response") or "").replace("\u2019", "'")) is not None
@@ -1001,7 +1005,8 @@ class Conversation:
                 and WANTS_NUMBER.search(text) is not None and self.actions.asked_aloud())
         if near and not actions and lost(result) and self.llm.history:
             note = ASK_CALL_PLACE
-        elif nothing_found(action_results) and not result.get("answers") and len(actions) == 1 and self.llm.history:
+        elif (nothing_found(action_results) and len(actions) == 1 and self.llm.history
+              and (not result.get("answers") or bare_acknowledgement(result["response"]))):
             note = LOOK_FURTHER.format(place=actions[0].params.get("place") or "", said=action_results[0].say)
         else:
             return result, actions, without(result, action_results)
@@ -1356,8 +1361,10 @@ def _claudes_question(reply: str) -> Tuple[str, str]:
     Station Hotel on 0191 498 0123 instead?" One which could be about more than that number is left in, as any other question.
     """
     without = CLAUDE_ASKS.sub("", reply)
-    if without == reply or phone_numbers.found(without):
-        return without, ""
+    numbers = phone_numbers.found(without)
+    if without == reply or numbers:
+        # One place's number, and a question about another's, are both said, so that "call them" asks which.
+        return (without if phone_numbers.found(reply) == numbers else reply), ""
     question = re.split(r"(?<=[.!?])\s+", reply.strip())[-1]
     if len(phone_numbers.found(question)) != 1 or re.search(r"\b(?:and(?! shall| should| can)|or)\b", question, re.IGNORECASE):
         return reply, ""
@@ -1572,11 +1579,14 @@ def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, 
 def _tool_answers(actions: List[Action], results: List[ActionResult]) -> List[str]:
     """
     What Claude's history has as each action's answer, in the order they ran - what it
-    said, or a private answer's stand-in.
+    said, or a private answer's stand-in. One which asks whether to call has with it that nobody
+    was called: with nothing but its words there, Claude took the call for made.
 
     Args:
         actions: The actions the turn ran.
         results: What each said, in the same order.
     """
     stand_ins = _stand_ins(actions, results)
-    return [stand_ins.get(index, f"{result.say} {result.question}".strip()) for index, result in enumerate(results)]
+    return [stand_ins.get(index, f"{result.say} {result.question}".strip())
+            + (f" ({NOBODY_CALLED})" if action.tool in CALL_ASKERS else "")
+            for index, (action, result) in enumerate(zip(actions, results))]
