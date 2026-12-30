@@ -359,7 +359,8 @@ class Player(
             wantAccess()
             return cannot("not_allowed")
         }
-        // It pauses whatever the one before still brings.
+        // It pauses whatever the one before still brings, until its own song has come. That may then begin once more by it.
+        val twice = (starting ?: after)?.mayLand == true
         starting?.let { it.end(done(it.id, "dropped")) }
         letBe()
         val song = Song(title, said.text("artist"), said.text("album"), said.number("duration")?.toLong()?.takeIf { it > 0 })
@@ -367,7 +368,7 @@ class Player(
         val still = fields.opt("still") == true
         val age = if (still) 0L else (fields.number("age")?.toLong() ?: 0L).coerceAtLeast(0)
         val at = fields.number("at")?.let { it.toLong() + age }
-        starting = Start(id, playlist, song, at, still, answer).also { it.begin() }
+        starting = Start(id, playlist, song, at, still, twice, answer).also { it.begin() }
     }
 
     /** Nothing is looked at any more for the last playlist's sake. */
@@ -378,7 +379,8 @@ class Player(
 
     /**
      * A playlist which begins with [song], [at] so many milliseconds in it as the message came, or from its start for null.
-     * Where it comes from the song plays on meanwhile, unless it stands [still] there.
+     * Where it comes from the song plays on meanwhile, unless it stands [still] there. [twice] is that the
+     * one before may still begin as well.
      *
      * It is told to play only once it has been told to be quiet, so that nothing of what it had last is heard, and again as
      * long as the song hasn't come, as it may not have the playlist yet. Whatever else it plays by then is paused at once. Once
@@ -389,7 +391,7 @@ class Player(
      */
     private inner class Start(
         val id: String, private val playlist: String, private val song: Song, private val at: Long?,
-        private val still: Boolean, private val answer: (String, Map<String, Any?>) -> Unit,
+        private val still: Boolean, private val twice: Boolean, private val answer: (String, Map<String, Any?>) -> Unit,
     ) {
         private val began = running()
         private var letGo: () -> Unit = {}
@@ -425,6 +427,9 @@ class Player(
 
         // Whether Nova has taken the sound since it began. To play then would be over what the user says, or she does.
         var cutIn = false
+
+        /** Whether it may still begin by what it was told. */
+        val mayLand get() = starts > 0 && running() < sent + LANDS
 
         private val gone get() = running() - began
         private fun shown() = players.all().firstOrNull { it.app == SYMFONIUM }
@@ -534,7 +539,8 @@ class Player(
             // One which stood still goes on only from when it was sought.
             val playedOn: Long = if (!still) gone else if (seeks > 0) running() - sought else 0L
             val to = at?.let { it + playedOn }?.let { if (length != null) it.coerceAtMost(length - LEFT) else it }?.coerceAtLeast(0) ?: return true
-            if (abs(shown.position - to) <= NEAR) return true
+            // A song which has only just begun may be shown where it was last, so paused music is always sought.
+            if (abs(shown.position - to) <= NEAR && !(still && seeks == 0)) return true
             if (seeks > 0 && running() - sought < SEEKING) return false
             // It plays, and twice is enough to be told.
             if (seeks == 2) return true
@@ -548,7 +554,7 @@ class Player(
             last = SYMFONIUM
             end(done(id, null) + ("position" to shown.position))
             settled = true
-            if (starts > 1) keepOn(shown)
+            if (starts > 1 || twice) keepOn(shown)
         }
 
         private fun giveUp(problem: String) {
