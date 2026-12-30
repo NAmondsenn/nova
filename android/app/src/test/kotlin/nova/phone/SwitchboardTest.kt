@@ -2540,4 +2540,41 @@ class SwitchboardTest {
         assertEquals(3, ear.opened)
         assertNull(ear.open)
     }
+
+    @Test fun `in a conversation a tap meant to stop her opens nothing for a second after her last word`() {
+        begin()
+        var opened = 0
+        fun tapOver() {
+            switchboard.tapOver { opened++ }
+            pass()
+        }
+        converse()
+        brainReplies()
+        voice.finish()
+        pass(500)
+        // The microphone has been open all along, so the glow has her listen from her last word on.
+        val before = line.sent.size
+        tapOver()
+        assertEquals("It would open Nova over the map", 0, opened)
+        assertEquals("She listens on", Face.LISTENING, switchboard.look.face)
+        assertNotNull(ear.open)
+        assertEquals("The brain hears nothing of it", before, line.sent.size)
+        pass(1000)
+        tapOver()
+        assertEquals("He means her screen by then", 1, opened)
+        // What she says next within that second is stopped by a tap as ever.
+        brainReplies()
+        voice.finish()
+        pass(300)
+        brainReplies()
+        assertFalse("cut_in" in line.types())
+        tapOver()
+        assertEquals(1, opened)
+        assertTrue("cut_in" in line.types())
+        assertFalse(voice.heard.containsValue("Nova's voice"))
+        // One tap too many, straight after that, is no wish for her screen either.
+        tapOver()
+        assertEquals(1, opened)
+        assertNotNull(ear.open)
+    }
 }
