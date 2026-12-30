@@ -138,11 +138,11 @@ In [hands-free](#hands-free) all of this works by voice, and Android asks you no
 
 This needs version 8 or later of Nova's app.
 
-- **When Nova says a phone number here, she asks "Shall I call them?"** Say "yes" or "call them", and she says who she is calling and calls. "No", or anything else, calls nothing. She always asks first, and there is no setting for that. In the car, or in a conversation, it has to be a clear yes: to a "yeah" she says "Say yes and I'll call them."
+- **When Nova says a phone number here, she asks "Shall I call them?"** Say "yes" or "call them", and she says who she is calling and calls. "No", or anything else, calls nothing. She always asks first, and there is no setting for that. In the car, or in a conversation, it has to be a clear yes, or words which name the call, such as "yeah, give them a ring": to "yeah" alone she says "Say yes and I'll call them." If anything else is said or rings after the question, say "call them".
 - **"Call the Grand Hotel"**, "ring the nearest garage": Nova looks the number up, says which place it is and in which town, and asks. This needs [a Google Places key](../calendar-and-journeys.md#a-google-places-key). If it is the wrong place, say which you meant.
 - **"Call them"**, within two minutes of a number she said, asks about that one. If she said two, she asks which.
 - **Say "Hey Nova, stop"** over "Calling ...", or tap the orb, and nothing is called.
-- **Some numbers Nova never calls**: 999, 112, 111, 101 and other short ones, premium and other dear ones (09, 087, 084, 070, 118), and numbers abroad. She says the number, and you dial it yourself. **In an emergency dial 999 yourself**, on the phone's own keypad.
+- **Some numbers Nova never calls**: 999, 112, 111, 101 and other short ones, premium and other dear ones (09, 087, 084, 070, 118), and numbers abroad. So are those of Jersey, Guernsey and the Isle of Man. She says the number, and you dial it yourself. **In an emergency dial 999 yourself**, on the phone's own keypad.
 - **People by name** she can't call, as Nova has no contacts.
 
 The first time, Android asks whether Nova may make phone calls. Allow it within 20 seconds and the call begins. Otherwise, and on a drive before you have allowed it, the number is in your phone app or among your notifications, to be pressed. So allow it once with hands-free off before you count on it in the car. While you are on the phone Nova hears nothing, and she goes on after it.
