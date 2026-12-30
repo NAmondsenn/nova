@@ -192,11 +192,11 @@ class GlowingTest {
         assertNothing()
     }
 
-    @Test fun `with no word from Talk it is gone after thirty seconds, whatever she did`() {
-        for (face in listOf(Face.LISTENING, Face.THINKING, Face.SPEAKING)) {
+    @Test fun `with no word from Talk it is gone after thirty seconds, and after two minutes if she thinks`() {
+        for ((face, limit) in listOf(Face.LISTENING to 30_000L, Face.THINKING to 120_000L, Face.SPEAKING to 30_000L)) {
             say(face)
             answers = false
-            pass(29_999)
+            pass(limit - 1)
             assertEquals(face, pane.face)
             pass(1)
             assertNull(pane.face)
@@ -211,7 +211,10 @@ class GlowingTest {
 
     @Test fun `what she thinks about for too long doesn't keep it, and her answer brings it back`() {
         say(Face.THINKING)
-        pass(30_000)
+        // He may wonder by then whether she is still there.
+        pass(119_999)
+        assertEquals(Face.THINKING, pane.face)
+        pass(1)
         assertNull(pane.face)
         say(Face.SPEAKING)
         assertEquals(Face.SPEAKING, pane.face)

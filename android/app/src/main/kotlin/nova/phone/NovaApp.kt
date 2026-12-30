@@ -74,6 +74,15 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
+ * How many screens of one kind can be seen, which Android's words of each starting and stopping come to. [changed] is told
+ * as the first of them is there, and once none is.
+ */
+internal class Screens(private val changed: (Boolean) -> Unit) {
+    fun started() = changed(true)
+    fun stopped() = changed(false)
+}
+
+/**
  * The app itself, which Android starts before any part of it, and also when only an alarm has gone off.
  *
  * That may be before the phone's first unlock since it was turned on. Until then nothing in [getFilesDir]

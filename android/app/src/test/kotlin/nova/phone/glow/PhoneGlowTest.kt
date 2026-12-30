@@ -14,6 +14,7 @@ import android.view.ViewManager
 import android.view.WindowInsets
 import android.view.WindowManager.LayoutParams
 import android.widget.Button
+import nova.phone.screen.OrbMath
 import nova.phone.talk.Face
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +28,8 @@ import org.robolectric.annotation.GraphicsMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /** The glow's windows as Android is given them, and what is drawn in them, on a phone the size of a Galaxy S25 Ultra. */
@@ -70,7 +73,8 @@ class PhoneGlowTest {
         assertEquals(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, place.gravity)
         assertEquals(LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS, place.layoutInDisplayCutoutMode)
         assertEquals(0, place.fitInsetsTypes)
-        assertTrue("${place.width}", place.width in (96 * density).toInt()..(120 * density).toInt())
+        // No more of the map than that is kept from him.
+        assertEquals(96 * density, place.width.toFloat(), 1f)
         assertEquals(place.width, place.height)
         // The picture has its middle 141 dp from the bottom.
         assertEquals(141 * density, place.y + place.height / 2f, 1f)
@@ -143,7 +147,39 @@ class PhoneGlowTest {
         assertFalse(windows.there[0].isClickable)
     }
 
+    @Test fun `a tap while it goes does nothing, and one after it has come back counts`() {
+        pane.show(Face.SPEAKING)
+        val orb = windows.there[1]
+        pane.fade()
+        orb.performClick()
+        assertEquals("It would open Nova over the map", 0, taps)
+        pane.show(Face.LISTENING)
+        orb.performClick()
+        assertEquals(1, taps)
+    }
+
     // What is drawn
+
+    @Test fun `the edge breathes in steps too small to see, and isn't drawn afresh for each frame of the orb's`() {
+        for (face in listOf(Face.LISTENING, Face.THINKING, Face.SPEAKING)) {
+            val orb = OrbMath()
+            orb.settle(face)
+            var last = strengthFor(face, orb.breath)
+            var (changes, least, most) = Triple(0, last, last)
+            // Half a minute, 60 times a second.
+            repeat(30 * 60) {
+                orb.move(face, 1 / 60.0)
+                val now = strengthFor(face, orb.breath)
+                assertTrue("$face: from $last to $now", abs(now - last) < 0.06f)
+                if (now != last) changes++
+                least = min(least, now)
+                most = max(most, now)
+                last = now
+            }
+            assertTrue("$face: ${changes / 30f} times a second", changes / 30f <= 21)
+            assertTrue("$face: from $least to $most", least < 0.77f && most > 0.98f)
+        }
+    }
 
     private inner class Drawn(val width: Int, val height: Int, private val bitmap: Bitmap) {
         /** So far across and down in dp or, if less than 0, just as far from the right and the bottom. */

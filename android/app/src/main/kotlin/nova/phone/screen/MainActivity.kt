@@ -62,6 +62,20 @@ private const val ASKED_FOR_GLOW = "asked for glow"
  */
 fun asksForGlow(on: Boolean, asked: Boolean, car: Boolean) = !on && !asked && !car
 
+/**
+ * Shows that question. [answered] keeps that he has answered it, [lead] opens Android's page or says that there is none,
+ * and [goOn] goes on with the drive.
+ */
+internal fun askOfGlow(context: Context, answered: () -> Unit, lead: () -> Boolean, goOn: () -> Unit): AlertDialog {
+    answered()
+    return AlertDialog.Builder(context).setTitle("Let Nova show over your map?")
+        .setMessage("A glow round the screen then shows when she listens, thinks or speaks, whichever app you're in. " +
+            "Android calls it appearing on top.")
+        .setPositiveButton("Open settings") { _, _ -> if (!lead()) goOn() }
+        .setNegativeButton("Not now") { _, _ -> goOn() }
+        .show()
+}
+
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {
     /** Android is to ask for what isn't allowed yet. */
@@ -224,18 +238,9 @@ class MainActivity : Activity() {
      * to the button: he may be away for any time, and a drive which then began by itself would open the microphone.
      */
     private fun askForGlow() {
-        getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_FOR_GLOW, true).apply()
-        question = AlertDialog.Builder(this).setTitle("Let Nova show over your map?")
-            .setMessage("A glow round the screen then shows when she listens, thinks or speaks, whichever app you're in. " +
-                "Android calls it appearing on top.")
-            .setPositiveButton("Open settings") { _, _ ->
-                if (!lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on. Then go back and press Hands-free mode.")) {
-                    startDriving(answered = false)
-                }
-            }
-            .setNegativeButton("Not now") { _, _ -> startDriving(answered = false) }
-            .setOnDismissListener { question = null }
-            .show()
+        question = askOfGlow(this, answered = { getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_FOR_GLOW, true).apply() },
+            lead = { lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on. Then go back and press Hands-free mode.") },
+            goOn = { startDriving(answered = false) }).apply { setOnDismissListener { question = null } }
     }
 
     private fun openDrive() = startActivity(driveScreen(this))

@@ -82,6 +82,9 @@ private val STYLES = mapOf(
     Face.SPEAKING to Style(0xE6F0D7FF.toInt(), Shade(96f, 22f, 0x805A50FF.toInt()), Shade(34f, 8f, 0xD9BE64FF.toInt())),
 )
 
+/** How strong the edge is drawn for a [face], with so much of the orb's [breath]. */
+internal fun strengthFor(face: Face, breath: Float) = (breath * STEPS).roundToInt() / STEPS
+
 /**
  * All of the large window, which is as large as the screen and takes no touch: a soft dark patch, the glow round the edge
  * over that, and the orb without its white core, which is in its own window ([OrbButton]). It breathes as the orb does.
@@ -90,7 +93,7 @@ class GlowView(context: Context) : ViewGroup(context) {
     private val edge = Edge(context)
     private val orb = OrbView(context, 0 until CORE).apply {
         // Only how strong the edge is changes with each frame, for which Android draws nothing of it anew.
-        onBreath = { edge.alpha = (it * STEPS).roundToInt() / STEPS }
+        onBreath = { edge.alpha = strengthFor(face, it) }
     }
     private val patch = Paint(Paint.DITHER_FLAG).apply {
         shader = RadialGradient(0f, 0f, px(PATCH_WIDE).toFloat(), intArrayOf(0xC6060610.toInt(), 0x60060610, 0x00060610),

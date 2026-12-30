@@ -2508,4 +2508,29 @@ class SwitchboardTest {
         assertEquals(before, ear.opened)
         assertEquals(2, opened)
     }
+
+    @Test fun `a tap just as she has finished speaking has her listen, and opens nothing over the map`() {
+        begin()
+        var opened = 0
+        fun tapOver() {
+            switchboard.tapOver { opened++ }
+            pass()
+        }
+        tap()
+        say("stop_listening")
+        brainReplies()
+        // The brain has yet to end the turn, and the glow still has her speak.
+        voice.finish()
+        pass()
+        tapOver()
+        assertEquals(0, opened)
+        assertEquals(2, ear.opened)
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        // Once the turn is over the glow is on its way out, or the tap was on its way as it ended.
+        say("stop_listening")
+        say("allow", "kind" to "reply")
+        tapOver()
+        assertEquals(0, opened)
+        assertEquals(2, ear.opened)
+    }
 }
