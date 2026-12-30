@@ -2532,5 +2532,12 @@ class SwitchboardTest {
         tapOver()
         assertEquals(0, opened)
         assertEquals(2, ear.opened)
+        // So it is with one which was on its way as the link was lost.
+        tap()
+        lose()
+        tapOver()
+        assertEquals(0, opened)
+        assertEquals(3, ear.opened)
+        assertNull(ear.open)
     }
 }
