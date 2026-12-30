@@ -53,6 +53,36 @@ private const val ASKED_OF_PLAYERS = "asked of players"
  */
 fun asksForPlayers(wants: Boolean, on: Boolean, quiet: Boolean, answered: Boolean, car: Boolean) = wants && !on && quiet && !answered && !car
 
+/**
+ * Keeps a question to once each time the app is opened. To go to the page of Android's which it [led] to and come back isn't
+ * to open the app anew.
+ */
+class OnceAnOpening {
+    var asked = false
+    private var away = false
+
+    fun led() {
+        away = true
+    }
+
+    /** The app is no longer seen. */
+    fun left() {}
+}
+
+/**
+ * Shows that question. [notNow] keeps that he doesn't want to be asked, and [lead] opens Android's page.
+ */
+internal fun askOfPlayers(context: Context, notNow: () -> Unit, lead: () -> Unit): AlertDialog =
+    AlertDialog.Builder(context).setTitle("Let Nova see what's playing?")
+        .setMessage("Then she can move your music to and from this phone. Android calls it notification access. " +
+            "Nova reads none of your notifications.")
+        .setPositiveButton("Open settings") { _, _ ->
+            notNow()
+            lead()
+        }
+        .setNegativeButton("Not now") { _, _ -> notNow() }
+        .show()
+
 /** Under which it keeps that the user has answered whether Nova may appear on top for the glow, which is asked until then. */
 private const val ASKED_FOR_GLOW = "asked for glow"
 
