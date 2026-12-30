@@ -33,6 +33,7 @@ Do these on the phone.
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car, and to know when your car is there. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. Hands-free doesn't start. |
 | Location | To work out a journey from where you are. Asked only as [the first one](#journeys) needs it. | Journeys start from where Home Assistant has you. |
 | Appearing on top | To open Waze or Maps for you with another app in front. Shown once, the next time you open Nova after she couldn't. | It waits in a notification to be tapped. |
+| Notification access | To see what plays on the phone, so that Nova can move your music to and from it. Android gives that away only together with your notifications, and Nova reads none of them. Nova asks once, the first time music on the phone is spoken of, and never in hands-free. | Nova can't see what plays there or start a playlist. "Pause" and "skip" still work, for whichever app has the buttons. |
 | Notifications | To show Stop while you talk, Stop and Snooze while something rings, and End hands-free while that is on. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
 | Full screen notifications | To light the screen up with Snooze and Stop when something rings and the phone is locked. | A timer still rings, with a notification alone. |
 
@@ -286,6 +287,7 @@ Android usually lets one app hear at a time, and gives another only silence. To 
 - **"Nova doesn't know this phone. Add it again in settings."** Press the gear, then the button at the top of the page.
 - **"This Nova has no address for its app."** The `repository` setting on the brain is not a web address: see [Settings reference](../configuration.md).
 - **Something on the hands-free screen says that all is not well.** [Troubleshooting](../troubleshooting.md#hands-free) has each line.
+- **"Restricted setting", or Nova's switch for notification access is grey.** Android does that to any app which was installed from a file. Press the switch once, so that Android says so. Then open the phone's Settings, Apps, Nova, press the three dots at the top, and "Allow restricted settings". Go back and press the switch again. If you said "Not now" to Nova's question, the switch is in the phone's Settings: search for "notification access".
 - **Android won't install it.** On a Samsung phone, switch Auto Blocker off, as in step 2, and open the file again. If that isn't it, the phone has an Android older than 15, or another kind of processor.
 
 ## A second phone
@@ -332,4 +334,4 @@ The phone's row on the settings page, under Updates, says the same: "New app to 
 - **A phone knows whether it is at home** by the network it is on. Home is the brain's own network, unless you set "Home network, for telling when a computer is away", under Satellites. The phone works this out itself, without its position.
 - **Whoever talks first hears the daily article.** Nova doesn't tell people apart. If somebody else talks to Nova first that day, it is said to them.
 - **Whoever has your phone unlocked can talk to Nova**, as at any satellite. In the car anyone in it can, with the phone locked too. Big actions can ask for your fingerprint first: see [Notifications and approvals](../notifications-and-approvals.md#approvals).
-- **What the phone sends and keeps** is on [the privacy page](../privacy.md#on-an-android-phone). Why it works this way is in decisions [0054](../decisions/0054-nova-on-the-phone.md) and, for hands-free, [0057](../decisions/0057-driving-mode.md).
+- **What the phone sends and keeps** is on [the privacy page](../privacy.md#on-an-android-phone). Why it works this way is in decisions [0054](../decisions/0054-nova-on-the-phone.md), for hands-free [0057](../decisions/0057-driving-mode.md) and for the music [0059](../decisions/0059-music-on-the-phone.md).

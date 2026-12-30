@@ -1,0 +1,32 @@
+# 0059: Music on the phone
+
+30 December 2026 · Status: Being built (the phone's side is there, the brain's isn't yet) · Agreed with the user in chat
+
+**Context.** The user plays music on his phone with Symfonium, from his own Navidrome server, mostly playlists on shuffle. He wants to move what plays between the phone and his PC, his Mac and the Raspberry Pi, with the same song at the same second, as he already can between those ([0032](0032-music-that-moves-and-notes-on-the-computer.md)). He keeps Symfonium: Nova gets no player of her own on the phone.
+
+A try on his phone showed what Symfonium 16 does. Its media session gives the song and the place in it, and takes play, pause, skip and seek. It doesn't show its queue. By its own API it can be told to fetch its playlists and to play one by name, and it never answers. With the app closed, Android didn't let it begin to play for that alone.
+
+**Decision.**
+
+1. **The phone sees what plays by Android's notification access.** Android has no other way for an app to see another's player. The part of the app which has the access reads no notification: it is empty, the manifest has Android neither start it nor give it any kind of them, and a test holds it to that. The user is asked once, the first time music on the phone is spoken of, with the app in front and never on a drive: Nova says why, and then Android's own page opens. Without it `player` says only that, and play, pause and skip go as presses of a media button.
+2. **Nothing is watched until the brain asks**, on each connection anew, nor after the link is gone. From then on the phone says each change once, with the place in the song. So a brain from before this is never told what he listens to. Titles go to his own brain alone and are in no log, there or on the phone.
+3. **Whichever app plays is the player**, or else the last which did. Skip, pause and the like are for that one, a podcast app too. Only Symfonium is started with a playlist.
+4. **Music which is only paused as Nova has the sound still counts as playing** (`hushed`). Or "move this to my PC", said at the phone, would find nothing playing.
+5. **Symfonium is woken without a sound.** Android lets an app begin to play from the background if one which may do so itself holds on to a part of it. So Nova holds on to the part by which a car looks through Symfonium's music, for as long as the playlist takes to begin. Any word to a session, a pause as well, gives the same leave for ten seconds, and a pause is what it is told first. Neither plays anything. Only if nothing has played after two tries is play pressed, as was seen to work, and what it had last is then paused within a tenth of a second.
+6. **Only what the session shows counts.** The song has to be the one which was asked for, by its title and length, and to be seen moving. Then it is sought to where it has got to by now elsewhere, with the time since the brain asked added. Another song which plays meanwhile is paused at once, and the playlist asked for again every two seconds, as the player may still be fetching it. After 12 seconds it is given up, the player left paused, and the brain told why. For 10 seconds more the song is paused if it begins all the same, as the music goes on where it was.
+7. **The volume is never touched.** A crash in the middle of it would leave the phone silent.
+
+**Rejected.**
+
+- *Pressing play to wake it, and pausing.* It is what was tried and works, but plays up to a second of the last song each time.
+- *Holding the sound while it wakes.* An app which begins to play asks for the sound for good, and gets it whoever holds it.
+- *Turning the music down meanwhile*: see 7.
+- *Going by Navidrome's word of what plays.* It names the song but not the second, and knows nothing of other apps.
+
+**The designer's calls, not the user's.** All the times above. That his question about the access isn't asked again after "Not now". That a pause or another request in the middle of it drops a playlist which is just beginning. That Symfonium is told to fetch from its first five servers, as it alone shows the user which number is his. That it is told not to shuffle, as the song asked for has to come first.
+
+**Known and left.**
+
+- The start of the song is heard for a fifth of a second or so, before it is sought. The device which gives the music plays on until the phone says that it plays, so both are heard for a moment.
+- An app which was closed half a minute ago or less is still linked but may no longer begin to play by itself, nor can it then lend that to Symfonium. If nobody has just spoken to it, a playlist sent to it in that time isn't taken, unless Symfonium's session is gone and the button is its own.
+- An app installed from a file has notification access locked by Android until the user allows "restricted settings" for it: [An Android phone](../install/phone.md#if-something-stops-you) says how.

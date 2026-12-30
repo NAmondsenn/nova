@@ -88,6 +88,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 - [0054](0054-nova-on-the-phone.md): an app for an Android phone, one more satellite, tapped to talk.
 - [0057](0057-driving-mode.md): hands-free, where the phone hears "Hey Nova" in the car and one fingerprint does for all of it.
 - [0058](0058-journeys-from-the-phone.md): a journey from where the phone is, opened in Waze or Google Maps.
+- [0059](0059-music-on-the-phone.md): what plays on the phone, and music moved to and from it.
 
 **The clock**
 
