@@ -263,7 +263,11 @@ class Player(
         val hush = now.app == hushed && now.state != State.PLAYING
         return mapOf("access" to true, "app" to now.app, "symfonium" to (now.app == SYMFONIUM), "title" to tidy(now.title),
             "artist" to tidy(now.artist), "album" to tidy(now.album), "duration" to now.duration, "position" to now.position,
-            "playing" to (now.state == State.PLAYING || hush)) + (if (hush) mapOf("hushed" to true) else emptyMap())
+            "playing" to (now.state == State.PLAYING || hush)) + when {
+                hush -> mapOf("hushed" to true)
+                now.paused != null -> mapOf("paused_for" to now.paused)
+                else -> emptyMap()
+            }
     }
 
     private fun tidy(name: String?) = name?.replace(Regex("""\p{Cntrl}+"""), " ")?.trim()?.take(MOST_NAME)?.ifEmpty { null }
@@ -289,7 +293,9 @@ class Player(
     private fun sayIfNew() {
         val now = fields()
         val before = told
-        if (before != null && now - "position" == before - "position") {
+        // Neither its going on nor its being paused for longer is a change.
+        val goesOn = setOf("position", "paused_for")
+        if (before != null && now - goesOn == before - goesOn) {
             val from = before["position"] as? Long ?: return
             val gone = if (before["playing"] == true && "hushed" !in before) running() - toldAt else 0
             if (abs(now["position"] as Long - from - gone) <= SOUGHT) return

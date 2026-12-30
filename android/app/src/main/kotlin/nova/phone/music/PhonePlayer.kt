@@ -53,7 +53,9 @@ internal fun placeOf(state: PlaybackState?, now: Long): Long {
 }
 
 /** For how long a session has been paused, by when it last said where it is, or null if it isn't or that isn't known. */
-internal fun pausedFor(state: PlaybackState?, now: Long): Long? = null
+internal fun pausedFor(state: PlaybackState?, now: Long): Long? =
+    if (state == null || stateOf(state) != State.PAUSED || state.lastPositionUpdateTime <= 0) null
+    else (now - state.lastPositionUpdateTime).coerceAtLeast(0)
 
 /** What a session's state comes to. */
 internal fun stateOf(state: PlaybackState?): State = when (state?.state) {

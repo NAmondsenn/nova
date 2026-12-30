@@ -1122,6 +1122,8 @@ def test_the_music_on_a_phone_is_read_with_nothing_but_what_it_holds():
     ({"album": "\U0001F468\u200D\U0001F469"}, {"album": "\U0001F468\u200D\U0001F469"}),
     ({"duration": None}, {"duration": None}), ({"duration": 0}, {"duration": None}), ({"duration": True}, {"duration": None}),
     ({"position": -5}, {"position": 0}), ({"position": float("nan")}, {"position": 0}), ({"position": "5"}, {"position": 0}),
+    ({"playing": False, "paused_for": 90000.5}, {"playing": False, "paused_for": 90000}), ({"paused_for": 90000}, {}),
+    ({"playing": False, "paused_for": -1}, {"playing": False}), ({"playing": False, "paused_for": "5"}, {"playing": False}),
     ({"playing": "yes"}, {"playing": False}), ({"symfonium": 1}, {"symfonium": False})])
 def test_what_makes_no_sense_of_a_phones_music_is_not_known(said, taken):
     assert protocol.parse_player({**PLAYER, **said}) == {**PLAYER, "hushed": False, **taken}
