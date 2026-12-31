@@ -515,6 +515,57 @@ class SwitchboardTest {
         assertEquals(1, lines.size)
     }
 
+    @Test fun `a playlist which is just beginning keeps its link until its answer has gone out, and no longer`() {
+        begin()
+        val asked = mutableListOf<(String, Map<String, Any?>) -> Unit>()
+        switchboard.onPlayer = { message, answer -> if (message.type == "player_play") asked += answer }
+        front(false)
+        // The link's time is up in four seconds, and the playlist takes six.
+        pass(AFTER - 4_000)
+        say("player_play", "id" to "player-1")
+        pass(6_000)
+        assertFalse(line.stopped)
+        val old = line
+        sender.held = true
+        asked.single()("player_done", mapOf("id" to "player-1", "ok" to true))
+        pass(1_000)
+        assertFalse(old.stopped)
+        sender.held = false
+        pass()
+        assertEquals("player_done", old.types().last())
+        assertTrue(old.stopped)
+        assertNothingRuns()
+    }
+
+    @Test fun `of two playlists it is the last one's answer which counts, and one with none doesn't keep a link for good`() {
+        begin()
+        val asked = mutableListOf<(String, Map<String, Any?>) -> Unit>()
+        switchboard.onPlayer = { message, answer -> if (message.type == "player_play") asked += answer }
+        front(false)
+        pass(AFTER - 1_000)
+        say("player_play", "id" to "player-1")
+        pass(2_000)
+        say("player_play", "id" to "player-2")
+        asked[0]("player_done", mapOf("id" to "player-1", "ok" to false, "problem" to "dropped"))
+        pass(5_000)
+        assertFalse(line.stopped)
+        // Nothing comes of it, which mustn't be.
+        pass(20_000)
+        assertTrue(line.stopped)
+        assertNothingRuns()
+    }
+
+    @Test fun `with the app in front a playlist changes nothing about the link`() {
+        begin()
+        say("player_play", "id" to "player-1")
+        pass(MINUTE)
+        assertFalse(line.stopped)
+        front(false)
+        pass(AFTER)
+        assertTrue(line.stopped)
+        assertNothingRuns()
+    }
+
     @Test fun `the app which comes back within the thirty seconds has its link still, and hurries it`() {
         begin()
         front(false)

@@ -13,6 +13,7 @@ import nova.phone.drive.writeLimits
 import nova.phone.link.Line
 import nova.phone.link.LinkState
 import nova.phone.link.Message
+import nova.phone.music.GIVE_UP
 import nova.phone.talk.Ear
 import nova.phone.talk.Ears
 import nova.phone.talk.Face
@@ -39,6 +40,9 @@ private const val LINGER = 30_000L
 /** What is waited beyond that before looking, as Android's two clocks can round a millisecond apart. */
 private const val MARGIN = 100L
 
+/** How long a playlist which begins keeps the link at most, as its answer should have come by then, in milliseconds. */
+private const val BEGINS = GIVE_UP + 3000
+
 /** How long nothing is heard on a drive before that is said, as a microphone and the models take a moment to begin. */
 private const val DEAF = 3000L
 
@@ -57,7 +61,8 @@ private val BARS = 0.05..0.99
  * the order each of them needs, and works out what a tap does and what the screen shows.
  *
  * There is a link while any of the app is in front and for 30 seconds after, while Talk is busy and for
- * 30 seconds after, and while the Ringer is. With the app closed and none of that, nothing runs.
+ * 30 seconds after, while the Ringer is, and while a playlist begins which the brain asked for. With the app closed and
+ * none of that, nothing runs.
  *
  * On a drive there is one for all of it, but for a stop, in which it is as with none. What the phone is to the
  * brain is settled as a link is made, so each phase of a drive which is another satellite has another link. The
@@ -108,6 +113,9 @@ class Switchboard(
     /** One connection, from CONNECTED until it is lost. A [line] makes one after another, all of them [driving] or not. */
     private class Connection(val line: Line, val driving: Boolean)
 
+    /** A playlist which is beginning, which keeps the link [until] then at most. */
+    private class Beginning(val until: Long)
+
     /** The [network] the phone uses, or null for none, and what carries it. */
     private class Way(val network: Any?, val carriers: Set<Int>)
 
@@ -147,6 +155,9 @@ class Switchboard(
     private var talking = false
     private var rings = false
     private var until = 0L
+
+    // The playlist which is just beginning, or null, from the brain's asking until its answer has gone out.
+    private var beginning: Beginning? = null
 
     // The connection the Drive has been told of, which is the only one it can send on.
     private var drivesOn: Connection? = null
@@ -627,7 +638,8 @@ class Switchboard(
 
     /** Brings the link into line with all the above. */
     private fun follow() {
-        val wanted = front || talking || rings || running() < until || how != null || drive.parting != Parting.NONE
+        val wanted = front || talking || rings || running() < until || running() < (beginning?.until ?: 0L) || how != null ||
+            drive.parting != Parting.NONE
         val use = account
         if (use == null || !wanted) drop() else if (line == null) connect(use)
     }
@@ -709,10 +721,34 @@ class Switchboard(
         wakeFiles?.take(message)
         if (message.type == "where" || message.type == "open_journey") onJourney(message) { type, fields -> send(on, type, fields) }
         if (message.type == "call") onCall(message) { type, fields -> send(on, type, fields) }
-        if (message.type.startsWith("player")) onPlayer(message) { type, fields -> send(on, type, fields) }
+        if (message.type.startsWith("player")) takePlayer(message, on)
         if (message.type.startsWith("drive")) later(0) { if (on != null && on === up && on === drivesOn) drive.take(message) }
         // Nothing starts for a connection which is gone already, only to end again at once.
         onTalk { if (on === up) talk.take(message, refused) }
+    }
+
+    /**
+     * What the brain asks or says of the music. A playlist takes some seconds to begin, and the link stays meanwhile whatever
+     * else is over: without it the player is stopped again, as the music may go on elsewhere. With the link lost it is tried
+     * for again meanwhile, as the brain has the music go on once it is back.
+     */
+    private fun takePlayer(message: Message, on: Connection?) {
+        val mine = if (message.type == "player_play") Beginning(running() + BEGINS) else null
+        if (mine != null) {
+            later(0) { beginning = mine }
+            later(BEGINS + MARGIN) { follow() }
+        }
+        onPlayer(message) { type, fields ->
+            val sent = send(on, type, fields)
+            // By way of the sender, so that the answer has gone out before the link may go.
+            if (sent && mine != null && type == "player_done") sender { later(0) { over(mine) } }
+        }
+    }
+
+    /** The answer about a playlist has gone out. Another may be beginning by now. */
+    private fun over(playlist: Beginning) {
+        if (beginning === playlist) beginning = null
+        follow()
     }
 
     /** What a [state] of the brain's says that a drive needs, which it says with no drive too. */
