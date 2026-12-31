@@ -168,8 +168,27 @@ def test_every_script_a_job_runs_is_there_by_that_path():
 
 # The PC's and the Mac's jobs.
 
-def test_the_pc_and_mac_jobs_run_at_every_push_and_every_pull_request():
-    assert load("installers.yml")["on"] == {"push": None, "pull_request": None}
+def test_the_pc_and_mac_jobs_run_when_what_they_test_changes_on_any_branch_or_by_hand():
+    # At every push it was, and with none of GitHub's Macs free each run which failed was an email to the owner.
+    triggers = load("installers.yml")["on"]
+    paths = triggers["push"]["paths"]
+    assert triggers == {"push": {"branches": ["**"], "paths": paths}, "pull_request": {"paths": paths},
+                        "workflow_dispatch": None}
+    # The modules it imports, by the very names its own steps give them, and all it runs, installs or compiles.
+    said = [runs(job("installers.yml", name)) for name in ("windows-scripts", "mac-scripts")]
+    patterns = [name for text in said for name in re.findall(r"'([a-z_]+\*?)'", text)
+                if any((ROOT / "voice_assistant").glob(f"{name}.py"))]
+    assert {"pc_*", "windows_*", "tray", "screen_orb", "shortcut", "mac_*"} <= set(patterns)
+    tested = [".github/workflows/installers.yml", "requirements-pc.txt", "requirements-mac.txt", "satellite.py",
+              *(str(path.relative_to(ROOT)) for folder in ("windows", "mac")
+                for path in (ROOT / "scripts" / folder).rglob("*") if path.is_file()),
+              *(f"voice_assistant/{path.name}" for name in patterns for path in (ROOT / "voice_assistant").glob(f"{name}.py"))]
+    assert len(tested) > 25
+    for name in tested:
+        assert any(fnmatch.fnmatchcase(name, pattern) for pattern in paths), name
+    # Nothing which only the brain or the phone is made of.
+    for name in ("voice_assistant/brain.py", "voice_assistant/phone_music.py", "docs/music.md", "android/app.properties"):
+        assert not any(fnmatch.fnmatchcase(name, pattern) for pattern in paths), name
 
 
 def test_the_windows_scripts_are_parsed_by_windows_powershell_5_1_not_pwsh():

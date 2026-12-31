@@ -1,9 +1,12 @@
-# Runs on every push and pull request, on GitHub's own Windows and Mac machines, what the
+# Runs, when a file it is about has changed, on GitHub's own Windows and Mac machines, what the
 # tests, which run on Linux, can't: that every PowerShell script parses in the Windows
 # PowerShell 5.1 the scripts promise; that Nova.exe and Nova.app's program compile as the
 # installers compile them; that the PC's and the Mac's pinned packages have ready-made builds
 # for Python 3.13 there, and that the modules which use them import; and that each installer
 # installs Nova on a machine nobody set up for it, and its uninstaller takes it off again.
+#
+# It ran on every push once. With no Mac free at GitHub each of those failed, and each failure is an
+# email to the owner. What the modules named below import isn't in the list: checks.yml holds that.
 #
 # Nothing here starts Nova, plays, records or reaches any machine but GitHub's and the package
 # sources the installers already name: there is no brain to talk to. What a green tick can't
@@ -16,7 +19,37 @@ name: Installers
 
 on:
   push:
+    branches: ["**"]
+    paths:
+      - .github/workflows/installers.yml
+      - "scripts/windows/**"
+      - "scripts/mac/**"
+      - requirements-pc.txt
+      - requirements-mac.txt
+      - satellite.py
+      - "voice_assistant/pc_*.py"
+      - "voice_assistant/windows_*.py"
+      - "voice_assistant/mac_*.py"
+      - voice_assistant/tray.py
+      - voice_assistant/screen_orb.py
+      - voice_assistant/shortcut.py
+  # The same list.
   pull_request:
+    paths:
+      - .github/workflows/installers.yml
+      - "scripts/windows/**"
+      - "scripts/mac/**"
+      - requirements-pc.txt
+      - requirements-mac.txt
+      - satellite.py
+      - "voice_assistant/pc_*.py"
+      - "voice_assistant/windows_*.py"
+      - "voice_assistant/mac_*.py"
+      - voice_assistant/tray.py
+      - voice_assistant/screen_orb.py
+      - voice_assistant/shortcut.py
+  # By hand, for a look at all of it whatever has changed: before a release, say.
+  workflow_dispatch:
 
 permissions:
   contents: read
