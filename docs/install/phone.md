@@ -373,7 +373,7 @@ Stopped half way? Close Nova and open it again. She asks once more.
 - **"Move this to my PC"** carries the same song on there, from the same second. What comes after is what you were playing: Nova works out which playlist or album it is, or that you shuffle your whole library, and puts what you have just heard last. If she can't tell, she says so and carries on with songs like it.
 - **"Move this to my phone"**, at the PC, the Mac or the Pi, or "bring it here" at the phone. The music pauses there at once, and goes on at the phone after a few seconds, from the same place and with the queue that was coming up. If it doesn't work, it stays paused where it was.
 - **Nova has to be open on the phone**, or in hands-free. With the app closed she says "Open Nova on your phone and I'll move it.", and does so if you open it within two minutes. The music pauses meanwhile.
-- **If Nova can't see your music yet**, she says so when you ask for some. Switch the access on within two minutes, and what you asked for begins by itself.
+- **If Nova can't see your music yet**, she says so when you ask for some. Switch the access on within two minutes, and what you asked for begins by itself, music you were moving there too.
 
 In your Navidrome there is then a playlist called "From Nova". It is Nova's own and private, and she changes it each time music goes to the phone. Leave it be: if you delete it, she makes another. [Music](../music.md#music-on-the-phone) has the rest.
 
