@@ -357,7 +357,12 @@ def _music_to_move(brain: "Brain", spoken_at: str, to: str, to_said: str, said: 
         if not hasattr(session.music_player, "hand_over"):
             return {"success": False, "message": MOVING_NEEDS_NAVIDROME}
         return session
-    playing = [session for session in everyone if _is_playing(session)]
+    # What a phone plays as it tries to take music isn't its own.
+    giver = brain.phone_moves.giver(everyone)
+    playing = [session for session in everyone if _is_playing(session)
+               and not (giver is not None and brain.phone_moves.goes_to(session.satellite.name))]
+    if giver is not None and not playing:
+        return giver
     phones = [session for session in playing if brain.rooms.machine(session.satellite.name) == "phone"]
     others = [session for session in playing if session.satellite.name != to]
     if phones and others:
@@ -719,7 +724,8 @@ class Brain:
         # The playlist Nova sends music to a phone in, and moving music to a phone and from it - see phone_music.py. It
         # outlasts a phone's connections, of which there are many.
         self.from_nova = FromNova(os.path.join(paths.DATA_DIR, "from_nova.json"))
-        self.phone_moves = PhoneMoves(self.session_for, self.spoken_name, self._say_of_move, self._note_where_from)
+        self.phone_moves = PhoneMoves(self.session_for, self.spoken_name, self._say_of_move, self._note_where_from,
+                                       self._note_of_move)
         # The satellite music was last moved from, for "move it back".
         self.music_came_from: Optional[str] = None
         # What "undo that" takes back, one for the whole house: the last playlist or calendar change by voice
@@ -1668,10 +1674,26 @@ class Brain:
         of the move otherwise is that it was under way.
         """
         self._announce_late(satellite, message, "What came of moving the music")
+        self._note_of_move(satellite, MUSIC_SINCE.format(message), asked_at)
+
+    def _note_of_move(self, satellite: str, text: str, asked_at: str) -> None:
+        """Has Claude know something of moving music to a phone, at a satellite and where it was asked for."""
         for name in dict.fromkeys((satellite, asked_at)):
             session = self.session_for(name)
             if session is not None:
-                session.llm.note(MUSIC_SINCE.format(message))
+                session.llm.note(text)
+
+    def music_asked_for(self, satellite: str, pause: bool = False) -> None:
+        """
+        The user has asked a satellite for music, or for quiet: what was still to begin on a phone isn't wanted then.
+
+        Args:
+            satellite: The one he asked it of. Those of its room are asked with it.
+            pause: Whether it is quiet he asked for.
+        """
+        if not pause:
+            self.from_nova.forget_what_waits()
+        self.phone_moves.asked({satellite, *(session.satellite.name for session in self.room_sessions(satellite))}, pause)
 
     def _note_where_from(self, name: str) -> None:
         self.music_came_from = name
@@ -1711,16 +1733,15 @@ class Brain:
             return {"success": False, "message": problem}
         to_phone = self.rooms.machine(name) == "phone"
         phone = self.session_for(name) if to_phone else None
-        if phone is not None and getattr(phone.satellite, "knows_player", False) is not True:
-            # Said before anything is paused or looked for, so the music goes on where it is.
-            return {"success": False, "message": PHONE_MUSIC}
+        too_old = phone is not None and getattr(phone.satellite, "knows_player", False) is not True
         # A session stays in the brain's list for a moment after its satellite goes.
         everyone = [session for session in self.connected_sessions() if session.satellite.connected]
-        for session in everyone:
-            # Music still on its way to a phone isn't to come there as well, whatever comes of this.
-            if hasattr(session.music_player, "stop_taking"):
-                session.music_player.stop_taking()
+        # Music still on its way to a phone isn't to come there as well, whatever comes of this.
+        self.phone_moves.stop()
+        self.from_nova.forget_what_waits()
         source = _music_to_move(self, spoken_at, name, said, source_said, everyone)
+        if too_old and (source is None or isinstance(source, dict)):
+            return {"success": False, "message": PHONE_MUSIC}
         if isinstance(source, dict):
             return source
         if source is None:
@@ -1738,9 +1759,9 @@ class Brain:
             # Paused where he wants it playing: carried on, as a bare "play" would.
             return source.music_player.play(None)
         target = self.session_for(name)
+        if too_old or (target is None and to_phone and (self.updates.app_of(name) or PLAYER_APP) < PLAYER_APP):
+            return self.phone_moves.cant(source, PHONE_MUSIC)
         if target is None and to_phone:
-            if (self.updates.app_of(name) or PLAYER_APP) < PLAYER_APP:
-                return {"success": False, "message": PHONE_MUSIC}
             return self.phone_moves.wait_for(name, source, spoken_at)
         if target is None:
             away = there[:1].upper() + there[1:]

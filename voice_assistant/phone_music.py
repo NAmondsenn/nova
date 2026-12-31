@@ -148,7 +148,9 @@ class _Phone:
         moved_away: What went elsewhere from there, by its title and how far into it that was, in seconds, or None once
             something else is there, or it has played again.
         uses: How often something was done with the music there, by the user or for him.
-        landed: Until when what it was last sent may still begin there, by the player's clock.
+        landed: Until when what it was last sent may still begin there, by the player's clock. For ever, while its answer
+            is waited for.
+        tried: Whether what it was last sent hasn't begun. What is heard there up to then is no music of his.
         asked: What he asked for that waits for the access: how to play it, given the phone's player, until when, by its
             clock, and the uses there had been by then. Or None.
     """
@@ -158,6 +160,7 @@ class _Phone:
     moved_away: Optional[Tuple[str, float]] = None
     uses: int = 0
     landed: float = 0.0
+    tried: bool = False
     asked: Optional[Tuple[Callable[["PhonePlayer"], Dict], float, int]] = None
 
 
@@ -221,6 +224,11 @@ class FromNova:
         if sent is not None and title and _plain(title) not in {_plain(song.get("title")) for song in sent["state"]["queue"]}:
             sent["left"] = True
 
+    def forget_what_waits(self):
+        """Other music was asked for, so none is to begin by itself on any phone once Nova may see what plays there."""
+        for phone in list(self._phones.values()):
+            phone.asked = None
+
     def cant_see(self, phone: str) -> str:
         """What is said when what plays on a phone can't be seen: how to mend that, the first time."""
         if phone in self._told:
@@ -274,6 +282,8 @@ class PhonePlayer(NavidromeChooser):
         self._began_at = 0.0
         # Why that didn't begin, as the phone said it, or None.
         self._refused: Optional[str] = None
+        # Whether the music being asked for is what waited for the access.
+        self._waited = False
         # Which move to the phone is wanted, by a mark of its own, and whether the phone is beginning something now.
         self._wanted: Optional[object] = None
         self._starting = False
@@ -287,22 +297,27 @@ class PhonePlayer(NavidromeChooser):
 
     # What the phone says
 
-    def begin(self):
-        """Asks the phone what plays, from when it says each change. Once, as it has connected."""
-        self.satellite.ask_player()
+    def begin(self) -> bool:
+        """Asks the phone what plays, from when it says each change, as it has connected. Says whether it answered."""
+        return self.satellite.ask_player() is not None
 
     def _heard(self, name: str, player: Dict):
         playing, phone = self._is_music(player) and player["playing"], self._phone
         with self._lock:
+            last = None
             if not playing and self._is_music(player) and "paused_for" in player:
                 # It may have been paused with Nova closed, long before this is heard.
-                phone.last_played = self._clock() - player["paused_for"] / 1000
+                last = self._clock() - player["paused_for"] / 1000
             elif playing or phone.was_playing:
-                phone.last_played = self._clock()
-            if playing and (self._first or not phone.was_playing):
+                last = self._clock()
+            # What it plays as it tries to begin what it was sent, and is left paused on, he hasn't listened to.
+            his = not phone.tried or (last is not None and last > phone.landed)
+            if his and last is not None:
+                phone.last_played = last
+            if his and playing and (self._first or not phone.was_playing):
                 phone.moved_away = None
                 phone.uses += 1
-            elif phone.moved_away is not None and self._is_music(player) and (
+            elif his and phone.moved_away is not None and self._is_music(player) and (
                     _plain(player["title"]) != phone.moved_away[0]
                     or abs(self._place(player) - phone.moved_away[1]) > ELSEWHERE):
                 # He has played something there since, with Nova closed.
@@ -368,13 +383,23 @@ class PhonePlayer(NavidromeChooser):
         problem = self._cant(player)
         if problem is None or player is None:
             return problem
-        return {"success": False, "message": self._wait_for_access(problem["message"], again)}
+        return {"success": False, "message": self.wait_for_access(problem["message"], again)}
 
-    def _wait_for_access(self, problem: str, again: Callable[["PhonePlayer"], Dict]) -> str:
-        """Keeps music until Nova may see what plays there, and gives what to say of that."""
+    def wait_for_access(self, problem: str, again: Callable[["PhonePlayer"], Optional[Dict]], then: str = ONCE_ON) -> str:
+        """
+        Keeps music until Nova may see what plays there.
+
+        Args:
+            problem: How that is said.
+            again: Asks a player for the music again, and gives what came of it, or None if it has seen to that itself.
+            then: What is said to happen then.
+
+        Returns:
+            What to say.
+        """
         with self._lock:
             self._phone.asked = again, self._clock() + WAITS_FOR_ACCESS, self._phone.uses
-        return f"{problem} {ONCE_ON}"
+        return f"{problem} {then}"
 
     def _play_what_waited(self):
         """He has let Nova see what plays: what he asked for before begins now, if he has done nothing else there since."""
@@ -384,12 +409,12 @@ class PhonePlayer(NavidromeChooser):
             return
 
         def play():
+            # Said once the phone plays, which it may do only after Nova has finished talking there - see _play_songs.
+            self._waited = True
             result = asked[0](self)
-            if not result["success"]:
-                if self.on_stopped is not None:
-                    self.on_stopped(result["message"])
-            elif self.on_begun is not None:
-                self.on_begun()
+            self._waited = False
+            if result is not None and not result["success"] and self.on_stopped is not None:
+                self.on_stopped(result["message"])
 
         # On a thread of its own, as this is the link's.
         threading.Thread(target=play, daemon=True, name="phone-waited").start()
@@ -447,12 +472,16 @@ class PhonePlayer(NavidromeChooser):
         if problem:
             return {"success": False, "message": problem}
 
+        waited = self._waited
+
         def start() -> Optional[str]:
             problem = self._start(state, playlist)
+            if problem is None and waited and self.on_begun is not None:
+                self.on_begun()
             if self._refused != "not_allowed":
                 return problem
             # He has taken it back only just now, or the phone hadn't said so yet.
-            return self._wait_for_access(problem, lambda player: player._play_songs(songs, said, playlist))
+            return self.wait_for_access(problem, lambda player: player._play_songs(songs, said, playlist))
 
         return self._after_talking(start) or {"success": True, "message": f"Playing {said}"}
 
@@ -512,7 +541,8 @@ class PhonePlayer(NavidromeChooser):
         song = state["queue"][state["index"]]
         duration = song.get("duration")
         with self._lock:
-            self._starting = True
+            self._starting = self._phone.tried = True
+            self._phone.landed = float("inf")
         try:
             answer = self.satellite.play_playlist(
                 FROM_NOVA, {"title": song.get("title"), "artist": song.get("artist"), "album": song.get("album"),
@@ -524,7 +554,7 @@ class PhonePlayer(NavidromeChooser):
                 self._phone.landed = self._clock() + LANDS
         self._refused = None if answer is None or answer["ok"] else answer["problem"]
         if answer is not None and answer["ok"]:
-            self.from_nova.note(self.satellite.name, state, playlist)
+            self._begun(state, playlist)
             self._began_at = answer.get("position", 0) / 1000
             return None
         problem = None if answer is None else answer["problem"]
@@ -534,7 +564,17 @@ class PhonePlayer(NavidromeChooser):
             return ""
         if problem == "not_allowed":
             return self.from_nova.cant_see(self.satellite.name)
+        if answer is None:
+            return NO_ANSWER
         return NO_SYMFONIUM if problem == "no_player" else NOT_TAKEN
+
+    def _begun(self, state: Dict, playlist: Optional[str]):
+        """Notes that the phone plays what it was sent."""
+        with self._lock:
+            phone = self._phone
+            phone.tried, phone.moved_away, phone.last_played = False, None, self._clock()
+            phone.uses += 1
+        self.from_nova.note(self.satellite.name, state, playlist)
 
     def _tell(self, action: str, to: Optional[int] = None, nothing: str = "Nothing's playing.") -> Optional[str]:
         """
@@ -833,7 +873,8 @@ class PhonePlayer(NavidromeChooser):
             state: What the other player's handing_over gave, with "now_at", its own, and "wanted", as expect gave it.
 
         Returns:
-            Dict with 'success' and a 'message', which is "" if something else was asked of the phone meanwhile.
+            Dict with 'success' and a 'message', which is "" if something else was asked of the phone meanwhile, and, if it
+            was refused there, 'no_access', whether that was for want of the access.
         """
         now_at, wanted, index = state["now_at"], state["wanted"], state["index"]
         # What was sent just before may still begin there, and would take the place of this.
@@ -854,7 +895,7 @@ class PhonePlayer(NavidromeChooser):
         state = {key: value for key, value in state.items() if key not in ("now_at", "wanted")}
         problem = self._start({**state, "index": index}, None, at=place, still=not goes_on) if wanted() else ""
         if problem is not None:
-            return {"success": False, "message": problem}
+            return {"success": False, "message": problem, "no_access": self._refused == "not_allowed"}
         if not wanted():
             self._tell("pause")
             return {"success": False, "message": ""}
@@ -862,6 +903,14 @@ class PhonePlayer(NavidromeChooser):
             self._wanted = None
         self._catch_up(state["queue"], index, now_at)
         return {"success": True, "message": "Playing"}
+
+    def took(self, state: Dict) -> bool:
+        """Whether the phone plays what it was sent, though its answer never came: a song of that, from where it began on."""
+        player = self._player()
+        if not self.is_playing() or not any(self._fits(song, player) for song in state["queue"][state["index"]:]):
+            return False
+        self._begun(state, None)
+        return True
 
     @staticmethod
     def _further_on(queue: List[Dict], index: int, song_id: str) -> Optional[int]:

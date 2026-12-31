@@ -1378,14 +1378,16 @@ def moving(named):
     return Moving(named)
 
 
-def test_music_moved_to_a_phone_with_an_older_app_says_it_cant_play_there_and_stays_playing(moving, passwords):
+def test_music_moved_to_a_phone_with_an_older_app_says_it_cant_play_there_and_is_paused(moving, passwords):
     passwords.add("phone", "the-phones-password")
     moving.brain.rooms.seen("phone", True, "phone")
     playing = moving.add("bedroom", music=True, playing=True)
+    playing.pause = lambda: setattr(playing, "playing", False) or {"success": True, "message": "Paused"}
+    playing.cancel_resume = lambda: None
     moving.add("phone")
     assert moving.brain.move_music("bedroom", "my phone") == {"success": False, "message": PHONE_MUSIC}
-    # Nothing was paused, handed over or looked for: it goes on playing where it is.
-    assert moving.moved() == [] and playing.playing
+    # He is leaving the room all the same.
+    assert moving.moved() == [] and not playing.playing
 
 
 def test_claude_is_told_what_came_of_a_move_wherever_it_is_said_and_was_asked(moving):

@@ -340,6 +340,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
                            open_conversation=None, plans=None, own_networks="192.0.2.0/24",
+                           music_asked_for=lambda satellite, pause=False: None,
                            # No newer app for a phone, unless a test gives one.
                            updates=SimpleNamespace(phone_app=lambda: {}),
                            # Nor a wake word model for it, as on most installs.
@@ -1096,6 +1097,9 @@ def test_move_during_a_reply_waits_for_it_and_the_source_stays_quiet(brain, conn
     brain.find_satellite = lambda said, here=None: ("pc", None)
     brain.spoken_name = spoken.get
     brain.move_music = MethodType(Brain.move_music, brain)
+    # Nothing is on its way to a phone.
+    brain.from_nova = SimpleNamespace(forget_what_waits=lambda: None)
+    brain.phone_moves = SimpleNamespace(stop=lambda: None, giver=lambda everyone: None)
 
     songs = [{"id": str(number), "title": f"Song {number}", "artist": "Band"} for number in range(1, 4)]
     pi.music_player._start(songs)
@@ -5355,6 +5359,24 @@ def test_pause_from_windows_pauses_this_satellites_own_music_and_keeps_it_paused
     assert now_playing(pi)[1][0]["state"] == "paused"
     # Never through the actions, which pause the whole room.
     assert session.actions.calls == []
+
+
+def test_what_he_asks_of_the_music_is_told_to_the_brain_for_a_move_on_its_way(brain, with_media_controls, make_session,
+                                                                              monkeypatch):
+    # It calls off a move to the phone.
+    asked = []
+    brain.music_asked_for = lambda satellite, pause=False: asked.append((satellite, pause))
+    session, player, pi = with_media_controls(dict(SONG))
+    pi.say("media", action="pause")
+    assert wait_for(lambda: asked == [(session.satellite.name, True)])
+    executor = make_session().actions
+    executor.music = SimpleNamespace(play=lambda query, search_type=None: {"success": True, "message": "Playing"},
+                                     pause=lambda: {"success": True, "message": "Paused"}, cancel_resume=lambda: None,
+                                     was_playing=lambda: False, needs_internet=False)
+    asked.clear()
+    executor.control_playback("pause")
+    executor.play_without_offer("Example")
+    assert asked == [("bedroom", True), ("bedroom", False)]
 
 
 def test_a_pause_from_windows_which_fails_still_keeps_the_music_from_coming_back(with_media_controls):

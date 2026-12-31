@@ -668,6 +668,7 @@ class Session:
                                       room_of=brain.room_of, room_players=self._room_players,
                                       last_change=brain.last_change,
                                       mover=lambda *said: brain.move_music(self.satellite.name, *said),
+                                      music_asked=lambda pause: brain.music_asked_for(self.satellite.name, pause),
                                       elsewhere=self._elsewhere,
                                       spoken_name=lambda name: brain.spoken_name(name),
                                       approvals=brain.approvals,
@@ -4307,6 +4308,8 @@ class Session:
         # can't land after this and undo it.
         self.music.wait()
         if action == "pause":
+            # And calls off what is on its way from here to a phone, as asking out loud does.
+            self.brain.music_asked_for(self.satellite.name, pause=True)
             player.pause()
             # Whether or not the pause worked, so a resume after Nova talks never undoes it.
             player.cancel_resume()

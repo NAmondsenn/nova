@@ -767,7 +767,7 @@ class ActionExecutor:
                  lambda said, here: (here, None),
                  room_of: Callable[[str], List[str]] = lambda name: [name],
                  room_players: Optional[Callable[[], List]] = None, last_change: Optional[LastChange] = None,
-                 mover: Optional[Callable[..., Dict]] = None,
+                 mover: Optional[Callable[..., Dict]] = None, music_asked: Callable[[bool], None] = lambda pause: None,
                  elsewhere: Optional[Callable[[str], Tuple[Optional["ActionExecutor"], Optional[str]]]] = None,
                  spoken_name: Callable[[str], str] = lambda name: name,
                  settled: Optional[Callable[[], None]] = None,
@@ -849,6 +849,8 @@ class ActionExecutor:
                 to play on.
             spoken_name: Given a satellite's name, what it's called in a reply - "the PC" - for
                 saying where music has started when it's on another satellite.
+            music_asked: Told as the user asks for music here, or for it to be paused (True), before that is done:
+                what is still on its way to a phone isn't wanted then - see Brain.music_asked_for.
             settled: Waits for any pause or resume still on its way to this satellite's music, so
                 something asked for on it from another satellite's conversation can't be undone by
                 one landing late - see MusicHold.wait. None if there's nothing to wait for.
@@ -940,6 +942,7 @@ class ActionExecutor:
         self.room_of = room_of
         self.room_players = room_players or (lambda: [self.music])
         self.mover = mover
+        self.music_asked = music_asked
         self.elsewhere = elsewhere
         self.spoken_name = spoken_name
         self.settled = settled
@@ -1759,6 +1762,7 @@ class ActionExecutor:
             return self._play_on(other, "play_music", {"query": query, "search_type": search_type}, on)
         if not query:
             # Carries on whatever is paused in the user's room - see _resumes.
+            self.music_asked(False)
             player = self._resumes()
             return self._music_offline() or self._until_the_conversation_ends(
                 player, player.play(None, search_type=search_type))
@@ -1791,6 +1795,7 @@ class ActionExecutor:
         """
         if not self.music:
             return {"success": False, "message": self._no_music()}
+        self.music_asked(False)
         if offering:
             return self._music_offline() or self.music.play(query or None, search_type=search_type, offering=True)
         return self._music_offline() or self.music.play(query or None, search_type=search_type)
@@ -1811,6 +1816,7 @@ class ActionExecutor:
             return failure
         if other is not None:
             return self._play_on(other, "play_playlist", {"name": name}, on)
+        self.music_asked(False)
         return self._music_offline() or self._until_the_conversation_ends(self.music,
                                                                           self.music.play_playlist(name or ""))
 
@@ -1910,6 +1916,7 @@ class ActionExecutor:
         # made one under this name is it asked for by exact name, never a near miss.
         if not _plays_navidrome(self.music):
             return {"success": False, "message": NEW_MUSIC_NOT_ON_SPOTIFY}
+        self.music_asked(False)
         playlist_id = self.new_music.playlist_id(playlist) if self.new_music else None
         if playlist_id:
             reply = self._music_offline() or self.music.play_playlist(playlist, exact=True, playlist_id=playlist_id)
@@ -1994,6 +2001,7 @@ class ActionExecutor:
         if offline:
             return offline
         if action == "pause":
+            self.music_asked(True)
             # Whatever is playing in the user's room - see _playing_in_room.
             results = []
             for player in self._playing_in_room():

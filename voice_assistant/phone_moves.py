@@ -7,7 +7,11 @@ phone's own does, Brain.move_music for what is moved where, and docs/decisions/0
 The user leaves the room as he says it. So the music is paused where it is as Nova answers, and goes on at the phone, which
 takes some seconds to begin, from just that place. If that comes to nothing it stays paused, and "play" there goes on with
 it. None of it is said on the phone while that is on its way, as the music takes the sound from Nova for good. A phone whose
-app is closed, or whose link is lost meanwhile, is waited for, for a while, and the music moved as it links.
+app is closed, or whose link is lost meanwhile, is waited for, for a while, and the music moved as it links. So is one on
+which Nova may not see what plays yet.
+
+All that is one _Move, from Nova's answer until the phone plays or the move is called off - by "pause", by "no" over her
+answer, or by other music asked for.
 """
 
 import logging
@@ -15,10 +19,11 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Collection, Dict, List, Optional, Set, Tuple
 
 from voice_assistant.actions import Action, Choice
-from voice_assistant.music import PHONE_MUSIC, MusicStays
+from voice_assistant.music import MUSIC_MOVED, PHONE_MUSIC, MusicStays
+from voice_assistant.phone_music import NO_ANSWER
 from voice_assistant.satellite_names import listed, matching
 
 # Logger setup
@@ -33,8 +38,18 @@ GIVES_BACK_WITHIN = 60
 REMEMBERED_FOR = 300
 COMES_BACK_WITHIN = 15
 
+# For how long a phone which gave no answer is asked again on the link it has, in seconds, and how often: the brain lets a
+# silent link go after 15 seconds, and the phone then links afresh.
+STILL_LINKED_FOR = 20
+ASKS_EVERY = 1.0
+
 NO_MUSIC_TO_MOVE = "There's no music to move."
 LOST_PHONE = "I lost your phone in the middle of that. Open Nova there, and the music goes on."
+ONCE_ON = "Once it's on, I'll move it."
+
+# What a move to a phone is doing: Nova is answering, it waits for the phone's link, or for the access there, the phone is
+# sent the music, or it has come to nothing.
+ASKED, FOR_ITS_LINK, FOR_THE_ACCESS, GOING, OVER = "asked", "for its link", "for the access", "going", "over"
 
 
 @dataclass(frozen=True)
@@ -59,22 +74,44 @@ class WhichMusic(Choice):
         return Action("move_music", {"to": self.to, "source": found[0]}) if len(found) == 1 else None
 
 
-@dataclass(frozen=True)
-class _Waiting:
+@dataclass(eq=False)
+class _Move:
     """
-    A move which waits for a phone's link: to which, from where, where it was asked for, and until when.
+    A move to a phone.
+
+    Attributes:
+        phone: The phone's name.
+        source: The satellite the music is on.
+        spoken_at: The one it was asked for at.
+        at: When it was asked for, by the clock all players go by.
+        doing: One of ASKED and the others. Changed by PhoneMoves._becomes alone. One which is OVER is kept, as it says which
+            music "it" is if he asks again.
+        until: Until when it waits for the phone's link, by the monotonic clock.
+        quiet: Whether the music was paused for it, so that what plays there after is his doing.
+        sent: What the phone was sent, as handing_over gives it, or None if nothing yet.
+        uses: How often the phone had been used by then, or None.
+        waited: Whether it didn't come at once, so that Claude is told as it does.
+        lost: Whether it has been said that the phone was lost.
     """
     phone: str
     source: str
     spoken_at: str
-    until: float
+    at: float
+    doing: str = ASKED
+    until: float = 0.0
+    quiet: bool = False
+    sent: Optional[Dict] = None
+    uses: Optional[int] = None
+    waited: bool = False
+    lost: bool = False
 
 
 class PhoneMoves:
     """Moves music to phones and from them, for the brain."""
 
     def __init__(self, session_for: Callable[[str], object], spoken_name: Callable[[str], str],
-                 say: Callable[[str, str, str], None], came_from: Callable[[str], None]):
+                 say: Callable[[str, str, str], None], came_from: Callable[[str], None],
+                 note: Callable[[str, str, str], None]):
         """
         Args:
             session_for: Gives a satellite's session, or None if it isn't connected - Brain.session_for.
@@ -82,12 +119,16 @@ class PhoneMoves:
             say: Says a sentence by itself on the satellite named first, for what is known only later, about music which
                 was asked for at the one named last.
             came_from: Told which satellite the music came from, once it has moved - for "move it back".
+            note: Tells Claude something, at the two satellites named and in the order say has them, with nothing said.
         """
         self._session_for = session_for
         self._spoken_name = spoken_name
         self._say = say
         self._came_from = came_from
-        self._waiting: Optional[_Waiting] = None
+        self._note = note
+        # The last move to a phone, and what is held while what it does changes.
+        self._move: Optional[_Move] = None
+        self._lock = threading.Lock()
         # The music which moved from each satellite that had gone by then: its songs' ids, and until when that counts.
         self._left: Dict[str, Tuple[Set[str], float]] = {}
 
@@ -160,7 +201,7 @@ class PhoneMoves:
         paused.update(at=time.monotonic(), uses=source.music_player.uses())
         # Whatever left there before, this is music he asked for.
         self._left.pop(target.satellite.name, None)
-        self._moved(source, target)
+        self._moved(source.satellite.name, target.satellite.name)
         return {"success": True, "message": f"{said} {state['say']}" if state.get("say") else said}
 
     def to_phone(self, source, target, spoken_at: str) -> Dict:
@@ -177,150 +218,301 @@ class PhoneMoves:
         Returns:
             Dict with 'success', the 'message' to say, and 'after_said', which begins it.
         """
-        self._waiting = None
+        move = self._new(target.satellite.name, source, spoken_at)
         problem = target.music_player.why_not()
-        if problem:
-            return {"success": False, "message": problem}
-        wanted = target.music_player.expect()
-        quieten = self._quieten(source)
-
-        def begin() -> Dict:
-            quieten()
-            # On a thread of its own, as the user may want something else said meanwhile.
-            threading.Thread(target=self._take, args=(source, target, spoken_at, wanted), daemon=True,
-                             name="to-the-phone").start()
-            return {"success": True, "message": ""}
-
-        # Said over it, "no" or "stop" leaves the music where it is, and it goes on there if he is where it plays.
-        return {"success": True, "message": f"Moving it to {self._spoken_name(target.satellite.name)}.",
-                "after_said": begin, "if_heard": True}
+        if not problem:
+            return self._once_heard(move, source, f"Moving it to {self._spoken_name(move.phone)}.")
+        move.quiet = self._pause(source)
+        if problem != NO_ANSWER:
+            return {"success": False, "message": self._for_the_access(move, target, problem)}
+        self._becomes(move, FOR_ITS_LINK, ASKED)
+        self._on_a_thread(self._ask_again, move, target)
+        return {"success": False, "message": problem}
 
     def wait_for(self, phone: str, source, spoken_at: str) -> Dict:
-        """
-        Keeps a move to a phone which isn't connected, from a session, until Nova is opened on it - see linked. The music is
-        paused as in to_phone, as he is on his way.
-        """
-        self._waiting = _Waiting(phone, source.satellite.name, spoken_at, time.monotonic() + WAITS_FOR)
-        quieten = self._quieten(source)
+        """As to_phone, for one which isn't connected: it has the music as Nova is opened on it - see linked."""
+        return self._once_heard(self._new(phone, source, spoken_at), source,
+                                f"Open Nova on {self._spoken_name(phone)} and I'll move it.")
 
-        def after() -> Dict:
-            quieten()
-            return {"success": True, "message": ""}
+    def cant(self, source, message: str) -> Dict:
+        """Pauses music which was to go to a phone that can't have it, as he is leaving all the same, and gives the reply."""
+        self._pause(source)
+        return {"success": False, "message": message}
 
-        return {"success": True, "message": f"Open Nova on {self._spoken_name(phone)} and I'll move it.",
-                "after_said": after, "if_heard": True}
+    def _new(self, phone: str, source, spoken_at: str) -> _Move:
+        """A move, in place of the last one."""
+        self.stop()
+        clock = getattr(source.music_player, "_clock", time.monotonic)
+        self._move = _Move(phone, source.satellite.name, spoken_at, clock(), until=time.monotonic() + WAITS_FOR)
+        return self._move
+
+    def _becomes(self, move: _Move, doing: str, *before: str) -> bool:
+        """Has a move do something else, if it does one of what's given now. Says whether it did."""
+        with self._lock:
+            if move.doing not in before:
+                return False
+            move.doing = doing
+            return True
 
     @staticmethod
-    def _quieten(source) -> Callable[[], None]:
-        """
-        Pauses the music which is to go to a phone: at once if it's heard now. If it's only paused for Nova to talk it's
-        quiet already, and what this gives, called once her reply has been heard, keeps it so.
-        """
-        player = source.music_player
+    def _on_a_thread(do: Callable, *args):
+        """Does what takes some seconds, as the user may want something else said meanwhile."""
+        threading.Thread(target=do, args=args, daemon=True, name="to-the-phone").start()
 
-        def pause():
-            try:
-                player.pause()
-                player.cancel_resume()
-            except Exception as e:
-                logger.warning(f"The music on the {source.satellite.name} satellite couldn't be paused: {type(e).__name__}")
+    def _once_heard(self, move: _Move, source, message: str) -> Dict:
+        """
+        The reply to a move which can go ahead once it has been heard. Said over it, "no" or "stop" leaves the music where it
+        is, and it goes on there if he is where it plays: that is only held for Nova to talk, where any other is paused now.
+        """
+        there = self._session_for(move.phone) is not None
+        if self._sounds(source):
+            self._pause(source)
 
-        now = player.now_at()
-        if now is not None and now[2]:
-            pause()
-        return pause
+        def begin() -> Dict:
+            if move.doing == ASKED:
+                # What plays on after that couldn't be paused.
+                move.quiet = self._pause(source) and not self._plays(source)
+                self._becomes(move, FOR_ITS_LINK, ASKED)
+                target = self._session_for(move.phone)
+                if target is not None:
+                    self._on_a_thread(self._go_on, move, target, there)
+            return {"success": True, "message": ""}
+
+        return {"success": True, "message": message, "after_said": begin, "if_heard": True}
+
+    @staticmethod
+    def _sounds(source) -> bool:
+        """Whether a satellite's music is heard now, and isn't only held for Nova to talk."""
+        now = source.music_player.now_at()
+        return now is not None and now[2]
+
+    @classmethod
+    def _plays(cls, source) -> bool:
+        """
+        Whether a satellite's music plays, or will once Nova has finished talking there. If he starts it himself while she
+        talks, in Feishin say, only its being heard shows that.
+        """
+        return source.music_player.goes_on() or cls._sounds(source)
+
+    @staticmethod
+    def _pause(source) -> bool:
+        """Pauses a satellite's music, for after Nova has talked there too. Says whether that worked."""
+        try:
+            worked = source.music_player.pause()["success"]
+            source.music_player.cancel_resume()
+            return bool(worked)
+        except Exception as e:
+            logger.warning(f"The music on the {source.satellite.name} satellite couldn't be paused: {type(e).__name__}")
+            return False
+
+    # What becomes of a move meanwhile
+
+    def stop(self) -> None:
+        """Calls off a move to a phone which isn't through, as the user has just said something else about the music."""
+        move = self._move
+        if move is None or not self._becomes(move, OVER, ASKED, FOR_ITS_LINK, FOR_THE_ACCESS, GOING):
+            return
+        phone = self._session_for(move.phone)
+        if phone is not None and hasattr(phone.music_player, "stop_taking"):
+            phone.music_player.stop_taking()
+
+    def asked(self, names: Collection[str], pause: bool) -> None:
+        """
+        The user has asked for quiet, or for music. That calls a move off if it was asked for where the music is, where it
+        is to go, or where he asked for the move. Nova's own pause for talking is no such thing, and never comes here.
+
+        Args:
+            names: The satellite he asked at, and those which share its room.
+            pause: Whether it is quiet he asked for.
+        """
+        move = self._move
+        if move is None:
+            return
+        # Music which only waits for the access would begin beside other music, wherever that is.
+        if {move.phone, move.source, move.spoken_at} & set(names) or (not pause and move.doing == FOR_THE_ACCESS):
+            self.stop()
+        if not pause and move.doing == OVER:
+            # That is what "it" is from now on.
+            self._move = None
+
+    def giver(self, everyone: List) -> Optional[object]:
+        """
+        Whose music "it" is after a move to a phone which isn't through, or came to nothing: the one it was to come from, not
+        what the phone was heard to play as it tried. Until he uses the phone, or listens to something else.
+
+        Args:
+            everyone: Every connected session.
+
+        Returns:
+            Its session, or None if there is none such.
+        """
+        move, named = self._move, {session.satellite.name: session for session in everyone}
+        source, phone = (named.get(move.source), named.get(move.phone)) if move is not None else (None, None)
+        if source is None or not source.music_player or not source.music_player.has_music():
+            return None
+        if phone is not None and hasattr(phone.music_player, "uses") and (
+                phone.music_player.is_playing() if move.uses is None else phone.music_player.uses() != move.uses):
+            return None
+        for name, session in named.items():
+            if name in (move.source, move.phone):
+                continue
+            heard = getattr(session.music_player, "last_heard", lambda: None)()
+            if heard is not None and heard > move.at:
+                return None
+        return source
+
+    def goes_to(self, name: str) -> bool:
+        """Whether that is the phone the last move is to."""
+        return self._move is not None and self._move.phone == name
 
     def linked(self, session) -> None:
         """
-        A phone has connected: it's asked what plays there, and has the music which waited for it - or, with an app too
-        old for that, it's said where the music was asked for that it won't come.
+        A phone has connected: it's asked what plays there, and has the music which waited for it.
 
         Args:
             session: Its session.
         """
         try:
-            plays = hasattr(session.music_player, "begin")
-            if plays:
+            if hasattr(session.music_player, "begin"):
                 session.music_player.begin()
-            waiting, name = self._waiting, session.satellite.name
-            if waiting is None or waiting.phone != name:
-                return
-            self._waiting = None
-            if time.monotonic() > waiting.until:
-                return
-            if not plays:
-                self._say(name, PHONE_MUSIC, waiting.spoken_at)
-                return
-            source = self._session_for(waiting.source)
-            if source is None:
-                gone = self._spoken_name(waiting.source)
-                self._say(name, f"I can't reach {gone} any more, so I can't move its music.", waiting.spoken_at)
-                return
-            # Not what he plays there again, or has elsewhere by now.
-            if source.music_player.is_playing() or not source.music_player.has_music():
-                return
-            problem = session.music_player.why_not()
-            if problem:
-                self._say(name, problem, waiting.spoken_at)
-                return
-            self._take(source, session, waiting.spoken_at, session.music_player.expect())
         except Exception as e:
             logger.warning(f"Couldn't ask the {session.satellite.name} satellite what plays there: {type(e).__name__}")
+        move = self._move
+        if (move is not None and move.phone == session.satellite.name and move.doing == FOR_ITS_LINK
+                and time.monotonic() <= move.until):
+            self._go_on(move, session)
 
-    def _take(self, source, target, spoken_at: str, wanted: Callable[[], bool]):
+    def _go_on(self, move: _Move, target, at_once: bool = False):
         """
-        Has a phone take the music, which has been paused where it was. What goes wrong is said, and leaves it paused there:
-        he has left that room.
+        A phone can be sent the music now. What goes wrong is said, and leaves it paused where it was: he has left that room.
+
+        Args:
+            move: The move.
+            target: The phone's session.
+            at_once: Whether he has only just asked, with the phone there, so that whatever plays on it is to make way.
         """
-        player, name = source.music_player, target.satellite.name
-        try:
-            state = player.handing_over()
-            if state is None:
-                self._tell(target, NO_MUSIC_TO_MOVE, spoken_at)
-                return
-            taken = target.music_player.take_over({**state, "now_at": player.now_at, "wanted": wanted})
-        except Exception as e:
-            logger.warning(f"Couldn't move the music to the {name} satellite: {type(e).__name__}")
-            taken = {"success": False, "message": f"I couldn't move the music to {self._spoken_name(name)}."}
-        if not taken["success"]:
-            if taken["message"] and not target.satellite.connected:
-                self._lost(source, target, spoken_at)
-            elif taken["message"]:
-                self._tell(target, taken["message"], spoken_at)
+        if not self._becomes(move, GOING, FOR_ITS_LINK, FOR_THE_ACCESS):
             return
+        move.waited = move.waited or not at_once
+        try:
+            player, source = target.music_player, self._session_for(move.source)
+            if not hasattr(player, "begin"):
+                self._came_to_nothing(move, target, PHONE_MUSIC)
+            elif move.sent is not None and player.took(move.sent):
+                # It had begun, and only its answer was lost.
+                self._arrived(move, source, target)
+            elif source is None:
+                self._came_to_nothing(
+                    move, target, f"I can't reach {self._spoken_name(move.source)} any more, so I can't move its music.")
+            elif not at_once and (player.is_playing() or not source.music_player.has_music()
+                                  or (move.quiet and self._plays(source))):
+                # He plays something of his own there, has it play where it was again, or has it elsewhere by now.
+                self._becomes(move, OVER, GOING)
+                self._move = None if self._move is move else self._move
+            elif (problem := player.why_not()) == NO_ANSWER:
+                self._lost(move, target)
+            elif problem:
+                self._tell(target, self._for_the_access(move, target, problem), move.spoken_at)
+            else:
+                self._take(move, source, target)
+        except Exception as e:
+            logger.warning(f"Couldn't move the music to the {move.phone} satellite: {type(e).__name__}")
+            self._came_to_nothing(move, target, f"I couldn't move the music to {self._spoken_name(move.phone)}.")
+
+    def _take(self, move: _Move, source, target):
+        """Has a phone take the music, which has been paused where it was."""
+        player, phone = source.music_player, target.music_player
+        state = player.handing_over()
+        if state is None:
+            self._came_to_nothing(move, target, NO_MUSIC_TO_MOVE)
+            return
+        wanted = phone.expect()
+        move.uses, move.sent = phone.uses(), state
+        taken = phone.take_over({**state, "now_at": player.now_at, "wanted": lambda: move.doing == GOING and wanted()})
+        if taken["success"]:
+            self._arrived(move, source, target)
+        elif not taken["message"]:
+            # Something else was asked of the phone meanwhile.
+            self._becomes(move, OVER, GOING)
+        elif taken["message"] == NO_ANSWER or not target.satellite.connected:
+            self._lost(move, target)
+        elif taken.get("no_access"):
+            if move.doing == GOING:
+                self._tell(target, self._for_the_access(move, target, taken["message"]), move.spoken_at)
+        else:
+            self._came_to_nothing(move, target, taken["message"])
+
+    def _arrived(self, move: _Move, source, target):
+        """A phone plays the music. It is stopped where it was: source is the session the phone had it from, or None."""
+        self._becomes(move, OVER, GOING)
+        self._move = None if self._move is move else self._move
         # Its link may have dropped and be back since, with another player, which is the one that sounds.
-        giver = self._session_for(source.satellite.name)
-        if giver is source and player.goes_on():
+        giver = self._session_for(move.source)
+        if giver is not None and giver is source and move.quiet and self._plays(giver):
             # He has it play there again, so he has changed his mind.
             target.music_player.pause()
             return
-        if giver is not source:
-            self.remember(source.satellite.name, [song.get("id") for song in state["queue"]])
+        same = giver is not None and giver is source
+        if not same:
+            self.remember(move.source, [song.get("id") for song in move.sent["queue"]])
         if giver is not None and not self._stopped(giver):
-            self._tell(target, f"It's on {self._spoken_name(name)} now, but I couldn't stop it on "
-                               f"{self._spoken_name(source.satellite.name)}.", spoken_at)
-        self._moved(source, target)
-        if giver is not None and giver is not source:
+            self._tell(target, f"It's on {self._spoken_name(move.phone)} now, but I couldn't stop it on "
+                               f"{self._spoken_name(move.source)}.", move.spoken_at)
+        self._moved(move.source, move.phone)
+        if move.waited:
+            self._note(move.phone, MUSIC_MOVED, move.spoken_at)
+        if giver is not None and not same:
             # What was kept for it as its link went may only be about to go on.
             self.came_back(giver)
+
+    def _came_to_nothing(self, move: _Move, target, message: str):
+        """Says why a move failed - unless he has called it off by now."""
+        if self._becomes(move, OVER, GOING):
+            self._tell(target, message, move.spoken_at)
 
     def _tell(self, target, message: str, spoken_at: str):
         """Says what came of a move to a phone at the phone, where he is by now, or else where he asked."""
         name = target.satellite.name
         self._say(name if self._session_for(name) is not None else spoken_at, message, spoken_at)
 
-    def _lost(self, source, target, spoken_at: str):
+    def _for_the_access(self, move: _Move, target, problem: str) -> str:
+        """Has a move wait until Nova may see what plays on the phone, and gives what to say of that."""
+
+        def go_on(player):
+            phone = self._session_for(move.phone)
+            if phone is not None:
+                self._go_on(move, phone)
+
+        self._becomes(move, FOR_THE_ACCESS, ASKED, GOING)
+        move.uses = target.music_player.uses()
+        return target.music_player.wait_for_access(problem, go_on, ONCE_ON)
+
+    def _lost(self, move: _Move, target):
         """
-        A phone's link went in the middle of a move, so what became of it there isn't known: the app keeps it from beginning.
-        It goes on as the phone is back, as a move does which waited for it.
+        A phone gave no answer, which it always does while it can be reached: so its link has gone, whether or not that has
+        been noticed, and what became of the music there isn't known. It goes on as the phone is back.
         """
-        name = target.satellite.name
-        self._waiting = _Waiting(name, source.satellite.name, spoken_at, time.monotonic() + WAITS_FOR)
-        back = self._session_for(name)
+        if not move.lost:
+            move.until = time.monotonic() + WAITS_FOR
+        if not self._becomes(move, FOR_ITS_LINK, GOING):
+            return
+        back = self._session_for(move.phone)
         if back is not None and back is not target:
-            self.linked(back)
-        elif back is None:
-            self._say(spoken_at, LOST_PHONE, spoken_at)
+            self._go_on(move, back)
+            return
+        if not move.lost:
+            move.lost = True
+            self._say(move.spoken_at, LOST_PHONE, move.spoken_at)
+        self._ask_again(move, target)
+
+    def _ask_again(self, move: _Move, target):
+        """Asks a phone which gave no answer again while it has the same link, which may only have been slow."""
+        until = time.monotonic() + STILL_LINKED_FOR
+        while move.doing == FOR_ITS_LINK and target.satellite.connected and time.monotonic() < until:
+            if target.music_player.begin():
+                self._go_on(move, target)
+                return
+            time.sleep(ASKS_EVERY)
 
     def remember(self, name: str, song_ids: List[str]):
         """Notes the music which moved to a phone from a satellite which had gone, which so was never told to stop."""
@@ -366,6 +558,6 @@ class PhoneMoves:
             logger.warning(f"The music on the {source.satellite.name} satellite couldn't be stopped: {type(e).__name__}")
             return False
 
-    def _moved(self, source, target):
-        self._came_from(source.satellite.name)
-        logger.info(f"Moved the music from the {source.satellite.name} satellite to the {target.satellite.name} one")
+    def _moved(self, source: str, target: str):
+        self._came_from(source)
+        logger.info(f"Moved the music from the {source} satellite to the {target} one")
