@@ -219,6 +219,9 @@ REPEAT_THAT = (r"(?:(?:sorry|pardon|wait|hang on|okay|ok|oh|um|uh|hey|nova) )*"
                r"(?: (?:again|for me|please|sorry|nova))*")
 # The music paused or stopped, as each is heard - see the rule which takes it.
 PAUSE_MUSIC = r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spotify)?"
+# What calls off music on its way to the phone besides those, as whoever has just asked for that may change his mind.
+NEVER_MIND = (r"(?:(?:no|oh|actually|ok|okay|wait|sorry) )*(?:never ?mind|leave it|(?:cancel|forget)(?: about)? (?:that|it)|"
+              r"don't (?:bother|move it|move the music))(?: then| please| nova| thanks)*")
 # Snoozing what rings, or was just stopped, and how long for - see clock_snooze.py. A length with no unit is in
 # minutes, and one the rules can't read ("until eight", "for a bit") is Claude's. The "no" and "yes" in front are
 # those of "No, snooze it.", said to being asked whether to turn a reminder off.
@@ -606,7 +609,7 @@ class LocalIntents:
                  driving: Optional[Callable[[], bool]] = None, at_phone: Optional[Callable[[], bool]] = None,
                  goes_places: Optional[Callable[[], bool]] = None, usual_way: Callable[[], str] = lambda: "driving",
                  music_waits: Optional[Callable[[], bool]] = None, moves_back: Optional[Callable[[], bool]] = None,
-                 number_said: Optional[Callable[[], bool]] = None):
+                 number_said: Optional[Callable[[], bool]] = None, on_its_way: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -667,6 +670,9 @@ class LocalIntents:
                 on" at a phone is only taken for it then, and otherwise left to Claude. Without it, never.
             moves_back: Says whether music was moved and some plays - Brain.could_move_back - so "move it back" is only
                 taken for that then, and otherwise left to Claude. Without it, never.
+            on_its_way: Says whether music is on its way to a phone which was asked for here, or goes from here or to
+                here - Brain.move_on_its_way - so "never mind" is only taken for that then, and is otherwise left to
+                Claude. Without it, never.
             number_said: Says whether Nova said a phone number at this phone a moment ago - ActionExecutor.number_waits -
                 so "call them" is only taken for that then, and otherwise left to Claude. Without it, never.
         """
@@ -694,6 +700,7 @@ class LocalIntents:
         self.usual_way = usual_way
         self.music_waits = music_waits
         self.moves_back = moves_back
+        self.on_its_way = on_its_way
         self.number_said = number_said
         # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
@@ -749,6 +756,7 @@ class LocalIntents:
             # and "quieter" said on their own - see speech_to_text.py. "Cause" and
             # "paws" are how Nemotron, hearing it again said twice, heard "pause".
             (PAUSE_MUSIC, self._pause),
+            (NEVER_MIND, self._never_mind),
             (r"(?:resume|unpause|play)(?: the)?(?: music| spotify)?|carry on playing", self._resume),
             (r"(?:skip|next|scap)(?: (?:this|the))?(?: song| track| one)?", self._playback("skip")),
             (r"(?:previous|last) (?:song|track)|go back(?: a (?:song|track))?", self._playback("previous")),
@@ -1225,6 +1233,9 @@ class LocalIntents:
         if self.names_satellite is None or (found["thing"] and not (self.moves_back is not None and self.moves_back())):
             return None
         return self._result("Okay.", [Action("move_music", {"to": "back"})])
+
+    def _never_mind(self, found) -> Optional[Dict]:
+        return self._result("Okay.", [Action("leave_move")]) if self.on_its_way is not None and self.on_its_way() else None
 
     def _at_the_phone(self) -> bool:
         return self.at_phone is not None and self.at_phone()

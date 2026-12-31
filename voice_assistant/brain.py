@@ -358,9 +358,9 @@ def _music_to_move(brain: "Brain", spoken_at: str, to: str, to_said: str, said: 
             return {"success": False, "message": MOVING_NEEDS_NAVIDROME}
         return session
     # What a phone plays as it tries to take music isn't its own.
-    giver = brain.phone_moves.giver(everyone)
     playing = [session for session in everyone if _is_playing(session)
-               and not (giver is not None and brain.phone_moves.goes_to(session.satellite.name))]
+               and not getattr(session.music_player, "only_tries", lambda: False)()]
+    giver = brain.phone_moves.giver(to, everyone)
     if giver is not None and not playing:
         return giver
     phones = [session for session in playing if brain.rooms.machine(session.satellite.name) == "phone"]
@@ -1693,7 +1693,19 @@ class Brain:
         """
         if not pause:
             self.from_nova.forget_what_waits()
-        self.phone_moves.asked({satellite, *(session.satellite.name for session in self.room_sessions(satellite))}, pause)
+        self.phone_moves.asked(self._with_its_room(satellite), pause)
+
+    def _with_its_room(self, satellite: str) -> Set[str]:
+        """A satellite's name, and those of the connected ones which share its room."""
+        return {satellite, *(session.satellite.name for session in self.room_sessions(satellite))}
+
+    def move_on_its_way(self, satellite: str) -> bool:
+        """Whether a move to a phone is under way, or waits, which "never mind" said at a satellite would be about."""
+        return self.phone_moves.on_its_way(self._with_its_room(satellite))
+
+    def leave_move(self, satellite: str) -> bool:
+        """Calls that move off. Says whether there was one."""
+        return self.phone_moves.leave(self._with_its_room(satellite))
 
     def _note_where_from(self, name: str) -> None:
         self.music_came_from = name

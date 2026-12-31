@@ -1101,7 +1101,7 @@ def test_move_during_a_reply_waits_for_it_and_the_source_stays_quiet(brain, conn
     brain.move_music = MethodType(Brain.move_music, brain)
     # Nothing is on its way to a phone.
     brain.from_nova = SimpleNamespace(forget_what_waits=lambda: None)
-    brain.phone_moves = SimpleNamespace(stop=lambda: None, giver=lambda everyone: None)
+    brain.phone_moves = SimpleNamespace(stop=lambda: None, giver=lambda to, everyone: None)
 
     songs = [{"id": str(number), "title": f"Song {number}", "artist": "Band"} for number in range(1, 4)]
     pi.music_player._start(songs)

@@ -23,7 +23,7 @@ from typing import Callable, Collection, Dict, List, Optional, Set, Tuple
 
 from voice_assistant.actions import Action, Choice
 from voice_assistant.music import MUSIC_MOVED, PHONE_MUSIC, MusicStays
-from voice_assistant.phone_music import NO_ANSWER
+from voice_assistant.phone_music import NO_ANSWER, NOT_TAKEN
 from voice_assistant.satellite_names import listed, matching
 
 # Logger setup
@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 # How long a move to a phone which isn't there, or was lost in the middle of it, waits for its link, in seconds.
 WAITS_FOR = 120
+# For how long the music of a move which came to nothing is "it", if he asks for one to that phone again, in seconds.
+COUNTS_FOR = 3600
 # How long after a phone's music has gone elsewhere it may still be given back to it, in seconds.
 GIVES_BACK_WITHIN = 60
 # How long a satellite whose link had gone as its music moved to a phone is remembered, in seconds, and how long after it is
@@ -46,6 +48,7 @@ ASKS_EVERY = 1.0
 NO_MUSIC_TO_MOVE = "There's no music to move."
 LOST_PHONE = "I lost your phone in the middle of that. Open Nova there, and the music goes on."
 ONCE_ON = "Once it's on, I'll move it."
+ONCE_IT_DOES = "I'll move it once it does."
 
 # What a move to a phone is doing: Nova is answering, it waits for the phone's link, or for the access there, the phone is
 # sent the music, or it has come to nothing.
@@ -86,12 +89,12 @@ class _Move:
         at: When it was asked for, by the clock all players go by.
         doing: One of ASKED and the others. Changed by PhoneMoves._becomes alone. One which is OVER is kept, as it says which
             music "it" is if he asks again.
-        until: Until when it waits for the phone's link, by the monotonic clock.
+        until: Until when it waits, by the monotonic clock.
         quiet: Whether the music was paused for it, so that what plays there after is his doing.
         sent: What the phone was sent, as handing_over gives it, or None if nothing yet.
-        uses: How often the phone had been used by then, or None.
         waited: Whether it didn't come at once, so that Claude is told as it does.
         lost: Whether it has been said that the phone was lost.
+        again: The phone's session which has been sent it and gave no answer. It is tried there once more.
     """
     phone: str
     source: str
@@ -101,9 +104,9 @@ class _Move:
     until: float = 0.0
     quiet: bool = False
     sent: Optional[Dict] = None
-    uses: Optional[int] = None
     waited: bool = False
     lost: bool = False
+    again: Optional[object] = None
 
 
 class PhoneMoves:
@@ -227,7 +230,7 @@ class PhoneMoves:
             return {"success": False, "message": self._for_the_access(move, target, problem)}
         self._becomes(move, FOR_ITS_LINK, ASKED)
         self._on_a_thread(self._ask_again, move, target)
-        return {"success": False, "message": problem}
+        return {"success": False, "message": f"{problem} {ONCE_IT_DOES}"}
 
     def wait_for(self, phone: str, source, spoken_at: str) -> Dict:
         """As to_phone, for one which isn't connected: it has the music as Nova is opened on it - see linked."""
@@ -242,8 +245,7 @@ class PhoneMoves:
     def _new(self, phone: str, source, spoken_at: str) -> _Move:
         """A move, in place of the last one."""
         self.stop()
-        clock = getattr(source.music_player, "_clock", time.monotonic)
-        self._move = _Move(phone, source.satellite.name, spoken_at, clock(), until=time.monotonic() + WAITS_FOR)
+        self._move = _Move(phone, source.satellite.name, spoken_at, self._now(source), until=time.monotonic() + WAITS_FOR)
         return self._move
 
     def _becomes(self, move: _Move, doing: str, *before: str) -> bool:
@@ -335,35 +337,55 @@ class PhoneMoves:
             # That is what "it" is from now on.
             self._move = None
 
-    def giver(self, everyone: List) -> Optional[object]:
+    def leave(self, names: Collection[str]) -> bool:
         """
-        Whose music "it" is after a move to a phone which isn't through, or came to nothing: the one it was to come from, not
-        what the phone was heard to play as it tried. Until he uses the phone, or listens to something else.
+        Calls a move off as asked does for quiet, where he says "never mind" and there is one to call off.
 
         Args:
+            names: The satellite he said it at, and those which share its room.
+
+        Returns:
+            Whether there was.
+        """
+        if not self.on_its_way(names):
+            return False
+        self.stop()
+        return True
+
+    def on_its_way(self, names: Collection[str]) -> bool:
+        """Whether a move which one of these has to do with is under way, or still waits."""
+        move = self._move
+        return (move is not None and move.doing != OVER and (move.doing == GOING or time.monotonic() <= move.until)
+                and bool({move.phone, move.source, move.spoken_at} & set(names)))
+
+    def giver(self, to: str, everyone: List) -> Optional[object]:
+        """
+        Whose music "it" is when he asks for a move to a phone again, after one which isn't through or came to nothing: the one
+        it was to come from. For an hour, and not once he has listened to something else, on the phone or anywhere.
+
+        Args:
+            to: The satellite the music is to go to now.
             everyone: Every connected session.
 
         Returns:
             Its session, or None if there is none such.
         """
         move, named = self._move, {session.satellite.name: session for session in everyone}
-        source, phone = (named.get(move.source), named.get(move.phone)) if move is not None else (None, None)
+        source = named.get(move.source) if move is not None and move.phone == to else None
         if source is None or not source.music_player or not source.music_player.has_music():
             return None
-        if phone is not None and hasattr(phone.music_player, "uses") and (
-                phone.music_player.is_playing() if move.uses is None else phone.music_player.uses() != move.uses):
+        if self._now(source) - move.at > COUNTS_FOR:
             return None
         for name, session in named.items():
-            if name in (move.source, move.phone):
-                continue
-            heard = getattr(session.music_player, "last_heard", lambda: None)()
+            heard = getattr(session.music_player, "last_heard", lambda: None)() if name != move.source else None
             if heard is not None and heard > move.at:
                 return None
         return source
 
-    def goes_to(self, name: str) -> bool:
-        """Whether that is the phone the last move is to."""
-        return self._move is not None and self._move.phone == name
+    @staticmethod
+    def _now(session) -> float:
+        """The time by the clock all players go by."""
+        return getattr(session.music_player, "_clock", time.monotonic)()
 
     def linked(self, session) -> None:
         """
@@ -378,8 +400,7 @@ class PhoneMoves:
         except Exception as e:
             logger.warning(f"Couldn't ask the {session.satellite.name} satellite what plays there: {type(e).__name__}")
         move = self._move
-        if (move is not None and move.phone == session.satellite.name and move.doing == FOR_ITS_LINK
-                and time.monotonic() <= move.until):
+        if move is not None and move.phone == session.satellite.name and move.doing == FOR_ITS_LINK:
             self._go_on(move, session)
 
     def _go_on(self, move: _Move, target, at_once: bool = False):
@@ -391,7 +412,9 @@ class PhoneMoves:
             target: The phone's session.
             at_once: Whether he has only just asked, with the phone there, so that whatever plays on it is to make way.
         """
-        if not self._becomes(move, GOING, FOR_ITS_LINK, FOR_THE_ACCESS):
+        if not self._becomes(move, OVER if time.monotonic() > move.until else GOING, FOR_ITS_LINK, FOR_THE_ACCESS):
+            return
+        if move.doing == OVER:
             return
         move.waited = move.waited or not at_once
         try:
@@ -427,7 +450,7 @@ class PhoneMoves:
             self._came_to_nothing(move, target, NO_MUSIC_TO_MOVE)
             return
         wanted = phone.expect()
-        move.uses, move.sent = phone.uses(), state
+        move.sent = state
         taken = phone.take_over({**state, "now_at": player.now_at, "wanted": lambda: move.doing == GOING and wanted()})
         if taken["success"]:
             self._arrived(move, source, target)
@@ -484,14 +507,19 @@ class PhoneMoves:
                 self._go_on(move, phone)
 
         self._becomes(move, FOR_THE_ACCESS, ASKED, GOING)
-        move.uses = target.music_player.uses()
+        move.until = time.monotonic() + WAITS_FOR
         return target.music_player.wait_for_access(problem, go_on, ONCE_ON)
 
     def _lost(self, move: _Move, target):
         """
         A phone gave no answer, which it always does while it can be reached: so its link has gone, whether or not that has
-        been noticed, and what became of the music there isn't known. It goes on as the phone is back.
+        been noticed, and what became of the music there isn't known. It goes on as the phone is back. One which answers
+        everything but this, twice, isn't lost: its player doesn't take it.
         """
+        if move.again is target and target.satellite.connected:
+            self._came_to_nothing(move, target, NOT_TAKEN)
+            return
+        move.again = target
         if not move.lost:
             move.until = time.monotonic() + WAITS_FOR
         if not self._becomes(move, FOR_ITS_LINK, GOING):
@@ -507,7 +535,7 @@ class PhoneMoves:
 
     def _ask_again(self, move: _Move, target):
         """Asks a phone which gave no answer again while it has the same link, which may only have been slow."""
-        until = time.monotonic() + STILL_LINKED_FOR
+        until = min(move.until, time.monotonic() + STILL_LINKED_FOR)
         while move.doing == FOR_ITS_LINK and target.satellite.connected and time.monotonic() < until:
             if target.music_player.begin():
                 self._go_on(move, target)

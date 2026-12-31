@@ -669,6 +669,7 @@ class Session:
                                       last_change=brain.last_change,
                                       mover=lambda *said: brain.move_music(self.satellite.name, *said),
                                       music_asked=lambda pause: brain.music_asked_for(self.satellite.name, pause),
+                                      move_left=lambda: brain.leave_move(self.satellite.name),
                                       elsewhere=self._elsewhere,
                                       spoken_name=lambda name: brain.spoken_name(name),
                                       approvals=brain.approvals,
@@ -726,6 +727,7 @@ class Session:
                                     goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way,
                                     music_waits=lambda: self.actions.music_waits(),
                                     moves_back=lambda: brain.could_move_back(),
+                                    on_its_way=lambda: brain.move_on_its_way(satellite.name),
                                     number_said=lambda: self.actions.number_waits())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None

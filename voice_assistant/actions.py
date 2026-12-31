@@ -110,6 +110,8 @@ UNAVAILABLE = {
 
 # What's said of something Nova asked about first, once it's left at that.
 LEFT_IT = "Okay, I'll leave it."
+# And said to a move of the music which is on its way.
+WONT_MOVE = "Okay, I won't move the music."
 
 # What Claude is told of journey besides, at a phone which can open the way there and anywhere else.
 JOURNEY_OPENS = (" On this phone the way there can be opened in a map app too: set open_in for 'take me to work', "
@@ -771,6 +773,7 @@ class ActionExecutor:
                  room_of: Callable[[str], List[str]] = lambda name: [name],
                  room_players: Optional[Callable[[], List]] = None, last_change: Optional[LastChange] = None,
                  mover: Optional[Callable[..., Dict]] = None, music_asked: Callable[[bool], None] = lambda pause: None,
+                 move_left: Callable[[], bool] = lambda: False,
                  elsewhere: Optional[Callable[[str], Tuple[Optional["ActionExecutor"], Optional[str]]]] = None,
                  spoken_name: Callable[[str], str] = lambda name: name,
                  settled: Optional[Callable[[], None]] = None,
@@ -856,6 +859,8 @@ class ActionExecutor:
                 saying where music has started when it's on another satellite.
             music_asked: Told as the user asks for music here, or for it to be paused (True), before that is done:
                 what is still on its way to a phone isn't wanted then - see Brain.music_asked_for.
+            move_left: Calls off a move to a phone which has to do with this satellite, and says whether there was one -
+                see Brain.leave_move.
             settled: Waits for any pause or resume still on its way to this satellite's music, so
                 something asked for on it from another satellite's conversation can't be undone by
                 one landing late - see MusicHold.wait. None if there's nothing to wait for.
@@ -950,6 +955,7 @@ class ActionExecutor:
         self.room_players = room_players or (lambda: [self.music])
         self.mover = mover
         self.music_asked = music_asked
+        self.move_left = move_left
         self.elsewhere = elsewhere
         self.spoken_name = spoken_name
         self.settled = settled
@@ -2107,6 +2113,17 @@ class ActionExecutor:
             # The other end is the brain's, and another satellite's: never the end of this request.
             logger.warning(f"Couldn't move the music: {e}")
             return {"success": False, "message": "I couldn't move the music."}
+
+    # Only ever run for "never mind" and the like, said while there is a move to call off - see intents.py. The reply names
+    # it, as he may have meant the timer he has just set.
+    @tool(
+        "Call off a move of the music to the user's phone.",
+        needs="mover",
+        for_model=False,
+        not_in_routines="There's no move to call off in a routine.",
+    )
+    def leave_move(self):
+        return {"success": True, "message": WONT_MOVE if self.move_left() else LEFT_IT}
 
     def _named(self, on: Optional[str]) -> Tuple[Optional["ActionExecutor"], Optional[Dict]]:
         """

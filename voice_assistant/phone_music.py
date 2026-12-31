@@ -750,7 +750,12 @@ class PhonePlayer(NavidromeChooser):
 
     def last_heard(self) -> Optional[float]:
         """When the phone's music was last heard, as NavidromePlayer.last_heard has it."""
-        return self._clock() if self.is_playing() else self._phone.last_played
+        return self._clock() if self.is_playing() and not self.only_tries() else self._phone.last_played
+
+    def only_tries(self) -> bool:
+        """Whether what plays there now may be the phone trying to begin what it was sent, and so nothing he listens to."""
+        with self._lock:
+            return self._phone.tried and self._clock() <= self._phone.landed
 
     def is_paused(self) -> bool:
         """Whether the phone says it has music which is paused."""
