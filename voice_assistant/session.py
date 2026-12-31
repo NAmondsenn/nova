@@ -48,7 +48,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
-from voice_assistant.music import OPEN_ON_PHONE, MusicHold, in_feishin, make_player, why_no_music
+from voice_assistant.music import MUSIC_BEGUN, MUSIC_SINCE, OPEN_ON_PHONE, MusicHold, in_feishin, make_player, why_no_music
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.pc import own_devices
@@ -3943,8 +3943,14 @@ class Session:
         return True
 
     def _hear_when_stopped(self, player):
-        """Has a player which can stop the music by itself - Nova's own Navidrome player - say so here."""
-        if hasattr(player, "on_stopped"):
+        """
+        Has a player which can stop the music by itself - Nova's own Navidrome player, or a phone's - say so here. Claude
+        is told as well of a phone's, which begins only once the reply has been said, and may not.
+        """
+        if hasattr(player, "on_begun"):
+            player.on_stopped = lambda message: (self.llm.note(MUSIC_SINCE.format(message)), self._music_stopped(message))
+            player.on_begun = lambda: self.llm.note(MUSIC_BEGUN)
+        elif hasattr(player, "on_stopped"):
             player.on_stopped = self._music_stopped
 
     def _music_stopped(self, message: str):

@@ -1441,6 +1441,74 @@ def test_opened_on_the_phone_with_the_pc_gone_it_is_said_that_the_music_cant_com
     assert phone.sent == [] and house.said == [("phone", "I can't reach the PC any more, so I can't move its music.")]
 
 
+def _wants(house, tool, **asked):
+    """He asks for music at the phone, and hears her out. Gives what she said."""
+    session = house.sessions["phone"]
+    session.music.hold()
+    session.music.wait()
+    result = session.actions.execute(Action(tool, asked))
+    session.music.release()
+    session.music.wait()
+    house.settle()
+    return result.ok, result.say
+
+
+@pytest.mark.parametrize("tool, asked", [("play_playlist", {"name": "liked songs"}), ("play_music", {"query": "Example 7"})])
+def test_with_no_access_she_says_so_at_once_and_it_begins_as_he_gives_it(house, tool, asked):
+    house.navidrome.liked = ids(1, 2, 3)
+    phone = house.phone(access=False)
+    # Not "Playing your liked songs.", with nothing to follow.
+    assert _wants(house, tool, **asked) == (False, f"{CANT_SEE} Once it's on, I'll play it.")
+    assert phone.sent == [] and house.said == []
+    # He goes to the phone's settings, by when the link is gone, and comes back.
+    house.sessions.pop("phone").music_player.close()
+    house.now.now += 60
+    phone = house.phone()
+    house.settle()
+    assert phone.playing and phone.song in ids(1, 2, 3, 7) and house.said == [] and len(house.begun) == 1
+    # Once.
+    phone.set(playing=False)
+    phone.say()
+    house.settle()
+    assert not phone.playing
+
+
+@pytest.mark.parametrize("since", ["too long", "other music", "his own", "pause"])
+def test_music_which_waited_for_the_access_doesnt_begin_out_of_the_blue(house, since):
+    house.navidrome.liked = ids(1, 2, 3)
+    house.navidrome.playlist("Gym", ids(11, 12))
+    phone = house.phone(access=False)
+    _wants(house, "play_playlist", name="liked songs")
+    if since == "too long":
+        house.now.now += 121
+    elif since == "other music":
+        _wants(house, "play_playlist", name="Gym")
+    elif since == "pause":
+        _wants(house, "control_playback", action="pause")
+    phone.access = True
+    if since == "his own":
+        phone.plays(ids(200))
+    else:
+        phone.say()
+    house.settle()
+    assert phone.song == {"other music": phone.queue[0] if phone.queue else "none", "his own": "s200"}.get(since)
+    assert len(phone.sent) == (1 if since == "other music" else 0)
+    if since == "other music":
+        assert set(phone.queue) == {"s11", "s12"}
+
+
+def test_the_access_taken_back_just_before_it_begins_is_as_good(house):
+    house.navidrome.liked = ids(1, 2, 3)
+    phone = house.phone()
+    phone.problem = "not_allowed"
+    assert _wants(house, "play_playlist", name="liked songs") == (True, "Playing your liked songs")
+    assert house.said == [("phone", f"{CANT_SEE} Once it's on, I'll play it.")]
+    phone.problem = None
+    phone.say()
+    house.settle()
+    assert phone.playing
+
+
 @pytest.mark.parametrize("said", ["Move it back.", "Switch it back.", "Move that back."])
 def test_move_it_back_is_claudes_unless_music_which_moved_plays(house, said):
     pc = house.pc()

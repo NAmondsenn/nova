@@ -2946,6 +2946,23 @@ def test_a_phone_with_the_new_app_and_no_music_set_up_says_why_as_any_other_sate
     assert pi.actions.elsewhere("my phone") == (None, pi.actions.no_music())
 
 
+def test_claude_is_told_what_came_of_music_at_the_phone_which_begins_later(make_session, connect, brain):
+    brain.from_nova = None
+    brain.rooms.seen("phone", True, "phone")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True, app=8)[0])
+    notes, said = [], []
+    phone.llm.note = notes.append
+    phone.announce = lambda message: said.append(message) or True
+    player = SimpleNamespace(on_stopped=None, on_begun=None, close=lambda: None)
+    phone._hear_when_stopped(player)
+    player.on_stopped("Your phone's player didn't take it.")
+    assert wait_for(lambda: said and notes)
+    # Or he said "you have it now", and she thanked him for music which didn't play.
+    assert notes == ['Of the music just asked for Nova has since said by herself: "Your phone\'s player didn\'t take it."']
+    player.on_begun()
+    assert notes[1:] == ["The music which waited for the user to give the access has begun by itself."]
+
+
 def test_a_phone_isnt_asked_what_plays_to_tell_what_plays_in_a_room(make_session, connect, brain):
     # That is asked at every state sent, and a phone which may not see what plays would ask him for it each time.
     brain.from_nova = None
