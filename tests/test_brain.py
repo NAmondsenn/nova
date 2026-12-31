@@ -1388,13 +1388,29 @@ def test_music_moved_to_a_phone_with_an_older_app_says_it_cant_play_there_and_st
     assert moving.moved() == [] and playing.playing
 
 
+def test_claude_is_told_what_came_of_a_move_wherever_it_is_said_and_was_asked(moving):
+    notes = []
+    for name in ("bedroom", "pc", "mac"):
+        moving.add(name)
+        moving.brain.sessions[name].llm = SimpleNamespace(note=lambda text, name=name: notes.append((name, text)))
+    said = []
+    moving.brain._announce_late = lambda name, message, what: said.append((name, message))
+    moving.brain._say_of_move("pc", "It didn't work.", "bedroom")
+    note = 'Of the music just asked for Nova has since said by herself: "It didn\'t work."'
+    assert said == [("pc", "It didn't work.")] and sorted(notes) == [("bedroom", note), ("pc", note)]
+
+
 def test_music_moved_to_a_phone_which_isnt_there_waits_for_nova_to_be_opened_on_it(moving, passwords):
     passwords.add("phone", "the-phones-password")
     moving.brain.rooms.seen("phone", True, "phone")
     playing = moving.add("bedroom", music=True, playing=True)
-    assert moving.brain.move_music("bedroom", "my phone") == {
-        "success": True, "message": "Open Nova on your phone and I'll move it."}
-    assert moving.moved() == [] and playing.playing
+    playing.now_at = lambda: ("s1", 1.0, playing.playing)
+    playing.pause = lambda: setattr(playing, "playing", False) or {"success": True, "message": "Paused"}
+    playing.cancel_resume = lambda: None
+    reply = moving.brain.move_music("bedroom", "my phone")
+    assert (reply["success"], reply["message"]) == (True, "Open Nova on your phone and I'll move it.")
+    # Paused at once, as he is on his way.
+    assert moving.moved() == [] and not playing.playing
 
 
 @pytest.mark.parametrize("back", [True, False])

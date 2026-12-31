@@ -69,7 +69,7 @@ from voice_assistant.lyrics import Lyrics
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.memory import Memory
-from voice_assistant.music import PHONE_MUSIC
+from voice_assistant.music import MUSIC_SINCE, PHONE_MUSIC
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
 from voice_assistant.music_resume import MusicResume
@@ -1662,9 +1662,16 @@ class Brain:
         if session is not None:
             session._swap_player()
 
-    def _say_of_move(self, satellite: str, message: str) -> None:
-        """Says what came of moving music to a phone, on the satellite it was asked for at."""
+    def _say_of_move(self, satellite: str, message: str, asked_at: str) -> None:
+        """
+        Says what came of moving music to a phone, and has Claude know of it there and where it was asked for: all it has
+        of the move otherwise is that it was under way.
+        """
         self._announce_late(satellite, message, "What came of moving the music")
+        for name in dict.fromkeys((satellite, asked_at)):
+            session = self.session_for(name)
+            if session is not None:
+                session.llm.note(MUSIC_SINCE.format(message))
 
     def _note_where_from(self, name: str) -> None:
         self.music_came_from = name

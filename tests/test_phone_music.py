@@ -22,6 +22,7 @@ from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.intents import LocalIntents
 from voice_assistant.music import PHONE_MUSIC, MusicHold, make_player
 from voice_assistant.navidrome import FOR_THE_PHONE, NavidromePlayer
+from voice_assistant.phone_moves import LOST_PHONE
 from voice_assistant.phone_music import (ANY_SONG, CANT_SEE, FROM_NOVA, LIKE_IT, NO_SYMFONIUM, NO_VOLUME, NOT_IN_LIBRARY,
                                          NOT_TAKEN, NOTHING_AFTER, STILL_CANT_SEE, FromNova, PhonePlayer)
 from voice_assistant.protocol import parse_feishin_state
@@ -389,13 +390,15 @@ class House:
                                             ("phone", True, "phone")):
             self.rooms.seen(name, push_to_talk, machine)
         self.sessions, self.said = {}, []
+        # How often music which waited for the access has begun.
+        self.begun = []
         self.from_nova = FromNova(str(folder / "from_nova.json"))
         self.music_came_from = None
         # The app the phone last had, as the brain keeps it while it is away.
         self.app = 8
         self.updates = SimpleNamespace(app_of=lambda name: self.app if name == "phone" else None)
         self.phone_moves = phone_moves.PhoneMoves(self.session_for, self.spoken_name,
-                                                  lambda name, message: self.said.append((name, message)),
+                                                  lambda name, message, *_: self.said.append((name, message)),
                                                   lambda name: setattr(self, "music_came_from", name))
 
     def satellites(self):
@@ -439,6 +442,7 @@ class House:
             satellite.paused_at -= having[2]
         player = PhonePlayer(NAVIDROME, "nova", "secret", satellite, self.from_nova, clock=lambda: self.now.now)
         player.on_stopped = lambda message: self.said.append(("phone", message))
+        player.on_begun = lambda: self.begun.append(True)
         self._connect(satellite, player)
         satellite.ask_player()
         satellite.asked.clear()
@@ -491,7 +495,7 @@ class House:
     def settle(self):
         """Waits until whatever is on its way to the phone has come to something."""
         for thread in threading.enumerate():
-            if thread.name in ("to-the-phone", "phone-music", "music-phone", "give-back", "came-back"):
+            if thread.name in ("to-the-phone", "phone-music", "music-phone", "give-back", "came-back", "phone-waited"):
                 thread.join(10)
                 assert not thread.is_alive(), "a move which goes on for ever"
 
@@ -845,16 +849,16 @@ def test_playlists_are_read_once_until_they_change(house, gym):
 
 # To the phone
 
-def test_the_pcs_queue_goes_on_on_the_phone_at_the_same_second_and_the_pc_stops_only_then(house):
+def test_the_pc_pauses_as_she_answers_and_its_queue_goes_on_on_the_phone_from_that_very_place(house):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(*range(1, 51)), index=9, at=60.0)
     heard = []
     phone.meanwhile = lambda: heard.append(pc.playing)
     assert house.says("pc", "Move this to my phone.") == MOVING
-    # In its order, from the song which plays, and where that had got to by then.
+    # In its order, from the song which played, and where that was as he asked: he is out of the room, and misses nothing.
     assert phone.queue == ids(*range(10, 51)) and phone.song == "s10"
-    assert phone.place() == pytest.approx(65.0, abs=0.5)
-    assert heard == [True] and house.sounding() == ["phone"] and house.said == []
+    assert phone.place() == pytest.approx(60.0, abs=0.1) and phone.sent[0][3] is True
+    assert heard == [False] and house.sounding() == ["phone"] and house.said == []
     # The PC's queue is still there, only paused.
     assert pc.queue == ids(*range(1, 51)) and pc.song == "s10"
 
@@ -864,7 +868,20 @@ def test_asked_at_the_phone_it_comes(house, asked):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(1, 2, 3), at=30.0)
     assert house.says("phone", asked) == MOVING
-    assert house.sounding() == ["phone"] and phone.place() == pytest.approx(35.0, abs=0.5)
+    assert house.sounding() == ["phone"] and phone.place() == pytest.approx(30.0, abs=0.1)
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_asked_at_the_phone_or_the_pi_the_pcs_music_is_quiet_before_she_has_said_a_word(house, monkeypatch, linked):
+    pc = house.pc()
+    if linked:
+        house.phone()
+    house.pi(monkeypatch)
+    pc.plays(ids(1, 2, 3), at=30.0)
+    # Without what is left until her reply has been said.
+    said = house.move_music("bedroom", "my phone")
+    assert said["message"] == (MOVING if linked else OPEN_IT) and not pc.playing
+    assert house.player("pc").has_music()
 
 
 def test_from_the_pi_whose_queue_is_kept(house, monkeypatch):
@@ -905,7 +922,7 @@ def test_a_long_queue_navidrome_has_otherwise_goes_as_far_as_the_pc_reports_it(h
 
 
 @pytest.mark.parametrize("how", ["refused", "not_seen", "no answer"])
-def test_a_phone_which_doesnt_take_it_leaves_the_pc_playing_and_it_is_said_there(house, how):
+def test_a_phone_which_doesnt_take_it_leaves_the_music_paused_and_it_is_said_at_the_phone(house, how):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(1, 2, 3), at=30.0)
     phone.takes = 12.0
@@ -914,9 +931,16 @@ def test_a_phone_which_doesnt_take_it_leaves_the_pc_playing_and_it_is_said_there
     else:
         phone.problem = how
     assert house.says("pc", "Move this to my phone.") == MOVING
-    assert house.said == [("pc", NOT_TAKEN)]
-    assert house.sounding() == ["pc"] and "pause" not in pc.asked[1:]
-    assert pc.place() == pytest.approx(42.0, abs=0.5)
+    # He has left the room, so it's said where he is, and nothing goes on where he isn't.
+    assert house.said == [("phone", NOT_TAKEN)] and house.sounding() == []
+    # "Play" at the PC goes on from there, or he asks again.
+    phone.meanwhile, phone.problem, phone.answers = None, None, True
+    if how == "refused":
+        assert house.player("pc").play()["success"]
+        assert house.sounding() == ["pc"] and pc.song == "s1" and pc.place() == pytest.approx(30.0, abs=0.1)
+    else:
+        assert house.says("phone", "Move it to my phone.") == MOVING
+        assert house.sounding() == ["phone"] and phone.place() == pytest.approx(30.0, abs=0.1)
 
 
 def test_with_no_symfonium_it_is_said_which_player_is_missing(house):
@@ -924,7 +948,7 @@ def test_with_no_symfonium_it_is_said_which_player_is_missing(house):
     pc.plays(ids(1, 2, 3))
     phone.problem = "no_player"
     house.says("pc", "Move this to my phone.")
-    assert house.said == [("pc", NO_SYMFONIUM)] and house.sounding() == ["pc"]
+    assert house.said == [("phone", NO_SYMFONIUM)] and house.sounding() == []
 
 
 def test_what_is_said_of_a_phone_which_may_not_see_what_plays_names_the_way_on():
@@ -938,21 +962,21 @@ def test_a_phone_which_may_not_see_what_plays_is_told_how_once(house):
     pc.plays(ids(1, 2, 3))
     assert house.says("pc", "Move this to my phone.") == CANT_SEE
     assert house.says("pc", "Move this to my phone.") == STILL_CANT_SEE
-    # The app is told that he wants it, for it to ask him.
+    # The app is told that he wants it, for it to ask him. She has said no at once, while he is there, so it plays on.
     assert phone.asked and all(phone.asked) and phone.sent == []
     assert house.sounding() == ["pc"]
     pc.set(playing=False)
     assert house.says("phone", "Move the music from my phone to the PC.") == STILL_CANT_SEE
 
 
-def test_navidrome_out_of_reach_leaves_it_where_it_is(house):
+def test_navidrome_out_of_reach_leaves_it_paused_where_it_is(house):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(1, 2, 3))
     house.player("pc").handing_over()
     house.navidrome.down = True
     house.says("pc", "Move this to my phone.")
-    assert house.said == [("pc", "I can't reach Navidrome right now.")]
-    assert house.sounding() == ["pc"] and phone.sent == []
+    assert house.said == [("phone", "I can't reach Navidrome right now.")]
+    assert house.sounding() == [] and phone.sent == [] and house.player("pc").has_music()
 
 
 def test_a_skip_while_it_is_on_its_way_is_made_there_too(house):
@@ -963,12 +987,12 @@ def test_a_skip_while_it_is_on_its_way_is_made_there_too(house):
     assert phone.song == "s2" and house.sounding() == ["phone"]
 
 
-def test_the_time_the_playlist_takes_to_fill_counts_too(house):
+def test_the_time_the_playlist_takes_to_fill_doesnt_count(house):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(1, 2, 3), at=30.0)
     house.navidrome.filling = lambda: setattr(house.now, "now", house.now.now + 3)
     house.says("pc", "Move this to my phone.")
-    assert phone.place() == pytest.approx(38.0, abs=0.5)
+    assert phone.place() == pytest.approx(30.0, abs=0.1)
 
 
 def test_another_song_which_begins_while_the_playlist_is_filled_is_the_one_it_begins_with(house):
@@ -981,16 +1005,16 @@ def test_another_song_which_begins_while_the_playlist_is_filled_is_the_one_it_be
 
     house.navidrome.filling = goes_on
     house.says("pc", "Move this to my phone.")
-    assert phone.queue == ids(2, 3, 4) and phone.place() == pytest.approx(5.0, abs=0.5)
+    assert phone.queue == ids(2, 3, 4) and phone.place() == pytest.approx(0.0, abs=0.1)
     assert house.sounding() == ["phone"]
 
 
-def test_a_song_which_ends_while_it_is_on_its_way_isnt_skipped_twice(house):
+def test_a_song_which_is_all_but_over_isnt_skipped_twice(house):
     pc, phone = house.pc(), house.phone()
-    pc.plays(ids(1, 2, 3, 4), at=song(1)["duration"] - 3.0)
-    phone.meanwhile = lambda: pc.set(index=1, at=2.0)
+    pc.plays(ids(1, 2, 3, 4), at=song(1)["duration"] - 1.0)
+    phone.meanwhile = lambda: pc.set(index=1, at=0.0)
     house.says("pc", "Move this to my phone.")
-    # It has half a second of the first left there, and then the second comes by itself.
+    # It has a second of the first left there, and then the second comes by itself.
     assert phone.song == "s1" and phone.told == [] and house.sounding() == ["phone"]
 
 
@@ -1025,6 +1049,15 @@ def test_another_place_while_it_is_on_its_way_wins(house, monkeypatch):
     assert house.sounding() == ["bedroom"]
 
 
+def test_he_plays_it_at_the_pc_again_while_it_is_on_its_way(house):
+    pc, phone = house.pc(), house.phone()
+    pc.plays(ids(1, 2, 3), at=30.0)
+    phone.meanwhile = lambda: pc.set(playing=True)
+    house.says("pc", "Move this to my phone.")
+    # He has changed his mind, so the phone is the one to be quiet.
+    assert house.sounding() == ["pc"] and not phone.playing and house.said == []
+
+
 def test_told_to_leave_it_while_it_is_on_its_way(house):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(1, 2, 3))
@@ -1033,15 +1066,13 @@ def test_told_to_leave_it_while_it_is_on_its_way(house):
     assert house.sounding() == ["pc"] and house.said == []
 
 
-@pytest.mark.parametrize("name", ["phone", "pc"])
-def test_pause_while_it_is_on_its_way_stops_the_move(house, name):
+def test_pause_at_the_phone_while_it_is_on_its_way_stops_the_move(house):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(1, 2, 3), at=30.0)
     pause = Action("control_playback", {"action": "pause"})
-    phone.meanwhile = lambda: house.sessions[name].actions.execute(pause)
+    phone.meanwhile = lambda: house.sessions["phone"].actions.execute(pause)
     house.says("pc", "Move this to my phone.")
-    # At the phone it stops the move, and the PC plays on. At the PC it's to be quiet, and stays the one with the music.
-    assert house.sounding() == (["pc"] if name == "phone" else []) and not phone.playing and house.said == []
+    assert house.sounding() == [] and house.said == []
     assert pc.song == "s1" and house.player("pc").has_music()
 
 
@@ -1055,19 +1086,20 @@ def test_there_and_back_and_there_within_seconds_waits_until_the_first_is_over(h
     begun = []
     phone.meanwhile = lambda: begun.append(house.now.now - phone.takes)
     assert house.says("pc", "Move this to my phone.") == MOVING
-    # And the time it waited is in the place.
-    assert begun[0] >= over - 0.01 and house.sounding() == ["phone"] and phone.place() == pytest.approx(45.5, abs=0.6)
+    # And the time it waited isn't in the place: he had thirty seconds of the song, the PC half a second, the phone none.
+    assert begun[0] >= over - 0.01 and house.sounding() == ["phone"] and phone.place() == pytest.approx(30.5, abs=0.6)
 
 
 def test_a_phone_which_isnt_there_has_the_music_as_nova_is_opened_on_it(house):
     pc = house.pc()
     pc.plays(ids(1, 2, 3), at=30.0)
     assert house.says("pc", "Move this to my phone.") == OPEN_IT
-    assert house.sounding() == ["pc"]
+    # He is on his way, so it's quiet from now on.
+    assert house.sounding() == []
     house.now.now += 20
     phone = house.phone()
     house.phone_moves.linked(house.sessions["phone"])
-    assert house.sounding() == ["phone"] and phone.place() == pytest.approx(55.0, abs=0.5)
+    assert house.sounding() == ["phone"] and phone.place() == pytest.approx(30.0, abs=0.1)
     # Once.
     pc.set(playing=True)
     phone.set(playing=False)
@@ -1085,15 +1117,15 @@ def test_music_which_was_paused_as_it_was_asked_for_waits_for_the_phone_as_well(
     assert phone.playing and phone.place() == pytest.approx(30.0, abs=0.1)
 
 
-@pytest.mark.parametrize("since", ["stopped", "too long"])
+@pytest.mark.parametrize("since", ["played there again", "too long"])
 def test_a_phone_opened_later_has_nothing_begin_on_it(house, monkeypatch, since):
     pc = house.pc()
     pc.plays(ids(1, 2, 3))
     if since == "too long":
         monkeypatch.setattr(phone_moves, "WAITS_FOR", -1)
     house.says("pc", "Move this to my phone.")
-    if since == "stopped":
-        pc.set(playing=False)
+    if since == "played there again":
+        house.player("pc").play()
     phone = house.phone()
     house.phone_moves.linked(house.sessions["phone"])
     assert phone.sent == []
@@ -1112,12 +1144,18 @@ def test_an_older_app_says_that_it_cant_yet(house):
     assert house.sounding() == ["pc"]
 
 
+def _another_link(house):
+    """The PC's link is another than the one the move began with, so what plays there isn't his doing."""
+    old = house.sessions["pc"]
+    house.sessions["pc"] = SimpleNamespace(**vars(old))
+
+
 def test_a_pc_which_wont_be_stopped_is_said(house):
     pc, phone = house.pc(), house.phone()
     pc.plays(ids(1, 2, 3))
-    phone.meanwhile = lambda: setattr(pc, "refuses", ("pause",))
+    phone.meanwhile = lambda: (pc.set(playing=True), setattr(pc, "refuses", ("pause",)), _another_link(house))
     house.says("pc", "Move this to my phone.")
-    assert house.said == [("pc", "It's on your phone now, but I couldn't stop it on the PC.")]
+    assert house.said == [("phone", "It's on your phone now, but I couldn't stop it on the PC.")]
 
 
 # There and back
@@ -1362,6 +1400,47 @@ def test_the_laptop_is_shut_while_the_music_is_on_its_way(house, monkeypatch, gi
     assert phone.playing and phone.song == "s1" and house.said == []
 
 
+def test_the_phones_link_goes_in_the_middle_of_a_move_and_it_goes_on_as_that_is_back(house):
+    pc, phone = house.pc(), house.phone()
+    pc.plays(ids(1, 2, 3), at=30.0)
+
+    def goes():
+        phone.connected = phone.answers = False
+
+    phone.meanwhile = goes
+    house.says("pc", "Move this to my phone.")
+    # Not that its player didn't take it: nobody knows. It can only be said where he asked.
+    assert house.said == [("pc", LOST_PHONE)] and house.sounding() == []
+    house.said.clear()
+    house.now.now += 30
+    phone = house.phone()
+    house.phone_moves.linked(house.sessions["phone"])
+    assert house.sounding() == ["phone"] and phone.place() == pytest.approx(30.0, abs=0.1) and house.said == []
+
+
+def test_a_link_which_is_back_before_the_loss_is_noticed_has_the_music_at_once(house):
+    pc, phone = house.pc(), house.phone()
+    pc.plays(ids(1, 2, 3), at=30.0)
+
+    def goes():
+        phone.connected = phone.answers = False
+        house.phone()
+
+    phone.meanwhile = goes
+    house.says("pc", "Move this to my phone.")
+    assert house.said == [] and house.sounding() == ["phone"]
+
+
+def test_opened_on_the_phone_with_the_pc_gone_it_is_said_that_the_music_cant_come(house):
+    pc = house.pc()
+    pc.plays(ids(1, 2, 3), at=30.0)
+    house.says("pc", "Move this to my phone.")
+    pc.connected = False
+    phone = house.phone()
+    house.phone_moves.linked(house.sessions["phone"])
+    assert phone.sent == [] and house.said == [("phone", "I can't reach the PC any more, so I can't move its music.")]
+
+
 @pytest.mark.parametrize("said", ["Move it back.", "Switch it back.", "Move that back."])
 def test_move_it_back_is_claudes_unless_music_which_moved_plays(house, said):
     pc = house.pc()
@@ -1567,8 +1646,8 @@ def test_a_closed_phone_with_an_older_app_isnt_waited_for(house):
     for _ in range(2):
         house.phone_moves.linked(house.sessions["phone"])
     del house.sessions["phone"]
-    # Once, where he asked.
-    assert house.said == [("pc", UPDATE_FIRST)] and house.sounding() == ["pc"]
+    # Once, and at the phone, as that is where he is by now.
+    assert house.said == [("phone", UPDATE_FIRST)] and house.sounding() == []
 
 
 @pytest.mark.parametrize("app, promised", [(8, True), (7, False), (None, False)])

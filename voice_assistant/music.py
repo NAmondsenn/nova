@@ -89,6 +89,10 @@ PHONE_NEEDS_NAVIDROME = "Music on your phone only works with Navidrome."
 OPEN_ON_PHONE = "Open Nova on your phone, and ask me again."
 
 
+# What Claude is told of music at a phone which was asked for before, as it's known only once the reply has been said.
+MUSIC_SINCE = 'Of the music just asked for Nova has since said by herself: "{}"'
+
+
 class MusicStays(Exception):
     """Music which can't be moved from where it is; the message is why, as it's said."""
 
