@@ -2,6 +2,7 @@ package nova.phone.screen
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
@@ -17,6 +18,8 @@ import nova.phone.NovaApp
 import nova.phone.drive.bluetoothOn
 import nova.phone.journeys.PLACE_PERMISSIONS
 import nova.phone.link.fullName
+import nova.phone.music.playerAccess
+import nova.phone.music.seesPlayers
 import nova.phone.onGitHub
 import kotlin.concurrent.thread
 
@@ -40,6 +43,81 @@ fun leadsToLight(on: Boolean, quiet: Boolean, installed: Long, led: Long) = !on 
  * connected, as he may have opened the app to begin one.
  */
 fun leadsToTop(wants: Boolean, on: Boolean, quiet: Boolean, led: Boolean, car: Boolean) = wants && !on && quiet && !led && !car
+
+/** What to do about a switch of Android's which it locks for an app installed from a file. */
+private const val IF_GREY = "Is the switch grey? In the phone's Settings, open Apps, then Nova. Press the three dots at the top, " +
+    "then \"Allow restricted settings\"."
+
+/** Under which it keeps that the user has said "Not now" to Nova's question about the music on the phone, which is asked until then. */
+private const val ASKED_OF_PLAYERS = "asked of players"
+
+/**
+ * Whether to ask the user to let Nova see what plays on the phone, which she [wants] since music there was spoken of: until
+ * he has [answered], unless he lets her already and it is [on]. The rest is as [leadsToTop] has it.
+ */
+fun asksForPlayers(wants: Boolean, on: Boolean, quiet: Boolean, answered: Boolean, car: Boolean) = wants && !on && quiet && !answered && !car
+
+/**
+ * Keeps a question to once each time the app is opened. To go to the page of Android's which it [led] to and come back isn't
+ * to open the app anew.
+ */
+class OnceAnOpening {
+    var asked = false
+
+    // Whether he is on that page, which has the app go out of sight as well.
+    private var away = false
+
+    fun led() {
+        away = true
+    }
+
+    /** The app is no longer seen. */
+    fun left() {
+        if (!away) asked = false
+        away = false
+    }
+}
+
+/**
+ * Shows that question. [notNow] keeps that he doesn't want to be asked, and [lead] opens Android's page.
+ */
+internal fun askOfPlayers(context: Context, notNow: () -> Unit, lead: () -> Unit): AlertDialog =
+    AlertDialog.Builder(context).setTitle("Let Nova see what's playing?")
+        .setMessage("Then she can move your music to and from this phone. Android calls it notification access. " +
+            "Nova reads none of your notifications.\n\n$IF_GREY")
+        // That is no answer yet: for an app installed from a file Android's switch is locked at first.
+        .setPositiveButton("Open settings") { _, _ -> lead() }
+        .setNegativeButton("Not now") { _, _ -> notNow() }
+        .show()
+
+/** Under which it keeps that the user has answered whether Nova may appear on top for the glow, which is asked until then. */
+private const val ASKED_FOR_GLOW = "asked for glow"
+
+/**
+ * Whether to ask the user to let Nova appear on top as he starts hands-free, for the glow over his map: until he has
+ * [answered], unless it is [on]. Not with his [car] connected, as he may be about to drive off, and is asked another time.
+ */
+fun asksForGlow(on: Boolean, answered: Boolean, car: Boolean) = !on && !answered && !car
+
+/**
+ * Shows that question. [answered] keeps that he has answered it, [lead] opens Android's page or says that there is none,
+ * and [goOn] goes on with the drive.
+ */
+internal fun askOfGlow(context: Context, answered: () -> Unit, lead: () -> Boolean, goOn: () -> Unit): AlertDialog {
+    return AlertDialog.Builder(context).setTitle("Let Nova show over your map?")
+        .setMessage("A glow round the screen then shows when she listens, thinks or speaks, whichever app you're in. " +
+            "Android calls it appearing on top.\n\n$IF_GREY")
+        // First of all, as the drive which goes on would ask again.
+        .setPositiveButton("Open settings") { _, _ ->
+            answered()
+            if (!lead()) goOn()
+        }
+        .setNegativeButton("Not now") { _, _ ->
+            answered()
+            goOn()
+        }
+        .show()
+}
 
 /** What pressing "Hands-free mode" comes to. */
 enum class Next {
@@ -88,10 +166,11 @@ fun firstLine(refused: Boolean, off: Boolean, pick: Boolean, failed: Boolean): S
     else -> null
 }
 
-// What the three questions for permissions are known by: a tap's, that of "Hands-free mode", and a journey's.
+// What the four questions for permissions are known by: a tap's, that of "Hands-free mode", a journey's and a call's.
 private const val FOR_TAP = 0
 private const val FOR_DRIVE = 1
 private const val FOR_PLACE = 2
+private const val FOR_CALLS = 3
 
 /**
  * The app's first screen, which shows what the switchboard says and passes on the taps. [Stage] has its look.
@@ -117,6 +196,10 @@ class MainActivity : Activity() {
     private var toldOfBluetooth = false
     private var sentForCar = false
 
+    // The question about the music, or for the glow, while it is there.
+    private var question: AlertDialog? = null
+    private val playersOnce = OnceAnOpening()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         stage = Stage(this)
@@ -136,9 +219,12 @@ class MainActivity : Activity() {
         nova.onDrive += redraw
         // He may have allowed Bluetooth on Android's own page.
         nova.cars.changed()
+        // And the same of what plays.
+        nova.lookAtPlayers()
         asking = false
         draw()
-        if (switchboard.drive.on) openDrive() else if (!leadToLight()) leadToTop()
+        if (switchboard.drive.on) openDrive() else if (!leadToLight() && !leadToTop() && asksForPlayers(nova.wantsPlayers,
+                seesPlayers(this), switchboard.quiet, answeredOfPlayers || playersOnce.asked, nova.carConnected)) askForPlayers()
     }
 
     override fun onResume() {
@@ -153,6 +239,10 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         nova.onDrive -= redraw
+        // It isn't to be there over a drive, and is asked again if he hasn't answered it.
+        question?.dismiss()
+        question = null
+        playersOnce.left()
         // Another screen of the app has started before this one stops, and may have put its own there.
         if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
@@ -184,8 +274,19 @@ class MainActivity : Activity() {
                 draw()
                 openSettings()
             }
-            Next.START -> if (nova.startDrive()) openDrive() else draw()
+            Next.START -> if (asksForGlow(Settings.canDrawOverlays(this), getPreferences(MODE_PRIVATE).getBoolean(ASKED_FOR_GLOW, false),
+                    nova.carConnected)) askForGlow() else if (nova.startDrive()) openDrive() else draw()
         }
+    }
+
+    /**
+     * Asks to appear on top, with why, and goes on with the drive if he would rather not. From Android's page he comes back
+     * to the button: he may be away for any time, and a drive which then began by itself would open the microphone.
+     */
+    private fun askForGlow() {
+        question = askOfGlow(this, answered = { getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_FOR_GLOW, true).apply() },
+            lead = { lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on. Then go back and press Hands-free mode.") },
+            goOn = { startDriving(answered = false) }).apply { setOnDismissListener { question = null } }
     }
 
     private fun openDrive() = startActivity(driveScreen(this))
@@ -247,10 +348,40 @@ class MainActivity : Activity() {
     /** Asks for where the phone is, as a journey needs it. */
     fun askForPlace() = runOnUiThread { if (!isFinishing) requestPermissions(PLACE_PERMISSIONS, FOR_PLACE) }
 
+    /** Asks to call by itself, as the first number is to be. */
+    fun askForCalls() = runOnUiThread { if (!isFinishing) requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), FOR_CALLS) }
+
+    private val answeredOfPlayers get() = getPreferences(MODE_PRIVATE).getBoolean(ASKED_OF_PLAYERS, false)
+
+    /**
+     * Asks the user to let Nova see what plays on the phone, which Android has on a page of its own, and says why first: that
+     * page speaks of notifications. After "Not now" he isn't asked again, and else once each time he opens the app.
+     */
+    fun askForPlayers() = runOnUiThread {
+        // A drive may have begun since it was wanted.
+        if (isFinishing || switchboard.drive.on || question != null || answeredOfPlayers || playersOnce.asked || seesPlayers(this))
+            return@runOnUiThread
+        playersOnce.asked = true
+        question = askOfPlayers(this, notNow = { getPreferences(MODE_PRIVATE).edit().putBoolean(ASKED_OF_PLAYERS, true).apply() },
+            lead = ::openPlayers).apply { setOnDismissListener { question = null } }
+    }
+
+    /** Opens Nova's own page of Android's notification access or, on a phone without that, the list of all apps with it. */
+    private fun openPlayers() {
+        val own = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, playerAccess(this).flattenToString())
+        for (page in listOf(own, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) if (opened(page)) return playersOnce.led()
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == FOR_PLACE) {
             // There is no answer either if he was interrupted, and the journey is worked out without.
             if (permissions.isNotEmpty()) nova.placeAnswered()
+            return
+        }
+        if (requestCode == FOR_CALLS) {
+            // The same, and then nothing is called.
+            if (permissions.isNotEmpty()) nova.callsAnswered()
             return
         }
         // There is no answer if the user was interrupted, and the next tap asks again. Allowed, it takes
@@ -282,21 +413,26 @@ class MainActivity : Activity() {
         return lead(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, "Switch this on so timers can light the screen")
     }
 
-    /** Opens Android's page with the switch for appearing on top, if [leadsToTop]. */
-    private fun leadToTop() {
+    /** Opens Android's page with the switch for appearing on top, if [leadsToTop], and says whether it did. */
+    private fun leadToTop(): Boolean {
         val kept = getPreferences(MODE_PRIVATE)
         if (!leadsToTop(nova.wantsTop, Settings.canDrawOverlays(this), switchboard.quiet, kept.getBoolean(LED_TO_TOP, false),
-                nova.carConnected)) return
+                nova.carConnected)) return false
         kept.edit().putBoolean(LED_TO_TOP, true).apply()
         // Android opens the list of all apps, so Nova has to be found there.
-        lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on so it can open Waze or Maps for you")
+        return lead(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "Pick Nova and switch this on so it can open Waze or Maps for you")
     }
 
     /** Opens one of Android's pages for the app, and says there [why]. False if it can't be. */
-    private fun lead(page: String, why: String): Boolean = try {
-        startActivity(Intent(page, Uri.fromParts("package", packageName, null)))
+    private fun lead(page: String, why: String): Boolean {
+        if (!opened(Intent(page, Uri.fromParts("package", packageName, null)))) return false
         // Over that page, which doesn't say why it is there.
         Toast.makeText(this, why, Toast.LENGTH_LONG).show()
+        return true
+    }
+
+    private fun opened(page: Intent): Boolean = try {
+        startActivity(page)
         true
     } catch (e: ActivityNotFoundException) {
         // A phone needn't have the page. There is a notification all the same.
@@ -307,7 +443,9 @@ class MainActivity : Activity() {
     }
 }
 
-/** What opens the app from a notification: the screen which is there, if there is one. */
-fun showApp(context: Context): PendingIntent = PendingIntent.getActivity(context, 0,
-    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-    PendingIntent.FLAG_IMMUTABLE)
+/** What opens the app from outside it: the screen which is there, if there is one. */
+fun appScreen(context: Context): Intent = Intent(context, MainActivity::class.java)
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+/** The same from a notification. */
+fun showApp(context: Context): PendingIntent = PendingIntent.getActivity(context, 0, appScreen(context), PendingIntent.FLAG_IMMUTABLE)

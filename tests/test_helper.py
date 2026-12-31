@@ -2701,7 +2701,7 @@ def test_ask_quietly_stops_looking_once_closed(helper, server):
     assert len(gets) == 1 and len(stops(server)) == 1
 
 
-# Jobs for websites - see docs/decisions/0059
+# Jobs for websites - see docs/decisions/0061
 
 PITCH = {"job": "is there a five-a-side pitch free tonight", "kind": "look", "about": "a pitch tonight",
          "websites": True}

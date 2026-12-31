@@ -22,7 +22,7 @@ import math
 import os
 import queue
 import threading
-from time import monotonic
+from time import monotonic, time as wall_clock
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
@@ -117,6 +117,16 @@ _feishin_ids = itertools.count(1)
 # Numbers for what the brain asks a phone about journeys, counted for the same reason.
 _journey_ids = itertools.count(1)
 
+# The same for what it asks and says of the music on a phone.
+_player_ids = itertools.count(1)
+# And for the numbers one is asked to call.
+_call_ids = itertools.count(1)
+
+# The most characters of each name of a song sent to a phone, and of a playlist's, so that all four in characters JSON writes
+# as 12 bytes each still fit protocol.MAX_LINE. The phone takes one as long as this for the start of a longer one.
+MOST_SONG_NAME = 80
+MOST_PLAYLIST_NAME = 60
+
 # Numbers for the answers the brain asks a satellite to send, said with listen and with
 # the stop_listening which ends one - "listen-1" on, never a satellite's "wake-1", and
 # counted for as long as the brain runs, so none comes round again.
@@ -184,6 +194,9 @@ class RemotePlayback:
         # Whether it was cut off by the satellite going, or never reached it - so it didn't end,
         # and the music's player keeps its place rather than taking it for played.
         self.lost = False
+        # Whether it was stopped before its end, by the brain or at the satellite, or refused there, so that not all of it
+        # was heard.
+        self.cut = False
         # Whether the satellite has been sent the message which starts it. Until it has, a
         # stop which gets to the satellite first leaves it playing there - see RemoteSpeaker._matching.
         self._told = False
@@ -266,6 +279,7 @@ class RemotePlayback:
         """Stops it straight away, part way through or not - and nothing else."""
         if self.done:
             return
+        self.cut = True
         # Told first, and only then finished here - see RemoteSpeaker.stop.
         self._speaker._send("stop", id=self.id)
         self._finish()
@@ -446,6 +460,7 @@ class RemoteSpeaker:
         # the next song, say - reaches the satellite after the stop, so isn't stopped by it.
         self._send("stop", kinds=kinds)
         for playback in stopping:
+            playback.cut = True
             playback._finish()
 
     def silence(self, kind: str):
@@ -460,6 +475,7 @@ class RemoteSpeaker:
         silenced = self._matching(lambda playback: playback.kind == kind)
         self._send("silence", kind=kind)
         for playback in silenced:
+            playback.cut = True
             playback._finish()
 
     def allow(self, kind: str):
@@ -559,11 +575,13 @@ class RemoteSpeaker:
         with self._lock:
             return [playback for playback in self._playing.values() if playback._told and which(playback)]
 
-    def _played(self, id: str, position: Optional[int]):
+    def _played(self, id: str, position: Optional[int], stopped: bool = False):
         """The satellite has finished or stopped a sound."""
         with self._lock:
             playback = self._playing.pop(id, None)
         if playback is not None:
+            # A satellite in a call, or told to be silent, plays nothing of it and says that it ended at its start.
+            playback.cut = playback.cut or stopped or playback._rate is not None and position == 0
             playback._finish(position)
             self._check_speaking()
 
@@ -707,6 +725,17 @@ class RemoteSatellite:
         # older one knows neither message, and is never sent them.
         self.knows_journeys: bool = (self.machine == "phone" and self.app is not None
                                      and self.app >= protocol.JOURNEYS_APP)
+        # Whether it can say what plays on it, and play and stop that, as a phone can from this app on.
+        self.knows_player: bool = (self.machine == "phone" and self.app is not None
+                                   and self.app >= protocol.PLAYER_APP)
+        # Whether it can call a number, as a phone can from this app on.
+        self.knows_calls: bool = (self.machine == "phone" and self.app is not None
+                                  and self.app >= protocol.CALLS_APP)
+        # The music on it, as it last said by protocol.parse_player, with "said", when that was by monotonic(). None until
+        # it has been asked by ask_player on this connection, from when it says each change.
+        self.player: Optional[Dict] = None
+        # Set by the brain: called with (this satellite's name, the player) each time it says so. Never to be logged.
+        self.on_player: Optional[Callable[[str, Dict], None]] = None
         # What it said of its code and updates, as admit passes them on: the commit it runs
         # (40 hex digits), whether it takes an update, in what format ("zip" or "bundle"),
         # and the (its nonce, the brain's nonce) of this connection, which an update's proof
@@ -801,7 +830,8 @@ class RemoteSatellite:
             "audio": self._audio,
             "audio_end": lambda message, payload: self._end_feed(pressed=message.get("reason") == "pressed",
                                                                  limit=message.get("reason") == "limit"),
-            "played": lambda message, payload: self.speaker._played(message["id"], message.get("position")),
+            "played": lambda message, payload: self.speaker._played(message["id"], message.get("position"),
+                                                                             message.get("stopped") is True),
             "progress": lambda message, payload: self.speaker._progress(message["id"], message["position"]),
             "away": self._away,
             "note_saved": self._note_saved,
@@ -826,6 +856,9 @@ class RemoteSatellite:
             "bluetooth": self._bluetooth,
             "here": self._here,
             "journey_opened": self._journey_opened,
+            "player": self._player,
+            "player_done": self._player_done,
+            "call_done": self._call_done,
             **{kind: self._drive_message for kind in protocol.DRIVE_MESSAGES},
         }
 
@@ -1195,6 +1228,73 @@ class RemoteSatellite:
         return self._ask(f"journey-{next(_journey_ids)}", "open_journey", b"", wait, app=app, name=name, mode=mode,
                          **where)
 
+    def call(self, number: str, name: str = "", wait: float = protocol.CALL_WAIT) -> Optional[str]:
+        """
+        Has a phone call a number, which the user has just said yes to. For one whose knows_calls is True.
+
+        Args:
+            number: One which phone_numbers.may_call.
+            name: Whose it is, or "" if that isn't known.
+            wait: The longest to wait for its answer, in seconds.
+
+        Returns:
+            One of protocol.CALL_DID - or None if it didn't answer in time, or went. It is never asked again by itself.
+        """
+        answer = self._ask(f"call-{next(_call_ids)}", "call", b"", wait, number=number,
+                           until=int(wall_clock()) + protocol.CALL_COUNTS, **({"name": name} if name else {}))
+        return None if answer is None else answer["did"]
+
+    def ask_player(self, wanted: bool = False, wait: float = protocol.PLAYER_WAIT) -> Optional[Dict]:
+        """
+        Asks a phone what plays on it, and has it say each change from then on. For one whose knows_player is True.
+
+        Args:
+            wanted: Whether the user has just spoken of the music there, so that he may be asked for the access.
+            wait: The longest to wait for its answer, in seconds.
+
+        Returns:
+            The player, as the attribute of that name has it - or None if it didn't answer in time, or went.
+        """
+        return self._ask(f"player-{next(_player_ids)}", "player_ask", b"", wait, **({"wanted": True} if wanted else {}))
+
+    def tell_player(self, action: str, to: Optional[int] = None, wait: float = protocol.PLAYER_WAIT) -> Optional[Dict]:
+        """
+        Has a phone do something to the music on it. For one whose knows_player is True.
+
+        Args:
+            action: One of protocol.PLAYER_ACTIONS.
+            to: With seek, where to in the song, in milliseconds.
+            wait: The longest to wait for its answer, in seconds.
+
+        Returns:
+            {"ok": True} once it has been passed on to the player, which itself answers nothing, {"ok": False, "problem":
+            one of protocol.PLAYER_PROBLEMS} - or None if the phone didn't answer in time, or went.
+        """
+        return self._ask(f"player-{next(_player_ids)}", "player_do", b"", wait, do=action,
+                         **({"to": int(to)} if to is not None else {}))
+
+    def play_playlist(self, playlist: str, song: Dict, at: Optional[int] = None, age: int = 0, still: bool = False,
+                      wait: float = protocol.PLAYLIST_WAIT) -> Optional[Dict]:
+        """
+        Has a phone's Symfonium play a playlist, from a place in its first song. For one whose knows_player is True.
+
+        Args:
+            playlist: Its name on the user's server, which has it already.
+            song: What it begins with, as {"title", "artist", "album", "duration"}, the last in milliseconds or None.
+            at: How far into that song it is to go on, in milliseconds, or None for its start.
+            age: How long ago the song was there, in milliseconds. It is taken to have played on since.
+            still: Whether it is paused there instead, so that it goes on from just there.
+            wait: The longest to wait for its answer, in seconds, which is longer than the phone takes to give up.
+
+        Returns:
+            {"ok": True, "position": milliseconds} once that song plays there, {"ok": False, "problem": one of
+            protocol.PLAYER_PROBLEMS} - or None if the phone didn't answer in time, or went.
+        """
+        names = {key: str(song.get(key) or "")[:MOST_SONG_NAME] for key in ("title", "artist", "album")}
+        place = {} if at is None else {"at": int(at), "age": int(age), **({"still": True} if still else {})}
+        return self._ask(f"player-{next(_player_ids)}", "player_play", b"", wait, playlist=playlist[:MOST_PLAYLIST_NAME],
+                         song={**names, "duration": song.get("duration")}, **place)
+
     def ask_approval(self, id: str, description: str, wait: float) -> Optional[bool]:
         """
         Asks the user's OK on the satellite, and waits for the answer.
@@ -1466,6 +1566,32 @@ class RemoteSatellite:
         if app not in protocol.JOURNEY_APPS or shown not in protocol.JOURNEY_SHOWN:
             app, shown = None, "none"
         self._answered("journey-", message, {"app": app, "shown": shown, "on_top": message.get("on_top") is not False})
+
+    def _player(self, message: Dict, payload: bytes):
+        """The music on a phone, as it changes or as it was asked for. Nothing of it is ever logged."""
+        if self.machine != "phone":
+            logger.warning(f"The {self.name} satellite sent player, which was dropped: it isn't a phone")
+            return
+        said = {**protocol.parse_player(message), "said": monotonic()}
+        self.player = said
+        self._answered("player-", message, said)
+        if self.on_player is not None:
+            self.on_player(self.name, said)
+
+    def _player_done(self, message: Dict, payload: bytes):
+        """What came of a player_do or a player_play - refused, for what makes no sense."""
+        position, problem = message.get("position"), message.get("problem")
+        if message.get("ok") is True:
+            whole = isinstance(position, int) and not isinstance(position, bool) and position >= 0
+            answer = {"ok": True, **({"position": position} if whole else {})}
+        else:
+            answer = {"ok": False, "problem": problem if problem in protocol.PLAYER_PROBLEMS else "refused"}
+        self._answered("player-", message, answer)
+
+    def _call_done(self, message: Dict, payload: bytes):
+        """What came of a call - none, for what makes no sense."""
+        did = message.get("did")
+        self._answered("call-", message, {"did": did if did in protocol.CALL_DID else "none"})
 
     def _answered(self, prefix: str, message: Dict, answer: Dict):
         """Gives an answer to whoever waits for it, once. One which is late, or was never asked for, is let go."""

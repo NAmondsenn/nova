@@ -52,6 +52,14 @@ class FakeSatellite:
         return self.sends
 
 
+def test_the_app_a_phone_last_had_is_known_while_it_is_away(repo, tmp_path):
+    updates, _ = make(repo, tmp_path)
+    updates.seen(FakeSatellite("phone", machine="phone", app=7))
+    updates.gone("phone")
+    again, _ = make(repo, tmp_path)
+    assert again.app_of("phone") == 7 and again.app_of("pi") is None
+
+
 def make(repo, tmp_path, password="secret"):
     path, commits = repo
     return Updates(str(path), commits[2], lambda name: password if name != "stranger" else None,

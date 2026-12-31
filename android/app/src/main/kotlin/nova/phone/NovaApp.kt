@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -17,10 +18,14 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.os.UserManager
+import android.view.WindowManager
 import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.makeChannels
 import nova.phone.alarms.showMissed
 import nova.phone.alarms.wakeAt
+import nova.phone.calls.Caller
+import nova.phone.calls.PhoneHandset
+import nova.phone.calls.makeCallChannel
 import nova.phone.drive.Cars
 import nova.phone.drive.DriveService
 import nova.phone.drive.Fingerprint
@@ -29,6 +34,9 @@ import nova.phone.drive.hideOver
 import nova.phone.drive.makeDriveChannel
 import nova.phone.drive.pairedDevices
 import nova.phone.drive.watchPaired
+import nova.phone.glow.Glowing
+import nova.phone.glow.PhoneAround
+import nova.phone.glow.PhonePane
 import nova.phone.journeys.Locating
 import nova.phone.journeys.Opener
 import nova.phone.journeys.PhoneDesk
@@ -43,12 +51,16 @@ import nova.phone.link.Hello
 import nova.phone.link.Link
 import nova.phone.link.dial
 import nova.phone.link.watchNetwork
+import nova.phone.music.PhonePlayers
+import nova.phone.music.Player
 import nova.phone.screen.DriveActivity
 import nova.phone.screen.MainActivity
 import nova.phone.screen.OverScreen
 import nova.phone.screen.PressActivity
 import nova.phone.screen.RingActivity
+import nova.phone.screen.appScreen
 import nova.phone.screen.askFingerprint
+import nova.phone.screen.driveScreen
 import nova.phone.talk.PhoneEar
 import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
@@ -63,6 +75,23 @@ import nova.phone.wake.VoiceRemover
 import nova.phone.walk.PhoneHeadset
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * How many screens of one kind can be seen, which Android's words of each starting and stopping come to. [changed] is told
+ * as the first of them is there, and once none is.
+ */
+internal class Screens(private val changed: (Boolean) -> Unit) {
+    private var shown = 0
+
+    // The next is started before the last is stopped, so that going from one to another isn't leaving.
+    fun started() {
+        if (shown++ == 0) changed(true)
+    }
+
+    fun stopped() {
+        if (--shown == 0) changed(false)
+    }
+}
 
 /**
  * The app itself, which Android starts before any part of it, and also when only an alarm has gone off.
@@ -116,6 +145,11 @@ class NovaApp : Application() {
         get() = getSharedPreferences("journeys", MODE_PRIVATE).getBoolean("wants top", false)
         private set(yes) = getSharedPreferences("journeys", MODE_PRIVATE).edit().putBoolean("wants top", yes).apply()
 
+    /** The same of music on the phone, which Nova was to see or begin and may not see. */
+    var wantsPlayers: Boolean
+        get() = getSharedPreferences("music", MODE_PRIVATE).getBoolean("wants access", false)
+        private set(yes) = getSharedPreferences("music", MODE_PRIVATE).edit().putBoolean("wants access", yes).apply()
+
     // Whether one of the two screens which ask for a fingerprint is in front.
     @Volatile private var inFront = false
 
@@ -123,9 +157,20 @@ class NovaApp : Application() {
     @Volatile private var seen = false
     @Volatile private var firstScreen: MainActivity? = null
 
+    // Whether a ring's screen can be seen. This and the glow over other apps are for Android's main thread alone.
+    private var ringing = false
+    private lateinit var glowing: Glowing
+
     // Tells the brain where the phone is, on a thread of its own.
     private lateinit var locating: Locating
     private lateinit var journeys: (Long, () -> Unit) -> Unit
+
+    // Calls a number for him, on the same thread.
+    private lateinit var caller: Caller
+
+    // The music on the phone, on a thread of its own as well.
+    private lateinit var player: Player
+    private lateinit var music: (Long, () -> Unit) -> Unit
 
     /** Keeps the phone from sleeping while something rings, or is about to. */
     val awake: PowerManager.WakeLock by lazy {
@@ -139,6 +184,7 @@ class NovaApp : Application() {
         makeTalkChannel(this)
         makeDriveChannel(this)
         makeJourneyChannel(this)
+        makeCallChannel(this)
         val user = getSystemService(UserManager::class.java)
         accounts = Accounts(File(filesDir, "account.json"), { user.isUserUnlocked }, ::phoneKey)
         // The Switchboard says what runs on each of these.
@@ -187,6 +233,9 @@ class NovaApp : Application() {
         ringer.set()
         joinDrives { user.isUserUnlocked }
         joinJourneys()
+        joinCalls()
+        joinMusic(bellsRoom)
+        joinGlow()
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)
         registerActivityLifecycleCallbacks(Fronts())
@@ -232,7 +281,12 @@ class NovaApp : Application() {
         val opener = Opener(PhoneDesk(this) { seen }, wantsTop = { wantsTop = true })
         // It was looked for a moment ago, for the journey's time, so there is a fresh one.
         val placing = Placing(PhoneNames(this), journeys, near = { if (finder.allowed && finder.now) finder.fresh() else null })
-        switchboard.onSpeaks = { begins -> journeys(0) { placing.callOff(begins) } }
+        switchboard.onSpeaks = { begins ->
+            journeys(0) {
+                placing.callOff(begins)
+                caller.callOff(begins)
+            }
+        }
         switchboard.onJourney = { message, answer ->
             val id = message.fields.text("id")
             if (id != null) journeys(0) {
@@ -249,8 +303,67 @@ class NovaApp : Application() {
         }
     }
 
+    /** Joins the numbers the brain asks to have called, each once the user has said yes to it, to Android's own calling. */
+    private fun joinCalls() {
+        // As with the place.
+        caller = Caller(PhoneHandset(this, front = { seen }, busy = { room.inCall }), journeys, System::currentTimeMillis,
+            mayAsk = { firstScreen != null && !switchboard.drive.on }, ask = { firstScreen?.askForCalls() })
+        switchboard.onCall = { message, answer ->
+            val id = message.fields.text("id")
+            if (id != null) journeys(0) { caller.take(message.fields) { answer("call_done", mapOf("id" to id, "did" to it)) } }
+        }
+    }
+
+    /** Joins what the brain asks and says of the music on the phone to Android's own of that. */
+    private fun joinMusic(bellsRoom: PhoneRoom) {
+        music = worker("music")
+        player = Player(PhonePlayers(this), music, SystemClock::elapsedRealtime,
+            // As with the place, and he may be about to drive off.
+            mayAsk = { firstScreen != null && !switchboard.drive.on && !carConnected },
+            ask = {
+                // Until he has answered.
+                wantsPlayers = true
+                firstScreen?.askForPlayers()
+            },
+            wants = { wantsPlayers = true }, onStarts = switchboard::startsMusic)
+        switchboard.onPlayer = { message, answer -> music(0) { player.take(message, answer) } }
+        switchboard.onLost = {
+            music(0) { player.lost() }
+            journeys(0) { caller.lost() }
+        }
+        // Either of the two pauses what plays.
+        val held = {
+            val voice = room.holds
+            val on = voice || bellsRoom.holds
+            music(0) { player.hold(on, rings = !voice) }
+        }
+        room.onHeld = held
+        bellsRoom.onHeld = held
+    }
+
+    /** Joins what Nova does to the glow over other apps, which shows it while none of her own screens does. */
+    private fun joinGlow() {
+        val main = Handler(Looper.getMainLooper())
+        val pane = PhonePane(this, getSystemService(WindowManager::class.java),
+            getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch) {
+            switchboard.tapOver {
+                // Which Android lets an app do from anywhere that may appear on top.
+                startActivity((if (switchboard.drive.on) driveScreen(this) else appScreen(this)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        glowing = Glowing(PhoneAround(this, front = { seen }, ringing = { ringing }), pane, SystemClock::elapsedRealtime,
+            later = { wait, what -> main.postDelayed(what, wait) }, ask = switchboard::askGlow)
+        switchboard.onGlow = { face -> main.post { glowing.say(face) } }
+    }
+
+    /** The user may have been to Android's page with the switch for what plays. */
+    fun lookAtPlayers() = music(0) { player.look() }
+
     /** The user has said whether the app may read where the phone is. */
     fun placeAnswered() = journeys(0) { locating.answered() }
+
+    /** The user has said whether the app may call. */
+    fun callsAnswered() = journeys(0) { caller.answered() }
 
     /** Starts a drive, for which the app has to be in front. False if Android won't have its service, and there is none then. */
     fun startDrive(): Boolean {
@@ -310,21 +423,30 @@ class NovaApp : Application() {
      * Nor is a press's, which nobody sees.
      */
     private inner class Fronts : ActivityLifecycleCallbacks {
-        private var shown = 0
+        private val own = Screens { there ->
+            seen = there
+            glowing.changed()
+            // He has seen it, and may be back tomorrow.
+            if (!there) driveRefused = false
+            switchboard.front(there)
+        }
+        private val rings = Screens { there ->
+            ringing = there
+            glowing.changed()
+        }
 
-        // The next is started before the last is stopped, so that going from one to another isn't leaving.
+        private fun screensOf(activity: Activity) = when (activity) {
+            is RingActivity -> rings
+            is PressActivity -> null
+            else -> own
+        }
+
         override fun onActivityStarted(activity: Activity) {
-            if (activity is RingActivity || activity is PressActivity || shown++ > 0) return
-            seen = true
-            switchboard.front(true)
+            screensOf(activity)?.started()
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (activity is RingActivity || activity is PressActivity || --shown > 0) return
-            seen = false
-            // He has seen it, and may be back tomorrow.
-            driveRefused = false
-            switchboard.front(false)
+            screensOf(activity)?.stopped()
         }
 
         // Going from one to another, the last is paused before the next is resumed.

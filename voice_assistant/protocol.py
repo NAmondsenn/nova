@@ -127,6 +127,29 @@ After the handshake, what a satellite sends the brain:
         on the screen; notification, it waits in one to be tapped; none, neither could be done; dropped, the user began to
         speak to Nova again while the phone looked up where the place is, so it was let go of. on_top: false when
         it is only in a notification as the user hasn't let the app appear on top)
+    player  {"id"?: ..., "access": true|false, "app"?: ..., "symfonium"?: true|false, "title"?: ..., "artist"?: ...,
+        "album"?: ..., "duration"?: ms or null, "position"?: ms, "playing"?: true|false, "hushed"?: true, "paused_for"?: ms}  (the music on a
+        phone, by whichever app plays it or, with none, the last which did: said in answer to a player_ask, with its id, and
+        from then on at each change for as long as the connection lasts. app: Android's name for that app, and symfonium
+        whether it is the one a playlist is started in. title, artist and album: null for none. position: where it was as
+        this was sent, from where it goes on by itself while it plays. hushed: it is only paused as Nova has the sound
+        there, and goes on by itself after, so it counts as playing. paused_for: how long it has been paused as this was
+        sent, for music which is, left out where the phone doesn't know. access: false, with nothing else, while the user
+        hasn't let the app see what plays; true alone, when there is no player. Never logged: it holds what the user
+        listens to)
+    player_done  {"id": ..., "ok": true|false, "position"?: ms, "problem"?: one of PLAYER_PROBLEMS}  (the answer to a
+        player_do, once it has been passed on - a player answers nobody, so the player which follows says what came
+        of it - and to a player_play within 12 seconds, ok only once the phone has seen that very song playing, with
+        the position it plays at now. Its problem: refused, the player never began to play, or the message made no
+        sense; no_player, there is no player, or no Symfonium on the phone; not_seen, it played, but never that song;
+        not_allowed, the user hasn't let the app see what plays; dropped, something else was asked of it meanwhile.
+        After any of them the playlist is kept from playing, but for a dropped one, after which it does what was asked
+        instead)
+    call_done  {"id": ..., "did": one of CALL_DID}  (the answer to a call. calling: the phone has begun to call;
+        dialler: it may not call by itself, so its phone app is open with the number in; notification: nor may it open
+        that, so the number waits in one to be tapped; refused: it isn't a number the app ever calls, whoever asks; none:
+        no call began, as in the middle of another, or with no signal; dropped: the user spoke to Nova again meanwhile, so
+        it was let go of; late: it came after its time, so nothing was done)
 
 and what the brain sends a satellite:
 
@@ -231,6 +254,24 @@ and what the brain sends a satellite:
         longitude. metres: with a name alone, how long the journey is which the user has just been told of,
         by which the phone tells the place it was to from others of its name: without it the name is all the map app
         gets. Sent only when the user asked for it or said yes to it. Answered by journey_opened)
+    player_ask  {"id": ..., "wanted"?: true}  (what plays on the phone, answered by a player, and by another at each
+        change from then on. Nothing is watched there before it. wanted: the user has just spoken of the music there,
+        so that the phone may ask him for the access it needs, if it hasn't that. None of the three is ever sent to a
+        phone whose app is older than PLAYER_APP)
+    player_do  {"id": ..., "do": one of PLAYER_ACTIONS, "to"?: ms}  (done to whichever app a player names. to: with
+        seek, where to in the song. Answered by player_done)
+    player_play  {"id": ..., "playlist": ..., "song": {"title": ..., "artist": ..., "album": ..., "duration": ms or
+        null}, "at"?: ms, "age"?: ms, "still"?: true}  (have Symfonium fetch its playlists and play the one of that name
+        in its order, which begins with that song. at: where in the song to go on from, for music which plays on elsewhere
+        meanwhile, and age how old that was as this was sent: the phone adds both that and the time it takes itself. still:
+        that music is paused there, so it goes on from just there, with nothing added. Without at, from its start. Sent once the server has the playlist, and with no reply being said on the phone, which the
+        music would cut off. Answered by player_done)
+    call  {"id": ..., "number": ..., "until": ..., "name"?: ...}  (call a number, once the user has said a clear yes to that very one.
+        number: its digits as they're dialled in the UK, "01914980123", and no other form. The app holds it to its own
+        rule, the same as phone_numbers.may_call. until: when it stops counting, CALL_COUNTS after it was sent, in whole
+        seconds since 1970, as the alarms' due is: one held up by a bad signal mustn't ring somebody later. name: whose it is, for the notification it may have to wait in. Never
+        sent to a phone whose app is older than CALLS_APP. Answered by call_done, within CALL_WAIT as the user may first
+        be asked to allow the app to call. Never logged)
     restart
 
 The handshake comes first, and proves the satellite's password to the brain and the
@@ -344,6 +385,24 @@ JOURNEY_WAYS = ("driving", "walking", "cycling", "transit")
 JOURNEY_SHOWN = ("open", "notification", "none", "dropped")
 # The longest place a here may name, in characters.
 MOST_PLACE = 120
+
+# The first app of a phone's which knows the player messages, and how long each is waited for, in seconds. A playlist has
+# 12 seconds there to begin in.
+PLAYER_APP = 8
+PLAYER_WAIT = 3.0
+PLAYLIST_WAIT = 13.5
+# What a player is told to do, and why it couldn't be done, as player_done's problem.
+PLAYER_ACTIONS = ("play", "pause", "next", "previous", "seek")
+PLAYER_PROBLEMS = ("refused", "no_player", "not_seen", "not_allowed", "dropped")
+# The longest name of a song, an artist, an album or an app which is taken from a phone, in characters.
+MOST_PLAYER_NAME = 200
+
+# The first app of a phone's which calls a number, how long the message counts, in seconds, and how long what came of it is
+# waited for: the phone gives the user 20 to allow it the first time, and then sees for 5 whether the call begins.
+CALLS_APP = 8
+CALL_COUNTS = 8
+CALL_WAIT = 27.0
+CALL_DID = ("calling", "dialler", "notification", "refused", "none", "dropped", "late")
 
 # How much of a file one wake_file carries - well inside MAX_AUDIO, which caps every payload.
 WAKE_PIECE = 256 * 1024
@@ -811,6 +870,45 @@ def parse_here(raw: Dict) -> Dict:
     if town is not None:
         here["town"] = town
     return here
+
+
+def parse_player(raw: Dict) -> Dict:
+    """
+    Checks what a phone said of the music on it, as a player carries it.
+
+    Args:
+        raw: The message's fields, which may be anything at all.
+
+    Returns:
+        {"access": False} if it may not see what plays, {"access": True, "app": None} if there is no player, or else
+        {"access": True, "app", "symfonium", "title", "artist", "album", "duration", "position", "playing", "hushed"}, with
+        the duration and position in milliseconds. A name or a duration which isn't known, or makes no sense, is None,
+        a position 0, and an app which makes none is no player. With "paused_for", in milliseconds too, for music which is
+        paused, if it said for how long.
+    """
+    if raw.get("access") is not True:
+        return {"access": False}
+    app = _plain(raw.get("app"), MOST_PLAYER_NAME)
+    if app is None:
+        return {"access": True, "app": None}
+    duration, position, paused = raw.get("duration"), raw.get("position"), raw.get("paused_for")
+    known = {"paused_for": int(paused)} if raw.get("playing") is not True and _number(paused) else {}
+    return {"access": True, "app": app, "symfonium": raw.get("symfonium") is True,
+            "title": _name(raw.get("title")), "artist": _name(raw.get("artist")), "album": _name(raw.get("album")),
+            "duration": int(duration) if _number(duration) and duration >= 1 else None,
+            "position": int(position) if _number(position) else 0,
+            "playing": raw.get("playing") is True, "hushed": raw.get("hushed") is True, **known}
+
+
+def _name(said) -> Optional[str]:
+    """
+    A song's, artist's or album's name, or None if there is none. Unlike _plain it keeps one with a character in it which
+    can't be seen, as some languages and emojis are written with them, and only takes out what would break a line.
+    """
+    if not isinstance(said, str):
+        return None
+    kept = "".join(" " if unicodedata.category(each) in ("Cc", "Cs", "Zl", "Zp") else each for each in said)
+    return " ".join(kept[:MOST_PLAYER_NAME].split()) or None
 
 
 def _within(value, most: int) -> bool:

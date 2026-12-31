@@ -21,9 +21,10 @@ import secrets
 import subprocess
 import tempfile
 import threading
+import time
 import unicodedata
 from datetime import datetime, timezone
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
 import numpy as np
@@ -37,6 +38,9 @@ logger = logging.getLogger(__name__)
 
 API_VERSION = "1.16.1"
 CLIENT_NAME = "nova"
+# The other apps music is heard in, in lower case: Feishin, and Navidrome's own page. Home Assistant, SoulSync and a home
+# page ask Navidrome things all day and play nothing, so when they were last seen says nothing of where music was heard.
+PLAYING_APPS = ("feishin", "navidromeui")
 
 # Seconds to wait for Navidrome before giving up. It's on the local network, so
 # anything slower than this means it's down.
@@ -84,6 +88,10 @@ FRACTION = re.compile(r"(\.\d+)")
 # How many songs a playlist Nova makes is given in one request, so the request's address,
 # which lists each song's id, stays well short of what a server or proxy in front of it takes.
 PLAYLIST_SONGS_AT_ONCE = 100
+
+# What Navidrome keeps as the comment of the one playlist Nova sends music to a phone in (see phone_music.py), and by
+# which it is known: it is no playlist of the user's, so it is left out wherever his are listed, played or chosen among.
+FOR_THE_PHONE = "Nova's own, for music she sends to a phone. She changes it each time."
 
 # How big a cover is asked for, in pixels a side, for the settings page.
 COVER_SIZE = 300
@@ -406,12 +414,36 @@ def _arrived(item: Dict) -> Optional[float]:
     time - e.g. "2026-11-15T20:01:02.123456789Z" - or None if it hasn't one, or can't be read.
     A time without an offset is taken for UTC, which is how Navidrome writes them.
     """
+    return _time_of(item.get("created"))
+
+
+def _time_of(said) -> Optional[float]:
+    """A time as Navidrome writes it, in seconds since the epoch, or None if it is none - see _arrived."""
     try:
-        text = FRACTION.sub("", str(item.get("created") or "")).replace("Z", "+00:00")
-        arrived = datetime.fromisoformat(text)
+        at = datetime.fromisoformat(FRACTION.sub("", str(said or "")).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return (arrived if arrived.tzinfo else arrived.replace(tzinfo=timezone.utc)).timestamp()
+    return (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def goes_on_from(state: Dict) -> Tuple[int, float]:
+    """
+    Where music which another player handed over is to go on. One which plays on until the other has it, as a phone does,
+    gives a "now_at" with it, which says where it is by now.
+
+    Args:
+        state: What the other player gave, as NavidromePlayer.handing_over gives it.
+
+    Returns:
+        The place of the song in its queue, and how far into that song, in seconds. If another song has begun there
+        meanwhile it is the start of the next one here, as a phone's own order isn't known.
+    """
+    index, now = state["index"], state["now_at"]() if state.get("now_at") else None
+    if now is None:
+        return index, float(state.get("position") or 0.0)
+    if now[0] == state["queue"][index].get("id"):
+        return index, now[1]
+    return min(index + 1, len(state["queue"]) - 1), 0.0
 
 
 class NavidromeLibrary:
@@ -515,6 +547,14 @@ class NavidromeLibrary:
 
     def _album_songs(self, album_id: str) -> List[Dict]:
         return self._call("getAlbum", id=album_id).get("album", {}).get("song") or []
+
+    def _playlists(self) -> List[Dict]:
+        """
+        The playlists Navidrome lists for the user Nova signs in as, his own and others' public ones, without the one
+        Nova sends music to a phone in. Raises as _call does.
+        """
+        found = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
+        return [playlist for playlist in found if playlist.get("comment") != FOR_THE_PHONE]
 
     # Finding what's there, for a download
 
@@ -716,20 +756,41 @@ class NavidromeLibrary:
             NavidromeError: If it answered with an error - part way, the playlist may
                 hold only some of the songs until it's made again.
         """
+        self._fill(playlist_id, song_ids)
+        self._call("updatePlaylist", playlistId=playlist_id, public="true")
+
+    def fill_for_phone(self, playlist_id: str, song_ids: List[str]):
+        """
+        Makes the playlist of this id, the one Nova sends music to a phone in, hold just these songs, in this order. It is
+        marked as that and made private first, each time, so it is never seen among the user's with songs in it. No other
+        playlist is touched.
+
+        Args:
+            playlist_id: The playlist's id, as make_playlist gave it.
+            song_ids: The songs, at least one.
+
+        Raises:
+            requests.RequestException: If Navidrome couldn't be reached.
+            NavidromeError: If it answered with an error.
+            ValueError: If its answer couldn't be read.
+        """
+        self._call("updatePlaylist", playlistId=playlist_id, comment=FOR_THE_PHONE, public="false")
+        self._fill(playlist_id, song_ids)
+
+    def _fill(self, playlist_id: str, song_ids: List[str]):
+        """Has a playlist hold just these songs, at least one, in this order. Raises as _call does."""
         first, rest = song_ids[:PLAYLIST_SONGS_AT_ONCE], song_ids[PLAYLIST_SONGS_AT_ONCE:]
         # Given a playlist's id, Navidrome's createPlaylist replaces its songs with those given.
         self._call("createPlaylist", playlistId=playlist_id, songId=first)
         for start in range(0, len(rest), PLAYLIST_SONGS_AT_ONCE):
             self._call("updatePlaylist", playlistId=playlist_id, songIdToAdd=rest[start:start + PLAYLIST_SONGS_AT_ONCE])
-        self._call("updatePlaylist", playlistId=playlist_id, public="true")
 
     def others_playlists(self) -> List[Dict]:
         """
         The playlists Navidrome lists which belong to other users - which Nova can play, if they're
         public, but never changes - so it can say that's why. Raises as all_playlists does.
         """
-        playlists = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
-        return [playlist for playlist in playlists if not self._owns(playlist)]
+        return [playlist for playlist in self._playlists() if not self._owns(playlist)]
 
     def all_playlists(self) -> List[Dict]:
         """
@@ -744,8 +805,7 @@ class NavidromeLibrary:
             NavidromeError: If it answered with an error.
             ValueError: If its answer couldn't be read.
         """
-        playlists = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
-        return [playlist for playlist in playlists if self._owns(playlist)]
+        return [playlist for playlist in self._playlists() if self._owns(playlist)]
 
     def playlist_entries(self, playlist_id: str) -> List[Dict]:
         """
@@ -905,6 +965,111 @@ class NavidromeLibrary:
             self._native_token = None
             return self._native_sign_in()
 
+    def library_size(self) -> Optional[int]:
+        """How many songs the library has, or None if Navidrome doesn't say. Raises as _native does."""
+        # As the pages of Navidrome's own site have it, beside the first song.
+        said = self._native_answer("song", _start=0, _end=1).headers.get("X-Total-Count") or ""
+        return int(said) if said.isdecimal() else None
+
+    def last_heard_on(self, client: str, since: float, but: Sequence[str] = ()) -> bool:
+        """
+        Whether it was in this app that a song was heard last, since a time. Navidrome doesn't keep which app a song was
+        played in, only when each app was last heard of: so it was that one if no other which plays music was since the
+        song began.
+
+        Args:
+            client: The app's name, or part of it, in lower case, e.g. "symfonium".
+            since: The time, in seconds since the epoch.
+            but: Other apps, named so, which are known not to have been it.
+
+        Raises:
+            As _native does.
+        """
+        songs = self.last_played(1)
+        if not songs or songs[0]["played"] < since:
+            return False
+        players = self._native("player")
+        if not isinstance(players, list):
+            raise ValueError("Navidrome's answer wasn't a list of players")
+        seen = [str(player.get("client") or player.get("name") or "").lower() for player in players
+                if isinstance(player, dict) and (_time_of(player.get("lastSeen")) or 0.0) >= songs[0]["played"]]
+        others = [name for name in seen if any(app in name for app in PLAYING_APPS) and not any(app in name for app in but)]
+        return any(client in name for name in seen) and not others
+
+    def _native(self, what: str, **params):
+        """What Navidrome's own API answers, as its JSON says it - see _native_answer."""
+        return self._native_answer(what, **params).json()
+
+    def _native_answer(self, what: str, **params) -> requests.Response:
+        """
+        Navidrome's own API's answer.
+
+        Args:
+            what: The path under /api/, with anything from outside in it quoted.
+            **params: What to ask with, if anything.
+
+        Raises:
+            requests.RequestException: If Navidrome couldn't be reached, or refused.
+            NavidromeError: If it couldn't be signed in to.
+            ValueError: If its answer couldn't be read.
+        """
+        if not network.online():
+            raise requests.ConnectionError("No network connection")
+        # A 401 is a token Navidrome no longer takes, so it's signed in again - once,
+        # so a token it won't take even fresh is an error rather than a loop.
+        refused = None
+        for _ in range(2):
+            token = self._native_token_for(refused)
+            response = self._session.get(f"{self.url}/api/{what}", headers={"x-nd-authorization": f"Bearer {token}"},
+                                         timeout=REQUEST_TIMEOUT, **({"params": params} if params else {}))
+            if response.status_code != 401:
+                break
+            refused = token
+        response.raise_for_status()
+        return response
+
+    def last_played(self, most: int) -> List[Dict]:
+        """
+        The songs the user Nova signs in as played last, on whatever plays from Navidrome, the last one first. A player tells
+        Navidrome of a song once most of it, or some minutes of it, have been heard, so one which was skipped isn't here.
+
+        Args:
+            most: How many at most.
+
+        Returns:
+            Each song's "id", "title", "artist", "album" and "albumId", with "played", when, in seconds since the epoch.
+
+        Raises:
+            requests.RequestException: If Navidrome couldn't be reached.
+            NavidromeError: If it couldn't be signed in to.
+            ValueError: If its answer couldn't be read.
+        """
+        # Only its own API has them in the order they were played.
+        found = self._native("song", _start=0, _end=most, _sort="play_date", _order="DESC")
+        if not isinstance(found, list):
+            raise ValueError("Navidrome's answer wasn't a list of songs")
+        songs = []
+        for song in found:
+            played = _time_of(song.get("playDate")) if isinstance(song, dict) else None
+            if played is not None and isinstance(song.get("id"), str):
+                songs.append({**{key: song.get(key) or "" for key in ("id", "title", "artist", "album", "albumId")},
+                              "played": played})
+        return sorted(songs, key=lambda song: song["played"], reverse=True)[:most]
+
+    def playing_on(self, client: str) -> List[Dict]:
+        """
+        The songs which play now in an app, for the user Nova signs in as, as that app told Navidrome.
+
+        Args:
+            client: The app's name, or part of it, in lower case, e.g. "symfonium".
+
+        Raises:
+            As playlist_entries does.
+        """
+        entries = self._call("getNowPlaying").get("nowPlaying", {}).get("entry") or []
+        return [song for song in entries if client in str(song.get("playerName") or "").lower()
+                and str(song.get("username") or "").casefold() == self.username.casefold()]
+
     def song_file(self, song_id: str) -> Dict:
         """
         Where a song's file really is, from Navidrome's own API. The Subsonic path is
@@ -927,23 +1092,9 @@ class NavidromeLibrary:
                 them. Its message never holds the address, token or password.
         """
         try:
-            if not network.online():
-                raise requests.ConnectionError("No network connection")
             # Quoted whole, so an id can only ever name a song: "../auth/login" is asked
             # for as "..%2Fauth%2Flogin", not as another address.
-            address = f"{self.url}/api/song/{quote(song_id, safe='')}"
-            # A 401 is a token Navidrome no longer takes, so it's signed in again - once,
-            # so a token it won't take even fresh is an error rather than a loop.
-            refused = None
-            for _ in range(2):
-                token = self._native_token_for(refused)
-                response = self._session.get(address, headers={"x-nd-authorization": f"Bearer {token}"},
-                                             timeout=REQUEST_TIMEOUT)
-                if response.status_code != 401:
-                    break
-                refused = token
-            response.raise_for_status()
-            song = response.json()
+            song = self._native(f"song/{quote(song_id, safe='')}")
         except (requests.RequestException, NavidromeError, ValueError) as e:
             raise self._cant_ask("the song's file", e) from None
         path, size, updated = (song.get("path"), song.get("size"), song.get("updatedAt")) \
@@ -1131,6 +1282,9 @@ class NavidromeChooser(NavidromeLibrary):
     names either one shows, too.
     """
 
+    # How often music was asked of it, for telling what it plays by itself - see PhoneMoves.came_back.
+    asks = 0
+
     def _find_song(self, query: str, offering: bool = False) -> Tuple[List[Dict], str]:
         """
         A song, followed by more by the same artist, shuffled - as Spotify carries on
@@ -1246,7 +1400,7 @@ class NavidromeChooser(NavidromeLibrary):
         """
         if playlist_id is None and not exact and means_liked_songs(without_shuffle(name)):
             return self._liked_songs()
-        playlists = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
+        playlists = self._playlists()
         if playlist_id is not None:
             playlist = next((found for found in playlists if found.get("id") == playlist_id), None)
         elif exact:
@@ -1370,7 +1524,7 @@ class NavidromeChooser(NavidromeLibrary):
         """
         covers: Dict[str, Optional[Tuple[bytes, str]]] = {}
         try:
-            found = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
+            found = self._playlists()
             art = {playlist.get("name"): playlist.get("coverArt") for playlist in found}
             for name in names:
                 if not art.get(name):
@@ -1395,7 +1549,7 @@ class NavidromeChooser(NavidromeLibrary):
     def playlists(self) -> List[str]:
         """The names of the user's playlists, for the settings page to offer - none if Navidrome couldn't be asked."""
         try:
-            found = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
+            found = self._playlists()
         except (requests.RequestException, NavidromeError) as e:
             self._failure_message(e)
             return []
@@ -1448,6 +1602,12 @@ class NavidromePlayer(NavidromeChooser):
         self._share = 1.0
         self._repeat = "off"
         self._shuffle = False
+        # Set as another player has its music now (let_go), until it plays again: the queue is kept, but it's no
+        # longer the music of the house - see has_music.
+        self._moved_away = False
+        # When it was last paused after it had played, by the clock, for which music was heard last - see last_heard.
+        self._clock = time.monotonic
+        self._last_heard: Optional[float] = None
         # The last cover fetched, by its id, so the settings page only has it fetched
         # once a song - see _cover_art.
         self._cover: Optional[Tuple[str, Tuple[bytes, str]]] = None
@@ -1507,6 +1667,7 @@ class NavidromePlayer(NavidromeChooser):
             Dict with 'success' and a 'message' - silent when carrying on, since the
             music coming back says so.
         """
+        self.asks += 1
         try:
             if not query:
                 with self._lock:
@@ -1539,6 +1700,7 @@ class NavidromePlayer(NavidromeChooser):
             playlist_id: Play only the playlist of this id - Nova's own New Music, as it recorded
                 the id when it made it - and say it's missing if it's gone, not look by name.
         """
+        self.asks += 1
         try:
             songs, said = self.playlist_songs(name, exact, playlist_id)
         except (requests.RequestException, NavidromeError, ValueError) as e:
@@ -1752,9 +1914,12 @@ class NavidromePlayer(NavidromeChooser):
     # Moving the music to another player, and taking it from one
 
     def has_music(self) -> bool:
-        """Whether there's a song to play, now or when it's carried on - playing or paused."""
+        """
+        Whether there's a song to play, now or when it's carried on - playing or paused. Not one whose music has gone on
+        elsewhere since: only a "play" here has that queue go on again.
+        """
         with self._lock:
-            return self._index < len(self._queue)
+            return self._index < len(self._queue) and not self._moved_away
 
     def is_playing(self) -> bool:
         """
@@ -1776,15 +1941,54 @@ class NavidromePlayer(NavidromeChooser):
             lists copies, so the two players never share one. None, with no music.
         """
         with self._lock:
-            if not self.has_music():
+            state = self.handing_over()
+            if state is None:
                 return None
-            state = {"queue": list(self._queue), "unshuffled": list(self._unshuffled), "index": self._index,
-                     "position": self._place(), "repeat": self._repeat, "shuffle": self._shuffle}
             self._queue, self._unshuffled = [], []
             # Nothing's left here to carry on after the reply, to have been playing, or to have been asked for.
             self._resume_after = self._interrupted = self._asked_while_talking = False
             self._jump(0)
         return state
+
+    def handing_over(self) -> Optional[Dict]:
+        """What hand_over gives, with the music left playing - for a phone, which takes some seconds to begin."""
+        with self._lock:
+            if not self.has_music():
+                return None
+            return {"queue": list(self._queue), "unshuffled": list(self._unshuffled), "index": self._index,
+                    "position": self._place(), "repeat": self._repeat, "shuffle": self._shuffle}
+
+    def now_at(self) -> Optional[Tuple[str, float, bool]]:
+        """
+        Where the music is by now: the song's id, how far into it, in seconds, and whether it is going on - not while it is
+        paused, nor held for the assistant to talk. None with no music.
+        """
+        with self._lock:
+            if not self.has_music():
+                return None
+            return self._queue[self._index].get("id") or "", self._place(), not self._paused
+
+    def let_go(self):
+        """Stops the music as another player has it now, keeping the queue, paused where it is."""
+        with self._lock:
+            self._resume_after = self._interrupted = self._asked_while_talking = False
+            self._set_paused(True)
+            self._moved_away = True
+
+    def goes_on(self) -> bool:
+        """Whether the music plays, or will once the assistant has finished talking - not once it was asked to pause."""
+        with self._lock:
+            return self.has_music() and (self._resume_after if self._talking else not self._paused)
+
+    def is_paused(self) -> bool:
+        """Whether there's music which was asked to pause - not for one whose satellite has gone, which has none."""
+        with self._lock:
+            return self.has_music() and not self.goes_on()
+
+    def last_heard(self) -> Optional[float]:
+        """When this music was last heard, by the clock all players go by, or None if it never was."""
+        with self._lock:
+            return self._clock() if self.is_playing() else self._last_heard
 
     def take_over(self, state: Dict) -> Dict:
         """
@@ -1797,9 +2001,10 @@ class NavidromePlayer(NavidromeChooser):
         Returns:
             Dict with 'success' and a 'message'.
         """
+        index, position = goes_on_from(state)
         with self._lock:
             self._repeat, self._shuffle = state["repeat"], state["shuffle"]
-            self._start(state["queue"], state["index"], state["position"], state["unshuffled"])
+            self._start(state["queue"], index, position, state["unshuffled"])
         return {"success": True, "message": "Playing"}
 
     def close(self):
@@ -1812,7 +2017,12 @@ class NavidromePlayer(NavidromeChooser):
     # Playing the queue - called with the lock held
 
     def _set_paused(self, paused: bool):
+        if paused and not self._paused and self._index < len(self._queue):
+            # Not again for music which was paused already, or a word said to Nova would make an old queue look new.
+            self._last_heard = self._clock()
         self._paused = paused
+        if not paused:
+            self._moved_away = False
         if self._playback is not None:
             self._playback.paused = paused
         if not paused and self._stopped:
@@ -1846,6 +2056,7 @@ class NavidromePlayer(NavidromeChooser):
         with self._lock:
             self._unshuffled = list(songs if unshuffled is None else unshuffled)
             self._queue = list(songs)
+            self._moved_away = False
             self._paused = self._talking
             if self._talking:
                 self._resume_after = self._asked_while_talking = True

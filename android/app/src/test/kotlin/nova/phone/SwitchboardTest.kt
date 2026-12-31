@@ -2242,6 +2242,48 @@ class SwitchboardTest {
         assertEquals(1, line.types().count { it == "here" })
     }
 
+    @Test fun `a number to call is passed on, and what came of it goes to whoever asked`() {
+        begin()
+        val asked = mutableListOf<Pair<Message, (String, Map<String, Any?>) -> Unit>>()
+        switchboard.onCall = { message, answer -> asked += message to answer }
+        say("call", "id" to "call-1", "number" to "01914980123")
+        say("quiet", "on" to true)
+        val (question, answer) = asked.single()
+        assertEquals("01914980123", question.fields.getString("number"))
+        answer("call_done", mapOf("id" to "call-1", "did" to "calling"))
+        pass()
+        assertEquals(mapOf("id" to "call-1", "did" to "calling"), line.sent.last { it.type == "call_done" }.fields)
+    }
+
+    @Test fun `what the brain says of the music is passed on, its answer goes to whoever asked, and the loss of the link is said`() {
+        begin()
+        val asked = mutableListOf<Pair<Message, (String, Map<String, Any?>) -> Unit>>()
+        var lost = 0
+        switchboard.onPlayer = { message, answer -> asked += message to answer }
+        switchboard.onLost = { lost++ }
+        say("player_ask", "id" to "player-1")
+        say("player_do", "id" to "player-2", "do" to "pause")
+        say("quiet", "on" to true)
+        assertEquals(listOf("player_ask", "player_do"), asked.map { it.first.type })
+        val (_, answer) = asked.first()
+        answer("player", mapOf("access" to false))
+        pass()
+        assertEquals(mapOf<String, Any?>("access" to false), line.sent.last { it.type == "player" }.fields)
+        assertEquals(0, lost)
+        lose()
+        assertTrue(lost > 0)
+        connect()
+        // What plays goes to nobody who hasn't asked.
+        answer("player", mapOf("access" to false))
+        pass()
+        assertEquals(1, line.types().count { it == "player" })
+        lost = 0
+        // Nor is there a word of it once the app has been left.
+        front(false)
+        pass(AFTER)
+        assertTrue(lost > 0)
+    }
+
     /** Each time he was said to speak to Nova, and whether he only began to. */
     private fun spoken() = mutableListOf<Boolean>().also { heard -> switchboard.onSpeaks = { heard += it } }
 
@@ -2307,5 +2349,245 @@ class SwitchboardTest {
         say("state", "muted" to true)
         wake()
         assertEquals(listOf(true), spoke)
+    }
+
+    // What the glow over other apps is to show
+
+    private val glows = mutableListOf<Face?>()
+
+    /** Keeps each change of it, and not what is only said again. */
+    private fun watchGlow() {
+        switchboard.onGlow = {
+            assertSame(talks, on)
+            if (glows.isEmpty() || glows.last() != it) glows += it
+        }
+    }
+
+    /** What it was told since the last time this was asked, beginning with what it was then. */
+    private fun assertGlows(vararg faces: Face?) {
+        assertEquals(faces.toList(), glows)
+        glows.retainAll { false }
+        glows += faces.last()
+    }
+
+    /** One request and its answer, from when she begins to listen. */
+    private fun assertGlowsForATurn(begins: () -> Unit) {
+        watchGlow()
+        begins()
+        assertGlows(Face.LISTENING)
+        say("stop_listening")
+        assertGlows(Face.LISTENING, Face.THINKING)
+        brainReplies()
+        assertGlows(Face.THINKING, Face.SPEAKING)
+        // Whether there is more to come is for the brain to say.
+        voice.finish()
+        pass(1000)
+        assertGlows(Face.SPEAKING)
+        say("allow", "kind" to "reply")
+        assertGlows(Face.SPEAKING, null)
+    }
+
+    @Test fun `the glow goes with a talk from the tap to the end of the turn`() {
+        begin()
+        assertGlowsForATurn { tap() }
+    }
+
+    @Test fun `so it does from the wake word on a drive`() {
+        drive()
+        assertGlowsForATurn { wake() }
+    }
+
+    @Test fun `it stays between the turns of a conversation, and shows that she speaks over an open microphone`() {
+        begin()
+        watchGlow()
+        converse()
+        assertGlows(Face.LISTENING)
+        brainReplies()
+        // On her own screen the orb goes on listening then, as it always has.
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        assertGlows(Face.LISTENING, Face.SPEAKING)
+        voice.finish()
+        pass()
+        assertGlows(Face.SPEAKING, Face.LISTENING)
+        say("stop_listening")
+        say("allow", "kind" to "reply")
+        assertGlows(Face.LISTENING, Face.THINKING, Face.LISTENING)
+        say("conversation", "on" to false)
+        say("allow", "kind" to "reply")
+        assertGlows(Face.LISTENING, null)
+    }
+
+    @Test fun `it shows that she speaks for an announcement and the article too, and nothing for a chime`() {
+        begin()
+        watchGlow()
+        brainPlays()
+        assertTrue(glows.all { it == null })
+        voice.finish()
+        pass()
+        glows.clear()
+        say("play_stream", "id" to "15", "rate" to 22050, "channels" to 1, "volume" to 0.5, "kind" to "announcement", "ring" to false, "paused" to false)
+        assertGlows(Face.SPEAKING)
+        voice.finish()
+        pass()
+        assertGlows(Face.SPEAKING, null)
+    }
+
+    @Test fun `without a link, in a call, in a stop and after Stop there is none`() {
+        drive()
+        watchGlow()
+        // The link is lost while she listens. That she can't be reached is said with no glow.
+        wake()
+        assertGlows(Face.LISTENING)
+        lose()
+        assertGlows(Face.LISTENING, null)
+        voice.finish()
+        connect()
+        // A call in the middle of what she thinks about.
+        wake()
+        say("stop_listening")
+        assertGlows(null, Face.LISTENING, Face.THINKING)
+        call(true)
+        assertGlows(Face.THINKING, null)
+        call(false)
+        say("allow", "kind" to "reply")
+        glows.clear()
+        // The user's stop, over her answer.
+        brainReplies()
+        assertGlows(Face.SPEAKING)
+        quit()
+        assertEquals(null, glows.last())
+        connect()
+        // The car goes, and in the stop he talks to her in the app.
+        car(false)
+        say("drive", "on" to true, "big" to false)
+        front()
+        connect()
+        glows.clear()
+        tap()
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        assertTrue(glows.all { it == null })
+    }
+
+    @Test fun `what it shows is only said again while she hears or speaks`() {
+        begin()
+        val said = mutableListOf<Face?>()
+        switchboard.onGlow = { said += it }
+        fun again(): List<Face?> {
+            said.clear()
+            switchboard.askGlow()
+            pass()
+            return said.toList()
+        }
+        assertEquals(emptyList<Face?>(), again())
+        tap()
+        assertEquals(listOf(Face.LISTENING), again())
+        say("stop_listening")
+        assertEquals(emptyList<Face?>(), again())
+        brainReplies()
+        assertEquals(listOf(Face.SPEAKING), again())
+        voice.finish()
+        pass()
+        assertEquals("Nothing is heard of her any more", emptyList<Face?>(), again())
+    }
+
+    @Test fun `a tap on the orb over another app stops her while she speaks, and else opens her screen`() {
+        begin()
+        var opened = 0
+        fun tapOver() {
+            switchboard.tapOver { opened++ }
+            pass()
+        }
+        tap()
+        tapOver()
+        assertEquals(1, opened)
+        assertEquals("The recording goes on", Face.LISTENING, switchboard.look.face)
+        say("stop_listening")
+        tapOver()
+        assertEquals(2, opened)
+        brainReplies()
+        tapOver()
+        assertEquals(2, opened)
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        assertFalse(voice.heard.containsValue("Nova's voice"))
+        assertEquals(2, ear.opened)
+        // Over a conversation's reply it cuts in, and the recording is the same.
+        quit()
+        connect()
+        converse()
+        val before = ear.opened
+        brainReplies()
+        tapOver()
+        assertTrue("cut_in" in line.types())
+        assertEquals(before, ear.opened)
+        assertEquals(2, opened)
+    }
+
+    @Test fun `a tap just as she has finished speaking has her listen, and opens nothing over the map`() {
+        begin()
+        var opened = 0
+        fun tapOver() {
+            switchboard.tapOver { opened++ }
+            pass()
+        }
+        tap()
+        say("stop_listening")
+        brainReplies()
+        // The brain has yet to end the turn, and the glow still has her speak.
+        voice.finish()
+        pass()
+        tapOver()
+        assertEquals(0, opened)
+        assertEquals(2, ear.opened)
+        assertEquals(Face.LISTENING, switchboard.look.face)
+        // Once the turn is over the glow is on its way out, or the tap was on its way as it ended.
+        say("stop_listening")
+        say("allow", "kind" to "reply")
+        tapOver()
+        assertEquals(0, opened)
+        assertEquals(2, ear.opened)
+        // So it is with one which was on its way as the link was lost.
+        tap()
+        lose()
+        tapOver()
+        assertEquals(0, opened)
+        assertEquals(3, ear.opened)
+        assertNull(ear.open)
+    }
+
+    @Test fun `in a conversation a tap meant to stop her opens nothing for a second after her last word`() {
+        begin()
+        var opened = 0
+        fun tapOver() {
+            switchboard.tapOver { opened++ }
+            pass()
+        }
+        converse()
+        brainReplies()
+        voice.finish()
+        pass(500)
+        // The microphone has been open all along, so the glow has her listen from her last word on.
+        val before = line.sent.size
+        tapOver()
+        assertEquals("It would open Nova over the map", 0, opened)
+        assertEquals("She listens on", Face.LISTENING, switchboard.look.face)
+        assertNotNull(ear.open)
+        assertEquals("The brain hears nothing of it", before, line.sent.size)
+        pass(1000)
+        tapOver()
+        assertEquals("He means her screen by then", 1, opened)
+        // What she says next within that second is stopped by a tap as ever.
+        brainReplies()
+        voice.finish()
+        pass(300)
+        brainReplies()
+        assertFalse("cut_in" in line.types())
+        tapOver()
+        assertEquals(1, opened)
+        assertTrue("cut_in" in line.types())
+        assertFalse(voice.heard.containsValue("Nova's voice"))
+        // One tap too many, straight after that, is no wish for her screen either.
+        tapOver()
+        assertEquals(1, opened)
+        assertNotNull(ear.open)
     }
 }

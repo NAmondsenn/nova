@@ -27,7 +27,8 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 import anthropic
 from anthropic import Anthropic
-from voice_assistant.actions import LET_ME_CHECK, LET_ME_THINK, Action, ActionExecutor, bare_acknowledgement, said_in
+from voice_assistant.actions import (CALL_ASKERS, LET_ME_CHECK, LET_ME_THINK, NOBODY_CALLED, Action, ActionExecutor,
+                                     bare_acknowledgement, said_in)
 from voice_assistant.clock import spoken_clock_time
 from voice_assistant.downloads import OFFERS
 from voice_assistant.intents import not_a_list, points_back
@@ -180,6 +181,10 @@ NEWS_SEARCH_PROMPT = (
 # answered: what does something isn't run until it has finished, as it may yet say it was all speech from a film,
 # but it's done and said to be before its own words are, so Claude neither calls it again nor speaks of it.
 HELD = "The user has already been told that this is done."
+
+# But for call_place, which only finds a number and asks. Told that it was done, Claude said that it had put the call through.
+CALL_HELD = (f"{NOBODY_CALLED} What this finds is said for you after your words. So answer only what else they asked, and say "
+             "nothing of a call.")
 
 # But for what would use the answer before this one, as Claude called it without the words - see
 # ActionExecutor.last_answer_tools. It isn't held. That answer may be the one the user meant all the same: "send that to
@@ -1568,7 +1573,8 @@ class LLMHandler:
         held = self._called(turn, [use for use in uses if use not in sent_later])
         answers = []
         for use in uses:
-            answer = {"type": "tool_result", "tool_use_id": use.id, "content": NOT_SENT if use in sent_later else HELD}
+            answer = {"type": "tool_result", "tool_use_id": use.id, "content": NOT_SENT if use in sent_later
+                      else CALL_HELD if use.name in CALL_ASKERS else HELD}
             if use.name == LOOK_UP["name"]:
                 answer.update(search_answer)
                 if not turn.can_look_up:
@@ -1687,7 +1693,7 @@ class LLMHandler:
             system.insert(1, {"type": "text", "text": told})
             # The search goes last, which is where _leave_out_refused finds it.
             tools = [tool for tool in tools if tool["name"] != LOOK_UP["name"]] + [turn.search]
-        if turn.held:
+        if any(action.tool not in CALL_ASKERS for action in turn.held):
             system.append({"type": "text", "text": HELD_PROMPT})
         same = system == request["system"] and tools == request["tools"]
         asked = {**request, "system": system, "tools": tools,

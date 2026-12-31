@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import requests
 
-from voice_assistant import network, paths
+from voice_assistant import network, paths, phone_numbers
 from voice_assistant.approvals import NO_WAY
 from voice_assistant.batteries import HOME_FAILURES, find, said, said_all
 from voice_assistant.clock_ringing import heard_in
@@ -115,6 +115,12 @@ LEFT_IT = "Okay, I'll leave it."
 JOURNEY_OPENS = (" On this phone the way there can be opened in a map app too: set open_in for 'take me to work', "
                  "'navigate to the station' or 'open Maps to my gran's', and only then. Asked just how long it takes, "
                  "leave it out, as the user is asked for you whether to open it.")
+# And of call_place at a phone which can call, as it goes by where he is.
+CALLS_NEAR_HIM = (" On this phone a sort of place with no town named is for this too, whether they want it called or only its "
+                  "number, whatever words they ask in: 'call the pharmacy', 'who does MOTs round here?', 'find me somewhere to "
+                  "play five a side near me and get me their number'. Give it the sort of place alone, in a word or two, 'MOT garage': it finds the closest one to where they "
+                  "are, which neither you nor the web know. So never call look_up or where_am_i for that, nor say that you don't "
+                  "know where they are.")
 JOURNEY_ONLY_SAID = (" For 'take me to ...' and 'navigate to ...' it's how long it takes as well: nothing can be opened "
                      "here, so say nothing of it.")
 
@@ -131,6 +137,41 @@ NO_TOWN = {"off": "Location is switched off on your phone, so I can't look near 
 # How far out a phone's place may be, in metres, for its street to be said.
 ROUGH_PLACE = 300
 NOT_FOUND_HERE = "I couldn't tell where you are."
+
+# How long "call them" may still mean the number she said last, in seconds, and how long a yes to "Shall I call them?" is
+# taken, whatever is still listened for: a minute, as with something big which is read back.
+NUMBER_LASTS = 120
+CALL_ASKED_FOR = 60
+SHALL_I_CALL = "Shall I call them?"
+# The tools which only ask whether to call, and what Claude is given with whatever they say.
+CALL_ASKERS = ("call_place", "call_there")
+NOBODY_CALLED = "Nobody has been called, and you never call anybody: only the user's yes to Nova's own question does."
+CALL_FROM_THE_PHONE = "I can only call when you ask me on your phone."
+CALL_NEEDS_THE_APP = "I can't call until you've updated Nova on your phone."
+# What's said of a number which is never called, and what came of one which was to be, by protocol.CALL_DID. Of a call which
+# begins nothing is said, and nor is it of one let go of as the user said something else.
+DIAL_IT = "so you'd have to dial it yourself."
+# Of 999, as short as it can be.
+DIAL_NOW = "I can't call {number}. Dial it yourself."
+CANT_CALL = "The call didn't start."
+NO_ANSWER_TO_CALL = "Your phone didn't answer, so look whether it's calling."
+CALL_CAME_TO = {
+    "calling": "", "dropped": "", "none": CANT_CALL,
+    "dialler": "I can't call by myself yet. The number's in your phone app, ready to call.",
+    "notification": "I can't call by myself yet. The number's in your notifications, to tap and call.",
+    "late": "That took too long to reach your phone, so I haven't called.",
+    "refused": f"Your phone won't let me call that number, {DIAL_IT}"}
+# What Claude is told where it gave a number and not whose it is.
+WHOSE_NUMBER = ("You gave call_place a number for this just now without saying whose number it is, which the user has to hear before "
+                "they are asked. They haven't heard anything yet. Call it again with that as the name, and what else they asked "
+                "as the answer.")
+ONLY_PLACES_CALLED = "I only have the numbers of places, not of people. Say what a place is called and I'll look it up."
+WHICH_TO_CALL = "Which place shall I call?"
+# People, whose name for him is no place's. Claude says so of any other.
+FAMILY = re.compile(r"(?:my )?(?:mum|mom|mam|mother|dad|father|gran|grandma|nan|nana|grandad|grandpa|granddad|brother|sister|wife|"
+                    r"husband|girlfriend|boyfriend|partner|auntie|aunt|uncle|cousin)", re.IGNORECASE)
+# How each of the numbers she has just said is chosen: "the first one".
+WHICH_NUMBER = (("first", "first|former|1st"), ("second", "second|2nd"), ("third", "third|3rd"), ("fourth", "fourth|4th"))
 
 # Said as a drive ends because the user ended it, or a walk ran out.
 DRIVE_OVER = "Hands-free is off."
@@ -204,6 +245,9 @@ LET_ME_CHECK = "Let me check."
 SLOW_JOURNEY = 2.5
 # The most seconds a journey is worked out for, as he has long given up by then.
 LONGEST_JOURNEY = 20
+# The same for music which is to begin elsewhere, in seconds: longer than any player may take, each of which gives up by
+# itself, as music given up on here would begin all the same.
+LONGEST_MUSIC = 600
 TOO_LONG = "That's taking too long. Try again in a moment."
 
 # What's said when the new-music playlist isn't there - before Nova's first morning making it,
@@ -272,7 +316,10 @@ NOT_A_COMMAND = "\u200b"
 NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_over", "job"), ("hand_over", "about"),
               ("hand_over", "background"), ("hand_over", "understood"), ("stop_job", "about"), ("helper_jobs", "about"),
               # How far the user is from somewhere.
-              ("journey_there", "known"), ("open_journey", "metres"), ("open_journey", "latitude"), ("open_journey", "longitude")}
+              ("journey_there", "known"), ("open_journey", "metres"), ("open_journey", "latitude"), ("open_journey", "longitude"),
+              # Whom he calls, and by which number.
+              ("call_number", "number"), ("call_number", "name"), ("call_number", "question"), ("call_place", "place"),
+              ("call_place", "name"), ("call_place", "answer"), ("call_there", "place"), ("call_there", "known")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 
@@ -461,6 +508,8 @@ class ActionResult:
         after_said: Something to do once the reply has been said, not before - putting the PC
             to sleep, so "Putting your PC to sleep." is heard - or None. Gives {"success",
             "message"} (see Reply.after).
+        look_further: Whether what was asked for wasn't found, and Claude may find it on the web, so that it is asked
+            once more before this is said (see Conversation._looked_further) - or what else Claude is to be told then.
         if_heard: Whether that is let go of if the user talks over the reply, as opening a map app is: "stop" said
             over it means that too.
     """
@@ -476,6 +525,7 @@ class ActionResult:
     question: str = ""
     after_said: Optional[Callable[[], Dict]] = None
     if_heard: bool = False
+    look_further: Union[bool, str] = False
 
     @classmethod
     def from_reply(cls, reply: Dict) -> "ActionResult":
@@ -495,7 +545,8 @@ class ActionResult:
         say = reply.get("message") or ""
         kept = {"private": bool(reply.get("private")), "told_claude": reply.get("told_claude"),
                 "ask_first": reply.get("ask_first"), "question": reply.get("question") or "",
-                "after_said": reply.get("after_said"), "if_heard": bool(reply.get("if_heard"))}
+                "after_said": reply.get("after_said"), "if_heard": bool(reply.get("if_heard")),
+                "look_further": reply.get("look_further") or False}
         if ok and reply.get("later"):
             return cls(ok, say, confirm="later", **kept)
         if ok and reply.get("silent"):
@@ -719,7 +770,7 @@ class ActionExecutor:
                  lambda said, here: (here, None),
                  room_of: Callable[[str], List[str]] = lambda name: [name],
                  room_players: Optional[Callable[[], List]] = None, last_change: Optional[LastChange] = None,
-                 mover: Optional[Callable[[str], Dict]] = None,
+                 mover: Optional[Callable[..., Dict]] = None,
                  elsewhere: Optional[Callable[[str], Tuple[Optional["ActionExecutor"], Optional[str]]]] = None,
                  spoken_name: Callable[[str], str] = lambda name: name,
                  settled: Optional[Callable[[], None]] = None,
@@ -794,7 +845,8 @@ class ActionExecutor:
                 Pausing and resuming act on the room's music; its volume is this one's own.
             last_change: The LastChange "undo that" takes from, which the brain gives every satellite's
                 executor so there's one for the whole house, or None for one of its own.
-            mover: Moves the music to the satellite the words name, e.g. "the PC" - given them,
+            mover: Moves the music to the satellite the words name, e.g. "the PC" - given them, and the
+                words for where from if he said that,
                 gives what the brain says of it - or None if the music can't be moved from here.
             elsewhere: Given the words for a satellite, gives the executor of that satellite -
                 this one's own, if it's the one named - and None; or None and what to say, when
@@ -939,6 +991,13 @@ class ActionExecutor:
         self.at_home = at_home
         self.usual_way = usual_way
         self.say_after = say_after
+        # The phone numbers she said last here, in their one form, whose they are if that is known, and when, for "call them"
+        # - see number_said.
+        self._numbers: List[str] = []
+        self._numbers_of = ""
+        self._numbers_at = 0.0
+        # What he said this turn, set by the Conversation.
+        self.his_words = ""
         # Whether "Let me check." has been said in this turn.
         self._checked = False
         # The thread answering something the user said aloud here, while it is: not a routine's step, nor
@@ -959,6 +1018,43 @@ class ActionExecutor:
         app opened on it - or None. What a routine does or somebody types does neither, as nobody may be there.
         """
         return self.phone if self.asked_aloud() else None
+
+    # Calling a number from the user's phone - see docs/decisions/0060
+
+    def number_said(self, words: str, offers: bool = True) -> Optional[Action]:
+        """
+        Told what is about to be said here in answer to the user, to know the phone numbers in it for "call them".
+
+        Args:
+            words: All of it.
+            offers: Whether he may be asked now whether to call.
+
+        Returns:
+            What a yes to SHALL_I_CALL does, if that is to be asked: he said this aloud at a phone which can call, and
+            there is one number in the words and no other, and it may be called. Else None.
+        """
+        numbers = phone_numbers.found(words)
+        if not numbers:
+            return None
+        self._note_numbers(numbers, self._numbers_of if numbers == self._numbers else "")
+        phone = self._phone_asked_at()
+        if not offers or phone is None or not phone.knows_calls or len(numbers) > 1 or not phone_numbers.may_call(numbers[0]):
+            return None
+        return self._to_call(numbers[0], self._numbers_of)
+
+    def _note_numbers(self, numbers: List[str], of: str) -> None:
+        """Notes the numbers she says, and whose they are, or ""."""
+        self._numbers, self._numbers_of, self._numbers_at = numbers, of, time.monotonic()
+
+    def number_waits(self) -> bool:
+        """Whether "call them" may mean a number: this is a phone which can call, and she said one here a moment ago."""
+        return (self.phone is not None and self.phone.knows_calls and bool(self._numbers)
+                and time.monotonic() - self._numbers_at <= NUMBER_LASTS)
+
+    @staticmethod
+    def _to_call(number: str, name: str) -> Action:
+        """What a yes to "Shall I call them?" does, for as long as it is one."""
+        return Action("call_number", {"number": number, "name": name, "until": time.monotonic() + CALL_ASKED_FOR})
 
     def _ring_on_satellite(self) -> Optional[str]:
         """Returns the satellite a timer or alarm set now rings on - None if the user isn't at one in particular."""
@@ -1090,6 +1186,8 @@ class ActionExecutor:
         told = {name: method.tool for name, method in self.tools().items()}
         told["hand_over"] = self._hand_over_told()
         told["journey"] = self._journey_told()
+        if getattr(self.phone, "knows_calls", False):
+            told["call_place"] = {**told["call_place"], "description": told["call_place"]["description"] + CALLS_NEAR_HIM}
         return [{"name": name,
                  "description": (self._described(told[name]["description"])
                                  + (self._activities_told() if name == "get_activity" else "")
@@ -1591,6 +1689,11 @@ class ActionExecutor:
         playing = [player for player in [self.music] + others if player and player.was_playing()]
         return playing or [self.music]
 
+    def music_waits(self) -> bool:
+        """Whether this satellite's own music is paused and could be carried on, and wasn't playing as the user spoke."""
+        return (self.music is not None and hasattr(self.music, "has_music") and self.music.has_music()
+                and not self.music.was_playing())
+
     def music_playing(self) -> bool:
         """Whether any of Nova's music in the user's room was playing as they spoke - see _playing_in_room."""
         return any(player and player.was_playing() for player in [self.music] + self._others_in_room())
@@ -1969,19 +2072,29 @@ class ActionExecutor:
         return self._music_offline() or self.music.shuffle(bool(enabled))
 
     @tool(
-        "Move the music to another satellite, such as the Pi, the PC or the Mac, so it carries on from the same "
-        "place with the same queue, repeat and shuffle, and stops where it was. Use it for 'play it on my Pi', "
-        "'move this to the PC' or 'switch the music to the Mac'. For something new to play there, use play_music "
+        "Move the music to another satellite, such as the Pi, the PC, the Mac or the user's phone, so it carries on "
+        "from the same place and stops where it was. Use it for 'play it on my Pi', "
+        "'move this to the PC', 'switch the music to the Mac', 'bring it to my phone', 'move it here' or 'carry on "
+        "on the PC'. On the phone it plays in the user's own player, and what's asked of the music at the phone, or "
+        "with 'on', is that one's. In a car 'phone' and 'PC' may be written as other words which sound like them. "
+        "For something new to play there, use play_music "
         "or play_playlist with 'on' instead. It only works with Navidrome.",
         needs=("music", "mover"),
         required=["to"],
-        to={"type": "string", "description": "Where to, as the user said it, e.g. 'the PC' or 'my Pi'."},
+        to={"type": "string", "description": (
+            "Where to, as the user said it, e.g. 'the PC' or 'my Pi' - 'here' for where they are talking, or 'back' for "
+            "where the music last came from.")},
+        source={"type": "string", "description": (
+            "Where from, only if the user said it, e.g. 'my phone' in 'move the music on my phone to the PC'.")},
     )
-    def move_music(self, to: str = ""):
+    def move_music(self, to: str = "", source: Optional[str] = None):
         if self.mover is None:
             return {"success": False, "message": self._no_music()}
         try:
-            return self.mover(to or "")
+            moved = self._said_if_slow(
+                lambda: self.mover(to or "", source) if source else self.mover(to or ""), LONGEST_MUSIC)
+            # A routine's step is heard by nobody who could stop it by a word over the reply, so it isn't left for that.
+            return moved if self.asked_aloud() or "if_heard" not in moved else {**moved, "if_heard": False}
         except Exception as e:
             # The other end is the brain's, and another satellite's: never the end of this request.
             logger.warning(f"Couldn't move the music: {e}")
@@ -2032,7 +2145,8 @@ class ActionExecutor:
             # As a move does: a pause or resume on its way there mustn't land after what's asked for.
             if other.settled is not None:
                 other.settled()
-            result = other.execute(Action(tool_name, params))
+            # A phone takes some seconds to begin, and Feishin longer if it has to be opened.
+            result = self._said_if_slow(lambda: other.execute(Action(tool_name, params)), LONGEST_MUSIC)
         except Exception as e:
             logger.warning(f"Couldn't play on the satellite asked for: {e}")
             return {"success": False, "message": f"I couldn't play that on {on.strip()}."}
@@ -2765,6 +2879,8 @@ class ActionExecutor:
         offline = self._music_offline()
         if offline:
             return offline
+        if hasattr(self.music, "no_volume"):
+            return {"success": False, "message": self.music.no_volume}
         if mute:
             current = self.music.get_volume()
             # Muted twice, it's still the level before the first which comes back. One not known (Feishin's,
@@ -2834,6 +2950,8 @@ class ActionExecutor:
         offline = self._music_offline()
         if offline:
             return offline
+        if hasattr(self.music, "no_volume"):
+            return {"success": False, "message": self.music.no_volume}
         current = self.music.get_volume()
 
         if level is not None:
@@ -4122,20 +4240,22 @@ class ActionExecutor:
             answer.update(after_said=lambda: self._open_way(phone, opens.params, after=True), if_heard=True)
         return answer
 
-    def _said_if_slow(self, work_out: Callable[[], Dict]) -> Dict:
+    def _said_if_slow(self, work_out: Callable[[], Any], longest: Optional[float] = None) -> Any:
         """
-        Works out a journey, or asks the phone where it is for the helper, saying "Let me check." once in the turn if
-        that takes over SLOW_JOURNEY. It goes on while that is said, on a thread of its own, as this one is what may
-        speak. For what wasn't asked aloud nothing is said.
+        Works out a journey, or does something else he waits for, saying "Let me check." once in the turn if that takes over
+        SLOW_JOURNEY. It goes on while that is said, on a thread of its own, as this one is what may speak. For what wasn't
+        asked aloud nothing is said.
 
         Args:
             work_out: Works it out.
+            longest: The longest to wait for it, in seconds, or None for LONGEST_JOURNEY.
 
         Returns:
-            What that gave, or that it takes too long after LONGEST_JOURNEY - what it comes to then is let go of. What
+            What that gave, or that it takes too long after the longest - what it comes to then is let go of. What
             it raised is raised here.
         """
         came: queue.SimpleQueue = queue.SimpleQueue()
+        longest = LONGEST_JOURNEY if longest is None else longest
 
         def work() -> None:
             try:
@@ -4155,7 +4275,7 @@ class ActionExecutor:
                 except Exception as e:
                     logger.warning(f"Could not say a line first: {type(e).__name__}")
             try:
-                answer, error = came.get(timeout=max(0, began + LONGEST_JOURNEY - time.monotonic()))
+                answer, error = came.get(timeout=max(0, began + longest - time.monotonic()))
             except queue.Empty:
                 logger.warning("A journey took too long to work out, so it was given up on")
                 return {"success": False, "message": TOO_LONG}
@@ -4236,6 +4356,155 @@ class ActionExecutor:
         return self._open_way(phone, {"place": place or "", "destination": destination or "",
                                       "mode": mode or "driving", "app": app or "maps", "metres": metres,
                                       "latitude": latitude, "longitude": longitude})
+
+    # Nothing is ever called by this one: it asks, and only his yes to that calls, by the next. Claude can't give a number
+    # which isn't said first, nor say that a call is made.
+    @tool(
+        "Find the phone number of a place or a business and ask the user whether to call it: 'call the Grand Hotel', 'ring "
+        "the garage on Example Road', 'ring the closest Domino's'. Only for a place which they or you have named, or the "
+        "closest of a chain or a kind they want called now: never give it a sort of place in a town, 'football pitches in "
+        "Leeds', which has no number. For 'are there any pitches I can book in Leeds?', 'where can I get a tyre changed in "
+        "York?' or 'who does boiler repairs in Leeds?', with 'and what's their number' too, look it up on the web first, and "
+        "tell them a place or two by name, with the number of the one which suits. It only ever asks: nothing is called before they "
+        "say yes to it, which is heard for you. What's found is said for you, so just reply 'Okay.' Give the place as they "
+        "said it, and leave it out for 'call them' and 'ring that number', about a number you've just said. If they then "
+        "say which place they meant, call this again with that one. Not for 'call me at seven', which is an alarm, nor for "
+        "a reminder to call somebody, 'call it a day' or what something is called. When you tell them a phone number, "
+        "write it in digits, one abroad with its country's code. They are asked for you whether to call it, so never ask "
+        "that yourself, and never say that you're calling. For an ambulance, the police, the fire brigade or the coastguard "
+        "call this at once with that as the place, wherever they are and however they ask: they're told to dial 999.",
+        not_in_routines="A routine can't call anybody.",
+        changes=False,
+        place={"type": "string", "description": "The place, as the user said it, with any 'nearest' or 'closest' - and with "
+               "the town after a comma, only if they said which. Or the number itself, if they say one or choose one of "
+               "several you've said."},
+        name={"type": "string", "description": "With a number as the place: whose it is, as the user should hear it."},
+        answer={"type": "string", "description": "Whatever else they asked in the same breath, answered in a sentence or two: "
+                "it is said first. Left out if they only want a call."},
+        person={"type": "boolean", "description": "True if it's a person they want to call, and not a place or a business."},
+    )
+    def call_place(self, place=None, name=None, answer=None, person=None, from_model=False):
+        # The answer is the Conversation's to say, as it comes before whatever is said here.
+        words = " ".join(str(place or "").split())
+        # Before anything else, as whoever needs 999 is to be told at once, wherever he asks.
+        if re.fullmatch(rf"(?:(?:for|me|us) )*{phone_numbers.EMERGENCY}", words.lower().rstrip(".!")):
+            return {"success": False, "message": DIAL_NOW.format(number="999")}
+        number = phone_numbers.heard(words) or next(iter(phone_numbers.found(words)), None)
+        if number in ("999", "112"):
+            return {"success": False, "message": DIAL_NOW.format(number=number)}
+        if number is not None and not phone_numbers.may_call(number):
+            return {"success": False, "message": f"I can't call {phone_numbers.spoken(number)}, {DIAL_IT}"}
+        phone = self._phone_asked_at()
+        if phone is None:
+            return {"success": False, "message": CALL_FROM_THE_PHONE}
+        if not phone.knows_calls:
+            return {"success": False, "message": CALL_NEEDS_THE_APP}
+        if number is not None:
+            whose = " ".join(str(name or "").split()) or (self._numbers_of if self._numbers == [number] else "")
+            said = f"{phone_numbers.spoken(number)}."
+            heard = self.number_waits() and number in self._numbers or number in phone_numbers.said_by_him(self.his_words)
+            if from_model and not whose and not heard:
+                # A yes would be to a number of nobody he has heard of.
+                return {"success": True, "message": said, "look_further": WHOSE_NUMBER}
+            return self._ask_to_call(f"{whose[0].upper()}{whose[1:]}, {said}" if whose else said, number, whose)
+        if person or FAMILY.fullmatch(words):
+            return {"success": False, "message": ONLY_PLACES_CALLED}
+        if not words:
+            return self._which_number()
+        if self.journeys is None:
+            return {"success": False, "message": f"To find a number I need Home Assistant, which isn't set up. {SET_UP_HOME}"}
+        return self._call_found(phone, words)
+
+    def _call_found(self, phone, place: str, **known) -> Dict:
+        """The question whether to call a place, once it is found - known is the one of two he has just said it is."""
+        answer = self._said_if_slow(lambda: self.journeys.number_of(place, self.satellite, phone, **known))
+        if "number" not in answer:
+            return answer
+        return self._ask_to_call(answer["message"], answer["number"], answer["name"])
+
+    def _ask_to_call(self, message: str, number: str, name: str) -> Dict:
+        """
+        The question whether to call a number which may be, after a message with it in - or the message alone if there is
+        another number in it, as in a taxi firm's name, which a yes could be to as well.
+        """
+        numbers = phone_numbers.found(message)
+        self._note_numbers(numbers, name if numbers == [number] else "")
+        if numbers != [number]:
+            return {"success": True, "message": message}
+        return {"success": True, "message": message, "question": SHALL_I_CALL, "ask_first": self._to_call(number, name)}
+
+    def _which_number(self) -> Dict:
+        """What "call them" comes to: whether to call the number she said last, or which of those she did."""
+        numbers = [each for each in self._numbers if phone_numbers.may_call(each)] if self.number_waits() else []
+        if not numbers:
+            return {"success": False, "message": WHICH_TO_CALL}
+        said = [phone_numbers.spoken(each) for each in numbers]
+        if len(numbers) == 1:
+            of = self._numbers_of
+            return self._ask_to_call(f"{of[0].upper()}{of[1:]}, {said[0]}." if of else f"{said[0]}.", numbers[0], of)
+        some = list(zip(numbers, WHICH_NUMBER))
+        answers = [(rf"(?:(?:yes|yeah|no|um|oh|call|ring) )*(?:the )?(?:{words})(?: one| number)?", number)
+                   for number, (_, words) in some]
+        answers.append((r"(?:(?:yes|yeah|no|um|oh|call|ring) )*(?:the )?last(?: one| number)?", numbers[-1]))
+        names = [name for _, (name, _) in some]
+        return {"success": True, "message": f"I said {', and '.join(said)}. Which one?", "ask_first": WhichOne(
+            tuple((words, Action("call_place", {"place": number})) for words, number in answers),
+            f"Which one, the {' or the '.join(names)}?")}
+
+    # Only ever run by the conversation, on the user's answer to "Which one?", asked of two shops of a chain's.
+    @tool(
+        "Ask the user whether to call the place they have said is the one.",
+        needs="journeys",
+        required=["place"],
+        for_model=False,
+        changes=False,
+        place={"type": "string", "description": "The place, as call_place was given it."},
+        known={"type": "object", "description": "The one they said it is, as Journeys keeps it."},
+    )
+    def call_there(self, place=None, known=None):
+        phone = self._phone_asked_at()
+        if phone is None or not phone.knows_calls:
+            return {"success": False, "message": CALL_FROM_THE_PHONE}
+        return self._call_found(phone, place or "", known=known)
+
+    # Only ever run by the conversation, on the user's clear yes to "Shall I call them?", asked of this very number. A wrong
+    # call costs somebody else's time, so it goes by all of this once more.
+    @tool(
+        "Call a number from the user's phone, once they've said yes to it.",
+        required=["number"],
+        for_model=False,
+        not_in_routines="A routine can't call anybody.",
+        number={"type": "string", "description": "The number, in its one form."},
+        name={"type": "string", "description": "Whose it is, or nothing if that isn't known."},
+    )
+    def call_number(self, number=None, name=None):
+        phone = self._phone_asked_at()
+        if phone is None or not phone.knows_calls:
+            return {"success": False, "message": CALL_FROM_THE_PHONE}
+        if not phone_numbers.may_call(number or ""):
+            return {"success": False, "message": f"I can't call that number, {DIAL_IT}"}
+        # Once that has been said, as the call takes the sound, and not if he talks over it.
+        return {"success": True, "message": f"Calling {name or 'them'}.", "if_heard": True,
+                "after_said": lambda: self._call(phone, number, name or "")}
+
+    def _call(self, phone, number: str, name: str) -> Dict:
+        """
+        Has the phone call a number, and says what came of it unless it simply calls.
+
+        Returns:
+            Dict with 'success' and the 'message', which is never the number.
+        """
+        did = phone.call(number, name)
+        if self.noted is not None:
+            # Her "Calling them." is all Claude has of it, which says neither whom nor whether it began.
+            who = name or phone_numbers.spoken(number)
+            self.noted(f"On the user's yes Nova called {who} just before this." if did == "calling"
+                       else f"The phone didn't answer, so whether {who} was called isn't known." if did is None
+                       else f"No call to {who} was made just before this, though they said yes: it came to \"{did}\".")
+        message = NO_ANSWER_TO_CALL if did is None else CALL_CAME_TO.get(did, CANT_CALL)
+        if message:
+            self.say_after(message)
+        return {"success": did in ("calling", "dialler", "notification", "dropped"), "message": message}
 
     # The user's own place, so what's said is private: Claude's history has only that it was said, as of where
     # their phone is.

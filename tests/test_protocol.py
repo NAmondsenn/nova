@@ -972,6 +972,9 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     monkeypatch.setattr(remote, "_listen_ids", itertools.count(4))
     monkeypatch.setattr(remote, "_playback_ids", itertools.count(12))
     monkeypatch.setattr(remote, "_journey_ids", itertools.count(1))
+    monkeypatch.setattr(remote, "_player_ids", itertools.count(1))
+    monkeypatch.setattr(remote, "_call_ids", itertools.count(1))
+    monkeypatch.setattr(remote, "wall_clock", lambda: _example("call")["fields"]["until"] - protocol.CALL_COUNTS)
     phone._handle({"type": "ping"}, b"")
     phone._handle({"type": "wake", **_example("wake")["fields"]}, b"")
     phone.stop_listening(phone.wakes.get_nowait()["feed"])
@@ -1011,6 +1014,16 @@ def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
     phone.open_journey("waze", "Work", "driving", (55.25, 3.5), wait=0)
     phone.open_journey("maps", "the station", "transit", wait=0)
     phone.open_journey("waze", "the station", "driving", metres=10300, wait=0)
+    phone.ask_player(wait=0)
+    phone.ask_player(wanted=True, wait=0)
+    phone.tell_player("pause", wait=0)
+    phone.tell_player("seek", to=61250, wait=0)
+    song, other, paused = (one["fields"]["song"] for one in FROM_BRAIN if one["type"] == "player_play")
+    phone.play_playlist("From Nova", song, at=61250, age=300, wait=0)
+    phone.play_playlist("From Nova", other, wait=0)
+    phone.play_playlist("From Nova", paused, at=61250, still=True, wait=0)
+    phone.call("01914980123", "Example Sports Centre", wait=0)
+    phone.call("07700900123", wait=0)
     # What it sends of a drive as one goes on is held to these in tests/test_brain.py.
     for one in FROM_BRAIN:
         if one["type"].startswith("drive"):
@@ -1089,3 +1102,32 @@ def test_why_a_phone_cant_say_where_it_is_is_read_even_with_a_place(problem):
     {"longitude": -180.5}, {"longitude": float("inf")}, {"age": -1}, {"age": None}, {"problem": "lost"}, {"problem": 5}])
 def test_a_place_which_makes_no_sense_is_none(wrong):
     assert protocol.parse_here({**SEA, **wrong}) == {"problem": "none"}
+
+
+# The music on a phone, with a song nobody has made.
+PLAYER = {"access": True, "app": "app.symfonik.music.player", "symfonium": True, "title": "Example Song",
+          "artist": "The Examples", "album": "Made Up", "duration": 240000, "position": 61250, "playing": True}
+
+
+def test_the_music_on_a_phone_is_read_with_nothing_but_what_it_holds():
+    assert protocol.parse_player({"type": "player", "id": "player-1", "more": 1, **PLAYER}) == {**PLAYER, "hushed": False}
+    assert protocol.parse_player({**PLAYER, "hushed": True})["hushed"] is True
+    # Without the access, or a player, there is nothing else to say, whatever comes with it.
+    assert protocol.parse_player({**PLAYER, "access": False}) == {"access": False}
+    assert protocol.parse_player({}) == {"access": False}
+    assert protocol.parse_player({"access": True}) == {"access": True, "app": None}
+    assert protocol.parse_player({**PLAYER, "app": 5}) == {"access": True, "app": None}
+
+
+@pytest.mark.parametrize("said, taken", [
+    ({"title": None}, {"title": None}), ({"title": 5}, {"title": None}), ({"title": " \n "}, {"title": None}),
+    ({"title": "two\nlines"}, {"title": "two lines"}), ({"artist": "x" * 500}, {"artist": "x" * 200}),
+    # A family in one emoji is held together by characters which can't be seen.
+    ({"album": "\U0001F468\u200D\U0001F469"}, {"album": "\U0001F468\u200D\U0001F469"}),
+    ({"duration": None}, {"duration": None}), ({"duration": 0}, {"duration": None}), ({"duration": True}, {"duration": None}),
+    ({"position": -5}, {"position": 0}), ({"position": float("nan")}, {"position": 0}), ({"position": "5"}, {"position": 0}),
+    ({"playing": False, "paused_for": 90000.5}, {"playing": False, "paused_for": 90000}), ({"paused_for": 90000}, {}),
+    ({"playing": False, "paused_for": -1}, {"playing": False}), ({"playing": False, "paused_for": "5"}, {"playing": False}),
+    ({"playing": "yes"}, {"playing": False}), ({"symfonium": 1}, {"symfonium": False})])
+def test_what_makes_no_sense_of_a_phones_music_is_not_known(said, taken):
+    assert protocol.parse_player({**PLAYER, **said}) == {**PLAYER, "hushed": False, **taken}

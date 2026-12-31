@@ -92,3 +92,36 @@ def test_a_refusal_or_an_odd_answer_is_raised_without_the_key_or_the_place(googl
     with pytest.raises(error) as caught:
         google_places.search("made-up-key", "Leeds", NEAR, 5000, 20, "GB")
     assert "made-up-key" not in str(caught.value) and "55.5" not in str(caught.value) and "Leeds" not in str(caught.value)
+
+
+# A place's phone number, which is only asked for to call it. The numbers are Ofcom's for drama.
+
+def test_a_phone_number_is_asked_for_by_itself_and_never_in_a_search(monkeypatch):
+    asked = []
+    monkeypatch.setattr(google_places.requests, "get", lambda url, **sent: asked.append((url, sent)) or FakeResponse(
+        {"internationalPhoneNumber": "+44 191 498 0123"}))
+    assert google_places.phone_number("made-up-key", "ChIJ-example_centre") == "+44 191 498 0123"
+    assert asked == [("https://places.googleapis.com/v1/places/ChIJ-example_centre", {
+        "headers": {"X-Goog-Api-Key": "made-up-key", "X-Goog-FieldMask": "internationalPhoneNumber"},
+        "timeout": google_places.TIMEOUT})]
+    assert "hone" not in google_places.FIELDS
+
+
+@pytest.mark.parametrize("body", [{}, {"internationalPhoneNumber": " "}, {"internationalPhoneNumber": 5}])
+def test_a_place_may_have_no_number(monkeypatch, body):
+    monkeypatch.setattr(google_places.requests, "get", lambda url, **sent: FakeResponse(body))
+    assert google_places.phone_number("made-up-key", "ChIJ-example_centre") is None
+
+
+@pytest.mark.parametrize("answer, error", [(FakeResponse({}, 403), requests.HTTPError), (FakeResponse([]), ValueError)])
+def test_a_number_which_couldnt_be_asked_for_says_nothing_secret(monkeypatch, answer, error):
+    monkeypatch.setattr(google_places.requests, "get", lambda url, **sent: answer)
+    with pytest.raises(error) as raised:
+        google_places.phone_number("made-up-key", "ChIJ-example_centre")
+    assert "made-up-key" not in str(raised.value) and "ChIJ" not in str(raised.value)
+
+
+def test_what_google_knows_a_place_by_goes_with_it_if_it_can_be_asked_by(google):
+    ids = ["ChIJ-example_centre", "../places:searchText", "x", 5, None]
+    google.answer = FakeResponse({"places": [{**_place(), "id": id} for id in ids]})
+    assert [each.id for each in google_places.search("made-up-key", "Leeds", NEAR, 5000, 5, "GB")] == ["ChIJ-example_centre", "", "", "", ""]

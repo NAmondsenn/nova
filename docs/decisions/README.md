@@ -44,7 +44,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 - [0051](0051-the-news.md): Nova searches the web when it needs to, and tells the news.
 - [0052](0052-the-helper.md): a job Nova has no tool for goes to a helper, which looks into it and answers.
 - [0055](0055-the-helper-makes-changes.md): the helper makes changes, and nothing goes live before you have said yes.
-- [0059](0059-jobs-for-websites.md): what only a website can say goes to the helper, with the town he is in.
+- [0061](0061-jobs-for-websites.md): what only a website can say goes to the helper, with the town he is in.
 
 **Home Assistant and the day**
 
@@ -89,6 +89,8 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 - [0054](0054-nova-on-the-phone.md): an app for an Android phone, one more satellite, tapped to talk.
 - [0057](0057-driving-mode.md): hands-free, where the phone hears "Hey Nova" in the car and one fingerprint does for all of it.
 - [0058](0058-journeys-from-the-phone.md): a journey from where the phone is, opened in Waze or Google Maps.
+- [0059](0059-music-on-the-phone.md): what plays on the phone, and music moved to and from it.
+- [0060](0060-calling-from-the-phone.md): a number called from the phone, once the user has said yes to it.
 
 **The clock**
 
@@ -135,4 +137,4 @@ None is wholly superseded. These are in use with a part of them changed by a lat
 - [0049](0049-the-pages-password.md): what a login can do, by [0037](0037-approval-for-big-actions.md).
 - [0052](0052-the-helper.md): what the helper may do, when Nova says how a job went and who pays, for a change, by [0055](0055-the-helper-makes-changes.md).
 - [0054](0054-nova-on-the-phone.md): no wake word on the phone, and nothing running with the app closed, by [0057](0057-driving-mode.md).
-- [0058](0058-journeys-from-the-phone.md): when the phone is asked where it is, by [0059](0059-jobs-for-websites.md).
+- [0058](0058-journeys-from-the-phone.md): when the phone is asked where it is, by [0061](0061-jobs-for-websites.md).

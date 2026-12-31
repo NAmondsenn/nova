@@ -48,7 +48,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
-from voice_assistant.music import PHONE_MUSIC, MusicHold, in_feishin, make_player, why_no_music
+from voice_assistant.music import OPEN_ON_PHONE, MusicHold, in_feishin, make_player, why_no_music
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.pc import own_devices
@@ -471,6 +471,9 @@ class Session:
         # conversation's turn being heard - see _just_after_nova.
         self._spoke_at: Optional[float] = None
         self._begun_at = 0.0
+        # When something last broke in on what Nova says and asks here, by time.monotonic(): an announcement or a routine
+        # taking its turn, its sound alone too, or a reply stopped before its end. See _said_since.
+        self._broken_in = -math.inf
         # The last words said here, for "say that again" - see _said_last.
         self._last_said: Optional[Said] = None
         # What Claude was last noted of each change of the helper's told of here, by the job's id, for the brain to
@@ -636,7 +639,9 @@ class Session:
         self._in_feishin = in_feishin(config, machine, music_in, push_to_talk)
         self.music_player = make_player(config, self.speaker, self.volume, spotify_speaker=satellite.speaker_name,
                                         satellite=satellite, music_in=music_in, machine=machine,
-                                        push_to_talk=push_to_talk)
+                                        push_to_talk=push_to_talk,
+                                        # For a phone whose app can say what plays there, and do as it's told.
+                                        **({"from_nova": brain.from_nova} if satellite.knows_player else {}))
         self._hear_when_stopped(self.music_player)
 
         # Keeps the music paused while there's something to say - see MusicHold.
@@ -662,7 +667,7 @@ class Session:
                                       ring_choices=brain.ring_choices, ring_place=brain.ring_place,
                                       room_of=brain.room_of, room_players=self._room_players,
                                       last_change=brain.last_change,
-                                      mover=lambda said: brain.move_music(self.satellite.name, said),
+                                      mover=lambda *said: brain.move_music(self.satellite.name, *said),
                                       elsewhere=self._elsewhere,
                                       spoken_name=lambda name: brain.spoken_name(name),
                                       approvals=brain.approvals,
@@ -687,7 +692,7 @@ class Session:
                                       updater=lambda: {"success": True,
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
-                                      no_music=lambda: why_no_music(config, machine), helper=brain.helper,
+                                      no_music=lambda: why_no_music(config, machine, satellite.knows_player), helper=brain.helper,
                                       article=brain.article, settings=brain.voice_settings,
                                       driving=brain.driving, tell_phone=satellite.send,
                                       # Where he is and the map apps, only of a phone whose app knows of them.
@@ -717,7 +722,10 @@ class Session:
                                     article=brain.article, can_snooze=lambda: self.actions.can_snooze(),
                                     driving=lambda: brain.driving.on(satellite.name),
                                     at_phone=lambda: brain.rooms.machine(satellite.name) == "phone",
-                                    goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way)
+                                    goes_places=lambda: satellite.knows_journeys, usual_way=self.usual_way,
+                                    music_waits=lambda: self.actions.music_waits(),
+                                    moves_back=lambda: brain.could_move_back(),
+                                    number_said=lambda: self.actions.number_waits())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
@@ -755,7 +763,8 @@ class Session:
                                          playing=self.playing_here, progress=self._moved,
                                          room=self.actions.stop_reaches, here=self._here,
                                          conversing=self._conversation_here, say_first=self._say_first,
-                                         in_car=lambda: satellite.drive == "car", said_last=self._said_last)
+                                         in_car=lambda: satellite.drive == "car", said_last=self._said_last,
+                                         calls=self.actions.number_said, said_since=self._said_since)
 
     @property
     def thresholds(self) -> Dict:
@@ -1083,10 +1092,11 @@ class Session:
 
         Returns:
             The title, or None with no song - and for Spotify, which would have to be asked
-            over the internet each time: Home Assistant's Spotify player shows its song instead.
+            over the internet each time: Home Assistant's Spotify player shows its song instead. Nor for a
+            phone, which is no media player there, and would have to be asked, and may ask him, each time.
         """
         player = self.music_player
-        if player is None or isinstance(player, SpotifyController):
+        if player is None or isinstance(player, SpotifyController) or self.satellite.knows_player:
             return None
         try:
             found = player.current_track()
@@ -1928,10 +1938,10 @@ class Session:
         name, problem = self.brain.find_satellite(said, here=self.satellite.name)
         if name is None:
             return None, problem
-        if self.brain.rooms.machine(name) == "phone":
-            # Whether or not it is connected, as nothing there plays music yet.
-            return None, PHONE_MUSIC
         session = self.brain.session_for(name)
+        if self.brain.rooms.machine(name) == "phone" and (session is None or session.music_player is None):
+            return None, (OPEN_ON_PHONE if session is None
+                          else why_no_music(self.config, "phone", session.satellite.knows_player))
         if session is None:
             away = self.brain.spoken_name(name)
             return None, f"{away[:1].upper() + away[1:]} isn't connected."
@@ -3279,6 +3289,8 @@ class Session:
         else:
             logger.info(f"Said a reply of {len(message)} characters on the {self.satellite.name} satellite")
         self._spoke_at = time.monotonic()
+        if getattr(playback, "cut", False):
+            self._broken_in = self._spoke_at
         if timeline:
             timeline.mark("playback_done")
             if talked_over:
@@ -3310,6 +3322,34 @@ class Session:
         ended = max(last.at, self._spoke_at or 0.0)
         over = time.monotonic() - ended > self.llm.history_max_age and not self._conversation_here()
         return None if over else last
+
+    def _said_since(self, at: float) -> bool:
+        """
+        Whether anything was said or rang since a moment which the user may answer instead of what was asked then: here, by
+        itself or as what was asked was stopped half way, or at another satellite he may hear, or which may hear him.
+
+        Args:
+            at: When, by time.monotonic().
+
+        Returns:
+            True if so, or if it can't be told.
+        """
+        if self._broken_in > at:
+            return True
+        # In the car or out on a walk he hears nothing of the house.
+        if self.satellite.drive is not None:
+            return False
+        try:
+            return any(other._spoke_since(at) for other in self.brain.in_earshot(self.satellite.name)
+                       if other is not self and other.satellite.drive is None)
+        except Exception as e:
+            logger.error(f"Couldn't tell what else was said beside the {self.satellite.name} satellite: {type(e).__name__}")
+            return True
+
+    def _spoke_since(self, at: float) -> bool:
+        """Whether Nova speaks here now, or anything was said or rang here since a moment, by time.monotonic()."""
+        last = self._last_said.at if self._last_said is not None else -math.inf
+        return self.satellite.speaker.speaking or max(last, self._spoke_at or -math.inf, self._broken_in) > at
 
     def _say_first(self, message: str) -> None:
         """
@@ -3871,6 +3911,8 @@ class Session:
             # Nor does it keep a gap it took.
             self._let_gap_go()
             return False
+        if gap is not None:
+            self._broken_in = time.monotonic()
         if gap == "words":
             # A yes after them may be to them, so something big read back on a drive just before is let go of.
             self.brain.driving.let_go(self.satellite.name)

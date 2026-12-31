@@ -74,7 +74,7 @@ from voice_assistant.google_calendar import READ_FAILURES, ClientRefused, Google
 from voice_assistant.lists import joined
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.memory import MOST_FACTS
-from voice_assistant.music import PHONE_MUSIC, _chosen, why_no_player
+from voice_assistant.music import PHONE_MUSIC, _chosen, why_no_music, why_no_player
 from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import RETOPIC
 from voice_assistant.page_password import LOGIN_DAYS, Logins, PagePassword, WrongTries
@@ -1593,11 +1593,15 @@ class SettingsPage:
             name: The satellite which has no player, or None for none in particular.
 
         Returns:
-            Why it has none, or - with none chosen, or Nova's config not known - that it hasn't. For a phone, that
-            it can't yet, as setting up Navidrome would never give it one.
+            Why it has none, or - with none chosen, or Nova's config not known - that it hasn't. For a phone whose
+            app is too old for music, that, as setting up Navidrome would never give it one.
         """
         if name is not None and self.brain.rooms.machine(name) == "phone":
-            return PHONE_MUSIC
+            satellite = getattr(self.brain.session_for(name), "satellite", None)
+            if getattr(satellite, "knows_player", False) is not True:
+                return PHONE_MUSIC
+            if self.running is not None and _chosen(self.running):
+                return why_no_music(self.running, "phone", app_plays=True, spoken=False)
         return why_no_player(self.running) if self.running is not None and _chosen(self.running) else NO_PLAYER
 
     def _user_playlists(self, name: str, music) -> List[str]:

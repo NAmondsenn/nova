@@ -32,7 +32,7 @@ Missed something? "Say that again", "what did you say?" or "pardon?" has the las
 
 ## Music
 
-"Play Dreams by Fleetwood Mac", "pause", "skip", "what's this song?", "move this to the PC". Needs a Navidrome server of your own, or Spotify Premium. See [Music](music.md), which also covers downloads, playlists, your listening and the Wrapped.
+"Play Dreams by Fleetwood Mac", "pause", "skip", "what's this song?", "move this to the PC", "bring it to my phone". Needs a Navidrome server of your own, or Spotify Premium. See [Music](music.md), which also covers downloads, playlists, your listening and the Wrapped.
 
 ## Lights and the home
 
@@ -148,7 +148,7 @@ See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the 
 
 With Nova's app on the phone, tap the orb and ask, at home or away: "set a timer for ten minutes", "what have I got on tomorrow?", "turn off the kitchen lights", "let's talk". Nova answers through the phone or its headphones, and music on the phone pauses meanwhile. For a timer set at the phone, at home Nova asks whether it should go off on the Pi or the phone. Away from home it goes off on the phone, with the app closed and with no signal too.
 
-There is no "Hey Nova" there but in hands-free, in the car. Nova plays no music on the phone and saves no notes to it. She opens no apps on it but Waze or Google Maps, for a journey. See [An Android phone](install/phone.md).
+There is no "Hey Nova" there but in hands-free, in the car. Music plays on the phone in Symfonium, from your Navidrome server, and moves between the phone and your other satellites: "move this to my PC". Nova saves no notes to the phone, and opens no other app on it but Waze or Google Maps, for a journey. It can call a number for you, once you have said yes to it: "call the Grand Hotel". See [An Android phone](install/phone.md).
 
 ### Hands-free
 

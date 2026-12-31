@@ -34,6 +34,9 @@ Assistant, which asks that question, keeps it with the action for as long as its
 journey's answer holds a place's name, a time and a distance, and Claude's history has it as it was said, so that the user
 can ask about it. The place isn't put in a log line either: only the kind of error.
 
+The same finding of a place is what a call to one goes by - see Journeys.number_of. Its phone number is asked of Google by
+itself, only for that, and counted by itself too.
+
 At a phone the way there can be opened as well, in Waze or Google Maps: offered after the time it takes, or
 done at once if that is what was asked. Never at anything else, and never unless the user asked it aloud there.
 
@@ -60,7 +63,7 @@ from typing import Any, Callable, Collection, Dict, List, Optional, Tuple, Union
 
 import requests
 
-from voice_assistant.actions import LEFT_IT, Action, WhichOne
+from voice_assistant.actions import DIAL_IT, LEFT_IT, ONLY_PLACES_CALLED, WHICH_TO_CALL, Action, WhichOne
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock_words import format_duration, spoken_clock_time
@@ -70,6 +73,7 @@ from voice_assistant.google_places import WIDEST, Found
 from voice_assistant.home_assistant import ANY_ENTITY, HomeAssistant, NoJourneys, NotAllowed, journey_place
 from voice_assistant.place_names import (TELLS_NOTHING, Meant, asked_for, has_the_name, is_asked_for, is_long_for, is_of, kind_types,
                                          same_name, shop, station_type, with_his_word)
+from voice_assistant.phone_numbers import may_call, national, spoken
 from voice_assistant.protocol import JOURNEY_APPS
 
 # Logger setup
@@ -78,9 +82,9 @@ logger = logging.getLogger(__name__)
 # What journeys.json holds, by key: the month the count is of, the asks of Google made in it, the
 # watched reminders (see the watcher), the satellites which travel with the user and those which don't, as
 # each was switched on the settings page - one in neither never was - the day each hint was last said on, and the
-# month the count of searches for places is of, and that count.
+# month the count of searches for places is of, and that count, and the same of phone numbers.
 JOURNEY_DEFAULTS: Dict[str, Any] = {"month": "", "requests": 0, "watches": {}, "travelling": [], "staying": [],
-                                    "hinted": {}, "search_month": "", "searches": 0}
+                                    "hinted": {}, "search_month": "", "searches": 0, "number_month": "", "numbers": 0}
 
 # Config.yaml's journeys: section, as a setting falls back to it.
 SETTING_DEFAULTS: Dict[str, Any] = {
@@ -107,6 +111,8 @@ LOOK_AHEAD = timedelta(hours=24)
 PASS_EVERY = 60
 # The most searches for places in a calendar month. Google gives 5,000 a month free.
 SEARCHES_A_MONTH = 1000
+# And the most phone numbers, of which it gives 1,000 a month free.
+NUMBERS_A_MONTH = 500
 # How far round the user, in metres, the closest of a chain or a kind is looked for first, and how many are looked at.
 CLOSE = 5000
 MOST_CLOSE = 20
@@ -163,6 +169,8 @@ SMALL_WORDS = {"the", "a", "an", "of", "on", "in", "and", "at", "upon", "under",
 STREETS = {"Rd": "Road", "St": "Street", "Ln": "Lane", "Ave": "Avenue", "Dr": "Drive", "Cl": "Close", "Pl": "Place",
            "Sq": "Square", "Ct": "Court", "Cres": "Crescent", "Blvd": "Boulevard", "Pkwy": "Parkway"}
 STREET_ENDS = {*STREETS.values(), "Way", "Row", "Hill", "Parade", "Terrace"}
+# How Google shortens which end of a street: "High St W".
+COMPASS = {"N": "North", "E": "East", "S": "South", "W": "West"}
 # A whole address: a number, a street and what comes after it, which is its town.
 ADDRESS = re.compile(rf"[0-9]+[a-z]?,? .+ (?:{'|'.join([*STREET_ENDS, *STREETS])})\b,? (?!.*\b(?:{'|'.join([*STREET_ENDS, *STREETS])})$)(?P<town>[a-z].*)",
                      re.IGNORECASE)
@@ -205,6 +213,11 @@ NO_TRANSIT_TIME = " I can't say which one to catch, so I can't give a time to le
 NEEDS_PLACES = "To find the closest one I need a Google Places key. It goes under Keys, in the settings."
 OVER_SEARCHES = "I've looked for all the places I'm allowed this month."
 COULDNT_SEARCH = "I couldn't look for the closest one right now."
+# The same of a place he wants called.
+NEEDS_PLACES_TO_CALL = "To find a number I need a Google Places key. It goes under Keys, in the settings."
+OVER_NUMBERS = "I've looked up all the numbers I'm allowed this month."
+COULDNT_LOOK_UP = "I couldn't look the number up right now."
+NOT_CAUGHT_PLACE = "I didn't catch which place to call."
 IS_THAT_IT = " Is that the one?"
 WHICH_ONE = " Which one?"
 WHEN_THERE = " When do you need to be there?"
@@ -365,6 +378,10 @@ class _End:
         sort: What the chain calls its small shop which this is: "Express".
         smaller: The small shop of the chain's which is a lot nearer than this big one, for him to say which. None if
             there is none, and once he has.
+        google_id: What Google knows it by, or "".
+        its_name: What Google calls it, or "" if it wasn't found.
+        kind_in: The town he said with a kind of place, "" for none, where it is whatever was found for that. None for one
+            by name or of a chain.
     """
     kept: str
     said: str = ""
@@ -383,6 +400,9 @@ class _End:
     away: Optional[float] = None
     sort: str = ""
     smaller: Optional["_End"] = None
+    google_id: str = ""
+    its_name: str = ""
+    kind_in: Optional[str] = None
 
     @property
     def called(self) -> str:
@@ -418,6 +438,7 @@ class _Trip:
         note: What is to be said of where it is from.
         found: The journey, if it has been worked out, and when, by time.monotonic().
         told: Whether he has been told how long it takes, as he was asked which of two.
+        tool: What goes on with it once he has said which place he means, or that it is the one.
     """
     start: _End
     to: _End
@@ -429,6 +450,7 @@ class _Trip:
     found: Optional[Dict] = None
     found_at: float = 0.0
     told: bool = False
+    tool: str = "journey_there"
 
     @property
     def way(self) -> str:
@@ -654,6 +676,28 @@ def _where(address: str, name: str = "") -> Tuple[str, str, str]:
     return f" {'on' if street.split()[-1] in STREET_ENDS else 'at'} {street}", street, town
 
 
+def _said_in_full(text: str) -> str:
+    """
+    What is said of where a place is with the street in full, for a call: "on High Street West" for Google's "at High St W". Only
+    what is the end of a street after "on" or "at" is written out, so "St James Retail Park" stays as it is.
+    """
+    ends, ways = "|".join([*STREETS, *sorted(STREET_ENDS)]), "|".join([*COMPASS, *COMPASS.values()])
+    street = rf" (?:at|on) ((?:St\. |[^,.])*?\S) ({ends})(?: ({ways}))?(?=[,.]|$| in )"
+    return re.sub(street, lambda found: " ".join(filter(None, (
+        " on", found[1], STREETS.get(found[2], found[2]), COMPASS.get(found[3], found[3])))), text)
+
+
+def _plain_name(name: str, town: str) -> str:
+    """
+    A place's name without the parts between dashes which say nothing of it but its town: "Domino's Pizza" for "Domino's
+    Pizza - Leeds - Central". "Example Police - Hitch Lane Police Station" has both of its, with a comma.
+    """
+    nothing = TELLS_NOTHING | set(_town_words(town)) | {"branch", "store"}
+    parts = [part.strip() for part in re.split(r"\s+[-\u2013\u2014|]\s+", name) if part.strip()]
+    telling = [part for part in parts if not set(re.findall(r"\w+", part.casefold())) <= nothing]
+    return ", ".join(telling or parts[:1]) or name
+
+
 def _station_name(name: str) -> str:
     """A station's name with the word, where Google has it by its town's alone: "Newcastle station"."""
     return name if re.search(r"\b(?:station|interchange)\b", name, re.IGNORECASE) else f"{name} station"
@@ -746,7 +790,8 @@ class Journeys:
                  places_meant: Callable[[List[str], str, Callable[[List[Meant]], None]],
                                         Optional[List[Meant]]] = lambda heard, town, remember: None,
                  find_places: Optional[Callable[[str, Optional[Tuple[float, float]], int, int, bool],
-                                                List[Found]]] = None):
+                                                List[Found]]] = None,
+                 find_number: Callable[[str], Optional[str]] = lambda place: None):
         """
         Args:
             home: HomeAssistant.
@@ -762,6 +807,8 @@ class Journeys:
                 None if it couldn't say, as it never can by default.
             find_places: Google's place search, as google_places.search from its text on, or None with no key for it.
                 Both may take some seconds, so they are called with no lock held.
+            find_number: Google's phone number of a place, as google_places.phone_number from its place on. The same goes
+                for it.
         """
         self.home = home
         self.calendar = calendar
@@ -771,6 +818,7 @@ class Journeys:
         self.goes_out = goes_out
         self.places_meant = places_meant
         self.find_places = find_places
+        self.find_number = find_number
         # The places he has said yes to, by his words and what they came to, and the day he did.
         self._agreed: Dict[Tuple[str, str], date] = {}
         # What each name was meant as by Claude's careful answer, by its _zone_key and the town the user was in, in
@@ -877,14 +925,7 @@ class Journeys:
         """
         if self.find_places is None:
             raise _Refused(NEEDS_PLACES)
-        month = _month()
-        with self.store.lock:
-            state = self.store.state
-            count_now = max(0, state["searches"]) if state["search_month"] == month else 0
-            if count_now >= SEARCHES_A_MONTH:
-                raise _Refused(OVER_SEARCHES)
-            # Counted before it's asked, as a journey is.
-            self.store.keep(lambda new: new.update(search_month=month, searches=count_now + 1), "count of searches")
+        self._count("search_month", "searches", SEARCHES_A_MONTH, OVER_SEARCHES)
         try:
             return self.find_places(text, near, radius, count, closest)
         except (requests.RequestException, ValueError) as e:
@@ -892,6 +933,134 @@ class Journeys:
             status = getattr(getattr(e, "response", None), "status_code", "")
             logger.warning(f"Couldn't search Google for a place: {type(e).__name__} {status}".rstrip())
             raise _Refused(COULDNT_SEARCH) from e
+
+    def _count(self, of_month: str, key: str, most: int, over: str) -> None:
+        """
+        Counts something asked of Google itself, before it's asked, as a journey is.
+
+        Args:
+            of_month, key: What the store has the month and the count by.
+            most: The most in a month.
+            over: What is said once there have been as many.
+
+        Raises:
+            _Refused: If there have.
+        """
+        month = _month()
+        with self.store.lock:
+            state = self.store.state
+            count = max(0, state[key]) if state[of_month] == month else 0
+            if count >= most:
+                raise _Refused(over)
+            self.store.keep(lambda new: new.update({of_month: month, key: count + 1}), f"count of {key}")
+
+    def number_of(self, place: str, satellite: Optional[str], phone, known: Optional[_Trip] = None) -> Dict:
+        """
+        A place's phone number, for a call to it. The place is found as one of a journey's is, and he is asked which of two
+        shops as he is there. Whether it is the one is never asked by itself, as he is always asked whether to call it, by
+        its name, its town and its number: one Nova isn't sure of is said to be the nearest she found.
+
+        Args:
+            place: The place, as it was said.
+            satellite: The phone's name.
+            phone: The phone it was asked aloud at.
+            known: The place of two which he has just said it is, as call_there's params have it. It isn't looked for again.
+
+        Returns:
+            Dict with 'success' and the 'message' to say, and if it may be called 'number', the number in its one form,
+            and 'name', what the place is called. Or with 'ask_first', the answers to "Which one?". 'look_further' is True
+            where there was no number to be had here and the web may have it.
+        """
+        try:
+            to = known.to if known is not None else self._named_to_call(place)
+        except _Refused as refused:
+            return refused.answer
+        try:
+            trip = known if known is not None else self._found_to_call(to, satellite, phone)
+            to = trip.to
+            if known is None and to.smaller is not None and to.found:
+                raise self._which_one(trip, "driving", None)
+            # A sort of place in a town he named, "football pitches in Leeds", is the web's to tell, unless he wants the
+            # closest one: with none named it is the closest to him. Nor is one which was found instead of what he named
+            # asked about.
+            is_one = to.google_id and to.found is not False and not (to.kind_in and _closest_of(to.activity) is None)
+            written = self._number(to.google_id) if is_one else None
+        except _Refused as refused:
+            answer = refused.answer
+            return ({**answer, "message": _said_in_full(answer["message"])} if answer.get("ask_first")
+                    else {**answer, "look_further": True})
+        # As somebody would say it, which Google's name with the branch and the town in it isn't.
+        plain = _plain_name(to.its_name, to.town) if to.its_name else ""
+        in_his_town = to.closest and _same_town(to.town, trip.town)
+        if plain and (to.its_name in to.said or plain != to.its_name):
+            # One he calls by the first part alone is said whole, as which police station it is matters.
+            # Its name is its own, "Dr. Patel & Partners", and only what comes after it is where it is.
+            before, _, after = to.said.partition(to.its_name)
+            to = replace(to, said=f"{before}{plain}{_said_in_full(after)}" if to.its_name in to.said else plain)
+        if to.closest and not to.its_name.casefold().startswith("the "):
+            to = replace(to, said=to.said.removeprefix("the "))
+        name = plain if to.closest else to.said.removesuffix(f", {to.town}") if to.town else to.said
+        if not written:
+            return {"success": False, "message": f"I couldn't find a number for {name if is_one else to.activity}.",
+                    "look_further": True}
+        sure = known is not None or _is_sure(to.activity, to, None, self._agreed.get(self._agreement(to)) == date.today())
+        # Which he may not have meant to be the closest.
+        any_near = to.kind_in is not None and CLOSEST.search(to.activity) is None
+        called = to.said if in_his_town and (sure or any_near) else to.with_town
+        if to.town and called.endswith(f", {to.town}"):
+            called = f"{called.removesuffix(f', {to.town}')} in {to.town}"
+        sentence = called[0].upper() + called[1:]
+        number = national(written)
+        if not may_call(number):
+            said = written.strip() if number.startswith("+") else spoken(number)
+            return {"success": False, "message": f"{sentence} is on {said}. I can't call that one, {DIAL_IT}"}
+        if not sure or any_near:
+            sentence = f"The nearest I found is {called}"
+        return {"success": True, "message": f"{sentence}, {spoken(number)}.", "number": number, "name": name}
+
+    def _named_to_call(self, place: str) -> _End:
+        """
+        The place he wants called, still to be found.
+
+        Raises:
+            _Refused: If it is none which could be, as "my dentist" and a zone of his aren't.
+        """
+        # "My GP" is no place of his own to add a zone for, but a surgery near him like "the doctors", whatever name that has.
+        his = re.sub(r"^my\s+", "", place.strip(), flags=re.IGNORECASE)
+        surgery = "doctor" in kind_types(his)
+        to = self._place(his if surgery else place, WHICH_TO_CALL, NOT_CAUGHT_PLACE, unknown=lambda words: ONLY_PLACES_CALLED)
+        if not to.named:
+            raise _Refused(f"I don't have a number for {to.said}. Say what the place is called and I'll look it up.")
+        return replace(to, kept=f"the closest {ARTICLES.sub('', to.kept)}") if surgery else to
+
+    def _found_to_call(self, to: _End, satellite: Optional[str], phone) -> _Trip:
+        """
+        That place, found round where he is.
+
+        Raises:
+            _Refused: If it can't be.
+        """
+        if self.find_places is None:
+            raise _Refused(NEEDS_PLACES_TO_CALL)
+        here = phone.ask_where(name=True) if self.travels(satellite) else None
+        town, near = self._round_here(satellite, phone, here)
+        begin, to = self._put_right(_End(FROM_THE_PHONE), to, town, near)
+        return _Trip(begin, to, town, asked={"place": to.activity}, tool="call_there")
+
+    def _number(self, place: str) -> Optional[str]:
+        """
+        Asks Google for a place's phone number, and counts it.
+
+        Raises:
+            _Refused: If this month's have reached NUMBERS_A_MONTH, or it failed.
+        """
+        self._count("number_month", "numbers", NUMBERS_A_MONTH, OVER_NUMBERS)
+        try:
+            return self.find_number(place)
+        except (requests.RequestException, ValueError) as e:
+            status = getattr(getattr(e, "response", None), "status_code", "")
+            logger.warning(f"Couldn't ask Google for a phone number: {type(e).__name__} {status}".rstrip())
+            raise _Refused(COULDNT_LOOK_UP) from e
 
     def ask(self, place: str, mode: str = "driving", leave: bool = False, arrive_at: Optional[str] = None,
             satellite: Optional[str] = None, now: Optional[datetime] = None, day: Optional[str] = None,
@@ -1016,8 +1185,8 @@ class Journeys:
 
     @staticmethod
     def _to_say_yes_to(trip: _Trip) -> Action:
-        """What a yes to "Is that the one?" does."""
-        return Action("journey_there", {**trip.asked, "known": trip})
+        """What a yes to "Is that the one?" does, or an answer to "Which one?"."""
+        return Action(trip.tool, {**trip.asked, "known": trip})
 
     @staticmethod
     def _way_there(to: _End, mode: str, app: str = "best", metres: Optional[int] = None) -> Action:
@@ -1125,7 +1294,8 @@ class Journeys:
             return _Refused(NO_JOURNEY_TIME)
         return _Refused(HomeAssistant.failure_message(error))
 
-    def _place(self, words: str, none_said: str = WHERE_TO, not_caught: str = NOT_CAUGHT_WHERE) -> _End:
+    def _place(self, words: str, none_said: str = WHERE_TO, not_caught: str = NOT_CAUGHT_WHERE,
+               unknown: Callable[[str], str] = _unknown) -> _End:
         """
         Finds the place said, among Home Assistant's zones by name.
 
@@ -1139,6 +1309,7 @@ class Journeys:
             words: The place, as it was said.
             none_said: What to answer if there is no place in the words.
             not_caught: What to answer if they are an entity's id.
+            unknown: Gives what to answer to words for a place which only a zone could be, and which none is.
 
         Returns:
             The place: a zone, else the words cleaned of what mustn't go to Google.
@@ -1171,11 +1342,11 @@ class Journeys:
                         return _End(zone["id"], zone["name"], zone["name"])
                 # The activity's calendar would still give its start, and sent to Google as words, "work" would be
                 # a confident time to leave for wherever Google guessed, which never names the place.
-                raise _Refused(_unknown(words))
+                raise _Refused(unknown(words))
         if _as_said(words).startswith("my ") and not re.match(r"my (?:.*(?:'s|s'?) )?(?:nearest|closest) ", _as_said(words)):
             # "My gran's" is a place of the user's own, which only a zone can be: sent to Google as words, a
             # misheard one - "my grans" - would be a confident drive to the wrong place, said back as the same.
-            raise _Refused(_unknown(words))
+            raise _Refused(unknown(words))
         sent = journey_place(words)
         if not sent:
             raise _Refused(none_said)
@@ -1482,7 +1653,7 @@ class Journeys:
                 # It goes by the town it is in, whichever Claude took that to be.
                 end = replace(end, kept=_clean(f"{place.name}, {there}"))
             end = replace(end, said=_capitals(_clean(its_name)) or end.said, town=there, parts=tuple(_parts(one.address)),
-                          point=one.spot,
+                          point=one.spot, google_id=one.id, its_name=_clean(one.name),
                           is_town=end.is_town or one.is_town and same_name(place.name, one.name),
                           away=_apart(start, one.spot) if start else None)
         end = replace(end, found=one is not None if looked else None)
@@ -1558,8 +1729,8 @@ class Journeys:
             said += where
             if part and (by is not None or place.town) and not _same_town(part, town) and part not in where:
                 said += f", {part}"
-            return replace(end, kept=_clean(", ".join(filter(None, (name, street, part)))), said=said, point=each.spot, closest=True,
-                           short=_clean(place.name), town=part, parts=tuple(_parts(each.address)), found=fits and sure_of_by,
+            return replace(end, kept=_clean(", ".join(filter(None, (name, street, part)))), said=said, point=each.spot,
+                           google_id=each.id, its_name=name, kind_in=place.town if place.what == "kind" else None, closest=True, short=_clean(place.name), town=part, parts=tuple(_parts(each.address)), found=fits and sure_of_by,
                            away=_apart(start, each.spot) if start else None)
 
         if small is None:

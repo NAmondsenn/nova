@@ -81,9 +81,16 @@ def means_liked_songs(name: str) -> bool:
                for liked in LIKED_SONGS_NAMES)
 
 
-# What Nova says when music is asked for at a phone: the phone has no player of its own yet, and no
-# amount of setting up Navidrome or Spotify would give it one.
-PHONE_MUSIC = "I can't play music on the phone yet."
+# What Nova says when music is asked for at a phone whose app is older than the one which can say what plays there, and
+# for one with the new app where Spotify is the music player.
+PHONE_MUSIC = "I can't play music there until you've updated Nova on your phone."
+PHONE_NEEDS_NAVIDROME = "Music on your phone only works with Navidrome."
+# And for one whose app is closed, as Nova only has a link to it while it's open.
+OPEN_ON_PHONE = "Open Nova on your phone, and ask me again."
+
+
+class MusicStays(Exception):
+    """Music which can't be moved from where it is; the message is why, as it's said."""
 
 
 def in_feishin(config, machine: Optional[str], music_in: str, push_to_talk: bool = False) -> bool:
@@ -113,7 +120,7 @@ def in_feishin(config, machine: Optional[str], music_in: str, push_to_talk: bool
 
 
 def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, satellite=None,
-                music_in: str = "nova", machine: Optional[str] = None, push_to_talk: bool = False):
+                music_in: str = "nova", machine: Optional[str] = None, push_to_talk: bool = False, from_nova=None):
     """
     The music player music.player in config.yaml names - or, for a satellite whose music plays in
     Feishin (see in_feishin), a FeishinPlayer, which plays Navidrome's songs there.
@@ -129,15 +136,17 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         music_in: The satellite's "Play music in", "nova" or "feishin".
         machine: What kind of machine it runs on, as SatelliteRooms.machine gives it.
         push_to_talk: Whether it records on a press, as SatelliteRooms.push_to_talk gives it.
+        from_nova: The brain's playlist for phones - see phone_music.FromNova - for a phone whose app can say what
+            plays on it, and None for any other satellite.
 
     Returns:
         The player, or None if it isn't set up - the assistant carries on without music. A satellite
         whose music plays in Feishin never gets Nova's own player instead, whatever goes wrong.
     """
-    if machine == "phone":
-        # Nothing on the phone plays Nova's music yet, so no player is made however Navidrome is set up.
-        return None
     choice = _chosen(config)
+    if machine == "phone" and (from_nova is None or choice != "navidrome"):
+        # An older app has no way to the phone's player, and the phone's player plays Navidrome's songs alone.
+        return None
     if not choice:
         _note_no_music(config, why_no_player(config))
         return None
@@ -149,6 +158,11 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         return None
 
     try:
+        if machine == "phone":
+            from voice_assistant.phone_music import PhonePlayer
+            settings = config.section("navidrome")
+            return PhonePlayer(settings["url"].strip(), settings["username"].strip(), os.getenv("NAVIDROME_PASSWORD"),
+                               satellite, from_nova)
         if satellite is not None and in_feishin(config, machine, music_in, push_to_talk):
             from voice_assistant.feishin import FeishinPlayer
             return FeishinPlayer.from_config(config, os.getenv("NAVIDROME_PASSWORD"), satellite)
@@ -188,18 +202,24 @@ def why_no_player(config, spoken: bool = False) -> str:
     return f"{name} couldn't be set up. Recent problems, {_on_the_page(spoken)}under Status, says why."
 
 
-def why_no_music(config, machine: Optional[str] = None) -> str:
+def why_no_music(config, machine: Optional[str] = None, app_plays: bool = False, spoken: bool = True) -> str:
     """
     What Nova says when it's asked for music and has no player: why_no_player, said.
 
     Args:
         config: Configs loaded from config.yaml, as make_player had them.
         machine: What kind of machine the satellite runs on, as make_player had it.
+        app_plays: For a phone, whether its app can play music, as RemoteSatellite.knows_player says.
+        spoken: Whether it's said rather than shown on the page - see why_no_player.
 
     Returns:
-        PHONE_MUSIC for a phone, whatever is set up; otherwise a sentence saying what to do.
+        PHONE_MUSIC for a phone with an older app, whatever is set up; otherwise a sentence saying what to do.
     """
-    return PHONE_MUSIC if machine == "phone" else why_no_player(config, spoken=True)
+    if machine == "phone" and not app_plays:
+        return PHONE_MUSIC
+    if machine == "phone" and _chosen(config) == "spotify":
+        return PHONE_NEEDS_NAVIDROME
+    return why_no_player(config, spoken)
 
 
 

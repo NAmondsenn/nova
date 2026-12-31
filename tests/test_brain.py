@@ -1378,16 +1378,51 @@ def moving(named):
     return Moving(named)
 
 
-@pytest.mark.parametrize("connected", [True, False])
-def test_music_moved_to_a_phone_says_it_cant_play_there_and_stays_playing(moving, passwords, connected):
+def test_music_moved_to_a_phone_with_an_older_app_says_it_cant_play_there_and_stays_playing(moving, passwords):
     passwords.add("phone", "the-phones-password")
     moving.brain.rooms.seen("phone", True, "phone")
     playing = moving.add("bedroom", music=True, playing=True)
-    if connected:
-        moving.add("phone")
+    moving.add("phone")
     assert moving.brain.move_music("bedroom", "my phone") == {"success": False, "message": PHONE_MUSIC}
     # Nothing was paused, handed over or looked for: it goes on playing where it is.
     assert moving.moved() == [] and playing.playing
+
+
+def test_music_moved_to_a_phone_which_isnt_there_waits_for_nova_to_be_opened_on_it(moving, passwords):
+    passwords.add("phone", "the-phones-password")
+    moving.brain.rooms.seen("phone", True, "phone")
+    playing = moving.add("bedroom", music=True, playing=True)
+    assert moving.brain.move_music("bedroom", "my phone") == {
+        "success": True, "message": "Open Nova on your phone and I'll move it."}
+    assert moving.moved() == [] and playing.playing
+
+
+@pytest.mark.parametrize("back", [True, False])
+def test_music_of_a_computer_which_went_as_it_moved_isnt_carried_on_there_as_well(moving, back):
+    if back:
+        moving.add("pc")
+    moving.brain.music_resume.keep("pc", {"queue": []}, dropped=True)
+    moving.brain._note_where_from("pc")
+    assert moving.brain.music_resume.take("pc") is None and moving.brain.music_came_from == "pc"
+
+
+def test_a_phone_is_asked_what_plays_on_it_as_it_connects_and_no_other_satellite_is(brain, connect, passwords, monkeypatch):
+    # Its player in Nova is what asks, which nothing but a phone with an app which knows how has.
+    linked, made = [], FakeSession.__init__
+
+    def with_a_player(session, *args):
+        made(session, *args)
+        if session.satellite.machine == "phone":
+            session.music_player = SimpleNamespace(begin=lambda: None)
+
+    monkeypatch.setattr(FakeSession, "__init__", with_a_player)
+    brain.phone_moves.linked = lambda session: linked.append(session.satellite.name)
+    passwords.add("phone", "the-phones-password")
+    serving(brain)
+    connect(brain)
+    connect(brain, "phone", "the-phones-password", push_to_talk=True, machine="phone")
+    connected(brain), connected(brain, "phone")
+    assert wait_for(lambda: linked == ["phone"])
 
 
 def test_move_from_the_satellite_spoken_to(moving):
@@ -4243,6 +4278,15 @@ def test_places_are_searched_for_only_with_a_key_of_their_own(make_brain, home_a
     make_brain(home_assistant=HOME_ASSISTANT).use_places_key("made-up")
 
 
+def test_a_places_phone_number_is_asked_for_with_the_key_there_is_now(make_brain, home_assistant_token, monkeypatch):
+    monkeypatch.setenv("GOOGLE_PLACES_KEY", "made-up-places-key")
+    brain = make_brain(home_assistant=HOME_ASSISTANT)
+    monkeypatch.setattr(brain_module.google_places, "phone_number", lambda *args: args)
+    assert brain.journeys.find_number("ChIJ-example_centre") == ("made-up-places-key", "ChIJ-example_centre")
+    brain.use_places_key("another-made-up-key")
+    assert brain.journeys.find_number("ChIJ-example_centre")[0] == "another-made-up-key"
+
+
 def test_a_phone_and_a_mac_go_out_with_the_user_and_nothing_else_does(make_brain, home_assistant_token):
     brain = make_brain(home_assistant=HOME_ASSISTANT)
     for name, machine in (("mac", "mac"), ("mobile", "phone"), ("pc", "pc"), ("kitchen", "pi")):
@@ -6453,6 +6497,13 @@ def test_one_whose_own_room_isnt_known_is_kept_quiet_by_any_conversation(brain, 
     assert wait_for(lambda: bedroom.messages("quiet") == [{"type": "quiet", "on": True}])
 
 
+def test_those_in_earshot_are_at_home_and_not_known_to_be_in_another_room(brain, connect, passwords):
+    in_two_rooms(brain, connect, passwords)
+    assert [session.satellite.name for session in brain.in_earshot("kitchen")] == ["bedroom"]
+    # With a conversation or without.
+    assert brain.open_conversation.satellite is None
+
+
 def a_phone_and_a_pi(named, connect, passwords, home):
     """The phone, given a room which isn't the Pi's, saying whether it's at home - it and the Pi to watch."""
     passwords.add("phone", "the-phones-password")
@@ -6478,6 +6529,13 @@ def test_a_conversation_on_a_phone_at_home_keeps_the_pi_quiet_whatever_room_it_w
     assert phone.messages("quiet") == []
     assert named.open_conversation.end("said")
     assert wait_for(lambda: pi.messages("quiet")[1:] == [{"type": "quiet", "on": False}])
+
+
+@pytest.mark.parametrize("home", [True, False])
+def test_a_phone_is_in_earshot_of_every_satellite_while_it_is_at_home(named, connect, passwords, home):
+    a_phone_and_a_pi(named, connect, passwords, home=home)
+    assert [session.satellite.name for session in named.in_earshot("phone")] == (["bedroom"] if home else [])
+    assert [session.satellite.name for session in named.in_earshot("bedroom")] == (["phone"] if home else [])
 
 
 def test_a_conversation_beside_a_phone_keeps_the_phone_quiet_whatever_room_it_was_given(named, connect, passwords):

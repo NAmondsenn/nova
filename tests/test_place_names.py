@@ -293,6 +293,8 @@ def test_a_chain_alone_asks_for_no_kind(chain):
     ("pub", ("pub", "bar")), ("public toilet", ("public_bathroom",)), ("toilets", ("public_bathroom",)), ("gym", ("gym", "fitness_center")),
     ("park", ("park",)), ("free car park", ("parking", "parking_lot", "parking_garage")), ("caf\u00e9", ("cafe", "coffee_shop")),
     ("electric car charger", ("electric_vehicle_charging_station",)),
+    *((words, ("doctor", "medical_clinic", "medical_center")) for words in (
+        "the doctors", "the doctor's", "GP", "doctor's surgery", "the surgery", "medical centre", "GP surgery")),
     # What only ends in one of them is something else, or a kind Google may have no type for.
     ("theme park", ()), ("police station", ()), ("launderette", ()), ("Asda petrol station", ()), ("", ())])
 def test_the_types_google_has_for_a_kind(words, types):

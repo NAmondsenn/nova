@@ -245,8 +245,13 @@ def test_a_phone_has_no_player_and_says_why(make_config, monkeypatch):
     config = make_config(music={"player": "navidrome"}, navidrome={"url": "http://nd:4533", "username": "nova"})
     assert make_player(config, speaker=None, volume=None, machine="pi") == "navidrome"
     assert make_player(config, speaker=None, volume=None, machine="phone", push_to_talk=True) is None
-    assert PHONE_MUSIC == "I can't play music on the phone yet."
+    assert PHONE_MUSIC == "I can't play music there until you've updated Nova on your phone."
     assert why_no_music(config, machine="phone") == PHONE_MUSIC
+    # Once the app can play it, what is missing is what any other satellite would say - but for Spotify, which plays
+    # everywhere else.
+    empty, spotify = make_config(), make_config(music={"player": "spotify"})
+    assert why_no_music(empty, machine="phone", app_plays=True) == why_no_music(empty)
+    assert why_no_music(spotify, machine="phone", app_plays=True) == "Music on your phone only works with Navidrome."
     assert why_no_music(config, machine="pi") == why_no_music(config)
 
 

@@ -27,7 +27,7 @@ import threading
 import time
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple, Union
 
 import anthropic
 import numpy as np
@@ -53,6 +53,7 @@ from voice_assistant.displays import Displays
 from voice_assistant.downloads import PHONE, Downloads
 from voice_assistant.drive_messages import DriveMessages
 from voice_assistant.driving import Driving
+from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.following import FollowWatcher
 from voice_assistant.football import Football
 from voice_assistant.football_watch import FootballChoices, FootballWatcher, user_home
@@ -73,6 +74,7 @@ from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
 from voice_assistant.music_resume import MusicResume
 from voice_assistant.music_search import Board, MusicSearch
+from voice_assistant.navidrome import NavidromeLibrary
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.helper import Helper
@@ -83,9 +85,11 @@ from voice_assistant.ntfy import RETOPIC, SILENT, Ntfy
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.passkeys import PasskeyStore
 from voice_assistant.pc import PCPower
+from voice_assistant.phone_moves import NO_MUSIC_TO_MOVE, PhoneMoves
+from voice_assistant.phone_music import SYMFONIUM, FromNova
 from voice_assistant.plans import Plans
 from voice_assistant.playlist_changes import PlaylistChanges
-from voice_assistant.protocol import ProtocolError, Refused, admit
+from voice_assistant.protocol import PLAYER_APP, ProtocolError, Refused, admit
 from voice_assistant.remote import RemoteSatellite
 from voice_assistant.routines import Routines
 from voice_assistant.satellite_link import SOCKET_TIMEOUT, Stream
@@ -205,9 +209,7 @@ TAILSCALE_ENDS = 5.0
 # fallback.Phrase.
 FALLBACK_PHRASE = "Sorry, I can't reach Nova right now."
 
-# What's said when there's no music to move, and when the player can't move it - Spotify's
-# can't hand its music over, and plays on one speaker of its own.
-NO_MUSIC_TO_MOVE = "There's no music to move."
+# What's said when the player can't move its music - Spotify's can't hand it over, and plays on one speaker of its own.
 MOVING_NEEDS_NAVIDROME = "Moving music only works with Navidrome."
 
 # The settings each satellite is sent with its state - see Session.send_state - so a
@@ -257,6 +259,54 @@ def _speech_to_text(config, tts: TextToSpeech):
     return NemotronSpeechToText(nemotron, please=make_please(tts), fallback=fallback)
 
 
+# Said when the music he most likely means is on his phone, where Nova is closed.
+OPEN_FIRST = "Open Nova on your phone first, then ask me again."
+# That is so only if what is paused at home is older than this, and something was heard on the phone within this, both in
+# seconds - and Navidrome has said so within the last.
+HEARD_LATELY = 3600
+PHONE_HEARD_WITHIN = 3 * 3600
+WHO_PLAYED_WITHIN = 2.0
+
+
+def _is_playing(session: Session) -> bool:
+    """Whether a session's music is playing - not for a player which can't say, as Spotify's can't."""
+    asked = getattr(session.music_player, "is_playing", None)
+    return bool(asked and asked())
+
+
+def _has_music(session: Session) -> bool:
+    """Whether a session has music, playing or paused, as its player says it."""
+    asked = getattr(session.music_player, "has_music", None)
+    return bool(asked and asked())
+
+
+def _heard_last(spoken_at: str, everyone: List[Session]) -> Optional[Session]:
+    """
+    Of music which is all paused, that which was heard last, if some of it is on a phone: coming home it's the phone's, and
+    not a queue the Pi has had for days. A phone's own music from longer ago counts only where he speaks, or beside others'.
+
+    Args:
+        spoken_at: The satellite the user was talking to.
+        everyone: Every connected session.
+
+    Returns:
+        Its session, the one he speaks at first of those which don't know when, or None with no music on a phone.
+    """
+    paused = [session for session in everyone if _has_music(session)]
+    phones = [session for session in everyone if hasattr(session.music_player, "can_be_carried_on")
+              and session.music_player.can_be_carried_on()
+              and (session.satellite.name == spoken_at or paused)]
+    if not phones:
+        return None
+
+    def heard(session: Session) -> float:
+        at = getattr(session.music_player, "last_heard", lambda: None)()
+        return float("-inf") if at is None else at
+
+    found = [session for session in everyone if session in paused or session in phones]
+    return max(sorted(found, key=lambda session: session.satellite.name != spoken_at), key=heard)
+
+
 def _music_source(room: List[Session], everyone: List[Session]) -> Optional[Session]:
     """
     Finds the music to move: what's playing, where it was asked for, else somewhere near, else
@@ -273,19 +323,90 @@ def _music_source(room: List[Session], everyone: List[Session]) -> Optional[Sess
         of the room with music paused, else the first of everyone with music paused - or None.
         A player which can't say, as Spotify's can't, has none.
     """
-    def has_music(session: Session) -> bool:
-        asked = getattr(session.music_player, "has_music", None)
-        return bool(asked and asked())
-
-    def is_playing(session: Session) -> bool:
-        asked = getattr(session.music_player, "is_playing", None)
-        return bool(asked and asked())
-
-    for sessions, has in ((room, is_playing), (everyone, is_playing), (room, has_music), (everyone, has_music)):
+    for sessions, has in ((room, _is_playing), (everyone, _is_playing), (room, _has_music), (everyone, _has_music)):
         found = next((session for session in sessions if has(session)), None)
         if found is not None:
             return found
     return None
+
+
+def _music_to_move(brain: "Brain", spoken_at: str, to: str, to_said: str, said: Optional[str], everyone: List[Session]
+                   ) -> Union[Session, Dict, None]:
+    """
+    Finds the music to move, as _music_source does. While a phone's plays as well as another's, neither is taken by
+    chance: a phone goes along and is heard by its user alone, so it's the music where he is speaking, else he is asked.
+
+    Args:
+        brain: The brain.
+        spoken_at: The satellite the user was talking to.
+        to: The one it is to go to.
+        to_said: The words for that one.
+        said: The words for where it is, if he said that.
+        everyone: Every connected session.
+
+    Returns:
+        Its session, None for no music, or a reply: the question, or why it can't be told.
+    """
+    if said:
+        name, problem = brain.find_satellite(said, here=spoken_at)
+        session = next((each for each in everyone if each.satellite.name == name), None)
+        if session is None:
+            return {"success": False, "message": problem or brain.not_connected(name)}
+        if session.music_player is None:
+            return {"success": False, "message": f"There's no music on {brain.spoken_name(name)} to move."}
+        if not hasattr(session.music_player, "hand_over"):
+            return {"success": False, "message": MOVING_NEEDS_NAVIDROME}
+        return session
+    playing = [session for session in everyone if _is_playing(session)]
+    phones = [session for session in playing if brain.rooms.machine(session.satellite.name) == "phone"]
+    others = [session for session in playing if session.satellite.name != to]
+    if phones and others:
+        here = next((session for session in others if session.satellite.name == spoken_at), None)
+        if here is not None or len(others) == 1:
+            return here or others[0]
+        return brain.phone_moves.which(others, brain._named_satellites(), to_said)
+    found = ((None if playing else _heard_last(spoken_at, everyone))
+             or _music_source(brain.room_sessions(spoken_at), everyone))
+    if not playing and brain.rooms.machine(to) != "phone" and _phone_heard_since(brain, found, everyone):
+        # With none to move there was none either, which has a play on another satellite start some there all the same.
+        return {"success": False, "message": OPEN_FIRST, **({} if found is not None else {"nothing_to_move": True})}
+    return found
+
+
+def _phone_heard_since(brain: "Brain", found: Optional[Session], everyone: List[Session]) -> bool:
+    """
+    Whether music was heard on a phone lately on which Nova is closed, and what would be moved is older: he has come home,
+    and means that, not a queue the Pi has had for days. Navidrome tells, within WHO_PLAYED_WITHIN, or it's as if not.
+
+    Args:
+        brain: The brain.
+        found: The session of the paused music which would be moved, or None for none.
+        everyone: Every connected session.
+    """
+    players = [session.music_player for session in everyone]
+    library = next((player for player in players if isinstance(player, NavidromeLibrary)), None)
+    # To open an app which can't play music, or may not be able to, would help nobody.
+    phones = [name for name in brain.satellites() if brain.rooms.machine(name) == "phone"
+              and (brain.updates.app_of(name) or 0) >= PLAYER_APP] if library is not None else []
+    if not phones or any(brain.rooms.machine(session.satellite.name) == "phone" for session in everyone):
+        return False
+    heard = getattr(found.music_player, "last_heard", lambda: None)() if found is not None else None
+    if heard is not None and found.music_player._clock() - heard <= HEARD_LATELY:
+        return False
+    # A computer's Feishin which is linked is heard by Nova herself, and wasn't it.
+    linked = [player.name.lower() for player in players if isinstance(player, FeishinPlayer)]
+    said: List[bool] = []
+
+    def ask():
+        try:
+            said.append(library.last_heard_on(SYMFONIUM, time.time() - PHONE_HEARD_WITHIN, linked))
+        except Exception as e:
+            logger.info(f"Navidrome couldn't be asked where music was heard last: {type(e).__name__}")
+
+    asking = threading.Thread(target=ask, daemon=True, name="who-played")
+    asking.start()
+    asking.join(WHO_PLAYED_WITHIN)
+    return bool(said and said[0])
 
 
 def _skipped_message(skipped: List[Dict], where: str) -> str:
@@ -595,6 +716,12 @@ class Brain:
             lambda: SoulSync.from_config(self.config, os.getenv("SOULSYNC_API_KEY")),
             lambda: self.new_music_playlist.playlist_id(
                 (self.config.section("new_music").get("playlist") or "").strip()))
+        # The playlist Nova sends music to a phone in, and moving music to a phone and from it - see phone_music.py. It
+        # outlasts a phone's connections, of which there are many.
+        self.from_nova = FromNova(os.path.join(paths.DATA_DIR, "from_nova.json"))
+        self.phone_moves = PhoneMoves(self.session_for, self.spoken_name, self._say_of_move, self._note_where_from)
+        # The satellite music was last moved from, for "move it back".
+        self.music_came_from: Optional[str] = None
         # What "undo that" takes back, one for the whole house: the last playlist or calendar change by voice
         # at any satellite, which anything else done at any other satellite since leaves as it is.
         self.last_change = LastChange()
@@ -640,7 +767,8 @@ class Brain:
                                   lambda: self.config.section("journeys"), goes_out=self._goes_out,
                                   places_meant=self._places_meant,
                                   # One saved on the settings page later is used at once - see use_places_key.
-                                  find_places=self._find_places if self._places_key else None)
+                                  find_places=self._find_places if self._places_key else None,
+                                  find_number=lambda place: google_places.phone_number(self._places_key, place))
                          if self.home else None)
         # What looks at the traffic while a reminder to leave waits, and moves it. Started by run().
         self.journey_watcher = (JourneyWatcher(self.journeys, say=self._say_journey,
@@ -1534,32 +1662,60 @@ class Brain:
         if session is not None:
             session._swap_player()
 
-    def move_music(self, spoken_at: str, said: str) -> Dict:
+    def _say_of_move(self, satellite: str, message: str) -> None:
+        """Says what came of moving music to a phone, on the satellite it was asked for at."""
+        self._announce_late(satellite, message, "What came of moving the music")
+
+    def _note_where_from(self, name: str) -> None:
+        self.music_came_from = name
+        # If its link went as its music did, that was kept for it, and isn't to begin there as well once it's back.
+        self.music_resume.let_go(name)
+
+    def could_move_back(self) -> bool:
+        """Whether music has been moved and some plays now, so that "move it back" is about that."""
+        return self.music_came_from is not None and any(_is_playing(session) for session in self.connected_sessions())
+
+    def move_music(self, spoken_at: str, said: str, source_said: Optional[str] = None) -> Dict:
         """
         Moves the music to the satellite some words name, as the user asked at spoken_at -
         from what's playing, here or in its room or anywhere, else from what's paused - to play on
         from the same place, with the other's stopped. Nothing moves if the words name none or more
         than one, if the one named is where it already is (carried on there, if it's paused) or isn't
-        connected (a sleeping PC isn't woken for it), or if either player is Spotify's.
+        connected (a sleeping PC isn't woken for it), or if either player is Spotify's. To and from
+        a phone it goes another way - see phone_moves.py.
 
         Args:
             spoken_at: The satellite the user was talking to.
-            said: The words for where to, e.g. "the PC".
+            said: The words for where to, e.g. "the PC" - or "back", for where it last came from.
+            source_said: The words for where from, or None if he didn't say.
 
         Returns:
-            Dict with 'success' and the 'message' to say - "Moved to the PC.", or why not. Also
+            Dict with 'success' and the 'message' to say - "Moved to the PC.", or why not - and whatever
+            else a reply may have, for a phone. Also
             'nothing_to_move' (True) when it's because there's no music anywhere to move, for a
             play on another satellite to start some there instead - without reading the message.
         """
-        name, problem = self.find_satellite(said, here=spoken_at)
+        if said.strip().lower() == "back":
+            name = self.music_came_from
+            problem = "I don't know where it was before. Tell me where to move it."
+        else:
+            name, problem = self.find_satellite(said, here=spoken_at)
         if name is None:
             return {"success": False, "message": problem}
-        if self.rooms.machine(name) == "phone":
+        to_phone = self.rooms.machine(name) == "phone"
+        phone = self.session_for(name) if to_phone else None
+        if phone is not None and getattr(phone.satellite, "knows_player", False) is not True:
             # Said before anything is paused or looked for, so the music goes on where it is.
             return {"success": False, "message": PHONE_MUSIC}
         # A session stays in the brain's list for a moment after its satellite goes.
         everyone = [session for session in self.connected_sessions() if session.satellite.connected]
-        source = _music_source(self.room_sessions(spoken_at), everyone)
+        for session in everyone:
+            # Music still on its way to a phone isn't to come there as well, whatever comes of this.
+            if hasattr(session.music_player, "stop_taking"):
+                session.music_player.stop_taking()
+        source = _music_to_move(self, spoken_at, name, said, source_said, everyone)
+        if isinstance(source, dict):
+            return source
         if source is None:
             here = self.session_for(spoken_at)
             can_move = here is None or here.music_player is None or hasattr(here.music_player, "hand_over")
@@ -1575,11 +1731,20 @@ class Brain:
             # Paused where he wants it playing: carried on, as a bare "play" would.
             return source.music_player.play(None)
         target = self.session_for(name)
+        if target is None and to_phone:
+            if (self.updates.app_of(name) or PLAYER_APP) < PLAYER_APP:
+                return {"success": False, "message": PHONE_MUSIC}
+            return self.phone_moves.wait_for(name, source, spoken_at)
         if target is None:
             away = there[:1].upper() + there[1:]
             return {"success": False, "message": f"{away} isn't connected, so the music's staying on {from_here}."}
         if not hasattr(target.music_player, "take_over"):
             return {"success": False, "message": MOVING_NEEDS_NAVIDROME}
+        if to_phone:
+            return self.phone_moves.to_phone(source, target, spoken_at)
+        if self.rooms.machine(source.satellite.name) == "phone":
+            target.music.wait()
+            return self.phone_moves.from_phone(source, target)
 
         stays = {"success": False, "message": f"I couldn't move the music to {there}, so it's staying on {from_here}."}
         # A pause or resume on its way to either lands first: the source's, so it can't undo
@@ -1611,6 +1776,7 @@ class Brain:
             except Exception as e:
                 logger.warning(f"The {source.satellite.name} satellite couldn't take its music back: {e}")
             return stays
+        self.music_came_from = source.satellite.name
         logger.info(f"Moved the music from the {source.satellite.name} satellite to the {name} one")
         return {"success": True, "message": f"Moved to {there}."}
 
@@ -2249,12 +2415,25 @@ class Brain:
             away from home, where the house's satellites can't hear it and others may want them.
         """
         conversing = self.open_conversation.satellite
-        if conversing is None or self.session_for(conversing) is None or self.away(conversing):
+        if conversing is None or self.session_for(conversing) is None:
             return set()
-        area = self._settled_area(conversing)
-        return {session.satellite for session in self.connected_sessions()
-                if session.satellite.name != conversing and not self.away(session.satellite.name)
-                and (area is None or self._settled_area(session.satellite.name) in (None, area))}
+        return {session.satellite for session in self.in_earshot(conversing)}
+
+    def in_earshot(self, name: str) -> List[Session]:
+        """
+        Args:
+            name: A satellite's name.
+
+        Returns:
+            The sessions of the satellites at home which may hear what is said at it, and it what is said at them: every
+            other one but for those known to be in another room. None while it is away from home itself.
+        """
+        if self.away(name):
+            return []
+        area = self._settled_area(name)
+        return [session for session in self.connected_sessions()
+                if session.satellite.name != name and not self.away(session.satellite.name)
+                and (area is None or self._settled_area(session.satellite.name) in (None, area))]
 
     def _settled_area(self, name: str) -> Optional[str]:
         """
@@ -2339,6 +2518,12 @@ class Brain:
         # an update - said on a thread of its own, so this session isn't held up.
         self.update.caught_up(satellite.name)
         self._resume_music(session)
+        if satellite.machine == "phone":
+            # On a thread of its own, as a move which waited for this phone may take a while.
+            threading.Thread(target=self.phone_moves.linked, args=(session,), daemon=True,
+                             name=f"music-{satellite.name}").start()
+        else:
+            self.phone_moves.came_back(session)
         return True
 
     def _let_go_of_music_not_to_carry_on(self, satellite: RemoteSatellite) -> None:

@@ -46,8 +46,9 @@ private const val BYTES_A_SECOND = 32_000
  * What plays is kept account of in [Sounds], and the rest is here.
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
- * [tap], [woken], [take], [linked], [stopRing], [driving], [lastWords] and [quit] are called on that thread, and
- * [inTurn], [muted] and [hearsWake] are asked there. [take] and [linked] are called in the order the link said them.
+ * [tap], [woken], [take], [linked], [stopRing], [startsMusic], [driving], [lastWords] and [quit] are called on that thread, and
+ * [inTurn], [conversing], [speaks], [muted] and [hearsWake] are asked there. [take] and [linked] are called in the
+ * order the link said them.
  * [later] runs something on it after so many milliseconds, and with 0 as soon as whatever is running, and
  * whatever was handed over before, is done. The ear, the mouth and the room may call back from any thread and at any moment, as
  * each such call is handed over here with later(0). [onFace] and [onBusy] are called on Talk's thread.
@@ -99,7 +100,10 @@ class Talk(
 
     // From a tap, or the brain listening by itself, until the brain's allow, which ends every turn.
     private var turn = false
-    private var conversing = false
+
+    /** Whether there is a conversation, with what goes on between its turns. */
+    var conversing = false
+        private set
 
     /**
      * Whether a tap's turn or a conversation is going on, from the tap's wait for the brain to its end,
@@ -142,6 +146,10 @@ class Talk(
 
     // Whether other apps have been asked to be quiet.
     private var quieting = false
+
+    // Whether Nova has had another app's music begin since then, and whether that has taken the sound from her.
+    private var startsMusic = false
+    private var musicTook = false
 
     // What the brain was last told of the headphones, and whether of a microphone which gave nothing.
     private var unheard: Boolean? = null
@@ -230,6 +238,12 @@ class Talk(
 
     /** Whether what the user says is being recorded, so that a tap ends it. Over a reply of a conversation one cuts in. */
     val beingHeard get() = recording.let { it != null && !(it.open && sounds.replying()) }
+
+    /**
+     * Whether Nova speaks, and a tap would stop her. Over the recording of a conversation she does so too, for which
+     * the face is that she listens. One the brain has wait isn't heard.
+     */
+    val speaks get() = up == true && !beingHeard && sounds.any { it.spoken && !it.stopped && !it.paused }
 
     private fun takesWakes(): Boolean {
         lookForCall()
@@ -322,6 +336,14 @@ class Talk(
     fun stopRing() {
         sounds.stop { it.kind == "announcement" }
         settle()
+    }
+
+    /**
+     * Nova is about to have another app's music begin, by the user's word, and that takes the sound for good. Then a reply
+     * which comes after it asks for the sound again, so that the music waits for that one as for any other.
+     */
+    fun startsMusic() {
+        startsMusic = quieting
     }
 
     /**
@@ -691,11 +713,14 @@ class Talk(
             room.letOthersPlay()
         }
         quieting = true
+        musicTook = false
         room.quietOthers()
     }
 
     /** Another app has the sound for good: a video the user started, say. */
     private fun soundTaken() {
+        musicTook = startsMusic
+        startsMusic = false
         sounds.stop { it.kind == "reply" }
         sounds.interrupt(false)
         borrowed = false
@@ -711,9 +736,11 @@ class Talk(
         // over. And music which came back as the headphones change over could come from the phone's own speaker.
         val quiet = !inCall && (inTurn || (turning && quieting) ||
             sounds.any { it.kind == "reply" || ((driving || parting) && it.kind == "announcement") })
-        if (quiet && !quieting) quietOthers()
+        if (quiet && (!quieting || (musicTook && sounds.any { it.kind == "reply" && !it.stopped }))) quietOthers()
         if (!quiet && quieting) {
             quieting = false
+            startsMusic = false
+            musicTook = false
             // Nobody says when the map has finished once the sound isn't asked for.
             sounds.interrupt(false)
             borrowed = false
