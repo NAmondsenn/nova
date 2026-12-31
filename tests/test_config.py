@@ -369,6 +369,21 @@ def test_your_town_is_a_towns_name_or_nothing(town, ok):
     assert (limit_problem("journeys", "town", town) is None) is ok
 
 
+def test_websites_are_on_and_there_is_no_postcode_until_he_gives_one(tmp_path):
+    helper = Config(path=str(tmp_path / "none.yaml")).section("helper")
+    assert (helper["websites"], helper["outcode"]) == (True, "")
+
+
+def test_a_whole_postcode_in_the_file_is_refused_without_being_said_again(tmp_path):
+    # Why Nova can't start is logged, and shown where she runs.
+    (tmp_path / "config.yaml").write_text("helper:\n  outcode: AB1 2CD\n")
+    with pytest.raises(ConfigError) as caught:
+        Config(path=str(tmp_path / "config.yaml"))
+    said = str(caught.value)
+    assert said.endswith("'helper.outcode' should be the first half of a postcode, such as AB1, or blank")
+    assert "2CD" not in said
+
+
 @pytest.mark.parametrize("setting", ["check_every_minutes", "watch_minutes", "change_minutes", "heavy_minutes"])
 @pytest.mark.parametrize("own", ["", "0", "-5", '"soon"', "true"])
 def test_a_journey_setting_which_cant_work_is_refused_by_name(tmp_path, setting, own):
@@ -425,6 +440,8 @@ IN_AND_OUT = {
     ("helper", "day_limit"): ([0.4, 4, 14], [0, 0.3, 15, True, "4"]),
     ("helper", "code_job_limit"): ([0.5, 3, 20], [0, 0.4, 21, True, "3"]),
     ("helper", "code_day_limit"): ([1, 10, 50], [0, 0.9, 51, True, "10"]),
+    ("helper", "outcode"): (["", "AB1", "A1", "AB12", "A1B", "EC1A", "ab1", " AB1 "],
+                            ["AB1 2CD", "AB12CD", "A11BC", "AB", "1AB", "ABC1", "AB123", "AB1\n2", "Sometown", 5, None]),
     ("news", "sites"): ([[], ["bbc.co.uk"], ["a.com"] * 60],
                         [["https://bbc.co.uk"], ["bbc.co.uk/news"], ["localhost"], "bbc.co.uk", ["a.com"] * 61,
                          ["bbc.co.uk:80"], [""], [5]]),

@@ -399,6 +399,23 @@ def test_a_change_sent_again_after_a_restart_is_the_same_though_the_helper_hasnt
     assert "quoted" not in kept(helper)[0]
 
 
+@pytest.mark.parametrize("ends", ["refused", "lost"])
+def test_her_log_isnt_kept_with_a_job_which_only_waits_to_be_told_of(helper, server, clock, ends):
+    server.post = requests.ReadTimeout()
+    helper.hand_over("why did you say that twice", "what I said", "look", "", None, quoted="12:01 said twice")
+    assert kept(helper)[0]["quoted"] == "12:01 said twice"
+    # Nothing can be said for now, so the job is still there once it's over.
+    helper._say = lambda *what: False
+    if ends == "refused":
+        server.post = 400
+    else:
+        server.down = True
+    for _ in range(2):
+        look_again(helper, clock, helper_module.LOST_TOUCH_AFTER)
+    (job,) = kept(helper)
+    assert job["stands"] == "ended" and "quoted" not in job
+
+
 def test_a_change_asked_for_before_the_helper_has_been_heard_from_asks_it_first(start, server):
     server.down = True
     helper = start()

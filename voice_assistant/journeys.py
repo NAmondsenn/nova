@@ -863,8 +863,8 @@ class Journeys:
         for key, there in (("travelling", on is True), ("staying", on is False)):
             state[key] = [name for name in state[key] if name != satellite] + ([satellite] if there else [])
 
-    def _once_a_day(self, satellite: Optional[str], hint: str) -> str:
-        """What the user could allow on his phone, or "" if it was said there today already."""
+    def once_a_day(self, satellite: Optional[str], hint: str) -> str:
+        """What the user could allow or switch on on his phone, or "" if it was said there today already."""
         key, today = f"{satellite}: {hint}", date.today().isoformat()
         with self.store.lock:
             if self.store.state["hinted"].get(key) == today:
@@ -1280,7 +1280,7 @@ class Journeys:
             return {"success": True, "message": message, "as_asked": not instead}
         message = ("I can't open Waze on your phone, so it's in your notifications to open in Maps." if instead
                    else IN_NOTIFICATIONS)
-        hint = "" if opened["on_top"] else self._once_a_day(satellite, ALLOW_ON_TOP)
+        hint = "" if opened["on_top"] else self.once_a_day(satellite, ALLOW_ON_TOP)
         return {"success": True, "message": f"{message} {hint}".strip(), "as_asked": False}
 
     def _failure(self, error: Exception) -> _Refused:
@@ -1378,6 +1378,30 @@ class Journeys:
             logger.warning(f"Couldn't read the calendar's words for a place: {type(e).__name__}")
             return None
 
+    def at_home(self, satellite: Optional[str], said: Optional[bool] = None) -> bool:
+        """
+        Whether the user is at home at a satellite, so that the town he lives in is the one he is in.
+
+        Args:
+            satellite: The satellite.
+            said: Whether it says that it's at home itself, or None for one which doesn't say.
+
+        Returns:
+            What it says. Else whether it stays in the house, or Home Assistant has him at home, if that can be asked.
+        """
+        if said is not None:
+            return said
+        return not self.travels(satellite) or self._person()[0]
+
+    def _person(self) -> Tuple[bool, Optional[Dict]]:
+        """Whether Home Assistant has the user at home, and his person there: False and None if that can't be told."""
+        try:
+            person = self.home.people()[0]
+        except HOME_FAILURES + (IndexError,) as e:
+            logger.warning(f"Couldn't tell whether the user is home: {type(e).__name__}")
+            return False, None
+        return person["state"] == "home", person
+
     def _round_here(self, satellite: Optional[str], phone, here: Optional[Dict]) -> Tuple[str, Optional[Tuple[float, float]]]:
         """
         The town the user is in, for Claude, and the point round which a place is searched for.
@@ -1397,11 +1421,7 @@ class Journeys:
             return here.get("town") or (self._setting("town") if at_home else ""), (here["latitude"], here["longitude"])
         person = None
         if not at_home:
-            try:
-                person = self.home.people()[0]
-                at_home = person["state"] == "home"
-            except HOME_FAILURES + (IndexError,) as e:
-                logger.warning(f"Couldn't tell whether the user is home: {type(e).__name__}")
+            at_home, person = self._person()
         if at_home:
             return self._setting("town"), self._spot("zone.home")
         return "", self._spot(person["id"]) if person else None
@@ -1781,7 +1801,7 @@ class Journeys:
             return _End("zone.home"), ""
         if here and "latitude" in here:
             return _End(FROM_THE_PHONE, point=(here["latitude"], here["longitude"])), ""
-        hint = self._once_a_day(satellite, ALLOW_LOCATION) if here and here["problem"] == "refused" else ""
+        hint = self.once_a_day(satellite, ALLOW_LOCATION) if here and here["problem"] == "refused" else ""
         try:
             people = self.home.people()
             if (phone is None and satellite not in self.store.get("travelling")

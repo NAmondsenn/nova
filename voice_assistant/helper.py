@@ -89,6 +89,7 @@ import urllib3
 
 from voice_assistant import helper_changes as changes
 from voice_assistant import storage
+from voice_assistant.config import limit_problem
 
 logger = logging.getLogger(__name__)
 
@@ -123,9 +124,13 @@ MOST_SAID = 400
 MOST_JOB = 2000
 MOST_ABOUT = 80
 MOST_QUOTED = 8000
+# And of each of its two sentences on what it can do.
+MOST_CAN = 2000
 # The helper refuses a request body over 64 KB; kept clear of it with room to spare.
 MOST_BODY = 60_000
 ARTICLE_FROM = "article"
+# What a helper which can use websites takes, and what a job for them carries: where the user is.
+WEB = "web"
 
 LOOKING = "I'll look into it."
 LOOKING_LATER = "I'll look into it once I've finished the last one."
@@ -318,6 +323,18 @@ def _room_for(body: Dict, text: str, newest: bool = False) -> str:
     return "".join(reversed(kept) if newest else kept)
 
 
+def _place(web: Any) -> Optional[Dict[str, str]]:
+    """
+    Where the user is, as a job for websites carries it: a town and the first half of a postcode, each "" if it's
+    anything else, as the helper refuses a job with more than that. None for a job which isn't for websites.
+    """
+    if not isinstance(web, dict):
+        return None
+    town, postcode = web.get("town"), web.get("postcode")
+    return {"town": town.strip() if limit_problem("journeys", "town", town) is None else "",
+            "postcode": postcode.strip().upper() if limit_problem("helper", "outcode", postcode) is None else ""}
+
+
 def _turned_down(status: int, kind: str) -> str:
     """What to say of a job the helper wouldn't take, from its answer's status and the job's kind."""
     if status == 409:
@@ -347,6 +364,11 @@ class _Job:
     # who pays goes with the job: settled as it's handed over, so that sending it again sends the same.
     quoted: str = ""
     coded: bool = False
+    # Where he was as he asked for something of websites, see _place, until the helper has it. Settled then as well,
+    # wherever he is by now.
+    web: Optional[Dict[str, str]] = None
+    # Whether it's a look for which the helper isn't to ask websites anything, as he has switched them off.
+    no_web: bool = False
     # Of what a change came to need: the highest number seen, when that was, the highest he was told of, and the
     # highest which was only said aloud, as his phone couldn't be reached.
     seen: int = 0
@@ -381,8 +403,8 @@ class _Job:
 
 _KEPT = ("id", "asked", "job", "about", "background", "kind", "satellite", "stands", "to_stop", "still_said", "say",
          "answered")
-_KEPT_IF_ANY = ("quoted", "coded", "seen", "moved", "told", "spoken", "his_end", "foreign", "update_run",
-                "update_end", "update_why", "update_told")
+_KEPT_IF_ANY = ("quoted", "coded", "web", "no_web", "seen", "moved", "told", "spoken", "his_end", "foreign",
+                "update_run", "update_end", "update_why", "update_told")
 
 
 class Helper:
@@ -399,8 +421,8 @@ class Helper:
                  running: Callable[[], Optional[str]] = lambda: None, update=None):
         """
         Args:
-            settings: Returns the helper's settings as they are now: url, code_pays, and job_limit and
-                day_limit, code_job_limit and code_day_limit, in pounds; with pounds_per_dollar, the rate
+            settings: Returns the helper's settings as they are now: url, code_pays, websites, and job_limit
+                and day_limit, code_job_limit and code_day_limit, in pounds; with pounds_per_dollar, the rate
                 they're turned into dollars at.
             key: Returns the key as it is now, or None.
             say: Says a message where a job was asked for: (satellite, message, about). About is
@@ -452,6 +474,9 @@ class Helper:
         self._may: List[str] = ["look"]
         self._takes: List[str] = []
         self._can = ""
+        self._can_web = ""
+        # Whether it has listed websites in what it takes since the address or key last changed, and not only last.
+        self._had_web = False
         self._about_tried: Optional[float] = None
         self._about_for: Optional[Tuple[str, str]] = None
         self._started = clock()
@@ -475,6 +500,12 @@ class Helper:
             self._ask_about_later()
         return self._can
 
+    @property
+    def can_web(self) -> str:
+        """What the helper last said it can do on websites, or "" if it says nothing of that. Refreshed as `can` is."""
+        self.can
+        return self._can_web
+
     def takes(self) -> List[str]:
         """What extra the helper takes in a job, or [] before it has said. Refreshed as `can` is."""
         self.can
@@ -486,6 +517,36 @@ class Helper:
         self.can
         return changes.CHANGE in self._may
 
+    @property
+    def uses_websites(self) -> bool:
+        """
+        Whether Claude may say that a look is for websites: the helper last said that it takes those, and he hasn't
+        switched them off.
+        """
+        return WEB in self.takes() and self._websites_on()
+
+    @property
+    def sends_websites(self) -> bool:
+        """
+        Whether a look which Claude says is for websites goes out as one. It does once the helper has said that it takes
+        those, also if it has stopped saying so: its browser may have gone since Claude was offered it, and as any other
+        look it would be looked for where it can't be found. The helper itself then says that it has no browser.
+        """
+        self.can
+        return self._had_web and self._websites_on()
+
+    def _websites_on(self) -> bool:
+        """Whether "Use websites" is on."""
+        return (self._settings() or {}).get("websites", True) is True
+
+    def _says_no_web(self) -> bool:
+        """
+        Whether a look is to say that websites are switched off, or a helper with a browser may ask them by itself. One
+        which has never listed them isn't told. One which has is, also while it doesn't: its browser may be back before
+        it's asked again.
+        """
+        return self._had_web and not self._websites_on()
+
     def _look_at_settings(self) -> None:
         """Asks what the helper can do again after the address or key changes, and forgets jobs with no address."""
         mark = (self._address(), self._key() or "")
@@ -495,7 +556,7 @@ class Helper:
         with self._lock:
             if not mark[0]:
                 self._jobs = []
-            self._may, self._takes, self._can = ["look"], [], ""
+            self._may, self._takes, self._can, self._can_web, self._had_web = ["look"], [], "", "", False
             # What an earlier try is still waiting for is thrown away when it comes, with or without an address.
             self._about_number += 1
         self._save()
@@ -533,9 +594,11 @@ class Helper:
             if number != self._about_number:
                 return
             self._takes = [item for item in takes if isinstance(item, str)] if isinstance(takes, list) else []
+            self._had_web = self._had_web or WEB in self._takes
             if isinstance(may, list):
                 self._may = [kind for kind in may if isinstance(kind, str)]
-            self._can = one_line(data.get("can"), 2000)
+            self._can = one_line(data.get("can"), MOST_CAN)
+            self._can_web = one_line(data.get("can_web"), MOST_CAN)
 
     # Requests
 
@@ -648,6 +711,8 @@ class Helper:
                 "from": job.satellite or "", "limits": self._limits()}
             if job.coded:
                 body["code"] = self._code()
+            if job.web is not None or job.no_web:
+                body[WEB] = job.web
             if job.quoted:
                 body["quoted"] = _room_for(body, job.quoted, newest=True)
         try:
@@ -687,8 +752,8 @@ class Helper:
             # What it made is in place, so he's to hear of it, whoever was told that it's stopped.
             job.to_stop = job.promised = False
         if brought in OPEN:
-            # Her log is only kept until the helper has it.
-            job.stands, job.trouble_since, job.quoted = SENT, None, ""
+            # Her log, and where he was, are only kept until the helper has them, as the job isn't sent again.
+            job.stands, job.trouble_since, job.quoted, job.web = SENT, None, "", None
             if job.kind == changes.CHANGE:
                 job.waiting, job.need = brought == changes.WAITING, changes.need_of(found)
                 job.wants_update = (found or {}).get("update") is True
@@ -734,6 +799,7 @@ class Helper:
             self._let_go(job)
         else:
             job.stands, job.say, job.answered = ENDED, say, answered
+            job.quoted, job.web = "", None
             if job.kind == changes.CHANGE:
                 job.moved, job.tell_after, job.waiting, job.need = self._now(), 0, False, None
 
@@ -752,7 +818,7 @@ class Helper:
     # Handing a job over
 
     def hand_over(self, job: str, about: str, kind: str, background: str, satellite: Optional[str],
-                  understood: str = "", quoted: str = "") -> Dict:
+                  understood: str = "", quoted: str = "", web: Optional[Dict] = None) -> Dict:
         """
         Hands a job to the helper.
 
@@ -761,10 +827,13 @@ class Helper:
             about: A few words for what it's about, said with the answer - and as a change is handed over, if
                 nothing was given of what was understood.
             kind: "look", or what's wanted of it - only what the helper says it may is sent.
-            background: What Claude knows which the helper doesn't.
+            background: What Claude knows which the helper doesn't. Not sent with a job for websites, nor is quoted, as
+                a page could coax either out of the helper.
             satellite: Where it was asked, where the answer is said.
             understood: What was understood of a change, whose first sentence is said back as it's handed over.
             quoted: The last of Nova's own log, for a job about her. Sent only to a helper which makes changes.
+            web: For a look which needs websites, where the user is: {"town", "postcode"}, each "" if it isn't known.
+                Sent only while sends_websites. It is the helper's alone, so never logged.
 
         Returns:
             {"success", "message"}, the message being what to say.
@@ -773,19 +842,22 @@ class Helper:
         if not self.set_up:
             return {"success": False, "message": CANT_REACH}
         changing = kind == changes.CHANGE
-        if changing and kind not in self._may and not self._takes:
+        if (changing and kind not in self._may or not self._websites_on()) and not self._takes:
             # Nothing heard of the helper yet: asked here once, not left to the thread which asks as well.
             self._ask_about(self._about_number)
         if kind not in self._may:
             return {"success": False, "message": NOT_CHANGING if changing else NOT_THAT_ONE}
         coded = changes.CODE in self._takes
+        place = _place(web) if kind == "look" and self.sends_websites else None
         # Kept before it's sent, so a request nothing came back from can be sent again, and one a restart came in
         # the middle of is still said. Taken from the first, so the watcher leaves it alone until it's known how
         # that went, and a stop waits for it.
         handed = _Job(id=uuid.uuid4().hex, asked=self._now(), job=_text(job)[:MOST_JOB],
-                      about=one_line(about, MOST_ABOUT), background=_text(background)[:MOST_JOB], kind=kind,
+                      about=one_line(about, MOST_ABOUT),
+                      background=_text(background)[:MOST_JOB] if place is None else "", kind=kind,
                       satellite=satellite, taken=True, coded=changing and coded,
-                      quoted=_text(quoted)[-MOST_QUOTED:] if coded and "quoted" in self._takes else "")
+                      quoted=_text(quoted)[-MOST_QUOTED:] if coded and "quoted" in self._takes and place is None else "",
+                      web=place, no_web=kind == "look" and self._says_no_web())
         said_back = changes.first_sentence(one_line(understood, changes.MOST_UNDERSTOOD)) if changing else ""
         if changing and not said_back:
             # Claude can leave it out, though it's told not to. What the job is about says at least which it took it for.
@@ -838,7 +910,8 @@ class Helper:
                 return None
             id = uuid.uuid4().hex
             body = {"id": id, "job": _text(job)[:MOST_JOB], "about": one_line(about, MOST_ABOUT), "background": "",
-                    "kind": "look", "from": ARTICLE_FROM, "limits": self._limits(), "quoted": "", "answer": "items"}
+                    "kind": "look", "from": ARTICLE_FROM, "limits": self._limits(), "quoted": "", "answer": "items",
+                    **({WEB: None} if self._says_no_web() else {})}
             body["quoted"] = _room_for(body, _text(quoted))
             started = self._clock()
             status, data = self._request("POST", "/v1/jobs", body)
@@ -919,7 +992,8 @@ class Helper:
                     still_said=entry.get("still_said") is True, say=say, answered=entry.get("answered") is True,
                     # Whoever asked for the stop may have been told it's done.
                     promised=to_stop, quoted=_text(entry.get("quoted"))[-MOST_QUOTED:],
-                    coded=entry.get("coded") is True, seen=int(_num(entry.get("seen"))), moved=moved,
+                    coded=entry.get("coded") is True, web=_place(entry.get("web")), no_web=entry.get("no_web") is True,
+                    seen=int(_num(entry.get("seen"))), moved=moved,
                     told=int(_num(entry.get("told"))), spoken=int(_num(entry.get("spoken"))),
                     his_end=entry.get("his_end") is True, foreign=entry.get("foreign") is True,
                     update_run=update_run if _ID.fullmatch(update_run) else "",
@@ -1655,7 +1729,7 @@ class Helper:
 
     def picture(self, id: Any, name: Any) -> Optional[bytes]:
         """
-        One of the pictures a card names, for the page, or None if it can't be had. It is a PNG by its own first
+        One of the pictures a job names, for the page, or None if it can't be had. It is a PNG by its own first
         bytes and of MOST_PICTURE bytes at most, whatever the helper says it is.
         """
         if not (isinstance(id, str) and _ID.fullmatch(id) and changes.is_picture_name(name)):

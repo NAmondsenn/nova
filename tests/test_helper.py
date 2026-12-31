@@ -7,17 +7,21 @@ said once, and told of once it can't be followed - and the key never leaves for 
 
 import http.server
 import json
+import logging
 import os
 import random
 import re
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 import requests
 import urllib3
 
+from voice_assistant import actions as actions_module
 from voice_assistant import helper as helper_module
+from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.helper import Helper
 
 ABOUT = "the backup sync"
@@ -2695,3 +2699,491 @@ def test_ask_quietly_stops_looking_once_closed(helper, server):
     assert helper.ask_quietly("look", "lab", "x", 10_000) is None
     gets = [call for call in server.calls if call["method"] == "GET" and call["path"].startswith("/v1/jobs/")]
     assert len(gets) == 1 and len(stops(server)) == 1
+
+
+# Jobs for websites - see docs/decisions/0061
+
+PITCH = {"job": "is there a five-a-side pitch free tonight", "kind": "look", "about": "a pitch tonight",
+         "websites": True}
+SPOT = {"latitude": 55.5, "longitude": 3.25, "accuracy": 20.0, "age": 1.0}
+
+
+class Phone:
+    """A phone which can say where it is, as RemoteSatellite.ask_where gives it: None if it doesn't answer in time."""
+
+    def __init__(self, here):
+        self.here = here
+        self.asked = []
+
+    def ask_where(self, name=False):
+        self.asked.append(name)
+        return self.here
+
+
+def takes_web(helper, server, **more):
+    server.about = dict(server.about, takes=["quoted", "items", "web"], **more)
+    knows_it_may(helper)
+
+
+def tools_at(helper, settings, home="Sometown", phone=None, aloud=True, **more):
+    """The tools as somebody at a satellite or at a phone has them, with the settings as they are at each use."""
+    sections = {"helper": settings, "journeys": {"town": home}}
+    executor = ActionExecutor(satellite="phone" if phone else "kitchen", helper=helper, phone=phone,
+                              config=SimpleNamespace(section=sections.__getitem__), **more)
+    executor.asked_aloud_on = threading.get_ident() if aloud else None
+    return executor
+
+
+def ask(executor, **more):
+    return executor.execute(Action("hand_over", {**PITCH, **more}, from_model=True))
+
+
+def offered(executor):
+    return {tool["name"]: tool for tool in executor.tool_schemas()}["hand_over"]
+
+
+def test_a_pitch_tonight_goes_to_the_helper_as_a_job_for_websites(helper, server, settings, said):
+    takes_web(helper, server)
+    settings["outcode"] = "ab1"
+    executor = tools_at(helper, settings)
+    assert offered(executor)["input_schema"]["properties"]["websites"] == {"type": "boolean", "description": (
+        "true if it needs a website used right now: whether something is free, in stock or on, or what it costs, at a "
+        "place or shop. Then kind is look, for 'can I get a table?' as well: it finds out, and never books or buys. The "
+        "helper is told which town the user is in and finds a place itself if they name none, so never ask them for "
+        "either or look that up first. Everything they said about it has to stand in job, as nothing else is passed on "
+        "for these.")}
+    result = ask(executor)
+    assert (result.ok, result.say) == (True, "I'll look into it.")
+    body = server.posts()[0]["json"]
+    assert body["web"] == {"town": "Sometown", "postcode": "AB1"}
+    # Beside what goes with every other look.
+    assert set(body) == {"id", "job", "about", "background", "kind", "from", "limits", "web"} and body["kind"] == "look"
+    server.finish(body["id"], "There are two free at 8.")
+    helper._look()
+    assert said == [("kitchen", "About a pitch tonight: There are two free at 8.", "a pitch tonight")]
+
+
+def test_an_older_helper_is_sent_what_it_was_before(helper, server, settings):
+    takes_quoted(helper, server)
+    phone = Phone({**SPOT, "town": "Othertown"})
+    executor = tools_at(helper, settings, phone=phone)
+    assert "websites" not in offered(executor)["input_schema"]["properties"]
+    # Nor if Claude says it all the same, and the phone isn't asked for nothing.
+    assert ask(executor).ok
+    helper.hand_over("is it in stock", "the shop", "look", "", "kitchen", web={"town": "Sometown", "postcode": "AB1"})
+    assert len(server.posts()) == 2 and all("web" not in post["json"] for post in server.posts())
+    assert phone.asked == [] and all("web" not in job for job in kept(helper))
+
+
+def test_asked_in_the_car_the_town_is_the_phones(helper, server, settings):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    phone = Phone({**SPOT, "place": "1 Example Road, Othertown", "town": "Othertown"})
+    assert ask(tools_at(helper, settings, phone=phone)).say == "I'll look into it."
+    # The town and nothing closer: neither the street nor the point.
+    assert server.posts()[0]["json"]["web"] == {"town": "Othertown", "postcode": ""} and phone.asked == [True]
+    assert "Example Road" not in json.dumps(server.posts()[0]["json"]) + json.dumps(kept(helper))
+
+
+def test_a_phone_which_takes_a_while_to_say_where_it_is_isnt_waited_for_in_silence(helper, server, settings, monkeypatch):
+    takes_web(helper, server)
+    phone, said, checked = Phone({**SPOT, "town": "Othertown"}), [], threading.Event()
+    executor = tools_at(helper, settings, phone=phone,
+                        say_after=lambda words: (said.append((words, len(server.posts()))), checked.set()))
+    assert ask(executor).ok and said == []
+    # Only now, or a machine which halts for a moment would have it said of the quick one too.
+    monkeypatch.setattr(actions_module, "SLOW_JOURNEY", 0.05)
+    # Said while the phone is still asked, and once. The job goes with its town all the same.
+    at_once = phone.ask_where
+    phone.ask_where = lambda name=False: checked.wait(5) and at_once(name)
+    assert ask(executor).say == "I'll look into it."
+    assert said == [("Let me check.", 1)] and server.posts()[1]["json"]["web"]["town"] == "Othertown"
+
+
+@pytest.mark.parametrize("here", [
+    None, {"problem": "off"}, {"problem": "refused"}, {"problem": "none"}, SPOT, {**SPOT, "place": "Example Road"},
+    # What is no town's name, which the helper wouldn't take.
+    {**SPOT, "town": "1 Example Road"}, {**SPOT, "town": "AB1 2CD"}, {**SPOT, "town": "Some" * 16}])
+def test_a_phone_which_cannot_say_gives_no_town(helper, server, settings, here):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    for home in ("Sometown", ""):
+        result = ask(tools_at(helper, settings, home=home, phone=Phone(here)))
+        # It's handed over all the same.
+        assert (result.ok, result.say) == (True, "I'll look into it.")
+        assert server.posts()[-1]["json"]["web"] == {"town": "", "postcode": ""}
+
+
+def test_a_phone_nobody_spoke_at_or_whose_app_is_older_isnt_taken_for_home(helper, server, settings):
+    # He may be anywhere with it, as when it can't say.
+    takes_web(helper, server)
+    phone = Phone({**SPOT, "town": "Othertown"})
+    ask(tools_at(helper, settings, phone=phone, aloud=False))
+    ask(tools_at(helper, settings, at_phone=lambda: True))
+    assert [post["json"]["web"]["town"] for post in server.posts()] == ["", ""] and phone.asked == []
+
+
+@pytest.mark.parametrize("home, town, goes", [
+    ("Sometown", "Sometown", True), ("Sometown", "sometown", True), ("Sometown", "Othertown", False),
+    ("Sometown", "Sometown Green", False), ("", "Othertown", False)])
+def test_the_postcode_goes_with_the_home_town_alone(helper, server, settings, home, town, goes):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    ask(tools_at(helper, settings, home=home, phone=Phone({**SPOT, "town": town})))
+    assert server.posts()[0]["json"]["web"] == {"town": town, "postcode": "AB1" if goes else ""}
+    # At any other satellite he is at home, and with no town to go with there is no postcode.
+    ask(tools_at(helper, settings, home=home))
+    assert server.posts()[1]["json"]["web"] == {"town": home, "postcode": "AB1" if home else ""}
+
+
+def test_with_no_postcode_set_the_town_goes_alone(helper, server, settings):
+    takes_web(helper, server)
+    for outcode in ("", None):
+        settings["outcode"] = outcode
+        ask(tools_at(helper, settings))
+        assert server.posts()[-1]["json"]["web"] == {"town": "Sometown", "postcode": ""}
+
+
+def test_switched_off_it_is_not_offered(helper, server, settings):
+    takes_web(helper, server)
+    executor = tools_at(helper, settings)
+    on = offered(executor)
+    settings["websites"] = False
+    off = offered(executor)
+    assert "websites" in on["input_schema"]["properties"] and "websites" not in off["input_schema"]["properties"]
+    # The rest is as it was, and nothing goes for a website though Claude says so.
+    del on["input_schema"]["properties"]["websites"]
+    assert on == off
+    assert ask(executor).say == "I'll look into it." and server.posts()[0]["json"]["web"] is None
+    settings["websites"] = True
+    assert "websites" in offered(executor)["input_schema"]["properties"]
+
+
+def test_websites_come_and_go_with_what_the_helper_takes(helper, server, settings, clock):
+    executor = tools_at(helper, settings)
+    assert helper.uses_websites is False
+    knows_it_may(helper)
+    server.about = dict(server.about, takes=["quoted", "items", "web"])
+    for takes in (["web"], ["quoted"]):
+        server.about = dict(server.about, takes=takes)
+        clock.at += helper_module.ABOUT_EVERY
+        knows_it_may(helper)
+        assert helper.uses_websites is ("web" in takes)
+        assert ("websites" in offered(executor)["input_schema"]["properties"]) is ("web" in takes)
+    # While it can't be asked, what it last said stands, so what Claude is offered doesn't change to and fro.
+    server.down = True
+    before = json.dumps(offered(executor))
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    assert json.dumps(offered(executor)) == before
+
+
+CAN_WEB = "Use websites in a browser of its own, only looking"
+
+
+def test_what_the_helper_can_do_on_websites_is_told_after_what_else_it_can(helper, server, settings, clock):
+    takes_web(helper, server, can_web=CAN_WEB)
+    executor = tools_at(helper, settings)
+    assert f" What it can do now: look at logs. {CAN_WEB}. Before you tell the user" in offered(executor)["description"]
+    # The same with each request, once the helper has said it again and while it can't be asked.
+    before = json.dumps(executor.tool_schemas())
+    for server.down in (False, True):
+        clock.at += helper_module.ABOUT_EVERY
+        knows_it_may(helper)
+        assert json.dumps(executor.tool_schemas()) == before
+    server.down = False
+    # And of one which makes changes, and one which has nothing else to say of itself.
+    for more, words in (({"may": ["look", "change"]}, "look at logs."), ({"can": ""}, "look into things."),
+                        ({"may": ["look", "change"], "can": ""}, "look into things and change them.")):
+        server.about = dict(server.about, **{"may": ["look"], "can": "look at logs", **more})
+        clock.at += helper_module.ABOUT_EVERY
+        knows_it_may(helper)
+        assert f" What it can do now: {words} {CAN_WEB}. Before you tell" in offered(executor)["description"]
+
+
+@pytest.mark.parametrize("takes, on", [(["quoted", "items", "web"], False), (["quoted", "items"], True), (None, True)])
+def test_what_it_can_do_on_websites_isnt_told_while_nova_uses_none(helper, server, settings, clock, takes, on):
+    server.about = dict(server.about, takes=takes)
+    settings["websites"] = on
+    executor = tools_at(helper, settings)
+    knows_it_may(helper)
+    before = json.dumps(executor.tool_schemas())
+    server.about = dict(server.about, can_web=CAN_WEB)
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    assert helper.can_web == CAN_WEB and json.dumps(executor.tool_schemas()) == before
+
+
+@pytest.mark.parametrize("odd", [None, 5, True, ["x"], {"x": "y"}, "", " \n "])
+def test_a_helper_which_says_nothing_of_websites_or_something_odd_is_told_of_as_before(
+        helper, server, settings, clock, odd):
+    takes_web(helper, server)
+    executor = tools_at(helper, settings)
+    before = json.dumps(executor.tool_schemas())
+    assert helper.can_web == "" and " What it can do now: look at logs. Before" in offered(executor)["description"]
+    server.about = dict(server.about, can_web=odd)
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    assert helper.can_web == "" and json.dumps(executor.tool_schemas()) == before
+
+
+def test_what_it_can_do_on_websites_is_kept_as_what_else_it_can_is(helper, server, settings, clock):
+    takes_web(helper, server, can_web="Use\nwebsites **now**\x07 " + "word " * 1000)
+    assert helper.can_web.startswith("Use websites now word word") and 1990 < len(helper.can_web) <= 2000
+    # Another helper has to say so itself.
+    server.down = True
+    settings["url"] = "http://helper.test:9000"
+    assert helper.can_web == ""
+
+
+def test_a_job_for_websites_stays_one_though_the_browser_has_gone_since_claude_was_offered_it(
+        helper, server, settings, clock):
+    takes_web(helper, server)
+    executor = tools_at(helper, settings)
+    assert "websites" in offered(executor)["input_schema"]["properties"]
+    server.about = dict(server.about, takes=["quoted", "items"])
+    clock.at += helper_module.ABOUT_EVERY
+    server.gate = threading.Event()
+    # What Claude is given now is still from before, and by the time it answers the helper has said that it's gone.
+    assert "websites" in offered(executor)["input_schema"]["properties"]
+    server.gate.set()
+    helper._about_thread.join(5)
+    assert "websites" not in offered(executor)["input_schema"]["properties"]
+    assert ask(executor).say == "I'll look into it."
+    assert server.posts()[0]["json"]["web"] == {"town": "Sometown", "postcode": ""}
+    # Not to a helper at another address, which has to have said itself that it takes such jobs.
+    settings["url"] = "http://helper.test:9000"
+    knows_it_may(helper)
+    assert ask(executor).ok and "web" not in server.posts()[1]["json"]
+
+
+def test_a_job_for_websites_goes_without_what_a_page_could_coax_out_of_the_helper(helper, server, settings, monkeypatch):
+    monkeypatch.setattr(actions_module, "last_minutes", lambda path: "12:01 said twice")
+    takes_web(helper, server, may=["look", "change"])
+    server.about = dict(server.about, takes=["quoted", "items", "code", "web"])
+    helper._ask_about(helper._about_number)
+    executor = tools_at(helper, settings)
+    server.post = requests.ReadTimeout()
+    assert ask(executor, background="He plays with Sam on Wednesdays", about_nova=True).ok
+    body = server.posts()[0]["json"]
+    assert body["web"] and body["background"] == "" and "quoted" not in body
+    # Nor is it kept for nothing.
+    assert "Wednesdays" not in json.dumps(kept(helper)) and "said twice" not in json.dumps(kept(helper))
+    # Any other look has both.
+    assert ask(executor, background="It did so on Wednesday", about_nova=True, websites=False).ok
+    body = server.posts()[1]["json"]
+    assert (body["background"], body["quoted"]) == ("It did so on Wednesday", "12:01 said twice") and "web" not in body
+
+
+def test_with_websites_switched_off_every_look_says_so_to_a_helper_which_has_them(helper, server, settings, clock):
+    takes_web(helper, server, may=["look", "change"])
+    settings["websites"] = False
+    hand(helper)
+    hand(helper, kind="change")
+    finish_on_look(server)
+    assert helper.ask_quietly("look at the lab", "the lab", "x", 60) is not None
+    look, change, article = (post["json"] for post in server.posts())
+    assert look["web"] is None and article["web"] is None and "web" not in change
+    # The same while its browser is away, as it may be back before Nova hears of it.
+    server.about = dict(server.about, takes=["quoted", "items"])
+    clock.at += helper_module.ABOUT_EVERY
+    knows_it_may(helper)
+    hand(helper)
+    assert server.posts()[-1]["json"]["web"] is None
+    # Switched on, any other look is as it always was.
+    settings["websites"] = True
+    hand(helper)
+    assert "web" not in server.posts()[-1]["json"]
+
+
+@pytest.mark.parametrize("takes", [["quoted", "items"], [], None])
+def test_a_helper_which_has_no_websites_isnt_told_that_they_are_switched_off(helper, server, settings, takes):
+    server.about = dict(server.about, takes=takes)
+    settings["websites"] = False
+    knows_it_may(helper)
+    hand(helper)
+    finish_on_look(server)
+    helper.ask_quietly("look at the lab", "the lab", "x", 60)
+    assert len(server.posts()) == (2 if takes else 1) and all("web" not in post["json"] for post in server.posts())
+
+
+def test_that_websites_are_switched_off_is_said_also_before_the_helper_has_been_heard_from(
+        tmp_path, server, said, clock, settings):
+    # As after a power cut, when Nova is up before the helper.
+    settings["websites"] = False
+    server.about = dict(server.about, takes=["quoted", "items", "web"])
+    server.down = True
+    helper = make(tmp_path, server, said, clock, settings)
+    knows_it_may(helper)
+    server.down = False
+    server.post = requests.ReadTimeout()
+    hand(helper)
+    # And again after a restart, with the same said though it has been switched on since.
+    settings["websites"] = True
+    second = make(tmp_path, server, said, clock, settings)
+    second.start()
+    second._look()
+    one, two = (post["json"] for post in server.posts())
+    assert one == two and "web" in one and one["web"] is None
+    helper.close()
+    second.close()
+
+
+class Allows:
+    """Journeys, as far as a job for websites goes by them: who is at home, and what was said today already."""
+
+    def __init__(self):
+        self.told = set()
+
+    def at_home(self, satellite, said=None):
+        return said is not False
+
+    def once_a_day(self, satellite, hint):
+        new = (satellite, hint) not in self.told
+        self.told.add((satellite, hint))
+        return hint if new else ""
+
+
+@pytest.mark.parametrize("problem, hint", [
+    ("off", "Location is switched off on your phone, so I can't look near you."),
+    ("refused", "Allow location in the Nova app and I can look near you."), ("none", None), (None, None)])
+def test_he_is_told_why_the_phone_cant_say_where_he_is_once_a_day(helper, server, settings, problem, hint):
+    takes_web(helper, server)
+    phone = Phone({"problem": problem} if problem else None)
+    executor = tools_at(helper, settings, phone=phone, journeys=Allows())
+    # Not used up by a job which the helper wouldn't take.
+    server.post = 429
+    assert ask(executor).say == "I've got enough to look into already. Ask me again in a few minutes."
+    assert ask(executor).say == ("I'll look into it." if hint is None else f"I'll look into it. {hint}")
+    assert ask(executor).say == "I'll look into it."
+    assert server.posts()[-1]["json"]["web"] == {"town": "", "postcode": ""}
+    # With no Home Assistant there are no journeys, and nothing which knows what was said today.
+    assert ask(tools_at(helper, settings, phone=phone)).say == "I'll look into it."
+
+
+@pytest.mark.parametrize("more", [{"kind": "change"}, {"websites": False}, {"websites": "true"}, {"websites": None}])
+def test_only_a_look_which_is_said_to_be_for_websites_is_one(helper, server, settings, more):
+    takes_web(helper, server, may=["look", "change"])
+    phone = Phone({**SPOT, "town": "Othertown"})
+    assert ask(tools_at(helper, settings, phone=phone), **more).ok
+    assert "web" not in server.posts()[0]["json"] and phone.asked == []
+    # Nor is a change made one by who calls the helper.
+    helper.hand_over("x", "x", "change", "", "kitchen", web={"town": "Sometown", "postcode": ""})
+    assert "web" not in server.posts()[1]["json"]
+
+
+def test_a_job_for_websites_sent_again_after_a_restart_is_the_same_wherever_he_is_by_then(
+        tmp_path, server, said, clock, settings):
+    first = make(tmp_path, server, said, clock, settings)
+    takes_web(first, server)
+    phone = Phone({**SPOT, "town": "Othertown"})
+    server.post = requests.ReadTimeout()
+    ask(tools_at(first, settings, phone=phone))
+    assert kept(first)[0]["web"] == {"town": "Othertown", "postcode": ""}
+    phone.here = {**SPOT, "town": "Sometown"}
+    # Before the helper has said again what it takes, and with the setting off by now.
+    settings["websites"] = False
+    server.down = True
+    second = make(tmp_path, server, said, clock, settings)
+    second.start()
+    second._about_thread.join(5)
+    server.down = False
+    second._look()
+    one, two = (post["json"] for post in server.posts())
+    assert one == two and two["web"] == {"town": "Othertown", "postcode": ""} and phone.asked == [True]
+
+
+def test_where_he_was_is_kept_only_until_the_helper_has_the_job(helper, server, settings, clock):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    executor = tools_at(helper, settings)
+    here = {"town": "Sometown", "postcode": "AB1"}
+    ask(executor)
+    assert server.posts()[0]["json"]["web"] == here and "web" not in kept(helper)[0]
+    # One which may still be sent again keeps it, however often that is.
+    for outcome in (requests.ReadTimeout(), 500, 500):
+        server.post = outcome
+        if outcome != 500:
+            ask(executor)
+        else:
+            clock.at += 10
+            helper._look()
+        assert kept(helper)[1]["web"] == here
+    clock.at += 10
+    helper._look()
+    assert server.posts()[-1]["json"]["web"] == here and [job.get("web") for job in kept(helper)] == [None, None]
+
+
+@pytest.mark.parametrize("ends", ["done", "refused", "lost"])
+def test_where_he_was_isnt_kept_with_a_job_which_only_waits_to_be_told_of(helper, server, settings, clock, ends):
+    takes_web(helper, server)
+    server.post = requests.ReadTimeout()
+    ask(tools_at(helper, settings))
+    # Nothing can be said for now, so the job is still there once it's over.
+    helper._say = lambda *said: False
+    if ends == "done":
+        # It had got there after all, and has been done by the time it's sent again.
+        job = server.posts()[0]["json"]
+        server.post = Answer(200, {"job": {"id": job["id"], "status": "done", "say": "Two are free."}, "ahead": 0})
+    elif ends == "refused":
+        server.post = 400
+    else:
+        server.down = True
+    for _ in range(2):
+        clock.at += helper_module.LOST_TOUCH_AFTER
+        helper._look()
+    (job,) = kept(helper)
+    assert job["stands"] == "ended" and "web" not in job
+
+
+@pytest.mark.parametrize("web, sent", [
+    ({"town": "Sometown", "postcode": "AB1"}, {"town": "Sometown", "postcode": "AB1"}),
+    ({"town": "1 Example Road", "postcode": "AB1 2CD"}, {"town": "", "postcode": ""}),
+    ({"town": ["x"], "postcode": 5, "street": "Example Road"}, {"town": "", "postcode": ""}),
+    ({}, {"town": "", "postcode": ""}), ("Sometown", None), (["Sometown"], None), (None, None)])
+def test_a_kept_place_is_only_ever_a_town_and_the_first_half_of_a_postcode(
+        tmp_path, server, said, clock, settings, web, sent):
+    (tmp_path / "jobs.json").write_text(json.dumps(
+        [{"id": ID, "asked": clock.at, "job": "a pitch", "about": "a pitch", "stands": "unsure", "web": web}]))
+    helper = make(tmp_path, server, said, clock, settings)
+    helper.start()
+    helper._look()
+    assert server.posts()[0]["json"].get("web") == sent
+
+
+def test_a_whole_postcode_is_not_taken(helper, server, settings):
+    takes_web(helper, server)
+    for whole in ("AB1 2CD", "AB12CD", "ab1 2cd"):
+        settings["outcode"] = whole
+        ask(tools_at(helper, settings))
+        assert server.posts()[-1]["json"]["web"] == {"town": "Sometown", "postcode": ""}
+
+
+def test_the_town_is_in_no_log(helper, server, settings, caplog, clock):
+    takes_web(helper, server)
+    settings["outcode"] = "AB1"
+    with caplog.at_level(logging.DEBUG):
+        for phone in (None, Phone({**SPOT, "place": "Example Road, Othertown", "town": "Othertown"})):
+            for post in (None, 400, 500, requests.ReadTimeout()):
+                server.post = post
+                result = ask(tools_at(helper, settings, phone=phone))
+                # Nor is Claude told it.
+                assert result.say in ("I'll look into it.", "I can't reach my helper right now.") and not result.told_claude
+                clock.at += 10
+                helper._look()
+    logger = logging.getLogger("test")
+    with caplog.at_level(logging.DEBUG):
+        logger.info(Action("hand_over", PITCH).for_log())
+    assert {post["json"]["web"]["town"] for post in server.posts()} == {"Sometown", "Othertown"}
+    assert "asked to send a job" in caplog.text
+    for words in ("Sometown", "Othertown", "AB1", "Example Road", "55.5", "3.25"):
+        assert words not in caplog.text
+
+
+def test_a_helper_which_makes_changes_is_offered_websites_too(helper, server, settings):
+    executor = tools_at(helper, settings)
+    takes_web(helper, server, may=["look", "change"])
+    both = offered(executor)["input_schema"]
+    assert list(both["properties"]) == ["job", "kind", "about", "background", "understood", "about_nova", "websites"]
+    assert both["required"] == ["job", "kind", "understood"]
+    assert "Then kind is look, for 'can I get a table?' as well" in both["properties"]["websites"]["description"]

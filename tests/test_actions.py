@@ -5341,11 +5341,12 @@ class FakeHelper:
     def __init__(self, set_up=True, can="", may_change=False):
         self.set_up, self.can, self.may_change = set_up, can, may_change
         self.handed, self.stopped, self.described = [], [], []
-        # What went with each job beyond the first five: (what was understood, her log).
-        self.more = []
+        # What went with each job beyond the first five: (what was understood, her log), and where he is.
+        self.more, self.web = [], []
 
-    def hand_over(self, job, about, kind, background, satellite, understood="", quoted=""):
+    def hand_over(self, job, about, kind, background, satellite, understood="", quoted="", web=None):
         self.handed.append((job, about, kind, background, satellite))
+        self.web.append(web)
         self.more.append((understood, quoted))
         return {"success": True, "message": "I'll look into it."}
 
@@ -5588,6 +5589,35 @@ def test_a_fault_in_asking_whether_it_makes_changes_leaves_the_tools_as_they_wer
         may_change = property(lambda self: 1 / 0, lambda self, value: None)
 
     assert _hand_over_tool(Broken()) == _hand_over_tool(FakeHelper()) and "ZeroDivisionError" in caplog.text
+
+
+def test_a_fault_in_asking_whether_it_uses_websites_leaves_the_tools_as_they_were(caplog):
+    class Broken(FakeHelper):
+        uses_websites = sends_websites = property(lambda self: 1 / 0)
+
+    assert _hand_over_tool(Broken()) == _hand_over_tool(FakeHelper()) and "ZeroDivisionError" in caplog.text
+    helper = Broken()
+    assert ActionExecutor(helper=helper).execute(Action("hand_over", {"job": "x", "kind": "look", "websites": True})).ok
+    assert helper.web == [None]
+
+
+def test_a_fault_in_reading_what_it_can_do_on_websites_leaves_the_rest_told(caplog):
+    class Broken(FakeHelper):
+        uses_websites = True
+        can_web = property(lambda self: 1 / 0)
+
+    # One from before there was such a thing has none to read.
+    plain = FakeHelper(can="Look at logs")
+    plain.uses_websites = True
+    assert _hand_over_tool(Broken(can="Look at logs")) == _hand_over_tool(plain) and "ZeroDivisionError" in caplog.text
+    assert "What it can do now: Look at logs. Before" in _hand_over_tool(plain)["description"]
+
+
+def test_a_job_for_websites_goes_without_a_town_where_there_are_no_settings():
+    helper = FakeHelper()
+    helper.sends_websites = True
+    assert ActionExecutor(helper=helper).execute(Action("hand_over", {"job": "x", "kind": "look", "websites": True})).ok
+    assert helper.web == [{"town": "", "postcode": ""}]
 
 
 def test_a_change_goes_with_what_was_understood_and_no_log():

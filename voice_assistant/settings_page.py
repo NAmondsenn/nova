@@ -192,7 +192,7 @@ _BYTE = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 CARD_LINK = re.compile(rf"https://(?:(?:{_HOST_LABEL}\.)*(?=[A-Za-z]){_HOST_LABEL}|{_BYTE}(?:\.{_BYTE}){{3}})"
                        r"(?::[1-9]\d{0,4})?(?:[/?#][A-Za-z0-9/?#._~%&=+:,;-]*)?", re.ASCII)
 MOST_LINK = 500
-# One of a card's pictures, as the page asks for it, and what one is sent with: kept by the browser alone, and one
+# One of a job's pictures, as the page asks for it, and what one is sent with: kept by the browser alone, and one
 # opened by itself can run, load or ask for nothing.
 JOB_PICTURE = re.compile(rf"/api/jobs/({JOB_ID.pattern})/pictures/({helper_changes.PICTURE_NAME})")
 PICTURE_HEADERS = {"Cache-Control": "private",
@@ -352,6 +352,9 @@ EDITABLE = [
     ("helper", "code_pays", "Who pays for code work", "now"),
     ("helper", "code_job_limit", "Most one piece of code work may cost, in pounds", "now"),
     ("helper", "code_day_limit", "Most all code work may cost in a day, in pounds", "now"),
+    # Read as each job is handed over, with "Your town" under Journeys - see ActionExecutor._where_he_is.
+    ("helper", "websites", "Use websites", "now"),
+    ("helper", "outcode", "First half of your postcode", "now"),
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
     ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st", "now"),
@@ -377,13 +380,15 @@ EDITABLE = [
 HELP = {
     ("clean_check", "enabled"): "Sends each song's artist and title to Deezer and LRCLIB",
     ("computer", "home_network"): "Blank for the brain's own",
-    ("journeys", "town"): "Told to Claude, to tell which place you mean; your phone gives the town it's in itself",
+    ("journeys", "town"): ("Told to Claude, to tell which place you mean. While Use websites is on, your helper may "
+                           "tell websites which ask. Your phone gives the town it's in itself."),
     ("news", "sites"): "Blank for any site; some, such as the BBC, don't allow it",
     ("helper", "url"): "Blank for no helper",
     ("helper", "code_pays"): ("Your Claude plan costs nothing extra but can run out for a few hours. Your key is paid "
                               "by use, within the two limits below."),
     ("helper", "code_job_limit"): "Work which gets there stops, and Nova tells you",
     ("helper", "code_day_limit"): "For every piece of code work that day together",
+    ("helper", "outcode"): "Told to websites which ask where you are, such as AB1. Never the whole postcode",
     ("web_search", "enabled"): "About a penny a search",
     ("thresholds", "voice_check"): "0 for no check",
     ("sounds", "chime_loudness"): "100 for the same; save a change before you press Hear it",
@@ -794,6 +799,12 @@ def _job_lines(value: Any) -> List[str]:
             if isinstance(line, str) and line.strip()]
 
 
+def _job_pictures(value: Any) -> List[str]:
+    """A list of pictures' names from the helper, without whatever in it isn't one."""
+    named = value if isinstance(value, list) else []
+    return [name for name in named if helper_changes.is_picture_name(name)][:MOST_PICTURES]
+
+
 def _job_needs(job: Dict) -> Optional[Dict]:
     """
     What a change waits for, for the Jobs page: only the fields it draws, each cut to what the helper's contract
@@ -810,8 +821,6 @@ def _job_needs(job: Dict) -> Optional[Dict]:
                 "options": _job_lines(needs.get("options"))[:MOST_OPTIONS]}
     also, link = _job_lines(needs.get("also")), needs.get("link")
     flags = [flag if flag in CARD_FLAGS else "other" for flag in _job_lines(needs.get("flags"))]
-    named = needs.get("pictures") if isinstance(needs.get("pictures"), list) else []
-    pictures = [name for name in named if helper_changes.is_picture_name(name)]
     return {**found, "project": _job_words(needs.get("project"), 200),
             **{part: _job_words(needs.get(part), 2000) for part in ("was", "now", "tests")},
             # What else goes live is never left out without a word.
@@ -819,7 +828,7 @@ def _job_needs(job: Dict) -> Optional[Dict]:
             # One this page has no words for still says to take care.
             "flags": list(dict.fromkeys(flags)),
             "link": link if isinstance(link, str) and len(link) <= MOST_LINK and CARD_LINK.fullmatch(link) else "",
-            "pictures": pictures[:MOST_PICTURES]}
+            "pictures": _job_pictures(needs.get("pictures"))}
 
 
 def _number(value: Any) -> Optional[float]:
@@ -1771,8 +1780,9 @@ class SettingsPage:
 
     def job_detail(self, id: Optional[str], everything: bool = True) -> Tuple[int, Dict]:
         """
-        One job in full for the Jobs page: its answer and each step it took, and for a change its plan, its code
-        change, what it waits for, whether it's being stopped and whether it can be put back.
+        One job in full for the Jobs page: its answer and each step it took, for a look on websites the pictures of the
+        page its answer came from, and for a change its plan, its code change, what it waits for, whether it's being
+        stopped and whether it can be put back.
 
         Args:
             id: The job's.
@@ -1800,10 +1810,14 @@ class SettingsPage:
             return 200, {"success": False, "message": HELPER_UNREACHABLE}
         steps = [step for step in (found.get("steps") if isinstance(found.get("steps"), list) else [])
                  if isinstance(step, dict)]
-        more = {"needs": _job_needs(found), "acts": everything, "stopping": stopping,
-                "can_put_back": found.get("can_put_back") is True,
-                **_job_long("plan", found.get("plan"), MOST_JOB_TEXT),
-                **_job_long("diff", found.get("diff"), MOST_DIFF)} if "change" in summary else {}
+        if "change" in summary:
+            more = {"needs": _job_needs(found), "acts": everything, "stopping": stopping,
+                    "can_put_back": found.get("can_put_back") is True,
+                    **_job_long("plan", found.get("plan"), MOST_JOB_TEXT),
+                    **_job_long("diff", found.get("diff"), MOST_DIFF)}
+        else:
+            pictures = _job_pictures(found.get("pictures"))
+            more = {"pictures": pictures} if pictures else {}
         return 200, {**summary, **more, **_job_long("full", found.get("full"), MOST_JOB_TEXT),
                      "steps_total": len(steps),
                      "steps": [{"at": _job_time(step.get("at")), "what": _job_text(step.get("what"), 200),
@@ -1868,7 +1882,7 @@ class SettingsPage:
         return found
 
     def job_picture(self, id: str, name: str) -> Optional[bytes]:
-        """One of the pictures of a change's card, as a PNG, or None if there is none to be had."""
+        """One of a job's pictures, a card's or of a page, as a PNG, or None if there is none to be had."""
         helper = getattr(self.brain, "helper", None)
         return None if helper is None else helper.picture(id, name)
 
@@ -2565,6 +2579,8 @@ class SettingsPage:
                 problem = limit_problem(section, name, value)
                 if problem:
                     return {"success": False, "message": f"{label} {problem}."}
+                if (section, name) in LIMITS and LIMITS[(section, name)].form == "outcode":
+                    value = value.upper()
                 chosen[key] = value
                 # A section left empty ("thresholds:" and nothing under it) is read as None.
                 if settings.get(section) is None:

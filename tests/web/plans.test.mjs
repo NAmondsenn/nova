@@ -203,6 +203,31 @@ test("stars and underscores which aren't emphasis are left as written", () => {
   assert.equal(drawNote("caf\u00e9_au_lait"), "<p>caf\u00e9_au_lait</p>");
 });
 
+// What is read of a note once it's drawn, which is also what is copied from it.
+const read = (html) => html.replace(/<[^>]*>/g, "").replace(/&#(\d+);/g, (_, code) => String.fromCharCode(code)).replace(/&amp;/g, "&");
+
+test("an address keeps its underscores and stars, up to the next space", () => {
+  for (const address of ["https://a.example/_new_/", "http://a.example/*/b/*", "https://a.example/**", "https://a.example/**/b/**",
+    "https://a.example/***b***/c_d_?e=_f_&g=*", "https://a.example/_"]) {
+    assert.equal(read(drawNote(`Found at ${address} and *there* or _here_`)), `Found at ${address} and there or here`);
+    assert.equal(read(drawNote(`- ${address} ${address}\n- **two** ${address} **three**`)), `${address} ${address}two ${address} three`);
+  }
+  assert.equal(drawNote("https://a.example/_new_/ is _new_"), "<p>https://a.example/&#95;new&#95;/ is <em>new</em></p>");
+  // It's escaped as everything is.
+  assert.equal(drawNote('https://a.example/_"<b>_'), "<p>https://a.example/&#95;&quot;&lt;b&gt;&#95;</p>");
+});
+
+test("marks round an address are still emphasis, and no part of it", () => {
+  const address = "https://a.example/_new_/*/b";
+  const kept = "https://a.example/&#95;new&#95;/&#42;/b";
+  assert.equal(drawNote(`**${address}**`), `<p><strong>${kept}</strong></p>`);
+  assert.equal(drawNote(`*${address}*, _${address}_ and ***${address}***.`),
+    `<p><em>${kept}</em>, <em>${kept}</em> and <strong><em>${kept}</em></strong>.</p>`);
+  assert.equal(drawNote(`**See ${address} now** or **see ${address}**.`), `<p><strong>See ${kept} now</strong> or <strong>see ${kept}</strong>.</p>`);
+  assert.equal(drawNote(`It's there *(${address})*`), `<p>It&#39;s there <em>(${kept})</em></p>`);
+  assert.equal(drawNote(`"**${address}**" and '_${address}_'`), `<p>&quot;<strong>${kept}</strong>&quot; and &#39;<em>${kept}</em>&#39;</p>`);
+});
+
 test("backticks are dropped, and what was between them is kept as written", () => {
   assert.equal(drawNote("Run `git pull` then `rm *.tmp` and `a_b_c`."), "<p>Run git pull then rm *.tmp and a_b_c.</p>");
   assert.equal(drawNote("`*not emphasis*` and `<b>`"), "<p>*not emphasis* and &lt;b&gt;</p>");

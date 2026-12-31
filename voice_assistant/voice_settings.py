@@ -128,6 +128,7 @@ SPOKEN = {
     ("helper", "code_pays"): ("who pays for code work", None),
     ("helper", "code_job_limit"): ("the most one piece of code work may cost", "pound"),
     ("helper", "code_day_limit"): ("the most code work may cost in a day", "pound"),
+    ("helper", "websites"): ("using websites", None),
     ("wrapped", "enabled"): ("your Wrapped", None),
     ("wrapped", "monthly"): ("the monthly Wrapped", None),
     ("wrapped", "yearly_month"): ("the month of the yearly Wrapped", None),

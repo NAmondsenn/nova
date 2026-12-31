@@ -79,7 +79,7 @@ MOST_ANSWER = 2000
 MOST_LINE = 500
 MOST_UNDERSTOOD = 200
 
-# The name of a picture of a card's, as the contract has them, which can lead nowhere else.
+# The name of a picture of a card's, or of a page's, as the contract has them, which can lead nowhere else.
 PICTURE_NAME = r"[a-z0-9-]{1,40}\.png"
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")

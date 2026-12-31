@@ -374,7 +374,8 @@ On the brain, which reads the calendars from Google itself. [The calendar and jo
 - **"I couldn't look for the closest one right now."** Google didn't answer, or didn't take the key. If it goes on, check that the Places API (New) is switched on in your Google Cloud project, that billing is, and that the key is allowed to use it.
 - **A journey "to work" goes to the wrong place.** Add a zone called Work in Home Assistant: [Places](calendar-and-journeys.md#places).
 - **"That's from where you were 40 minutes ago", at a phone.** The phone didn't say where it is, so Nova went by Home Assistant's place for you. Check that location is on for the phone, and allowed for Nova: Android's Settings, Apps, Nova, Permissions, Location, "Allow only while using the app". If you allowed it in the middle of hands-free, end that and start it again.
-- **"Allow location in the Nova app and I can work it out from where you are."** Stop first. End hands-free, open Nova and ask for a journey: Android asks. If it doesn't, you have said no before: allow it in Android's Settings, as above. Nova says this once a day at most.
+- **"Allow location in the Nova app and I can work it out from where you are."**, or "and I can look near you." Stop first. End hands-free, open Nova and ask for a journey: Android asks. If it doesn't, you have said no before: allow it in Android's Settings, as above. Nova says this once a day at most.
+- **"Location is switched off on your phone, so I can't look near you."** Your helper wasn't told a town for what you asked of a website. Switch location on in Android's quick settings, or name the town as you ask. Nova says this once a day at most.
 - **"It's in your notifications."** Android let Nova open nothing, as another app was in front or the phone was locked. Tap "Open Waze" among the notifications within ten minutes. To have it opened for you with another app in front, let Nova appear on top: Android's Settings, Apps, Special access, Appear on top.
 - **"I couldn't open it on your phone."** The phone has neither Waze nor Google Maps, or Nova's notifications are off with another app in front.
 - **Waze shows a list, or a place to tap, and doesn't start.** The phone found no such place as far away as the journey is, or more than one, or Nova couldn't work the journey out from where the phone is. So Waze was given the name. Say the town as well, or make it a zone in Home Assistant, which always starts by itself.
@@ -435,6 +436,8 @@ On the brain, which watches the batteries in Home Assistant:
 ## Claude's replies fail
 
 Nova says why: the reply took too long, "Sorry, I can't reach the internet right now. Timers and the time still work, and alarms already set still ring.", "Sorry, Claude is asking me to slow down. Try again in a minute.", or "Claude didn't accept my key. Check it on the settings page, under Keys." If it says Claude wouldn't take the request, Recent problems says why.
+
+"The spending limit on my Claude account is used up." means the limit you set for the month at [console.anthropic.com](https://console.anthropic.com/), under Limits. Nova says which day Claude is back. Raise the limit there to go on sooner; nothing has to be restarted. Until then Nova's own commands work, such as the lights, timers and the time.
 
 With the internet down, timers and alarms that are already set still ring, and Nova still tells the time. An alarm or a reminder cannot be set, listed or cancelled by voice until it is back; on the settings page, under Timers and alarms, they can still be removed.
 

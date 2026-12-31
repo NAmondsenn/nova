@@ -64,7 +64,9 @@ POSITIVE = {("batteries", "check_every"), ("batteries", "stale_after"),
 
 class Limit(NamedTuple):
     """What a setting may be: its form, and for a number, its range."""
-    form: str  # "number", "time", "day", "address", "topic", "topics", "playlist", "host", "path", "networks", "sites" or "town".
+    # "number", "time", "day", "address", "topic", "topics", "playlist", "host", "path", "networks", "sites", "town" or
+    # "outcode".
+    form: str
     low: Optional[float] = None
     high: Optional[float] = None
     whole: bool = False
@@ -100,6 +102,8 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     # get done, and the top is there so that a slip of the keyboard isn't a bill.
     ("helper", "code_job_limit"): Limit("number", 0.5, 20),
     ("helper", "code_day_limit"): Limit("number", 1, 50),
+    # It goes to websites, so never a whole postcode, which would tell them the street.
+    ("helper", "outcode"): Limit("outcode"),
     ("thresholds", "silence_duration"): Limit("number", 0.2, 3),
     # Under 6 dB the dips between one word and the next would count as the voice dropping away, and over
     # 40 dB hardly any sound is quiet enough to.
@@ -258,6 +262,8 @@ _SITE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:
 # A town's name: letters, with the marks and spaces some have in them - never a digit, as an address has.
 _TOWN = re.compile(r"[^\W\d_]+(?:[ .,'\u2019-]+[^\W\d_]+)*\.?")
 MOST_TOWN = 60
+# The first half of a postcode, "AB1" or "EC1A". Small letters pass, and are made large where it's saved and sent.
+_OUTCODE = re.compile(r"[A-Za-z]{1,2}[0-9][A-Za-z0-9]?")
 # The most sites the news search is given; more only slows and dilutes it.
 MOST_SITES = 60
 
@@ -420,6 +426,9 @@ def _limit_problem(limit: Limit, value: Any) -> Optional[str]:
     if limit.form == "town":
         ok = isinstance(value, str) and (value == "" or len(value) <= MOST_TOWN and _TOWN.fullmatch(value.strip()))
         return None if ok else "should be a town's name, or blank"
+    if limit.form == "outcode":
+        ok = isinstance(value, str) and (value == "" or _OUTCODE.fullmatch(value.strip()))
+        return None if ok else "should be the first half of a postcode, such as AB1, or blank"
     if limit.form == "networks":
         message = "should be networks such as 192.168.1.0/24, separated by commas, or blank"
         if not isinstance(value, str):
@@ -557,7 +566,9 @@ def check(settings: Dict, defaults: Dict, path: str) -> List[str]:
                 raise ConfigError(f"{path}: '{section}.{name}' should be a number above 0, not {value!r}")
             problem = limit_problem(section, name, value) if value is not None else None
             if problem:
-                raise ConfigError(f"{path}: '{section}.{name}' {problem}, not {value!r}")
+                # Said without what's there where that may be a whole postcode, as this goes to the log.
+                there = "" if LIMITS[(section, name)].form == "outcode" else f", not {value!r}"
+                raise ConfigError(f"{path}: '{section}.{name}' {problem}{there}")
             choices = CHOICES.get((section, name))
             if choices and str(value).lower() not in choices and not (value == "" and (section, name) in UNCHOSEN):
                 raise ConfigError(f"{path}: '{section}.{name}' should be one of {', '.join(choices)}, not {value!r}")
