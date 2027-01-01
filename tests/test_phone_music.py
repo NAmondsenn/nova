@@ -1286,6 +1286,30 @@ def test_pause_while_it_is_on_its_way_calls_the_move_off(house, monkeypatch, at,
     assert phone.place() == pytest.approx(30.0, abs=0.1)
 
 
+@pytest.mark.parametrize("at, words", [("phone", "Pause my PC."), ("bedroom", "Pause my PC."), ("pc", "Pause my PC."), ("pc", "Pause my phone."),
+                                       ("phone", "Pause my phone.")])
+def test_pause_with_either_of_them_named_calls_the_move_off_as_well(house, monkeypatch, at, words):
+    pc, phone = house.pc(), house.phone()
+    house.pi(monkeypatch)
+    pc.plays(ids(1, 2, 3), at=30.0)
+    phone.meanwhile = lambda: house.sessions[at].actions.execute(house.sessions[at].rules.match(words)["actions"][0])
+    house.says("pc", "Move this to my phone.")
+    assert house.sounding() == [] and house.said == [] and "pause" in phone.told
+
+
+@pytest.mark.parametrize("words, called_off", [("Pause my PC.", True), ("Pause the Pi.", False)])
+def test_pause_with_a_satellite_named_calls_off_a_move_which_waits_only_if_it_is_in_it(house, monkeypatch, words, called_off):
+    pc = house.pc()
+    _on_the_pi(house, monkeypatch, 4, 5)
+    pc.plays(ids(1, 2, 3), at=30.0)
+    assert house.says("pc", "Move this to my phone.") == OPEN_IT
+    house.says("pc", words)
+    phone = house.phone()
+    house.phone_moves.linked(house.sessions["phone"])
+    house.settle()
+    assert (phone.sent == []) is called_off
+
+
 NEVER_MIND = ["Never mind.", "Leave it.", "Cancel that.", "Forget it.", "Actually, never mind.", "No, leave it."]
 
 

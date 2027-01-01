@@ -2050,6 +2050,9 @@ class ActionExecutor:
         other, failure = self._named(on)
         if failure:
             return failure
+        if action == "pause" and _where(on):
+            # As with none named: a move to the phone which is still on its way isn't wanted then.
+            (other or self).music_asked(True)
         if other is not None:
             return self._control_on(other, action, on)
         if self.elsewhere is not None and _where(on):
