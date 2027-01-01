@@ -4127,6 +4127,27 @@ def test_a_note_which_cannot_be_kept_does_not_stop_the_reply(brain, connect, mak
     assert session.conversation.heard == [("What time is it?", False)]
 
 
+def _conversations(tmp_path):
+    """Each day's conversations as they were kept, without their times."""
+    return [line.split("  ", 1)[1] for file in sorted((tmp_path / "conversations").glob("*.txt"))
+            for line in file.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_what_is_said_both_ways_is_in_the_days_transcript_only_while_it_is_kept(brain, connect, make_session,
+                                                                               monkeypatch, tmp_path, kept):
+    monkeypatch.setattr(session_module, "transcripts_logged", lambda: kept)
+    session = make_session()
+    session.conversation = ScriptedConversation(Reply(say="I'll look into it."))
+    session._reply_to("Is there a pitch free tonight?", False, FakeTimeline())
+    # What's said by itself is there too: the helper's answer, a timer, a message from Home Assistant.
+    session.announce("About the pitch: one is free at 8, for £60.", sound=None)
+
+    assert _conversations(tmp_path) == ([
+        "bedroom  You: Is there a pitch free tonight?", "bedroom  Nova: I'll look into it.",
+        "bedroom  Nova: About the pitch: one is free at 8, for £60."] if kept else [])
+
+
 # For a clock display - see docs/decisions/0013
 
 def test_a_hold_starts_a_conversation_like_a_wake(brain, connect, make_session):

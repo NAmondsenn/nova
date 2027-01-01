@@ -122,7 +122,7 @@ What is kept, and where:
 
 - **What Nova remembers about you**, up to 100 short facts, is in `~/.local/share/nova/memory.json` on the brain, readable only by Nova's user. It goes to Claude with every request, so that Claude can use it.
 - **A conversation** is held in memory and is gone when it ends, apart from a plan you asked for and anything Nova remembered from it.
-- **What was said** is not written to the logs unless you turn on "Keep what's said in the logs" on the settings page, under Everything else. While it is on, your words and Nova's replies are in the brain's log and the system journal, and at a PC or a Mac the words of a recording that ran past five seconds are also kept in a short record of the last 50 such recordings, `long-recordings.jsonl` in the logs folder.
+- **What was said** is not written to the logs unless you turn on "Keep what's said in the logs" on the settings page, under Everything else. While it is on, your words and Nova's replies are in the brain's log and the system journal, and in a plain text file for each day's conversations, kept 90 days in `logs/conversations`, and at a PC or a Mac the words of a recording that ran past five seconds are also kept in a short record of the last 50 such recordings, `long-recordings.jsonl` in the logs folder.
 
 ## Nova's own settings
 

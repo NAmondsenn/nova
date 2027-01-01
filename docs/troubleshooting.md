@@ -25,7 +25,7 @@ This page goes through what can go wrong, by what you see or hear. Find your hea
    ```
 5. **A computer's log.** `satellite.log` and `launcher.log`, in `%LOCALAPPDATA%\nova\data\logs` on a PC and `~/Library/Application Support/Nova/data/logs` on a Mac. A PC also has `satellite-stderr.log` there.
 
-The same logs are kept as files: `backend.log` on the brain and `satellite.log` on a Pi, in `~/.local/share/nova/logs`, each started afresh at 5 MB with the last three kept. Log lines that quote what was said or asked are written only while "Keep what's said in the logs" is on, on the settings page, under Everything else. It is off on a new install, so switch it on while you look for a mishearing.
+The same logs are kept as files: `backend.log` on the brain and `satellite.log` on a Pi, in `~/.local/share/nova/logs`, each started afresh at 5 MB with the last three kept. Log lines that quote what was said or asked are written only while "Keep what's said in the logs" is on, on the settings page, under Everything else. It is off on a new install, so switch it on while you look for a mishearing. While it is on, each day's conversations are also kept as plain text on the brain, in `conversations` in that folder: a line for everything said to Nova and everything Nova said, with its time and satellite, for 90 days.
 
 To watch a log as things happen, put `-f` in place of `-n 100`. To start Nova again, which stops whatever it was doing and may play its ready sound on a Pi:
 

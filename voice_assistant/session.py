@@ -57,6 +57,7 @@ from voice_assistant.remote import RemoteSatellite
 from voice_assistant.settings_page import change_volume, volume_levels
 from voice_assistant.spotify_controller import SpotifyController, brains_speaker
 from voice_assistant.timeline import Timeline
+from voice_assistant.transcripts import keep_line
 from voice_assistant.vad import make_detector
 from voice_assistant.voice_check import DEFAULT_THRESHOLD as DEFAULT_VOICE_CHECK
 from voice_assistant.volume import VolumeControl
@@ -442,6 +443,9 @@ class Session:
         # The newest push-to-talk recordings whose speech ran long, for seeing whether the
         # ways of ending a recording work - see long_recordings.py.
         self.long_recordings_file = os.path.join(paths.LOGS_DIR, "long-recordings.jsonl")
+
+        # Each day's conversations as plain text - see transcripts.py.
+        self.conversations_folder = os.path.join(paths.LOGS_DIR, "conversations")
 
         # Set while the assistant is idle, cleared while it's dealing with the user.
         # Timer announcements wait on this, so they don't talk over a conversation.
@@ -3075,6 +3079,7 @@ class Session:
             logger.error(f"A turn on the {self.satellite.name} satellite is still being worked out after "
                          f"{time.monotonic() - began:.0f}s, at:\n{''.join(stack[-WHERE_STUCK:])}")
             tts = self.brain.tts
+            self._show(f"{self.assistant_name}: {TAKING_TOO_LONG}")
             self.speaker.play_stream(tts.stream(TAKING_TOO_LONG), tts.sample_rate, volume=self.volume.get("general"))
 
         threading.Thread(target=watch, daemon=True, name="turn-watch").start()
@@ -3638,12 +3643,14 @@ class Session:
 
     def _show(self, line):
         """
-        Prints a line of the conversation. The console is the system journal when
-        running as a service, so this is left out along with the logged transcripts
-        when logging.log_transcripts is off.
+        Prints a line of the conversation, and keeps it in the day's transcript. The
+        console is the system journal when running as a service, so this is left out
+        along with the logged transcripts when logging.log_transcripts is off.
         """
-        if transcripts_logged():
+        kept = transcripts_logged()
+        if kept:
             print(line)
+        keep_line(self.conversations_folder, datetime.now(), self.satellite.name, line if kept else None)
 
     def _play_sound(self, name, volume=None):
         """
