@@ -5145,8 +5145,8 @@ class RecordingActions:
     def __init__(self):
         self.calls = []
 
-    def control_playback(self, action=None):
-        self.calls.append(("control_playback", action))
+    def playback_here(self, action=None):
+        self.calls.append(("playback_here", action))
         return {"success": True, "message": "Okay."}
 
     def play_without_offer(self, query=None, search_type=None):
@@ -5189,7 +5189,7 @@ def test_play_pause_pauses_what_plays_and_plays_what_does_not(with_music):
     session, player = with_music({"playing": True})
     controls = session._device_controls()
     controls.playback("play_pause")
-    assert session.actions.calls == [("control_playback", "pause")]
+    assert session.actions.calls == [("playback_here", "pause")]
 
     # Paused, or nothing playing at all, it plays - as "play some music" does.
     for playing in ({"playing": False}, None):
@@ -5204,7 +5204,7 @@ def test_next_and_previous_go_through_the_spoken_actions(with_music):
     controls = session._device_controls()
     controls.playback("next")
     controls.playback("previous")
-    assert session.actions.calls == [("control_playback", "skip"), ("control_playback", "previous")]
+    assert session.actions.calls == [("playback_here", "skip"), ("playback_here", "previous")]
 
 
 def test_something_else_from_home_assistant_does_nothing(with_music):

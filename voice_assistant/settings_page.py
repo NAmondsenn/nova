@@ -2878,7 +2878,7 @@ class SettingsPage:
         elif action == "playlist":
             result = session.actions.play_playlist(str(playlist))
         elif action in PLAYBACK:
-            result = session.actions.control_playback(action)
+            result = session.actions.playback_here(action)
         else:
             return {"success": False, "message": "That isn't something the music does."}
         logger.info(f"Settings page: {who} asked the music to {action}")

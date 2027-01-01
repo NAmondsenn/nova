@@ -2187,3 +2187,26 @@ def test_what_isnt_being_asked_to_say_it_again(text):
 
 def test_what_was_that_is_no_longer_more_of_an_alert():
     assert LocalIntents(ntfy=FakeNtfy(just_said=True)).match("What was that?") is None
+
+
+# The music on a satellite named
+
+@pytest.mark.parametrize("text, command, where", [
+    ("Skip on the PC.", "skip", "the pc"), ("Skip the track on the PC.", "skip", "the pc"),
+    ("Next song on the PC.", "skip", "the pc"), ("Skip it on Mac.", "skip", "mac"),
+    ("Previous song on the PC.", "previous", "the pc"), ("Go back a song on my Pi.", "previous", "my pi"),
+    ("Pause the PC.", "pause", "the pc"), ("Pause on my Pi.", "pause", "my pi"),
+    ("Pause the music on the PC.", "pause", "the pc"), ("Stop the music on the PC, please.", "pause", "the pc"),
+])
+def test_playback_on_a_satellite_named_is_handled_without_claude(text, command, where):
+    assert _moves(text) == [Action("control_playback", {"action": command, "on": where})]
+
+
+@pytest.mark.parametrize("text", ["Skip the track on the telly.", "Pause the telly.", "Pause the music on the telly.",
+                                  "Next song on the album.", "Stop the PC."])
+def test_playback_on_what_isnt_a_satellite_is_not_the_musics(text):
+    for action in _moves(text) or []:
+        assert action.tool != "control_playback"
+    # Nor with nobody to say what's a satellite.
+    for action in _moves(text.replace("telly", "PC"), names=None) or []:
+        assert action.tool != "control_playback"
