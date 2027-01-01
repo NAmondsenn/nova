@@ -25,6 +25,7 @@ from typing import Callable, Iterator, Optional
 import numpy as np
 
 from voice_assistant import paths
+from voice_assistant.google_calendar import _ordinal
 from voice_assistant.logging_setup import TRANSCRIPT
 
 # Logger setup
@@ -43,6 +44,72 @@ RECENT_PHRASES = 8
 # numbers is a sum.
 DASH = r"[-‐-―]"
 
+# What each currency's one and many are called, and its hundredths.
+_CURRENCIES = {"£": ("pound", "pounds", "penny", "pence"), "$": ("dollar", "dollars", "cent", "cents"),
+               "€": ("euro", "euros", "cent", "cents")}
+_SCALES = {"k": "thousand", "m": "million", "b": "billion", "bn": "billion", "tn": "trillion"}
+# A scale of one letter has to touch its number, or the M of "a £5 M&S voucher" would be a million.
+_AMOUNT = (r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
+           r"(?:(?:[\s-](?=bn|tn|thousand|\w+illion))?(k|m|bn?|tn|thousand|million|billion|trillion)\b)?")
+# An amount or a range of two. With spaces round its dash the second needs its sign as well, or "£60 - 5-a-side"
+# would be a range.
+_MONEY = re.compile(rf"(\ban?\s+)?(?<![a-z$])([£$€])\s?{_AMOUNT}"
+                    rf"(?:(?:{DASH}[£$€]?|\s+{DASH}\s+[£$€]){_AMOUNT})?(?=([a-z]?))", re.IGNORECASE)
+
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
+# "2", "2nd" or "2nd of", but not "2 of", as "they won 3 of December's 5 games" isn't a date.
+_DAY = r"(0?[1-9]|[12]\d|3[01])(?:(?:st|nd|rd|th)(?:\s+of)?)?"
+# A day of a month, or two of them, with a word before it which "the" can't follow. Not the end of a longer number, a
+# time, a score or a price.
+_DATE = re.compile(rf"(\b(?:the|an?|my|your|our|their|every|each|this)\s+)?(?<![\w.:,/£$€-])(?<!{DASH}){_DAY}"
+                   rf"(?:(\s*{DASH}\s*|\s+to\s+|\s+and\s+|\s+or\s+){_DAY})?"
+                   rf"\s+((?-i:{'|'.join(_MONTHS)}|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec))\b", re.IGNORECASE)
+
+
+def _said_money(match: "re.Match") -> str:
+    """An amount of _MONEY as it's said: "60 pounds", "6 pounds 93", "85 pence", "10 to 15 pounds", "a 60 pound"."""
+    article, sign, whole, part, scale, whole_to, part_to, scale_to, after = match.groups()
+    # "a £60 deposit" is "a 60 pound deposit".
+    one, many, penny, pence = _CURRENCIES[sign]
+    many = one if article else many
+    if part:
+        # "£1.5-2 million" is millions both times.
+        scale = scale or scale_to
+
+    def said(whole: str, part: Optional[str], scale: Optional[str], named: bool = True) -> str:
+        if scale or len(part or "") > 2:
+            number = whole + (f".{part}" if part else "")
+            number += f" {_SCALES.get(scale.lower(), scale.lower())}" if scale else ""
+            return f"{number} {many}" if named else number
+        hundredths = int((part or "0").ljust(2, "0"))
+        name = one if whole == "1" else many
+        if not hundredths:
+            return f"{whole} {name}" if named else whole
+        few = f"{hundredths} {penny if hundredths == 1 else pence}"
+        if int(whole.replace(",", "")) == 0:
+            return few
+        return f"{whole} {name} and {few}" if hundredths < 10 else f"{whole} {name} {hundredths}"
+
+    words = said(whole, part, scale, named=whole_to is None or bool(part and not scale))
+    if whole_to is not None:
+        words += f" to {said(whole_to, part_to, scale_to)}"
+    # "£60pp" is two words.
+    return (article or "") + words + (" " if after else "")
+
+
+def _said_date(match: "re.Match") -> str:
+    """A date of _DATE as it's said: "the 2nd of January", "the 2nd to the 5th of January"."""
+    before, day, joined, day_to, month = match.groups()
+    words = f"{before or 'the '}{_ordinal(int(day))}"
+    if day_to and int(day) < int(day_to):
+        joined = joined.strip().lower()
+        words += f" {joined if joined in ('and', 'or') else 'to'} the {_ordinal(int(day_to))}"
+    elif day_to:
+        # Not two days of a month, such as "3-2 January", which is a score.
+        return match.group()
+    return f"{words} of {next(name for name in _MONTHS if name.startswith(month[:3]))}"
+
 
 def speakable(text: str) -> str:
     """
@@ -52,15 +119,19 @@ def speakable(text: str) -> str:
     reads properly, so that's left alone. Claude's "12 AM" and "12 PM" become
     "midnight" and "noon", as Nova's own times are (see clock.spoken_clock_time).
     And a dash between numbers it reads as "dash" - Claude's "England won 3-2"
-    came out as "three dash two", though it's told not to write one.
+    came out as "three dash two", though it's told not to write one. Money it reads sign
+    first, "£60" as "pound sixty", and "2 January" as "two January", both of which the
+    helper's answers are full of.
 
     Args:
         text: What's to be said.
 
     Returns:
         e.g. "from 2 PM until 10 PM", "7 oh 5 AM", "the 6 o'clock one", "until midnight",
-        "England won 3 to 2", "4 2 3 1".
+        "England won 3 to 2", "4 2 3 1", "6 pounds 93", "Saturday the 2nd of January".
     """
+    # Before the dashes between numbers, as either may be a range with one.
+    text = _DATE.sub(_said_date, _MONEY.sub(_said_money, text))
     # A run of three or more, written close up, is a formation; two numbers are a score or
     # a range. Only the second allows spaces ("1 - 1"), or a dash in a sentence after a
     # score ("won 2-0 - 3 points clear") would join three numbers.

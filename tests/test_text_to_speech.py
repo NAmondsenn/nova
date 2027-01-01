@@ -300,3 +300,61 @@ def test_a_wav_can_still_be_written_for_trying_the_voice(tts, tmp_path):
 def test_times_are_written_so_piper_reads_them_properly(written, said):
     from voice_assistant.text_to_speech import speakable
     assert speakable(written) == said
+
+
+@pytest.mark.parametrize("written, said", [
+    # Piper read "£60" as "pound sixty".
+    ("It's £60 in total, £6 a player.", "It's 60 pounds in total, 6 pounds a player."),
+    ("That's £97, £6.93 a player.", "That's 97 pounds, 6 pounds 93 a player."),
+    ("It's £112.", "It's 112 pounds."), ("£1 each, or £1.50", "1 pound each, or 1 pound 50"),
+    ("£6.00, £6.5 or £0", "6 pounds, 6 pounds 50 or 0 pounds"),
+    # A few pence are named, or "6 pounds 5" could be taken for 6 pounds 50.
+    ("£6.05 and £2.01", "6 pounds and 5 pence and 2 pounds and 1 penny"), ("£0.85 or £0.01", "85 pence or 1 penny"),
+    ("£1,250.", "1,250 pounds."), ("£1.5m, £20k and £3 billion", "1.5 million pounds, 20 thousand pounds and 3 billion pounds"),
+    ("It cost £0.031 a job.", "It cost 0.031 pounds a job."),
+    # Before the thing it's the price of, it's one pound's worth of name.
+    ("a £60 deposit", "a 60 pound deposit"), ("An £8.50 ticket", "An 8 pound 50 ticket"),
+    ("a £5 million deal", "a 5 million pound deal"),
+    ("£10-£15", "10 to 15 pounds"), ("£10–15", "10 to 15 pounds"), ("£10 - £15", "10 to 15 pounds"),
+    ("£6.50-£7", "6 pounds 50 to 7 pounds"), ("£1m-£2m", "1 million to 2 million pounds"),
+    ("£60 - 5-a-side", "60 pounds - 5-a-side"), ("£60-a-month", "60 pounds-a-month"), ("£60pp", "60 pounds pp"),
+    ("$20, $1.50 or €15", "20 dollars, 1 dollar 50 or 15 euros"), ("$0.99", "99 cents"),
+    ("$3.5 trillion, £2.8tn or $1.5B", "3.5 trillion dollars, 2.8 trillion pounds or 1.5 billion dollars"),
+    ("a $1.5-trillion company", "a 1.5 trillion dollar company"),
+    ("£1.5-2 million", "1.5 million to 2 million pounds"), ("£2.5-£3bn", "2.5 billion to 3 billion pounds"),
+    # A letter on its own after the amount begins the next word.
+    ("a £5 M&S voucher", "a 5 pound M&S voucher"), ("a £20 K-pop album", "a 20 pound K-pop album"),
+    # Not an amount.
+    ("Joey Bada$$ 1999", "Joey Bada$$ 1999"),
+    ("The £ sign", "The £ sign"), ("US$20", "US$20"),
+])
+def test_money_is_said_as_people_say_it(written, said):
+    from voice_assistant.text_to_speech import speakable
+    assert speakable(written) == said
+
+
+@pytest.mark.parametrize("written, said", [
+    # Piper read "2 January" as "two January".
+    ("Saturday 2 January", "Saturday the 2nd of January"),
+    ("Yes, on Sunday 3 January 2027 around 8 PM.", "Yes, on Sunday the 3rd of January 2027 around 8 PM."),
+    ("on 1 March, 11 May, 22 July and 31 October",
+     "on the 1st of March, the 11th of May, the 22nd of July and the 31st of October"),
+    ("the 2 January match", "the 2nd of January match"), ("The 2 January match", "The 2nd of January match"),
+    ("on 2nd January", "on the 2nd of January"), ("25 Dec and 3 Sept.", "the 25th of December and the 3rd of September."),
+    ("2-5 January", "the 2nd to the 5th of January"), ("from 2 to 5 January", "from the 2nd to the 5th of January"),
+    ("2 and 3 January", "the 2nd and the 3rd of January"), ("02 January", "the 2nd of January"),
+    ("2 or 3 January", "the 2nd or the 3rd of January"),
+    # Nothing takes "the" after one of these, but "It's" does.
+    ("every 25 December", "every 25th of December"), ("your 2 January appointment", "your 2nd of January appointment"),
+    ("an 8 January start", "an 8th of January start"), ("It's 2 January.", "It's the 2nd of January."),
+    # Said so already, as Nova's own dates are.
+    ("Thursday the 30th of October", "Thursday the 30th of October"), ("January 2nd", "January 2nd"),
+    # No day of a month.
+    ("January 2027", "January 2027"), ("at 7:30 January", "at 7:30 January"), ("45 January", "45 January"),
+    ("2 may be free", "2 may be free"), ("They won 3-2 January", "They won 3 to 2 January"),
+    ("10 Marches", "10 Marches"), ("won 3 of December's 5 games", "won 3 of December's 5 games"),
+    ("2/3 January", "2/3 January"),
+])
+def test_dates_are_said_as_people_say_them(written, said):
+    from voice_assistant.text_to_speech import speakable
+    assert speakable(written) == said
