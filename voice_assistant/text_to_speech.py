@@ -25,6 +25,7 @@ from typing import Callable, Iterator, Optional
 import numpy as np
 
 from voice_assistant import paths
+from voice_assistant.clock import spoken_clock_time
 from voice_assistant.google_calendar import _ordinal
 from voice_assistant.logging_setup import TRANSCRIPT
 
@@ -121,7 +122,8 @@ def speakable(text: str) -> str:
     And a dash between numbers it reads as "dash" - Claude's "England won 3-2"
     came out as "three dash two", though it's told not to write one. Money it reads sign
     first, "£60" as "pound sixty", and "2 January" as "two January", both of which the
-    helper's answers are full of.
+    helper's answers are full of - as they are of a website's "18:00", said as "6 PM",
+    which Nova's own times are too. "10:30" may be either half of the day, so is left.
 
     Args:
         text: What's to be said.
@@ -137,6 +139,9 @@ def speakable(text: str) -> str:
     # score ("won 2-0 - 3 points clear") would join three numbers.
     text = re.sub(rf"\b\d+(?:{DASH}\d+){{2,}}\b", lambda match: " ".join(re.split(DASH, match.group())), text)
     text = re.sub(rf"\b(\d+)\s*{DASH}\s*(\d+)\b", r"\1 to \2", text)
+    # Only what can be nothing but the 24-hour clock: from 13:00 on, or with a 0 in front.
+    text = re.sub(r"(?<![\d:.])(0\d|1[3-9]|2[0-3]):([0-5]\d)(?!:?\d|\s*[AaPp]\.?\s?[Mm]\b)",
+                  lambda match: spoken_clock_time(int(match.group(1)), int(match.group(2))), text)
     # The full stop of "a.m." goes too, unless it also ends the sentence. A 12 after a colon
     # or a dot is the minutes of "3:12 PM", so is left as it is.
     text = re.sub(r"(?<![:.])\b12(?::00)?\s*([AaPp])\.?\s?[Mm]\b(?:\.(?=\s+[a-z]))?",

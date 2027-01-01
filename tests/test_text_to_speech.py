@@ -303,6 +303,24 @@ def test_times_are_written_so_piper_reads_them_properly(written, said):
 
 
 @pytest.mark.parametrize("written, said", [
+    # A website's times, and so the helper's: "18:00" was said as "18 o'clock", "20:59" as "twenty fifty-nine".
+    ("Slots start at 18:00 to 19:00 and the last is 21:30 to 22:30.",
+     "Slots start at 6 PM to 7 PM and the last is 9:30 PM to 10:30 PM."),
+    ("That was at 20:59.", "That was at 8:59 PM."), ("That was at 09:15.", "That was at 9:15 AM."),
+    ("Open 09:00-17:30", "Open 9 AM to 5:30 PM"), ("18:05 or 08:05", "6 oh 5 PM or 8 oh 5 AM"),
+    ("until 00:00, or 00:30", "until midnight, or 12:30 AM"), ("It's 23:59", "It's 11:59 PM"),
+    # Which may be either half of the day, so are left as they are.
+    ("the 10:30 one", "the 10:30 one"), ("Open 11:00", "Open 11 o'clock"),
+    # No time of day, or one which says which half it is.
+    ("It took 1:18:30.", "It took 1:18:30."), ("It took 18:30:12.", "It took 18:30:12."), ("25:30", "25:30"),
+    ("a 16:9 screen", "a 16:9 screen"), ("07:30 PM", "07:30 PM"),
+])
+def test_times_on_the_24_hour_clock_are_said_on_the_12_hour_one(written, said):
+    from voice_assistant.text_to_speech import speakable
+    assert speakable(written) == said
+
+
+@pytest.mark.parametrize("written, said", [
     # Piper read "£60" as "pound sixty".
     ("It's £60 in total, £6 a player.", "It's 60 pounds in total, 6 pounds a player."),
     ("That's £97, £6.93 a player.", "That's 97 pounds, 6 pounds 93 a player."),
