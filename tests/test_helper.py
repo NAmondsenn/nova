@@ -2751,7 +2751,9 @@ def test_a_pitch_tonight_goes_to_the_helper_as_a_job_for_websites(helper, server
         "place or shop. Then kind is look, for 'can I get a table?' as well: it finds out, and never books or buys. The "
         "helper is told which town the user is in and finds a place itself if they name none, so never ask them for "
         "either or look that up first. Everything they said about it has to stand in job, as nothing else is passed on "
-        "for these.")}
+        "for these. Their words are heard, not typed, so write what they most likely meant: 'pictures' which are free or "
+        "available are sports pitches, unless they name a film or a cinema, and 'Gall's' or 'Gulls' is Goals, the "
+        "five-a-side centres.")}
     result = ask(executor)
     assert (result.ok, result.say) == (True, "I'll look into it.")
     body = server.posts()[0]["json"]

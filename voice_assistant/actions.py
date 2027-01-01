@@ -4819,7 +4819,10 @@ class ActionExecutor:
                                  "table?' as well: it finds out, and never books or buys. The helper is told which "
                                  "town the user is in and finds a place itself if they name none, so never ask them "
                                  "for either or look that up first. Everything they said about it has to stand in "
-                                 "job, as nothing else is passed on for these."},
+                                 "job, as nothing else is passed on for these. Their words are heard, not typed, so write "
+                                 "what they most likely meant: 'pictures' which are free or available are sports "
+                                 "pitches, unless they name a film or a cinema, and 'Gall's' or 'Gulls' is Goals, the "
+                                 "five-a-side centres."},
     )
     def hand_over(self, job=None, kind=None, about=None, background=None, understood=None, about_nova=None,
                   websites=None):
@@ -4897,7 +4900,8 @@ class ActionExecutor:
     @tool(
         "Read what your helper found and how its jobs are going, for 'what did you find?', 'how's that job going?', "
         "and 'tell me more' or any question about something it found. It gives the full findings of the newest "
-        "finished job, or of the one named in about.",
+        "finished job, or of the one named in about. It only knows what was asked then: another day, time, place or "
+        "thing, such as 'any tomorrow then?', is a new job for hand_over.",
         needs="helper",
         reads=True,
         about={"type": "string", "description": "Which job, in a few words, if the user named one."},
