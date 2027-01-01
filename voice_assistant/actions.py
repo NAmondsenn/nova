@@ -1674,9 +1674,10 @@ class ActionExecutor:
     def _music_offline(self) -> Optional[Dict]:
         """
         Says so straight away, rather than after its timeouts, when the music needs
-        the internet and there's no network - see network.py.
+        the internet and there's no network - see network.py. Never with no player, which
+        is what's said then.
         """
-        if getattr(self.music, "needs_internet", True) and not network.online():
+        if self.music and getattr(self.music, "needs_internet", True) and not network.online():
             name = getattr(self.music, "name", "The music")
             return {"success": False, "message": f"{name} needs the internet, and I can't reach it right now."}
         return None
@@ -2010,7 +2011,8 @@ class ActionExecutor:
         "Pause, skip, go back a track, start the current track again, or report what is "
         "currently playing. This tool never starts music: a bare 'play', 'resume' or "
         "'unpause' is play_music with no query.",
-        needs="music",
+        # At a satellite with no player, as a phone with an older app, another's can still be named.
+        needs=("music", "elsewhere"),
         required=["action"],
         action={
             "type": "string",

@@ -2958,6 +2958,22 @@ def test_a_phone_isnt_asked_what_plays_to_tell_what_plays_in_a_room(make_session
     assert phone._own_song() is None and asked == []
 
 
+def test_a_phone_can_skip_the_music_on_a_computer_it_names(make_session, connect, brain):
+    brain.rooms.seen("phone", True, "phone")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    pc = make_session(connect("pc")[0])
+    skipped = []
+    pc.actions.music = SimpleNamespace(needs_internet=False, skip=lambda: skipped.append("pc") or {
+        "success": True, "message": "Skipped", "silent": True})
+    brain.find_satellite = lambda said, here=None: ("pc", None)
+    brain.session_for = {"phone": phone, "pc": pc}.get
+    assert phone.actions.execute(Action("control_playback", {"action": "skip", "on": "my PC"})).ok
+    assert skipped == ["pc"]
+    # And with none named, there is none to skip here.
+    assert phone.actions.execute(Action("control_playback", {"action": "skip"})).say == music.PHONE_MUSIC
+    assert skipped == ["pc"]
+
+
 @pytest.fixture
 def pi_ringing(brain, monkeypatch):
     """An alarm ringing on the Pi ("bedroom"), which the clock dismisses where it's asked to."""

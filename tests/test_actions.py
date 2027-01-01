@@ -888,6 +888,26 @@ def test_controlling_music_on_one_which_cant_be_reached_says_why(pair, make_exec
     assert (result.ok, result.say) == (False, "I couldn't do that on the PC.")
 
 
+@pytest.mark.parametrize("action, said", [("skip", "skip"), ("previous", "previous"), ("restart", "restart"),
+                                          ("pause", "Paused"), ("current", "This is Gooba by Band")])
+def test_a_satellite_with_no_player_controls_the_music_on_one_named(pair, make_executor, monkeypatch, action, said):
+    # A phone with an older app has no player, so it was refused before the satellite named was looked at.
+    from voice_assistant import network
+    _play_on_both(pair)
+    phone = make_executor(None, satellite="phone", elsewhere=pair.pi.elsewhere, no_music=lambda: "Not on the phone yet.")
+    assert "control_playback" in {schema["name"] for schema in phone.tool_schemas()}
+    for online in (True, False):
+        monkeypatch.setattr(network, "online", lambda: online)
+        pair.pc_player.calls.clear()
+        result = phone.execute(Action("control_playback", {"action": action, "on": "the PC"}, from_model=True))
+        assert (result.ok, result.say) == (True, said)
+        assert pair.pc_player.calls == [action]
+        # With none named it says why it has no music, whether or not the internet is there.
+        result = phone.execute(Action("control_playback", {"action": action}, from_model=True))
+        assert (result.ok, result.say) == (False, "Not on the phone yet.")
+        assert pair.pc_player.calls == [action]
+
+
 def test_controlling_music_elsewhere_waits_for_what_is_on_its_way_there_first(pair):
     _play_on_both(pair)
     pair.pc.settled = lambda: pair.events.append("settled")
