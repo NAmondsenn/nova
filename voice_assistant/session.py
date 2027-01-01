@@ -4252,16 +4252,16 @@ class Session:
             player = self.music_player
             playing = player.now_playing() if player is not None else None
             if playing and playing.get("playing"):
-                self.actions.control_playback("pause")
+                self.actions.playback_here("pause")
             else:
                 # Without the offer to download anything: Home Assistant can't hear a yes.
                 self.actions.play_without_offer(None)
         elif action == "next":
             logger.info("Next from Home Assistant")
-            self.actions.control_playback("skip")
+            self.actions.playback_here("skip")
         elif action == "previous":
             logger.info("Previous from Home Assistant")
-            self.actions.control_playback("previous")
+            self.actions.playback_here("previous")
         else:
             logger.warning(f"Home Assistant asked the music to do something unknown: {action!r}")
 

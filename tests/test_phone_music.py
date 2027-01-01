@@ -352,6 +352,8 @@ class PretendFeishin:
             self.queue += fields["ids"]
         elif action == "jump":
             self.set(True, fields["index"], 0.0)
+        elif action == "next":
+            self.set(index=self.index + 1, at=0.0)
         elif action == "seek":
             self.set(at=fields["position"])
         elif action in ("pause", "resume"):
@@ -2429,3 +2431,23 @@ def test_a_phone_has_a_player_only_with_an_app_which_knows_how_and_navidrome(mak
     given = FromNova(str(tmp_path / "from_nova.json"))
     assert isinstance(make("navidrome", given), PhonePlayer)
     assert make("navidrome", None) is None and make("spotify", given) is None and make("", given) is None
+
+
+# The music on another satellite, controlled by its name
+
+def test_at_the_phone_the_pcs_music_is_controlled_by_its_name_and_the_phones_is_left_alone(house, gym):
+    pc = house.pc()
+    pc.plays(ids(7, 8, 9))
+    assert house.says("phone", "Next song on my PC.") == "" and pc.song == "s8"
+    assert house.says("phone", "Pause my PC.") == "" and not pc.playing
+    assert gym.playing and gym.song == "s31"
+    # With none named it is the phone's own.
+    assert house.says("phone", "Skip.") == "" and (gym.song, pc.song) == ("s45", "s8")
+
+
+def test_at_the_pc_the_phones_music_is_controlled_by_its_name_and_the_pcs_is_left_alone(house, gym):
+    pc = house.pc()
+    pc.plays(ids(7, 8, 9))
+    assert house.says("pc", "Skip the track on my phone.") == "" and gym.song == "s45"
+    assert house.says("pc", "Pause my phone.") == "" and not gym.playing
+    assert pc.playing and pc.song == "s7"

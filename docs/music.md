@@ -17,6 +17,7 @@ A new install has no music player. Until you choose one, asking for music gets "
 | "Hey Nova, play Dreams by Fleetwood Mac", or an artist, an album, a genre or a playlist | Either player |
 | "Play my liked songs" | Either player |
 | "Pause", "skip", "go back", "shuffle", "repeat this", "what's this song?" | Either player |
+| "Next song on the PC", "pause the Pi", "what's playing on the Mac?" | Either player, and two satellites |
 | "Turn the music down" | Either player |
 | "Like this", "add this to Gym", "take this off Gym", "make a playlist called Chill" | Navidrome |
 | "Move this to the PC", "play it on the Pi" | Navidrome, and two satellites |

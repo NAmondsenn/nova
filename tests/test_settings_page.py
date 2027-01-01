@@ -193,7 +193,7 @@ class FakeActions:
         self.asked.append(("playlist", name))
         return {"success": True, "message": f"Playing {name}"}
 
-    def control_playback(self, action=None):
+    def playback_here(self, action=None):
         self.asked.append((action, None))
         return {"success": True, "message": "Done."}
 

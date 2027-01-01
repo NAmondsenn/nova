@@ -760,6 +760,14 @@ class LocalIntents:
             (r"(?:resume|unpause|play)(?: the)?(?: music| spotify)?|carry on playing", self._resume),
             (r"(?:skip|next|scap)(?: (?:this|the))?(?: song| track| one)?", self._playback("skip")),
             (r"(?:previous|last) (?:song|track)|go back(?: a (?:song|track))?", self._playback("previous")),
+            # The same on a satellite he names - "next song on the PC", "pause the PC". Never "stop
+            # the PC", which isn't plainly its music.
+            (rf"(?:(?:pause|stop)(?: the| this)? (?:music|song|track|spotify)|pause(?: it)?) on {MOVE_WHERE}",
+             self._playback_on("pause")),
+            (rf"pause {MOVE_WHERE}", self._playback_on("pause")),
+            (rf"(?:skip|next)(?: (?:this|the|it))?(?: song| track| one)? on {MOVE_WHERE}", self._playback_on("skip")),
+            (rf"(?:(?:the )?(?:previous|last) (?:song|track)|go back(?: a (?:song|track))?) on {MOVE_WHERE}",
+             self._playback_on("previous")),
             (r"turn (?:it|the volume|the music) (?P<direction>up|down)|volume (?P<direction2>up|down)",
              self._volume_step),
             (r"louder", lambda match: self._volume({"direction": "up"})),
@@ -1138,6 +1146,14 @@ class LocalIntents:
 
     def _playback(self, command: str):
         return lambda found: self._result("Okay.", [Action("control_playback", {"action": command})])
+
+    def _playback_on(self, command: str):
+        def handle(found) -> Optional[Dict]:
+            # Only a satellite's: "pause the TV" falls through to the rules after.
+            if not self._names_a_satellite(found["where"]):
+                return None
+            return self._result("Okay.", [Action("control_playback", {"action": command, "on": found["where"]})])
+        return handle
 
     def _pause(self, found) -> Optional[Dict]:
         # "So" is the likeliest first word of an abandoned sentence, or of a false wake, so said alone

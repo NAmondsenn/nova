@@ -804,6 +804,161 @@ def test_playing_on_one_in_the_room_pauses_the_rooms_other_music_and_keeps_it_pa
     assert roomed.third_player.calls == [] and not roomed.third_player.resume_cancelled
 
 
+# Controlling the music on a satellite named
+
+class ControlledPlayer(QueryPlayer):
+    """A satellite's player with a song on it, or with none, as Navidrome's says."""
+
+    def __init__(self, song=None, was_playing=None, events=None):
+        super().__init__(song is not None if was_playing is None else was_playing, events)
+        self.song = song
+
+    def _do(self, action, nothing):
+        self.calls.append(action)
+        self.events.append(action)
+        return {"success": True, "message": action, "silent": True} if self.song else {"success": False, "message": nothing}
+
+    def skip(self):
+        return self._do("skip", "There's nothing playing to skip.")
+
+    def previous(self):
+        return self._do("previous", "There's nothing to go back to.")
+
+    def restart(self):
+        return self._do("restart", "There's nothing playing to start again.")
+
+    def current_track(self):
+        self.calls.append("current")
+        if not self.song:
+            return {"success": False, "message": "Nothing's playing."}
+        return {"success": True, "track": self.song, "artist": "Band"}
+
+
+def _play_on_both(pair, here=None, there="Gooba"):
+    """Gives the pair players with these songs on them, or none, in the rooms they are in."""
+    players = {pair.pi_player: ControlledPlayer(here), pair.pc_player: ControlledPlayer(there, events=pair.events)}
+    room = [players.get(player, player) for player in pair.pi.room_players()]
+    pair.pi.music = pair.pi_player = players[pair.pi_player]
+    pair.pc.music = pair.pc_player = players[pair.pc_player]
+    pair.pi.room_players = lambda: room
+
+
+@pytest.mark.parametrize("in_one_room", [True, False])
+@pytest.mark.parametrize("action, said", [("skip", "skip"), ("previous", "previous"), ("restart", "restart"),
+                                          ("pause", "Paused"), ("current", "This is Gooba by Band")])
+def test_the_music_on_a_satellite_named_is_controlled_there(make_executor, in_one_room, action, said):
+    # "Next song on the PC" said at another satellite, which had nothing playing, said that
+    # nothing was, whatever the PC played. The one here is left alone with a song of its own too.
+    for here in (None, "Dreams"):
+        pair = _pair(make_executor, in_one_room)
+        _play_on_both(pair, here=here)
+        result = pair.pi.execute(Action("control_playback", {"action": action, "on": "the PC"}, from_model=True))
+        assert (result.ok, result.say) == (True, said)
+        assert pair.pc_player.calls == [action] and pair.pi_player.calls == []
+        # Paused outright, it isn't brought back once the reply is over.
+        assert pair.pc_player.resume_cancelled == (action == "pause") and not pair.pi_player.resume_cancelled
+
+
+def test_this_satellite_named_is_its_own_music_and_not_the_rooms(roomed):
+    _play_on_both(roomed)
+    result = roomed.pi.execute(Action("control_playback", {"action": "skip", "on": "the Pi"}))
+    assert (result.ok, result.say) == (False, "There's nothing playing to skip.")
+    roomed.pi.execute(Action("control_playback", {"action": "pause", "on": "the Pi"}))
+    assert roomed.pi_player.calls == ["skip", "pause"] and roomed.pc_player.calls == []
+
+
+def test_controlling_music_on_one_which_cant_be_reached_says_why(pair, make_executor):
+    _play_on_both(pair, here="Dreams")
+    for on, said in (("the Mac", "The Mac isn't connected."), ("the phone", "You don't have a satellite called the phone.")):
+        for action in ("skip", "pause", "current"):
+            result = pair.pi.execute(Action("control_playback", {"action": action, "on": on}))
+            assert (result.ok, result.say) == (False, said)
+    assert pair.pi_player.calls == [] and pair.pc_player.calls == []
+
+    # One with no player says so, and one which gives way is said and not raised.
+    pair.pi.elsewhere = lambda said: (make_executor(None, satellite="pc"), None)
+    assert pair.pi.execute(Action("control_playback", {"action": "skip", "on": "the PC"})).say == NO_PLAYER
+
+    def lost():
+        raise OSError("the PC's gone")
+
+    pair.pc_player.skip = lost
+    pair.pi.elsewhere = lambda said: (pair.pc, None)
+    result = pair.pi.execute(Action("control_playback", {"action": "skip", "on": "the PC"}))
+    assert (result.ok, result.say) == (False, "I couldn't do that on the PC.")
+
+
+@pytest.mark.parametrize("action, said", [("skip", "skip"), ("previous", "previous"), ("restart", "restart"),
+                                          ("pause", "Paused"), ("current", "This is Gooba by Band")])
+def test_a_satellite_with_no_player_controls_the_music_on_one_named(pair, make_executor, monkeypatch, action, said):
+    # A phone with an older app has no player, so it was refused before the satellite named was looked at.
+    from voice_assistant import network
+    _play_on_both(pair)
+    phone = make_executor(None, satellite="phone", elsewhere=pair.pi.elsewhere, no_music=lambda: "Not on the phone yet.")
+    assert "control_playback" in {schema["name"] for schema in phone.tool_schemas()}
+    for online in (True, False):
+        monkeypatch.setattr(network, "online", lambda: online)
+        pair.pc_player.calls.clear()
+        result = phone.execute(Action("control_playback", {"action": action, "on": "the PC"}, from_model=True))
+        assert (result.ok, result.say) == (True, said)
+        assert pair.pc_player.calls == [action]
+        # With none named it says why it has no music, whether or not the internet is there.
+        result = phone.execute(Action("control_playback", {"action": action}, from_model=True))
+        assert (result.ok, result.say) == (False, "Not on the phone yet.")
+        assert pair.pc_player.calls == [action]
+
+
+def test_controlling_music_elsewhere_waits_for_what_is_on_its_way_there_first(pair):
+    _play_on_both(pair)
+    pair.pc.settled = lambda: pair.events.append("settled")
+    pair.pi.execute(Action("control_playback", {"action": "skip", "on": "the PC"}))
+    assert pair.events == ["settled", "skip"]
+
+
+@pytest.mark.parametrize("action", ["skip", "previous", "restart", "current"])
+def test_with_no_satellite_named_it_is_the_music_playing_in_the_room(make_executor, action):
+    # The PC beside him plays, and the Pi he talks to doesn't.
+    roomed = _pair(make_executor, in_one_room=True)
+    _play_on_both(roomed)
+    assert roomed.pi.execute(Action("control_playback", {"action": action})).ok
+    assert roomed.pc_player.calls == [action] and roomed.pi_player.calls == []
+
+    # Both playing, or neither: the one spoken to. And never one in another room.
+    for in_one_room, here, there in ((True, "Dreams", "Gooba"), (True, None, None), (False, None, "Gooba")):
+        pair = _pair(make_executor, in_one_room)
+        _play_on_both(pair, here, there)
+        assert pair.pi.execute(Action("control_playback", {"action": action})).ok == (here is not None)
+        assert pair.pi_player.calls == [action] and pair.pc_player.calls == []
+
+
+def test_a_button_controls_only_its_own_satellites_music(roomed):
+    _play_on_both(roomed)
+    for action in ("skip", "previous", "restart", "current"):
+        assert roomed.pi.playback_here(action)["success"] is False
+    assert roomed.pi_player.calls == ["skip", "previous", "restart", "current"] and roomed.pc_player.calls == []
+
+
+@pytest.mark.parametrize("talking", [True, False])
+def test_skipping_on_a_computer_which_plays_in_feishin(pair, monkeypatch, talking):
+    from test_brain import _feishin, _feishin_state
+    player, satellite = _feishin(monkeypatch, _feishin_state(playing=True))
+    _play_on_both(pair)
+    pair.pc.music = player
+    if talking:
+        # In the same room Feishin is held while he is heard, and the skip is done once that is over.
+        player.pause_for_speech()
+        satellite.push(_feishin_state(playing=False))
+    result = pair.pi.execute(Action("control_playback", {"action": "skip", "on": "the PC"}))
+    assert (result.ok, result.say) == (True, "Skipped")
+    if talking:
+        assert satellite.actions() == ["pause"]
+        player.resume_after_speech()
+        assert satellite.actions() == ["pause", "next", "resume"]
+    else:
+        assert satellite.actions() == ["next"]
+    assert pair.pi_player.calls == []
+
+
 class OneStream:
     """Spotify's one stream for the whole account, which plays on one device at a time."""
 

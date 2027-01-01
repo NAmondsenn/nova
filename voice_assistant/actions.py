@@ -288,6 +288,16 @@ ON_ANOTHER_SATELLITE = {
     ),
 }
 
+# What control_playback is told of its "on": the satellite whose music is meant, if one is named.
+ON_A_NAMED_SATELLITE = {
+    "type": "string",
+    "description": (
+        "Only when the user names the device whose music they mean - 'skip this on my PC', 'pause the Pi' - as they "
+        "said it, e.g. 'my PC'. Give it again when they go on about the music on a device they named just before. "
+        "Leave this out when they name none: the music playing in their room is used."
+    ),
+}
+
 # How many days back "what's new" may look, and looks without being told: a month at most, as
 # a longer look reads ever more of Navidrome's newest albums - and how many artists it names.
 MOST_NEW_DAYS = 31
@@ -1673,9 +1683,10 @@ class ActionExecutor:
     def _music_offline(self) -> Optional[Dict]:
         """
         Says so straight away, rather than after its timeouts, when the music needs
-        the internet and there's no network - see network.py.
+        the internet and there's no network - see network.py. Never with no player, which
+        is what's said then.
         """
-        if getattr(self.music, "needs_internet", True) and not network.online():
+        if self.music and getattr(self.music, "needs_internet", True) and not network.online():
             name = getattr(self.music, "name", "The music")
             return {"success": False, "message": f"{name} needs the internet, and I can't reach it right now."}
         return None
@@ -2013,7 +2024,8 @@ class ActionExecutor:
         "Pause, skip, go back a track, start the current track again, or report what is "
         "currently playing. This tool never starts music: a bare 'play', 'resume' or "
         "'unpause' is play_music with no query.",
-        needs="music",
+        # At a satellite with no player, as a phone with an older app, another's can still be named.
+        needs=("music", "elsewhere"),
         required=["action"],
         action={
             "type": "string",
@@ -2032,8 +2044,34 @@ class ActionExecutor:
                 "'start it over' or 'rewind'."
             ),
         },
+        on=ON_A_NAMED_SATELLITE,
     )
-    def control_playback(self, action: Optional[str] = None):
+    def control_playback(self, action: Optional[str] = None, on: Optional[str] = None):
+        other, failure = self._named(on)
+        if failure:
+            return failure
+        if other is not None:
+            return self._control_on(other, action, on)
+        if self.elsewhere is not None and _where(on):
+            # This satellite, by name: its own music, whatever else plays in the room.
+            return self._music_offline() or self._control(self.music, action)
+        if action == "pause":
+            return self.playback_here(action)
+        # What the user hears, as pausing goes by - see _playing_in_room.
+        return self._music_offline() or self._control(self._playing_in_room()[0], action)
+
+    def playback_here(self, action: Optional[str] = None) -> Dict:
+        """
+        Does what control_playback does for a button - the settings page's, Home Assistant's - which
+        is one satellite's: skipping, going back and the rest are of this satellite's own music and
+        never of another's in the room. A pause is as a spoken one with no satellite named.
+
+        Args:
+            action: As control_playback takes it.
+
+        Returns:
+            Dict with 'success' and a 'message'.
+        """
         offline = self._music_offline()
         if offline:
             return offline
@@ -2042,30 +2080,66 @@ class ActionExecutor:
             # Whatever is playing in the user's room - see _playing_in_room.
             results = []
             for player in self._playing_in_room():
-                result = player.pause()
-                # Asked for outright, so the music isn't brought back once the
-                # assistant has finished talking - see MusicHold.
-                if result.get("success"):
-                    player.cancel_resume()
-                results.append(result)
+                results.append(self._control(player, action))
             return results[0]
-        # Home Assistant's buttons and the media keys come here directly, not as a tool needing music, so
-        # they find none once a change of "Play music in" couldn't make a player.
-        if action != "pause" and not self.music:
+        return self._control(self.music, action)
+
+    def _control(self, player, action: Optional[str]) -> Dict:
+        """
+        Pauses, skips, goes back, starts again or names the song on one music player.
+
+        Args:
+            player: The music player, or None if its satellite has none.
+            action: As control_playback takes it.
+
+        Returns:
+            Dict with 'success' and a 'message'.
+        """
+        # Home Assistant's buttons come here directly, not as a tool needing music, so they find none
+        # once a change of "Play music in" couldn't make a player. Nor may a satellite named have one.
+        if not player:
             return {"success": False, "message": self._no_music()}
+        if action == "pause":
+            result = player.pause()
+            # Asked for outright, so the music isn't brought back once the
+            # assistant has finished talking - see MusicHold.
+            if result.get("success"):
+                player.cancel_resume()
+            return result
         if action == "skip":
-            return self.music.skip()
+            return player.skip()
         if action == "previous":
-            return self.music.previous()
+            return player.previous()
         if action == "restart":
-            return self.music.restart()
+            return player.restart()
         if action == "current":
-            result = self.music.current_track()
+            result = player.current_track()
             if result.get("success"):
                 return {"success": True, "message": f"This is {result['track']} by {result['artist']}"}
             return result
         logger.warning(f"Unknown playback action: {action}")
         return {"success": False, "message": "I'm not sure what to do with the music."}
+
+    def _control_on(self, other: "ActionExecutor", action: Optional[str], on: str) -> Dict:
+        """
+        Does what control_playback does to the music of another satellite, and to no other's in its room.
+
+        Args:
+            other: That satellite's executor.
+            action: As control_playback takes it.
+            on: The satellite as the user said it, for saying it couldn't.
+
+        Returns:
+            Dict with 'success' and a 'message'.
+        """
+        try:
+            # As a play there does: a pause or resume on its way to it lands first.
+            if other.settled is not None:
+                other.settled()
+            return other._music_offline() or other._control(other.music, action)
+        except Exception as e:
+            logger.warning(f"Couldn't control the music on the satellite asked for: {e}")
+            return {"success": False, "message": f"I couldn't do that on {on.strip()}."}
 
     @tool(
         "Turn repeat off, repeat the current track, or repeat the whole playlist or album.",
@@ -2127,7 +2201,7 @@ class ActionExecutor:
 
     def _named(self, on: Optional[str]) -> Tuple[Optional["ActionExecutor"], Optional[Dict]]:
         """
-        Finds where play_music or play_playlist is asked to play, when that isn't here.
+        Finds the satellite whose music is asked for - to play on, or to control - when that isn't here.
 
         Args:
             on: The satellite as the user said it, e.g. "the PC" - or None for here.
