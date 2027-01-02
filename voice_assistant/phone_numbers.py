@@ -124,14 +124,14 @@ def heard(words: str) -> Optional[str]:
 
 def said_aloud(text: str) -> str:
     """
-    A text with each phone number in it as Nova says one aloud: a digit at a time, with a breath between its groups, as the voice
+    A text with each phone number in it as Nova says one aloud: a digit at a time, with a longer breath between its groups, as the voice
     reads "07700 900 123" in one go. What is shown, and looked for in her words, keeps its digits.
 
     Args:
         text: What is to be said, e.g. "Their number is 0191 498 0123."
 
     Returns:
-        e.g. "Their number is zero one nine one, four nine eight, zero one two three."
+        e.g. "Their number is zero, one, nine, one; four, nine, eight; zero, one, two, three."
     """
     def said(match: "re.Match") -> str:
         written, number = match.group(), national(match.group())
@@ -139,7 +139,9 @@ def said_aloud(text: str) -> str:
         if number[0] not in "0+" or len(number.lstrip("+")) < _LEAST or re.fullmatch(r"0\.[0-9]+", written):
             return written
         groups = spoken(number).split() if number[0] == "0" else re.findall(r"\+?[0-9]+", written)
-        return ", ".join(" ".join(_ALOUD[digit] for digit in group) for group in groups)
+        # With less between the digits the voice runs them together: "zero zero, nine" was heard as "and Po nine", by the
+        # user and by Nova's own ears, and of six ways to write them only this one was heard right each time.
+        return "; ".join(", ".join(_ALOUD[digit] for digit in group) for group in groups)
 
     return _WRITTEN.sub(said, text)
 

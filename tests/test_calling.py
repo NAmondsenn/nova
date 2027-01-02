@@ -99,13 +99,13 @@ def test_a_number_is_said_in_groups(number, said):
 
 
 @pytest.mark.parametrize("text, said", [
-    ("Goals, 0191 498 0123. Shall I call them?", "Goals, zero one nine one, four nine eight, zero one two three. Shall I call them?"),
-    ("07700 900 123.", "zero seven seven zero zero, nine zero zero, one two three."),
-    ("Ring 02079460123 or 0800 000 000", "Ring zero two zero, seven nine four six, zero one two three or zero eight zero zero, zero zero zero, zero zero zero"),
+    ("Goals, 0191 498 0123. Shall I call them?", "Goals, zero, one, nine, one; four, nine, eight; zero, one, two, three. Shall I call them?"),
+    ("07700 900 123.", "zero, seven, seven, zero, zero; nine, zero, zero; one, two, three."),
+    ("Ring 02079460123 or 0800 000 000", "Ring zero, two, zero; seven, nine, four, six; zero, one, two, three or zero, eight, zero, zero; zero, zero, zero; zero, zero, zero"),
     # However it's written, and dear ones as well. One abroad keeps the groups it has.
-    ("It's +44 (0)191 498 0123 (24 hours).", "It's zero one nine one, four nine eight, zero one two three (24 hours)."),
-    ("It's 0909-879-0123.", "It's zero nine zero nine, eight seven nine, zero one two three."),
-    ("Berlin is +49 30 1234567.", "Berlin is plus four nine, three zero, one two three four five six seven."),
+    ("It's +44 (0)191 498 0123 (24 hours).", "It's zero, one, nine, one; four, nine, eight; zero, one, two, three (24 hours)."),
+    ("It's 0909-879-0123.", "It's zero, nine, zero, nine; eight, seven, nine; zero, one, two, three."),
+    ("Berlin is +49 30 1234567.", "Berlin is plus, four, nine; three, zero; one, two, three, four, five, six, seven."),
     # What isn't one stays.
     ("I can't call 999.", "I can't call 999."), ("It holds 1234567890 litres.", "It holds 1234567890 litres."),
     ("It's 0.123456789 of it.", "It's 0.123456789 of it."), ("In 2026 they won 3.", "In 2026 they won 3.")])
