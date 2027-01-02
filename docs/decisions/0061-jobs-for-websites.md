@@ -13,6 +13,7 @@
 5. **The first half of the postcode goes with the town he lives in alone**, and only if he gave it. A whole postcode tells a street, so the settings page doesn't take one.
 6. **What Claude knows of the conversation stays here**, and so does Nova's log: a page which a website shows could coax either out of the helper. Everything needed has to stand in the job.
 7. **Where he is goes to the helper alone.** It is in no log and Claude isn't told it. What the helper found does go to Claude when he asks about it, and may name the place. The town is kept with the job in `helper_jobs.json` only until the helper has the job, so that one sent again after a restart is the same, wherever he is by then.
+8. **A website which refuses gets him a link.** (2 January 2027, his words: "it should just send a link", and say that it has been sent to his devices.) Until then Nova said that the link was on the Jobs page, which he had to go and open. It goes through ntfy's phone topic, as the rest of the helper's does, and only once it's with ntfy does she say so. The address comes from the web, so only a plain website's is sent, and the message names the site which opens.
 
 **Turned down.**
 

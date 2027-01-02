@@ -677,7 +677,7 @@ class Brain:
         self.helper = Helper(self._helper_settings, lambda: os.getenv("HELPER_KEY"),
                              self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"),
                              ready=self._satellite_caught_up, tell=self._tell_change,
-                             running=lambda: self.updates.version, update=self.update)
+                             running=lambda: self.updates.version, update=self.update, send_link=self._send_link)
         # A change to Nova which has gone live waits for her own update, and each tells the other how far it is.
         self.update.begins, self.update.ended = self.helper.update_begins, self.helper.update_ended
         # When he last couldn't be told something of a change, by the clock, or None since he could - see _tell_change.
@@ -3170,6 +3170,29 @@ class Brain:
             # An answer, or a question: listened after once Claude knows of it, so what he asks next is answered.
             self._listen_after(session, "more")
         return True
+
+    def _send_link(self, message: str, link: str) -> bool:
+        """
+        Sends his devices a page which the helper couldn't look at, through ntfy's phone topic, which opens as the
+        message is tapped - with no sound in the quiet hours. Never raises, and never logs the link.
+
+        Args:
+            message: What it says, with the name of the website which opens.
+            link: The page's address.
+
+        Returns:
+            Whether the server has it - False with no phone topic.
+        """
+        # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
+        phone = self.ntfy.phone if self.ntfy else ""
+        if not phone:
+            return False
+        try:
+            return bool(self.ntfy.send_trying(phone, message, title="Helper",
+                                              priority=SILENT if self.ntfy.quiet() else 0, click=link))
+        except Exception as error:
+            logger.error(f"A link couldn't be sent to the phone: {type(error).__name__}")
+            return False
 
     def _listen_after(self, session: Session, after: str) -> None:
         """

@@ -2766,6 +2766,92 @@ def test_a_pitch_tonight_goes_to_the_helper_as_a_job_for_websites(helper, server
     assert said == [("kitchen", "About a pitch tonight: There are two free at 8.", "a pitch tonight")]
 
 
+# A website which refuses the helper: he gets the link, and is told so
+
+REFUSED = "Argos wouldn't let me look. The link is on the Jobs page."
+AT_ARGOS = "https://www.argos.co.uk/product/123?clickPR=1"
+
+
+def sends_links(tmp_path, server, said, clock, settings, sent, takes=True):
+    return make(tmp_path, server, said, clock, settings,
+                send_link=lambda message, link: sent.append((message, link)) or takes)
+
+
+def refused(helper, server, link=AT_ARGOS):
+    """Hands over a look which ends with a website refusing it, and looks at it."""
+    hand(helper, about="a PlayStation 5")
+    server.finish(the_job(server), REFUSED)
+    server.jobs[the_job(server)].update(link=link)
+    helper._look()
+
+
+def test_the_link_of_a_site_which_refused_goes_to_his_devices_and_he_is_told(tmp_path, server, said, clock, settings):
+    sent = []
+    helper = sends_links(tmp_path, server, said, clock, settings, sent)
+    refused(helper, server)
+    assert sent == [("About a PlayStation 5: Argos wouldn't let me look. Tap to open www.argos.co.uk.", AT_ARGOS)]
+    assert said == [("kitchen", "About a PlayStation 5: Argos wouldn't let me look. I've sent a link to your devices.",
+                     "a PlayStation 5")]
+    assert kept(helper) == []
+    helper.close()
+
+
+def test_with_no_way_to_send_the_link_it_is_still_on_the_jobs_page(tmp_path, server, said, clock, settings):
+    sent = []
+    helper = sends_links(tmp_path, server, said, clock, settings, sent, takes=False)
+    refused(helper, server)
+    assert len(sent) == 1 and said == [("kitchen", f"About a PlayStation 5: {REFUSED}", "a PlayStation 5")]
+    helper.close()
+
+
+def test_a_link_still_to_be_sent_is_sent_after_a_restart(tmp_path, server, clock, settings):
+    sent, said = [], []
+    helper = sends_links(tmp_path, server, None, clock, settings, sent)
+    # Nova stops before there's anything to say it with.
+    helper._say_aside = lambda *what: None
+    link = f"{AT_ARGOS}&sort=price|asc"
+    refused(helper, server, link=link)
+    assert sent == [] and kept(helper)[0]["link"] == link
+    helper.close()
+    again = sends_links(tmp_path, server, said, clock, settings, sent)
+    again.start()
+    again._look()
+    assert [sent_link for _, sent_link in sent] == [link]
+    assert [message for _, message, _ in said] == [
+        "About a PlayStation 5: Argos wouldn't let me look. I've sent a link to your devices."]
+    again.close()
+
+
+def test_a_link_is_sent_once_however_often_the_answer_has_to_be_said(tmp_path, server, clock, settings):
+    sent, tried = [], []
+    helper = sends_links(tmp_path, server, None, clock, settings, sent)
+    # Nova is stopping, say, so the answer is kept for her next start.
+    helper._say = lambda *what: tried.append(what) or False
+    refused(helper, server)
+    assert len(sent) == len(tried) == 1 and "link" not in kept(helper)[0]
+    helper.close()
+    said = []
+    again = sends_links(tmp_path, server, said, clock, settings, sent)
+    again.start()
+    again._look()
+    assert len(sent) == 1 and [message for _, message, _ in said] == [tried[0][1]]
+    assert said[0][1].endswith("I've sent a link to your devices.")
+    again.close()
+
+
+@pytest.mark.parametrize("link", [
+    None, "", 7, "argos.co.uk", "javascript:alert(1)", "intent://argos.co.uk#Intent;end", "file:///etc/passwd", "https://",
+    "https://www.argos.co.uk@example.com/", "https://www.argos.co.uk/a b", "https://www.argos.co.uk/\nx", "http://[",
+    "https://10.0.0.1/x", "http://nas/x", "http://homeassistant.local:8123/x", "https://www.аrgos.co.uk/", "https://www.argos.co.uk\\@example.com/", f"https://www.argos.co.uk/{'x' * 2000}",
+])
+def test_only_a_plain_website_address_is_sent(tmp_path, server, said, clock, settings, link):
+    sent = []
+    helper = sends_links(tmp_path, server, said, clock, settings, sent)
+    refused(helper, server, link=link)
+    assert sent == [] and said == [("kitchen", f"About a PlayStation 5: {REFUSED}", "a PlayStation 5")]
+    helper.close()
+
+
 def test_an_older_helper_is_sent_what_it_was_before(helper, server, settings):
     takes_quoted(helper, server)
     phone = Phone({**SPOT, "town": "Othertown"})

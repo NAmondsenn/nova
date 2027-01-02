@@ -5118,6 +5118,7 @@ def test_a_download_message_is_said_in_the_quiet_hours_too(brain, connect, monke
 
 def test_the_brains_helper_tells_through_it(brain):
     assert isinstance(brain.helper, Helper) and brain.helper._say == brain._say_helper
+    assert brain.helper._send_link == brain._send_link
 
 
 def test_the_helper_is_given_its_limits_with_the_rate_as_it_is_now(brain):
@@ -5302,6 +5303,28 @@ class HisPhone(FakeNtfy):
     def send_trying(self, topic, message, title="", priority=0, click="", level=logging.WARNING):
         self.given.append({"topic": topic, "message": message, "title": title, "priority": priority, "click": click})
         return self.takes
+
+
+@pytest.mark.parametrize("night", [False, True])
+def test_a_page_the_helper_was_refused_goes_to_his_devices_to_be_tapped(brain, night):
+    brain.ntfy = HisPhone(night=night)
+    assert brain._send_link("Argos wouldn't let me look. Tap to open www.argos.co.uk.", "https://www.argos.co.uk/x")
+    assert brain.ntfy.given == [{
+        "topic": brain.ntfy.phone, "message": "Argos wouldn't let me look. Tap to open www.argos.co.uk.",
+        "title": "Helper", "priority": ntfy_module.SILENT if night else 0, "click": "https://www.argos.co.uk/x"}]
+
+
+def test_a_link_which_cant_be_sent_is_said_to_be_so(brain, monkeypatch, caplog):
+    brain.ntfy = HisPhone(takes=False)
+    assert brain._send_link("Tap to open.", "https://www.argos.co.uk/x") is False
+    monkeypatch.setattr(brain.ntfy, "send_trying", lambda *args, **more: 1 / 0)
+    assert brain._send_link("Tap to open.", "https://www.argos.co.uk/x") is False and "argos" not in caplog.text
+    # With no phone topic, and with no ntfy.
+    brain.ntfy = HisPhone()
+    monkeypatch.setattr(brain.ntfy, "phone", "")
+    assert brain._send_link("Tap to open.", "https://www.argos.co.uk/x") is False and brain.ntfy.given == []
+    brain.ntfy = None
+    assert brain._send_link("Tap to open.", "https://www.argos.co.uk/x") is False
 
 
 @pytest.fixture
