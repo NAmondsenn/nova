@@ -4820,9 +4820,10 @@ class ActionExecutor:
                                  "town the user is in and finds a place itself if they name none, so never ask them "
                                  "for either or look that up first. Everything they said about it has to stand in "
                                  "job, as nothing else is passed on for these. Their words are heard, not typed, so write "
-                                 "what they most likely meant: 'pictures' which are free or available are sports "
-                                 "pitches, unless they name a film or a cinema, and 'Gall's' or 'Gulls' is Goals, the "
-                                 "five-a-side centres."},
+                                 "what they most likely meant, which is what that shop or place is known for: "
+                                 "'pictures' which are free or available are sports pitches, unless they name a film "
+                                 "or a cinema, 'Gall's' or 'Gulls' is Goals, the five-a-side centres, and a 'police "
+                                 "station five' is a PlayStation 5."},
     )
     def hand_over(self, job=None, kind=None, about=None, background=None, understood=None, about_nova=None,
                   websites=None):
