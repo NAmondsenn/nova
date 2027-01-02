@@ -122,7 +122,7 @@ CALLS_NEAR_HIM = (" On this phone a sort of place with no town named is for this
                   "number, whatever words they ask in: 'call the pharmacy', 'who does MOTs round here?', 'find me somewhere to "
                   "play five a side near me and get me their number'. Give it the sort of place alone, in a word or two, 'MOT garage': it finds the closest one to where they "
                   "are, which neither you nor the web know. So never call look_up or where_am_i for that, nor say that you don't "
-                  "know where they are.")
+                  "know where they are. 'Cool' with a place after it, 'Cool Nando's', is 'call' heard wrong.")
 JOURNEY_ONLY_SAID = (" For 'take me to ...' and 'navigate to ...' it's how long it takes as well: nothing can be opened "
                      "here, so say nothing of it.")
 

@@ -291,6 +291,8 @@ def test_a_wav_can_still_be_written_for_trying_the_voice(tts, tmp_path):
     ("from 1.5-2 hours", "from 1.5 to 2 hours"),
     # A dash in the sentence after a score is still a dash, not a third number.
     ("Arsenal won 2-0 – 3 points clear.", "Arsenal won 2 to 0 – 3 points clear."),
+    # A phone number's dashes aren't a formation's, and it is said a digit at a time.
+    ("It's 0191-498-0123.", "It's zero one nine one, four nine eight, zero one two three."),
     # Before the time rules, or "2 o'clock-3 PM" would keep its dash.
     ("Open 2:00-3:00 PM.", "Open 2 o'clock to 3 PM."),
     # Words with a dash are left alone, and a minus sign between numbers is a sum.

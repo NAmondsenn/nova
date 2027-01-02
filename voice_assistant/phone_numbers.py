@@ -39,6 +39,8 @@ EMERGENCY = (r"(?:(?:the|an|a) )?(?:ambulances?|police|fire (?:brigade|service|e
 _SAID = {"zero": "0", "oh": "0", "o": "0", "nought": "0", "naught": "0", "one": "1", "two": "2", "three": "3", "four": "4",
          "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "hundred": "00"}
 _TIMES = {"double": 2, "triple": 3, "treble": 3}
+# And as Nova says each.
+_ALOUD = dict(zip("0123456789+", ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "plus")))
 
 
 def national(written: str) -> str:
@@ -118,6 +120,28 @@ def heard(words: str) -> Optional[str]:
         return None
     # The plus of "+44" is lost on the way here.
     return national("+" + digits if re.fullmatch(r"440?[1-9][0-9]{8,9}", digits) else digits)
+
+
+def said_aloud(text: str) -> str:
+    """
+    A text with each phone number in it as Nova says one aloud: a digit at a time, with a breath between its groups, as the voice
+    reads "07700 900 123" in one go. What is shown, and looked for in her words, keeps its digits.
+
+    Args:
+        text: What is to be said, e.g. "Their number is 0191 498 0123."
+
+    Returns:
+        e.g. "Their number is zero one nine one, four nine eight, zero one two three."
+    """
+    def said(match: "re.Match") -> str:
+        written, number = match.group(), national(match.group())
+        # Only what can be nothing else: not a sum, a share of one or a short number.
+        if number[0] not in "0+" or len(number.lstrip("+")) < _LEAST or re.fullmatch(r"0\.[0-9]+", written):
+            return written
+        groups = spoken(number).split() if number[0] == "0" else re.findall(r"\+?[0-9]+", written)
+        return ", ".join(" ".join(_ALOUD[digit] for digit in group) for group in groups)
+
+    return _WRITTEN.sub(said, text)
 
 
 def spoken(number: str) -> str:

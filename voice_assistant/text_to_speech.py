@@ -28,6 +28,7 @@ from voice_assistant import paths
 from voice_assistant.clock import spoken_clock_time
 from voice_assistant.google_calendar import _ordinal
 from voice_assistant.logging_setup import TRANSCRIPT
+from voice_assistant.phone_numbers import said_aloud
 
 # Logger setup
 logger = logging.getLogger(__name__)
@@ -124,6 +125,7 @@ def speakable(text: str) -> str:
     first, "£60" as "pound sixty", and "2 January" as "two January", both of which the
     helper's answers are full of - as they are of a website's "18:00", said as "6 PM",
     which Nova's own times are too. "10:30" may be either half of the day, so is left.
+    And a phone number it reads in one breath.
 
     Args:
         text: What's to be said.
@@ -132,6 +134,8 @@ def speakable(text: str) -> str:
         e.g. "from 2 PM until 10 PM", "7 oh 5 AM", "the 6 o'clock one", "until midnight",
         "England won 3 to 2", "4 2 3 1", "6 pounds 93", "Saturday the 2nd of January".
     """
+    # Before all else, as a phone number may have dashes in it.
+    text = said_aloud(text)
     # Before the dashes between numbers, as either may be a range with one.
     text = _DATE.sub(_said_date, _MONEY.sub(_said_money, text))
     # A run of three or more, written close up, is a formation; two numbers are a score or

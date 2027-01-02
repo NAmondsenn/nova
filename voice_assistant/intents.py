@@ -32,6 +32,7 @@ from voice_assistant.ntfy import TELL_MORE_WITHIN
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.phone_numbers import EMERGENCY
 from voice_assistant.phone_numbers import heard as heard_number
+from voice_assistant.phone_numbers import may_call
 from voice_assistant.satellite_names import names_a_phone
 from voice_assistant.wake_phrase import DEFAULT_WAKE_WORD
 
@@ -105,14 +106,16 @@ NAMED_DEVICE = r"(?P<device>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
 # digits or words, which phone_numbers.heard reads; and whoever comes on 999, for whom nobody may be made to wait. A place is
 # Claude's, who can tell "call the garage" from "call it a day".
 CALL = r"(?:(?:ok|okay|yes|yeah|right|hey nova|nova) )*(?:please )?(?:call|ring|phone|dial)(?: up)?"
-CALL_THEM = (rf"{CALL} (?:them|him|her|that|that one|(?:that|this|the) number)(?: up| back| now| for me)*|"
+# Speech to text often has "call" as "cool", which is taken for it only where it can be nothing else: see _call_number.
+COOL = r"(?:(?:ok|okay|yes|yeah|right|hey nova|nova) )*cool"
+CALL_THEM = (rf"{CALL} (?:them|him|her|it|that|that one|(?:that|this|the) number)(?: up| back| now| for me)*|{COOL} (?:them|it)|"
              r"give (?:them|him|her) a (?:call|ring|bell)")
 # With "get" and "want" the police may be the band, so that is Claude's, whose tool says the same for the real ones.
 CALL_999 = (rf"(?:(?:no|oh|god|help|quick|quickly|actually|hurry) )*"
             rf"(?:{CALL}|(?:i|we) (?:need|want(?!.*\bpolice))|(?:somebody |someone |just )*(?:get(?!.*\bpolice)|send)|help) "
             rf"(?:(?:for|me|us) )*"
             rf"(?:{EMERGENCY}|999|nine nine nine|112)(?: (?:now|quick|quickly|here|for me))*")
-CALL_NUMBER = rf"{CALL} (?P<number>[a-z0-9 ]+?)(?: now| for me)?"
+CALL_NUMBER = rf"(?:{CALL}|(?P<cool>{COOL})) (?P<number>[a-z0-9 ]+?)(?: now| for me)?"
 # The PC, as ha_guard.PC_LOCK has it - see pc.py.
 PC = r"(?:my |the )?(?:pc|computer)"
 # The Mac, whose power words it does itself, only when said at it - see computers.py.
@@ -1198,6 +1201,9 @@ class LocalIntents:
     def _call_number(self, found) -> Optional[Dict]:
         # Anywhere, as 999 has to be answered at once wherever he asks. The tool says where it can be called from.
         number = heard_number(found["number"])
+        # "Cool, one two three" is no call.
+        if found["cool"] and number is not None and not may_call(number):
+            return None
         return self._result("Okay.", [Action("call_place", {"place": number})]) if number is not None else None
 
     def _where_am_i(self, found) -> Optional[Dict]:

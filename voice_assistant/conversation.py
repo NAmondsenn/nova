@@ -121,8 +121,9 @@ NEITHER = r"(?:no )?(?:neither|none)(?: of (?:them|those|these))?(?: one)?(?: th
 # What says yes to "Shall I call them?", in all the ways he says it at home: words which name the call, or a yes, with small
 # words round either. A call can't be taken back and rings at somebody else's, so with others to be heard, in the car and in
 # an open conversation, only one with a "yes" in it or the call named does: see _says_to_call.
-CALL_NAMED = (r"(?:(?:call|ring|phone) (?:them|it|that|that one|(?:that|the) number)|give (?:them|it) a (?:ring|call|bell|buzz))"
-              r"(?: up| back| for me)*")
+CALL_NAMED = (r"(?:(?:call|ring|phone) (?:them|it|that|that one|(?:that|the) number)|give (?:them|it) a (?:ring|call|bell|buzz)|"
+              # As speech to text often has "call".
+              r"cool (?:them|it))(?: up| back| for me)*")
 _YES = r"(?:yes|yeah|yep|yup|aye)"
 _THANKS = r"(?:thanks|thank you|cheers|ta)"
 _NICE = r"(?:lovely|great|brilliant|perfect|very much|a lot|mate|alright|all right)"

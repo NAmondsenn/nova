@@ -98,6 +98,21 @@ def test_a_number_is_said_in_groups(number, said):
     assert phone_numbers.spoken(number) == said and phone_numbers.national(said) == number
 
 
+@pytest.mark.parametrize("text, said", [
+    ("Goals, 0191 498 0123. Shall I call them?", "Goals, zero one nine one, four nine eight, zero one two three. Shall I call them?"),
+    ("07700 900 123.", "zero seven seven zero zero, nine zero zero, one two three."),
+    ("Ring 02079460123 or 0800 000 000", "Ring zero two zero, seven nine four six, zero one two three or zero eight zero zero, zero zero zero, zero zero zero"),
+    # However it's written, and dear ones as well. One abroad keeps the groups it has.
+    ("It's +44 (0)191 498 0123 (24 hours).", "It's zero one nine one, four nine eight, zero one two three (24 hours)."),
+    ("It's 0909-879-0123.", "It's zero nine zero nine, eight seven nine, zero one two three."),
+    ("Berlin is +49 30 1234567.", "Berlin is plus four nine, three zero, one two three four five six seven."),
+    # What isn't one stays.
+    ("I can't call 999.", "I can't call 999."), ("It holds 1234567890 litres.", "It holds 1234567890 litres."),
+    ("It's 0.123456789 of it.", "It's 0.123456789 of it."), ("In 2026 they won 3.", "In 2026 they won 3.")])
+def test_a_number_is_said_a_digit_at_a_time_with_a_breath_between_its_groups(text, said):
+    assert phone_numbers.said_aloud(text) == said
+
+
 # Whole conversations
 
 class Phone(FakePhone):
@@ -268,13 +283,27 @@ def test_which_one_is_that_and_then_call_them_asks_once_more_and_only_once(tmp_p
     assert len(talk.numbers) == 1
 
 
-@pytest.mark.parametrize("said", ["Call them.", "Ring that number.", "Can you phone them, please?", "Give them a ring.", "Call that number."])
+@pytest.mark.parametrize("said", ["Call them.", "Ring that number.", "Can you phone them, please?", "Give them a ring.", "Call that number.", "Call it.",
+                                  "Cool it.", "Cool them.", "Yeah, cool them."])
 def test_a_number_said_a_moment_ago_is_asked_about_when_he_says_to_call_it(tmp_path, said):
     talk = Talk(tmp_path, _looked_up(f"{WEB} Do you want their opening times too?"), _answer("Hm?"))
     talk.says("What's their number?")
     talk.listens = False
     assert talk.says(said) == f"{ITS}.{SHALL_I}" and talk.called == [] and len(talk.llm.asked) == 1
     assert talk.says("Yes.") == "Calling them." and talk.called == [(NUMBER, "")]
+
+
+@pytest.mark.parametrize("said", ["Cool O one nine one four nine eight oh one two three.", "Cool 0191 498 0123.", "Okay, cool 01914980123."])
+def test_a_call_to_a_number_which_was_heard_as_cool_is_one(tmp_path, said):
+    talk = Talk(tmp_path)
+    assert talk.says(said) == f"{ITS}.{SHALL_I}" and talk.llm.asked == []
+    assert talk.says("Yes.") == "Calling them." and talk.called == [(NUMBER, "")]
+
+
+@pytest.mark.parametrize("said", ["Cool.", "Cool, one two three.", "Cool it.", "Cool, 999 of them.", "Cool it down in here."])
+def test_any_other_cool_is_claudes(tmp_path, said):
+    talk = Talk(tmp_path, _answer("Hm?"))
+    assert talk.says(said) == "Hm?" and talk.called == []
 
 
 def test_a_number_said_too_long_ago_is_claudes_to_find(tmp_path, monkeypatch):
@@ -288,7 +317,9 @@ def test_a_number_said_too_long_ago_is_claudes_to_find(tmp_path, monkeypatch):
 
 
 NAMED = ["Call them.", "Yes, call them.", "Yeah, ring them.", "Please call them.", "Yes, call them now.", "Give them a ring.",
-         "Yes, give them a call.", "Yeah, give them a ring.", "Go on, give them a bell.", "Yeah, can you call them?", "Call them, cheers."]
+         "Yes, give them a call.", "Yeah, give them a ring.", "Go on, give them a bell.", "Yeah, can you call them?", "Call them, cheers.",
+         # Speech to text has "call" as "cool".
+         "Cool them.", "Cool it.", "Yes, cool them."]
 CLEAR = ["Yes.", "Yes please.", "Yes, yes.", "Yes, Nova.", "Yes, do it.", "Um, yes.", "Yes, thanks.", "Oh yes, please.", "Yes, go on then.",
          "Yes, ta.", "Yes, lovely, thanks.", "Yes, brilliant, thank you.", "Yes, thank you very much.", "Yes, perfect, thanks a lot."]
 CASUAL = ["Yeah.", "Yeah, go on.", "Go on then.", "Go for it.", "Yeah, sure.", "Sure.", "Please do.", "Yeah, that's the one.", "Go ahead.",
